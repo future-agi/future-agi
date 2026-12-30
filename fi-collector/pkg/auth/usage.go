@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/maphash"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,7 @@ type UsageEmitter struct {
 	pg       *pgxpool.Pool
 	log      *slog.Logger
 	maxLen   int64
+	now      func() time.Time // dates request-time usage
 	modeMu   sync.Mutex
 	modeSeed maphash.Seed
 	modes    [1024]cachedBillingMode
@@ -58,7 +61,7 @@ func NewUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxL
 	if maxLen <= 0 {
 		maxLen = DefaultUsageMaxLen
 	}
-	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, modeSeed: maphash.MakeSeed()}
+	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, now: time.Now, modeSeed: maphash.MakeSeed()}
 }
 
 // Namespace for deterministic billing event_ids (re-poll → same id → consumer dedups).
@@ -81,6 +84,10 @@ func billingEventID(dedupKey string) string {
 type UsageOwner struct {
 	OrgID       string
 	WorkspaceID string
+	// Reservation, when set, held the request's bytes since it was admitted
+	// (ReserveIngestBytes); it ends when they are counted, in the month they
+	// were admitted in.
+	Reservation *IngestReservation
 }
 
 // withWorkspace adds the workspace to an event's properties, a JSON object.
@@ -114,14 +121,11 @@ func (u *UsageEmitter) EmitIngestionFor(owner UsageOwner, numTraces, numSpans in
 	// Bind the billing dimension to acceptance, not to the time a queued
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.ingestionBillingMode(orgID)
-	nowTime := time.Now().UTC()
+	nowTime := u.now().UTC()
 	now := nowTime.Format(time.RFC3339)
 	var counter *ingestBytesDelta
 	if payloadBytes > 0 {
-		counter = &ingestBytesDelta{
-			key:   ObserveIngestKey(orgID, nowTime),
-			bytes: payloadBytes,
-		}
+		counter = newIngestBytesDelta(orgID, nowTime, payloadBytes, owner.Reservation)
 	}
 	u.submitWithCounter(func() map[string]any {
 		if mode == "storage" {
@@ -162,6 +166,20 @@ func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {
 		Approx: true,
 		Values: fields,
 	}
+}
+
+var errNoEntryID = errors.New("XADD returned no entry id")
+
+// xaddErr is nil only when Redis confirmed the event with its entry id. A
+// command that got no reply can be without an error of its own.
+func xaddErr(cmd *redis.StringCmd) error {
+	if err := cmd.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(cmd.Val()) == "" {
+		return errNoEntryID
+	}
+	return nil
 }
 
 // ResolveTracingBillingMode resolves the org's tracing billing mode as

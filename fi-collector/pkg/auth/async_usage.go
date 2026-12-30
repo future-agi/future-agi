@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,14 +49,29 @@ var ProcessStart = time.Now()
 
 type usageFields func() map[string]any
 
+// ingestBytesDelta is a request's bytes for the monthly byte counter key, and
+// the reservation that held them since the request was admitted, if any.
 type ingestBytesDelta struct {
-	key   string
-	bytes int64
+	key         string
+	bytes       int64
+	reservation *IngestReservation
 }
 
-// usageEntry is one queued event. A non-nil counter adds its bytes to the
-// org's monthly ingest byte counter when the entry is attempted. fields may be
-// nil (a counter only).
+// newIngestBytesDelta is the delta of a request of orgID whose usage is dated
+// at. Reserved bytes go to the counter they were reserved against, also when
+// the month has ended since; others go to the counter of at's month.
+func newIngestBytesDelta(orgID string, at time.Time, bytes int64, held *IngestReservation) *ingestBytesDelta {
+	key := ObserveIngestKey(orgID, at)
+	if held != nil {
+		key = held.counterKey
+	}
+	return &ingestBytesDelta{key: key, bytes: bytes, reservation: held}
+}
+
+// usageEntry is one queued event. A non-nil counter adds its bytes to the org's
+// monthly ingest byte counter after the write, and only when the XADD returned
+// its entry id. fields may be nil (a counter only), and then there is no write
+// to wait for.
 type usageEntry struct {
 	fields  usageFields
 	counter *ingestBytesDelta
@@ -69,22 +83,6 @@ func (e usageEntry) evaluate() map[string]any {
 		return nil
 	}
 	return e.fields()
-}
-
-// counterBytes returns the entry's ingest byte counter delta, if any.
-func (e usageEntry) counterBytes() (string, int64, bool) {
-	if e.counter == nil || e.counter.bytes <= 0 {
-		return "", 0, false
-	}
-	return e.counter.key, e.counter.bytes, true
-}
-
-// addIngestCounter adds c's bytes, if any, to totals.
-func addIngestCounter(totals map[string]int64, c *ingestBytesDelta) {
-	if c == nil || c.bytes <= 0 {
-		return
-	}
-	totals[c.key] += c.bytes
 }
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
@@ -289,8 +287,8 @@ func (u *UsageEmitter) keep(kept *keptUsage, events []queuedUsage) {
 	u.worker.kept.Store(int64(len(kept.events)))
 }
 
-// keepUnsent keeps an event that no write was tried for. Its byte counter was not
-// touched either, so it goes with the event. When too many wait it is let go.
+// keepUnsent keeps an event that no write was tried for, with its byte counter.
+// When too many wait it is let go.
 func (u *UsageEmitter) keepUnsent(kept *keptUsage, entry usageEntry) {
 	fields := entry.evaluate()
 	if fields == nil {
@@ -315,12 +313,10 @@ func (u *UsageEmitter) sendKept(parent context.Context, kept *keptUsage) {
 	for len(waiting) > 0 && !kept.away {
 		n := min(usageBatchSize, len(waiting))
 		ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
-		counterTotals := make(map[string]int64)
+		counterTotals := &ingestTotals{}
 		failed := u.writeEvents(ctx, waiting[:n], counterTotals)
 		u.worker.kept.Store(int64(len(waiting) - n + len(again) + len(failed)))
-		if len(counterTotals) > 0 {
-			u.flushIngestCounters(ctx, counterTotals)
-		}
+		u.flushIngestCounters(ctx, counterTotals)
 		cancel()
 		sent += n - len(failed)
 		kept.away = len(failed) == n
@@ -351,21 +347,20 @@ func (u *UsageEmitter) loseUsage(events []queuedUsage) {
 
 // writeBatch writes the available backlog: an isolated event never waits to form a
 // batch. It returns the events that Redis did not take, and whether it took none.
-// The byte counters of events are not theirs any more: they were tried here,
-// and a second try could count bytes twice.
+// Each keeps its byte counter, which is added once, by the try that writes it.
 func (u *UsageEmitter) writeBatch(parent context.Context, first usageEntry) (failed []queuedUsage, away bool) {
 	ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
 	defer cancel()
 	var batch []queuedUsage
-	counterTotals := make(map[string]int64)
+	counterTotals := &ingestTotals{}
 	next := first
 collect:
 	for i := 1; ; i++ {
 		if fields := next.evaluate(); fields != nil {
-			batch = append(batch, queuedUsage{fields: fields})
-		}
-		if key, bytes, ok := next.counterBytes(); ok {
-			counterTotals[key] += bytes
+			batch = append(batch, queuedUsage{fields: fields, counter: next.counter})
+		} else {
+			// There is no event to write, only bytes to count.
+			counterTotals.add(next.counter)
 		}
 		if i == usageBatchSize {
 			break
@@ -380,40 +375,41 @@ collect:
 			break collect
 		}
 	}
-	failed = u.writeEvents(ctx, batch, nil)
-	if len(counterTotals) > 0 {
-		u.flushIngestCounters(ctx, counterTotals)
-	}
+	failed = u.writeEvents(ctx, batch, counterTotals)
+	u.flushIngestCounters(ctx, counterTotals)
 	return failed, len(failed) > 0 && len(failed) == len(batch)
 }
 
 // writeEvents writes a batch and returns the events that Redis did not take. An
 // event with a byte counter adds it to counterTotals when it was written.
-func (u *UsageEmitter) writeEvents(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage) {
+func (u *UsageEmitter) writeEvents(ctx context.Context, batch []queuedUsage, counterTotals *ingestTotals) (failed []queuedUsage) {
 	failed, err := u.writePipeline(ctx, batch, counterTotals)
 	return u.written(batch, failed, err)
 }
 
-// writePipeline writes a batch of usage events to the Redis stream in one pipeline.
-func (u *UsageEmitter) writePipeline(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage, err error) {
+// writePipeline writes a batch of usage events to the Redis stream in one
+// pipeline. An event is written, and its byte counter added, only when its own
+// XADD returned its entry id: an error of one command does not invalidate the
+// others' replies, and a command without a reply can be without an error.
+func (u *UsageEmitter) writePipeline(ctx context.Context, batch []queuedUsage, counterTotals *ingestTotals) (failed []queuedUsage, err error) {
 	if len(batch) == 0 {
 		return nil, nil
 	}
 	pipe := u.rdb.Pipeline()
-	for _, q := range batch {
-		pipe.XAdd(ctx, u.xaddArgs(q.fields))
-	}
-	cmds, err := pipe.Exec(ctx)
-	// A command-level Redis error doesn't invalidate successful sibling replies,
-	// and a pipeline-level failure without replies is not a confirmed write.
-	notWritten := func(cmd redis.Cmder) bool { return cmd.Err() != nil }
-	none := err != nil && !slices.ContainsFunc(cmds, notWritten)
+	xadds := make([]*redis.StringCmd, len(batch))
 	for i, q := range batch {
-		if none || notWritten(cmds[i]) {
-			failed = append(failed, q.afterError(cmds[i].Err()))
+		xadds[i] = pipe.XAdd(ctx, u.xaddArgs(q.fields))
+	}
+	_, err = pipe.Exec(ctx)
+	for i, q := range batch {
+		if xerr := xaddErr(xadds[i]); xerr != nil {
+			failed = append(failed, q.afterError(xerr))
+			if err == nil {
+				err = xerr
+			}
 			continue
 		}
-		addIngestCounter(counterTotals, q.counter)
+		counterTotals.add(q.counter)
 	}
 	return failed, err
 }
@@ -433,60 +429,41 @@ func (u *UsageEmitter) written(batch, failed []queuedUsage, err error) []queuedU
 	return failed
 }
 
-func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
-	type counterItem struct {
-		key   string
-		bytes int64
-	}
-	items := make([]counterItem, 0, len(totals))
-	for key, bytes := range totals {
-		if bytes <= 0 {
-			continue
-		}
-		items = append(items, counterItem{key: key, bytes: bytes})
-	}
-	if len(items) == 0 {
+// flushIngestCounters adds the totals to the byte counters and ends the
+// reservations that are over with them. It tries again after an error: the
+// counters that Redis had already changed stay as they are (settleIngestLua).
+func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals *ingestTotals) {
+	settlements := totals.settlements()
+	if len(settlements) == 0 {
 		return
 	}
-	cpipe := u.rdb.Pipeline()
-	for _, item := range items {
-		cpipe.IncrBy(ctx, item.key, item.bytes)
-		cpipe.ExpireNX(ctx, item.key, observeIngestCounterTTL)
-	}
-	cmds, err := cpipe.Exec(ctx)
-	if err != nil {
-		// Fallback for older Redis/miniredis without EXPIRE NX support or a
-		// failed pipeline: re-run INCRBY for any key whose INCRBY did not
-		// succeed, and apply standard EXPIRE so counters never lose increments
-		// or expiration.
-		fallback := u.rdb.Pipeline()
-		for i, item := range items {
-			incrIdx := i * 2
-			incrSucceeded := incrIdx < len(cmds) && cmds[incrIdx].Err() == nil
-			if !incrSucceeded {
-				fallback.IncrBy(ctx, item.key, item.bytes)
-			}
-			fallback.Expire(ctx, item.key, observeIngestCounterTTL)
+	var err error
+	for range 2 {
+		pipe := u.rdb.Pipeline()
+		for _, s := range settlements {
+			s.queue(ctx, pipe)
 		}
-		_, _ = fallback.Exec(ctx)
+		if _, err = pipe.Exec(ctx); err == nil {
+			return
+		}
 	}
+	u.log.Warn("ingest byte counter update failed", "err", err, "settlements", len(settlements))
 }
 
 // flushEntryCounter adds one entry's ingest byte counter delta under a fresh
-// usage write deadline for entries written outside a worker batch.
+// usage write deadline: the path that writes an entry without a worker. The
+// caller calls it only when the XADD returned its entry id, or when there was
+// no event to write.
 func (u *UsageEmitter) flushEntryCounter(entry usageEntry) {
-	key, bytes, ok := entry.counterBytes()
-	if !ok {
-		return
-	}
+	totals := &ingestTotals{}
+	totals.add(entry.counter)
 	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
-	u.flushIngestCounters(ctx, map[string]int64{key: bytes})
+	u.flushIngestCounters(ctx, totals)
 }
 
-// queuedUsage is an evaluated usageEntry in a worker batch. counter is set for
-// an entry that was kept before any write was tried (keepUnsent); otherwise the
-// caller adds the entry's counter itself.
+// queuedUsage is an evaluated usageEntry in a worker batch. Its counter is added
+// by the write that gets the event to Redis (writePipeline).
 type queuedUsage struct {
 	fields  map[string]any
 	counter *ingestBytesDelta
@@ -514,14 +491,15 @@ func (u *UsageEmitter) submitWithCounter(emit usageFields, counter *ingestBytesD
 func (u *UsageEmitter) submitEntry(entry usageEntry) {
 	w := u.worker
 	if w == nil {
-		defer u.flushEntryCounter(entry)
 		if fields := entry.evaluate(); fields != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 			defer cancel()
-			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+			if err := xaddErr(u.rdb.XAdd(ctx, u.xaddArgs(fields))); err != nil {
 				u.log.Warn("usage event emit failed", "err", err)
+				return
 			}
 		}
+		u.flushEntryCounter(entry)
 		return
 	}
 	w.mu.RLock()
@@ -563,13 +541,14 @@ func (u *UsageEmitter) submitContextWithCounter(ctx context.Context, emit usageF
 	entry := usageEntry{fields: emit, counter: counter}
 	if w == nil {
 		if fields := entry.evaluate(); fields != nil {
-			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+			if err := xaddErr(u.rdb.XAdd(ctx, u.xaddArgs(fields))); err != nil {
 				u.log.Warn("usage event emit failed", "err", err)
+				return
 			}
 		}
-		if key, bytes, ok := entry.counterBytes(); ok {
-			u.flushIngestCounters(ctx, map[string]int64{key: bytes})
-		}
+		totals := &ingestTotals{}
+		totals.add(entry.counter)
+		u.flushIngestCounters(ctx, totals)
 		return
 	}
 

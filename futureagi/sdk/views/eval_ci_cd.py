@@ -81,7 +81,7 @@ class CICDEvaluationsView(APIView):
         except Exception as e:
             logger.exception(f"Error in creating evaluation run: {e}")
             return self._gm.internal_server_error_response(
-                get_error_message("FAILED_TO_CREATE_EVALUATION_RUN")
+                "Unable to create evaluation run. Please try again."
             )
 
     @validated_request(

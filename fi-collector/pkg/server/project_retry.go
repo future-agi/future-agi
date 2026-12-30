@@ -180,6 +180,13 @@ func projectPreparationRejection(err error) *rejection {
 
 // One deadline spans body reception, project resolution and any auth restart.
 // An earlier caller deadline always wins. No per-attempt timeout is renewed.
+// The returned cancel also releases a byte reservation that the request did
+// not hand to its usage.
 func ingestContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, 30*time.Second)
+	ctx, slot := withIngestReservationSlot(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return ctx, func() {
+		cancel()
+		slot.release()
+	}
 }

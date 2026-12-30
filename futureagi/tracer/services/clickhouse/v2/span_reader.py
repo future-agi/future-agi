@@ -754,10 +754,11 @@ def _row_to_chspan(row: tuple, keys: tuple[str, ...] | None = None) -> CHSpan:
 
 # A numeric zero remains in the legacy Float64 column for unpriced native
 # usage. A mixed sum without its coverage marker is not a complete price.
+# A NULL cost, where the column is nullable, is no more known than a marked one.
 # Non-additive parent summaries and tokenless activity spans
 # do not introduce an unknown charge by themselves.
 _UNKNOWN_COST = (
-    "attrs_string['fi.cost.kind'] = 'unknown' "
+    "(attrs_string['fi.cost.kind'] = 'unknown' OR cost IS NULL) "
     "AND attrs_string['fi.usage.contribution'] != 'none' "
     "AND (total_tokens > 0 OR prompt_tokens > 0 OR completion_tokens > 0 "
     "OR observation_type = 'llm' "
@@ -2724,8 +2725,8 @@ class CHSpanReader:
         newest version of each root candidate (``argMax`` by ``_version``) and
         skipping roots whose newest version is deleted or has a parent,
         matching the trace list query. Prompt and completion tokens are summed
-        across live rows of all spans without FINAL, so only token sums can be
-        inflated by an unmerged duplicate until the merge runs.
+        over the same span identity: each span counts once, by its newest
+        version, and a span whose newest version is deleted is left out.
 
         ``project_ids`` (optional) scopes the read to known tenants so the
         primary-key prefix prunes the scan — pass whenever the caller knows the
@@ -2741,10 +2742,13 @@ class CHSpanReader:
         scope = " AND ".join(where)
         sql = (
             "SELECT t.trace_id, r.lat, t.pt, t.ct FROM ("
-            " SELECT trace_id, sum(prompt_tokens) AS pt, "
-            " sum(completion_tokens) AS ct "
-            f" FROM spans WHERE {scope} AND is_deleted = 0 "
-            " GROUP BY trace_id"
+            " SELECT trace_id, sum(newest.1) AS pt, sum(newest.2) AS ct FROM ("
+            "  SELECT trace_id, argMax(tuple("
+            "prompt_tokens, completion_tokens, is_deleted), _version) AS newest "
+            # No is_deleted predicate: it would hide a deletion's newest version.
+            f"  FROM spans WHERE {scope} "
+            "  GROUP BY project_id, trace_id, id"
+            " ) WHERE newest.3 = 0 GROUP BY trace_id"
             ") AS t LEFT JOIN ("
             " SELECT trace_id, argMax(latest_lat, (latest_start_time, id)) AS lat FROM ("
             "  SELECT project_id, trace_id, id, "
@@ -2778,17 +2782,29 @@ class CHSpanReader:
     def cost_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, float | None]:
-        """{trace_id: summed span cost}; None where a priced span's cost is unknown."""
+        """{trace_id: summed span cost}; None where a priced span's cost is unknown.
+
+        Each span counts once, by its newest version, as in
+        ``totals_by_trace_ids``; that version also decides whether its cost is
+        known, and a span whose newest version is deleted is left out."""
         if not trace_ids:
             return {}
-        where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
+        # No is_deleted predicate: it would hide a deletion's newest version.
+        # The tuple keeps a NULL cost, which a bare argMax would skip for an
+        # older version's price.
+        where = ["trace_id IN %(trace_ids)s"]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
         if project_ids:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            f"SELECT trace_id, {_COMPLETE_COST_SUM} AS cost FROM spans "
-            f"WHERE {' AND '.join(where)} GROUP BY trace_id",
+            "SELECT trace_id, "
+            "if(countIf(newest.2) > 0, NULL, sum(newest.1)) AS trace_cost FROM ("
+            f"SELECT trace_id, argMax(tuple(cost, ({_UNKNOWN_COST}), is_deleted), "
+            "_version) AS newest "
+            f"FROM spans WHERE {' AND '.join(where)} "
+            "GROUP BY project_id, trace_id, id"
+            ") WHERE newest.3 = 0 GROUP BY trace_id",
             parameters=params,
         ).result_rows
         return {str(tid): _known_cost(c) for tid, c in rows}

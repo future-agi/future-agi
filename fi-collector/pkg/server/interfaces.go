@@ -50,6 +50,16 @@ type IngestBytesMeter interface {
 	CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) auth.CheckResult
 }
 
+// IngestBytesReserver is implemented by *auth.Metering: CheckIngestBytes that
+// also holds the admitted bytes against the cap until the request's usage is
+// counted. Kept optional so Metering test doubles compile unchanged; the
+// assertion below keeps the real one from losing it.
+type IngestBytesReserver interface {
+	ReserveIngestBytes(ctx context.Context, orgID string, payloadBytes int64) (auth.CheckResult, *auth.IngestReservation)
+}
+
+var _ IngestBytesReserver = (*auth.Metering)(nil)
+
 // PropertyCatalogWriter receives canonical rows plus authenticated tenant
 // scope out-of-band. It must not require workspace metadata to be persisted in
 // the existing spans table.

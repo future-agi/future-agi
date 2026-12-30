@@ -23,6 +23,7 @@ from django.db import close_old_connections, connection
 from django.db.models import F, Q, Window
 from django.db.models.functions import Random, RowNumber
 from django.utils import timezone
+from urllib3.util import parse_url
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.url_safety import (
@@ -287,11 +288,64 @@ def _signed_request(event, material):
     return body, headers
 
 
-def _post(url, body, headers):
-    """POST and return the final status code, within TOTAL_POST_SECONDS.
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """The scheme, host and port of ``url``, or None when it has no http(s) origin.
+
+    urllib3 reads the URL because requests connects to the host it finds:
+    ``urlsplit`` finds another one in ``https://a.example\\@b.example/``."""
+    try:
+        parsed = parse_url(url)
+    except ValueError:
+        return None
+    # parse_url has put the scheme and the host in lower case.
+    default_port = {"http": 80, "https": 443}.get(parsed.scheme or "")
+    if not parsed.scheme or not parsed.host or default_port is None:
+        return None
+    port = default_port if parsed.port is None else parsed.port
+    return parsed.scheme, parsed.host, port
+
+
+def _same_origin(url: str, target: str) -> bool:
+    """Whether both have the same scheme, host and port. A URL without an origin
+    is never the same, and http to https is another origin."""
+    origin = _origin(url)
+    return origin is not None and origin == _origin(target)
+
+
+def post_to_webhook(http: Any, url, body, headers, timeout):
+    """POST over ``http``, a build_ssrf_safe_session, which checks the address of
+    every hop, and return the final status code.
 
     Only 307 and 308 redirects are followed: they repeat the POST. The others
     turn it into a GET without a body, which would look delivered."""
+    # Without a target requests follows nothing and reads no redirect body.
+    http.get_redirect_target = lambda resp: None
+    for _ in range(MAX_REDIRECTS + 1):
+        resp = http.post(
+            url,
+            data=body,
+            headers=headers,
+            timeout=timeout,
+            # Only the status is used, so the body is never read.
+            stream=True,
+        )
+        resp.close()
+        if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
+            break
+        target = urljoin(url, resp.headers["Location"])
+        if _same_origin(url, target):
+            # As requests does: a cookie is for the first URL only.
+            headers = {k: v for k, v in headers.items() if k.lower() != "cookie"}
+        else:
+            # The saved headers and the signature are for the webhook's own
+            # origin: any of them can be a credential, whatever its name.
+            headers = {k: v for k, v in headers.items() if k.lower() == "content-type"}
+        url = target
+    return resp.status_code
+
+
+def _post(url, body, headers):
+    """POST and return the final status code, within TOTAL_POST_SECONDS."""
     deadline = time.monotonic() + TOTAL_POST_SECONDS
     look_up_before_deadline(
         partial(
@@ -306,30 +360,8 @@ def _post(url, body, headers):
         deadline=deadline,
         unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
     )
-    # Without a target requests follows nothing and reads no redirect body.
-    http.get_redirect_target = lambda resp: None
     try:
-        for _ in range(MAX_REDIRECTS + 1):
-            resp = http.post(
-                url,
-                data=body,
-                headers=headers,
-                timeout=POST_TIMEOUT_SECONDS,
-                # Only the status is used, so the body is never read.
-                stream=True,
-            )
-            resp.close()
-            if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
-                break
-            target = urljoin(url, resp.headers["Location"])
-            # As requests does: a cookie is for the first URL only, and the
-            # credentials stay on their host.
-            dropped = {"cookie"}
-            if http.should_strip_auth(url, target):
-                dropped.add("authorization")
-            headers = {k: v for k, v in headers.items() if k.lower() not in dropped}
-            url = target
-        return resp.status_code
+        return post_to_webhook(http, url, body, headers, POST_TIMEOUT_SECONDS)
     finally:
         http.close()
 

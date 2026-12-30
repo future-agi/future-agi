@@ -489,6 +489,27 @@ def test_expired_key_is_not_reused(bound):
     assert meter.loadable_keys() == []
 
 
+def test_sweep_retires_an_expired_key_the_gateway_no_longer_holds(bound):
+    attempt, key, _, _, client = bound
+    client.revoke_key.side_effect = meter.GatewayClientError(
+        "not held", status_code=503, error_code="revocation_not_broadcast"
+    )
+    meter.revoke_attempt_keys(attempt.id)
+    meter.sweep_meter()
+    key.refresh_from_db()
+    assert key.revoked_at is not None
+    assert key.revocation_confirmed_at is None
+    assert client.revoke_key.call_count == 2
+
+    key.expires_at = timezone.now() - timedelta(seconds=1)
+    key.save()
+    meter.sweep_meter()
+    key.refresh_from_db()
+    assert key.revocation_confirmed_at is not None
+    meter.sweep_meter()
+    assert client.revoke_key.call_count == 3
+
+
 def test_standalone_chat_restart_gets_new_identity(bound):
     from simulate.services.hosted_harness_conversation import (
         ensure_conversation,

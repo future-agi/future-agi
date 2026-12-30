@@ -107,10 +107,13 @@ func (s *Server) emitUsage(ctx context.Context, traces ptrace.Traces) {
 		return
 	}
 	ids := distinctTraceIDs(traces)
-	owner := auth.UsageOwner{OrgID: result.OrgID, WorkspaceID: result.WorkspaceID}
+	owner := auth.UsageOwner{OrgID: result.OrgID, WorkspaceID: result.WorkspaceID, Reservation: heldIngestReservation(ctx)}
+	// The rows are accepted: the reservation is settled with their usage.
+	handOffIngestReservation(ctx)
 	dedupKey, rawBytes := billingKeyFor(ctx, traces, ids), measuredBytes(ctx, traces)
 	if traceKey := traceKeyFor(ctx, ids); traceKey != "" && s.paysForTracesAndSpans(result.OrgID) {
 		s.emitIngestion(owner, 0, traces.SpanCount(), rawBytes, dedupKey)
+		owner.Reservation = nil // the spans' event carries the bytes
 		s.emitIngestion(owner, len(ids), 0, 0, traceKey)
 		return
 	}
@@ -183,7 +186,7 @@ func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (au
 		return auth.CheckResult{Allowed: true}, true
 	}
 	if bm, ok := s.metering.(IngestBytesMeter); ok {
-		check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes)
+		check := s.admitIngestBytes(ctx, bm, result.OrgID, payloadBytes)
 		if !check.Allowed {
 			return check, false
 		}

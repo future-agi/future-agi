@@ -86,11 +86,11 @@ func TestUsageIsSentAgainWhenRedisIsBack(t *testing.T) {
 }
 
 // The bytes of an organization count for its monthly cap. Those of an event that
-// came while Redis was away are added once, with the event.
+// Redis did not take, tried or not, are added once, with the event.
 func TestTheByteCounterOfKeptUsage(t *testing.T) {
 	u, rdb, mr, _ := keptUsageRig(t)
 	mr.Close()
-	u.EmitIngestion("org", 1, 1, 1_000, "") // its write fails, and that of its bytes
+	u.EmitIngestion("org", 1, 1, 1_000, "") // its write fails
 	longWait(t, func() bool { return u.UsageSnapshot().Kept == 1 })
 	u.EmitIngestion("org", 1, 1, 20, "")
 	longWait(t, func() bool { return u.UsageSnapshot().Kept == 2 })
@@ -101,8 +101,8 @@ func TestTheByteCounterOfKeptUsage(t *testing.T) {
 	u.Close()
 
 	counted, err := rdb.Get(context.Background(), ObserveIngestKey("org", time.Now().UTC())).Int()
-	if err != nil || counted != 20 {
-		t.Fatalf("%d bytes are counted (%v), want 20", counted, err)
+	if err != nil || counted != 1_020 {
+		t.Fatalf("%d bytes are counted (%v), want 1020", counted, err)
 	}
 	if _, events := streamAmounts(t, rdb); events != 2 {
 		t.Fatalf("%d events are in the stream, want 2", events)

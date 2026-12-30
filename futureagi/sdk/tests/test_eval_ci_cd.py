@@ -324,6 +324,186 @@ class TestCICDEvaluationsPostAPI:
         assert response.status_code == status.HTTP_200_OK
         create.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "required_keys, inputs, message",
+        [
+            pytest.param(
+                ["input"],
+                {"input": []},
+                "Input lists must contain at least one item.",
+                id="one-empty-list",
+            ),
+            pytest.param(
+                ["input", "output"],
+                {"input": [], "output": []},
+                "Input lists must contain at least one item.",
+                id="all-lists-empty",
+            ),
+            pytest.param(
+                ["input", "output"],
+                {"input": ["q"], "output": []},
+                "All input lists must have the same length.",
+                id="one-list-empty",
+            ),
+        ],
+    )
+    def test_batch_without_items_is_rejected_and_stores_no_run(
+        self,
+        auth_client,
+        observe_project,
+        eval_template,
+        required_keys,
+        inputs,
+        message,
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        EvalTemplate.all_objects.filter(pk=eval_template.pk).update(
+            config={**eval_template.config, "required_keys": required_keys}
+        )
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {
+                "project_name": observe_project.name,
+                "version": "v1.0.0",
+                "eval_data": [{"eval_template": eval_template.name, "inputs": inputs}],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json()["errors"]["eval_data.0.inputs"] == [message]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=observe_project
+        ).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCICDEvaluationRunIsStoredWhole:
+    """A run is accepted only together with its linked evaluations."""
+
+    def _post(self, auth_client, project, template, items=1):
+        return auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {
+                "project_name": project.name,
+                "version": "v1.0.0",
+                "eval_data": [
+                    {
+                        "eval_template": template.name,
+                        "inputs": {"input": ["q"] * items, "output": ["a"] * items},
+                    }
+                ],
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize(
+        "failing_step",
+        [
+            "sdk.utils.cicd_evaluations._handle_async_eval",
+            "sdk.utils.cicd_evaluations.EvaluationResult.objects.bulk_create",
+        ],
+    )
+    def test_creation_error_answers_500_and_the_version_can_be_resubmitted(
+        self,
+        failing_step,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        runs = EvaluationRun.no_workspace_objects.filter(project=observe_project)
+        evaluations = Evaluation.no_workspace_objects.filter(
+            eval_template=eval_template
+        )
+
+        with patch(
+            "tfc.temporal.evaluations.start_evaluation_batch_workflow"
+        ) as mock_start:
+            with (
+                patch(failing_step, side_effect=RuntimeError("database unavailable")),
+                django_capture_on_commit_callbacks(execute=True),
+            ):
+                response = self._post(auth_client, observe_project, eval_template)
+
+            assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+            assert "database unavailable" not in response.content.decode()
+            assert not runs.exists()
+            assert not evaluations.exists()
+            mock_start.assert_not_called()
+
+            with django_capture_on_commit_callbacks(execute=True):
+                retry = self._post(auth_client, observe_project, eval_template)
+
+        assert retry.status_code == status.HTTP_200_OK, retry.content
+        mock_start.assert_called_once()
+        run = runs.get()
+        assert str(run.id) == retry.json()["result"]["evaluation_run_id"]
+        [result] = EvaluationResult.no_workspace_objects.filter(evaluation_run=run)
+        assert result.evaluation_id == evaluations.get().id
+
+    @pytest.mark.parametrize("items", [1, 3])
+    def test_every_batch_item_is_linked_to_the_run(
+        self, items, auth_client, observe_project, eval_template
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult
+
+        response = self._post(auth_client, observe_project, eval_template, items=items)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        linked = EvaluationResult.no_workspace_objects.filter(
+            evaluation_run_id=response.json()["result"]["evaluation_run_id"]
+        ).values_list("evaluation_id", flat=True)
+        created = Evaluation.no_workspace_objects.filter(
+            eval_template=eval_template
+        ).values_list("id", flat=True)
+        assert len(linked) == items
+        assert set(linked) == set(created)
+
+    def test_item_that_creates_no_evaluation_refuses_the_whole_run(
+        self, observe_project, eval_template, organization, workspace, user
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from sdk.utils.cicd_evaluations import create_evaluation_run
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        def item(inputs):
+            return {
+                "eval_template": eval_template.name,
+                "eval_template_obj": eval_template,
+                "inputs": inputs,
+            }
+
+        with pytest.raises(ValueError, match="must create an evaluation"):
+            create_evaluation_run(
+                {
+                    "project": observe_project,
+                    "version": "v1.0.0",
+                    "organization": organization,
+                    "workspace": workspace,
+                    "eval_data": [
+                        item({"input": ["q"], "output": ["a"]}),
+                        item({"input": [], "output": []}),
+                    ],
+                },
+                user,
+            )
+
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=observe_project
+        ).exists()
+        assert not Evaluation.no_workspace_objects.filter(
+            eval_template=eval_template
+        ).exists()
+
 
 @pytest.mark.integration
 @pytest.mark.api
