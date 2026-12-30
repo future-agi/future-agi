@@ -70,6 +70,26 @@ def revoke(
             )
         deny_if_excluded(client_id, origins=origins)
         entry = connect.server_entry(org.pk, server_id)
+        if not org_only and isinstance(entry, dict) and isinstance(issuer, str):
+            from urllib.parse import urlsplit
+            from agentcc.services import connector_catalog_oauth
+            record = connector_catalog_oauth.provider_record(entry)
+            auth = record.get("auth") if isinstance(record, dict) else None
+            spec = auth.get("oauth2") if isinstance(auth, dict) else None
+            allowed: set[str] = set()
+            if isinstance(spec, dict):
+                values = [spec.get("authorizeUrl"), spec.get("tokenUrl")]
+                rev = spec.get("revocation")
+                if isinstance(rev, dict):
+                    values.append(rev.get("url"))
+                for value in values:
+                    if isinstance(value, str):
+                        parts = urlsplit(value)
+                        if parts.scheme and parts.netloc:
+                            allowed.add(f"{parts.scheme}://{parts.netloc}")
+            parts = urlsplit(issuer)
+            if not allowed or f"{parts.scheme}://{parts.netloc}" not in allowed:
+                return Revocation("pending", ORG_REGISTRATION_MISSING)
         meta = connect.authorization_server_metadata(issuer)
         endpoint = connect.endpoint_of(meta, "revocation_endpoint", issuer)
         auth_methods = meta.get("revocation_endpoint_auth_methods_supported")
