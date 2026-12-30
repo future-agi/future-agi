@@ -815,7 +815,9 @@ def is_platform_oauth_client_configured(
     )
 
     if kind == "mcp_oauth":
-        if _dcr_one_click_enabled() and not pending_client_approval:
+        if pending_client_approval:
+            return False
+        if _dcr_one_click_enabled():
             return True
         try:
             from agentcc.services import connector_oauth_readiness as readiness
@@ -835,7 +837,7 @@ def is_platform_oauth_client_configured(
     ):
         return True
 
-    if registration and "preregistered" not in registration:
+    if pending_client_approval and registration and "preregistered" not in registration:
         return False
 
     client_sources = oauth2.get("clientSources") or []

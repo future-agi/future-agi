@@ -1404,6 +1404,106 @@ def test_shipped_catalog_live_probe_drift_fixes_and_square_consistency(
     assert (sq_mcp_card["connect"].get("own_app") or {}).get("required") is not True
 
 
+def test_pending_client_approval_mcp_oauth_ignores_stray_clients_and_approved_dcr_keeps_platform_fallback(
+    tmp_path, monkeypatch
+):
+    """Two invariants:
+    1. mcp_oauth providers with pending clientApproval (cartesia, docsend, highlevel,
+       omnisend, tavus, mongodb-atlas) have no tokenUrl and must NEVER fall through to
+       a stray installed platform client (even if clients_file contains an entry).
+    2. Approved DCR/CIMD-only oauth2 apps (no pending clientApproval, e.g. linear,
+       sentry) preserve origin/dev oauth_platform fallback when DCR 1-click is off.
+    """
+    import gzip
+
+    from agentcc.services import connector_catalog as cc
+    from agentcc.services import connector_catalog_filter as ccf
+    from agentcc.services import connector_catalog_parts as parts
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "true")
+    monkeypatch.setattr(cc, "_cache", None)
+
+    pending_mcp_oauth = (
+        "cartesia",
+        "docsend",
+        "highlevel",
+        "omnisend",
+        "tavus",
+        "mongodb-atlas",
+    )
+    approved_dcr_only = ("linear", "sentry")
+
+    clients_payload = {
+        app_id: {
+            "client_id": f"{app_id}-stray-client-id",
+            "client_secret": f"{app_id}-stray-client-secret",
+        }
+        for app_id in (*pending_mcp_oauth, *approved_dcr_only)
+    }
+    clients_file = tmp_path / "stray-and-approved-clients.json"
+    clients_file.write_text(json.dumps(clients_payload), encoding="utf-8")
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    with gzip.open(parts.bundle_path()) as fh:
+        raw = json.load(fh)
+    provs = {(p["app"], p["id"]): p for p in raw["providers"]}
+    bundle = cc.load_bundle()
+
+    # 1. All 6 pending-approval mcp_oauth providers reject stray clients cleanly.
+    for app_id in pending_mcp_oauth:
+        prov = provs[(app_id, "mcp")]
+        assert prov["auth"]["kind"] == "mcp_oauth", app_id
+        assert (prov["auth"].get("clientApproval") or {}).get("required") is True, (
+            app_id
+        )
+        assert not (prov["auth"].get("clientApproval") or {}).get("approvedAt"), app_id
+        assert (
+            managed_catalog.is_platform_oauth_client_configured(app_id, prov) is False
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=False
+            )
+            is None
+        ), app_id
+        card = cc._app_record(bundle.apps[app_id], [])
+        assert card is not None, app_id
+        assert card["availability"] == "needs_setup", app_id
+        assert card["supports_one_click_oauth"] is False, app_id
+        mcp_card = next(p for p in card["providers"] if p["id"] == "mcp")
+        assert mcp_card["connect"]["state"] == "registration_required", app_id
+        assert mcp_card["connect"]["one_click_ready"] is False, app_id
+        assert mcp_card["connect"]["own_app"]["required"] is True, app_id
+
+    # 2. Approved DCR/CIMD-only oauth2 apps preserve oauth_platform fallback when DCR is off.
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "false")
+    for app_id in approved_dcr_only:
+        prov = provs[(app_id, "mcp")]
+        assert prov["auth"]["kind"] == "oauth2", app_id
+        assert not prov["auth"].get("clientApproval"), app_id
+        reg = prov["auth"]["oauth2"].get("registration") or []
+        assert "preregistered" not in reg and ({"dcr", "cimd"} & set(reg)), app_id
+        assert (
+            managed_catalog.is_platform_oauth_client_configured(app_id, prov) is True
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=False
+            )
+            == "oauth_platform"
+        ), app_id
+
+
 @pytest.mark.django_db
 def test_overlay_managed_pricing_reflects_live_db_override_without_stale_cache(
     monkeypatch,

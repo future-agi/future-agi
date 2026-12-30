@@ -939,6 +939,8 @@ def classify_one_click_mode(
             and approval.get("required") is True
             and not approval.get("approvedAt")
         )
+        if auth_kind == "mcp_oauth" and pending_client_approval:
+            return None
         upstream_on = (
             upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
         )
@@ -971,7 +973,12 @@ def classify_one_click_mode(
         ) or []
         platform_allowed_by_manifest = (
             not client_sources or "platform" in client_sources
-        ) and (auth_kind != "oauth2" or not reg_modes or "preregistered" in reg_modes)
+        ) and (
+            not pending_client_approval
+            or auth_kind != "oauth2"
+            or not reg_modes
+            or "preregistered" in reg_modes
+        )
         has_platform = platform_allowed_by_manifest and (
             provider_platform_client_installed(
                 provider,
