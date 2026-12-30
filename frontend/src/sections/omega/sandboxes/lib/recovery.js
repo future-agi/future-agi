@@ -421,6 +421,8 @@ const failureLines = {
   timeout: "The check took too long. Try again in a moment.",
   "http-504": "The server didn't get an answer in time. Try again in a moment.",
   "signed-out": "Your Future AGI session ended. Sign in again.",
+  "reauth-required":
+    "Future AGI needs a recent check that it's you. Confirm it's you if the page asks, then check again.",
   "sign-in-unconfirmed":
     "We couldn't confirm your sign-in. Reload the page and try again.",
   "session-unavailable": "We couldn't start the check. Try again in a moment.",

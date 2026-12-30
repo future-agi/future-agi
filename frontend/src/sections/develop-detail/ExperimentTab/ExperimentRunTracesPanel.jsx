@@ -67,6 +67,16 @@ const traceHref = (row) =>
     ? `/dashboard/observe/${row.project_id}/trace/${row.trace_id}`
     : null;
 
+// Why the list is empty. "Yet" is only for a recorded trace the store does not
+// hold; a run uploaded without trace ids (a file, the CLI) has none to wait for.
+const emptyTracesText = (page) => {
+  if (!(page.items_with_trace > 0))
+    return "No traces were recorded for this run.";
+  return page.not_joined.some((row) => row.reason === "not_found")
+    ? "No trace of this run is in the trace store yet."
+    : "None of this run's recorded traces can be listed.";
+};
+
 // The run named by the page's run= parameter (the run's app_url opens this
 // tab with it): its rows with their outputs and scores, then its traces,
 // joined by run id: only traces whose root span carries this run's
@@ -88,10 +98,12 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const failed = header.isError || traces.isError;
   const namesNoTrace = page?.items_with_trace === 0;
   const resultsOnly = namesNoTrace && run?.summary?.total > 0;
+  // A run made from traces that already existed waits for none of them, so the
+  // list of those not joined says enough.
+  const madeFromTraces = run?.model_config?.source === "traces";
   // An evaluation of traces that already existed scores them one by one. The
   // run that holds those traces has the same source, and says where they are.
-  const scoresTraces =
-    run?.model_config?.source === "traces" && !run.metadata?.trace_source;
+  const scoresTraces = madeFromTraces && !run.metadata?.trace_source;
   const notScoredYet =
     scoresTraces && namesNoTrace && ["queued", "running"].includes(run.status);
   // One table of results, never two: the run says which one.
@@ -179,11 +191,15 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
               />
             )
           ) : page.traces.length === 0 ? (
-            page.not_joined.length > 0 ? null : (
-              <Typography variant="s2" color="text.secondary">
+            madeFromTraces && page.not_joined.length > 0 ? null : (
+              <Typography
+                variant="s2"
+                color="text.secondary"
+                data-testid="experiment-run-traces-empty"
+              >
                 {notScoredYet
                   ? "No trace is scored yet. Reload the page to see the scores."
-                  : "No trace of this run is in the trace store yet."}
+                  : emptyTracesText(page)}
               </Typography>
             )
           ) : (

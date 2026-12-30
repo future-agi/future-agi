@@ -27,6 +27,7 @@ import {
   shellArg,
   shortIds,
   shortScript,
+  shortWayFor,
 } from "./sdkShort";
 import {
   HARNESS_FILE,
@@ -561,6 +562,73 @@ export function ciSecretCommands({ entry, models, recipe, params, runId }) {
     ),
     `gh variable set FI_RUN_ID --body ${runId || "<run id>"}`,
   ].join("\n");
+}
+
+/** The CI slot value with its defaults (pure). */
+export function ciValueOf(v = {}) {
+  // a run saved without a gate holds `threshold: null`, which is not 0
+  const t = v?.threshold == null ? NaN : Number(v.threshold);
+  return {
+    provider: "github",
+    trigger: v?.trigger ?? "pull_request",
+    threshold: Number.isFinite(t) && t >= 0 && t <= 1 ? t : CI_THRESHOLD,
+    // what the job runs, once picked (ciRunnerOf has the default)
+    ...(v?.runner ? { runner: v.runner } : {}),
+  };
+}
+
+/**
+ * Everything one run's CI job needs (pure): the workflow and its path, the
+ * files it runs, and the `gh` lines that set its secrets and FI_RUN_ID. The
+ * run's CI card and its waiting panel both print this, so they never differ.
+ * @returns {{runner: string, path: string, yaml: string,
+ *   commit: {fileName: string, text: string}[], secretLines: string}}
+ */
+export function ciPlanOf({
+  entry,
+  ids = {},
+  ci,
+  limits,
+  models = [],
+  depth,
+  recipe,
+  flags,
+} = {}) {
+  const value = ciValueOf(ci);
+  // fagi makes one try per row, so several tries start on the short script
+  const way = shortWayFor({ tries: ids.tries, rowIds: ids.rowIds });
+  const runner = ciRunnerOf(
+    entry,
+    value.runner ?? (way === "cli" ? "cli" : "sdk"),
+  );
+  return {
+    runner,
+    path: ciWorkflowPath(ids.runLabel),
+    yaml: ciWorkflow({
+      entry,
+      ids,
+      ci: value,
+      limits,
+      models,
+      depth,
+      recipe,
+      flags,
+      runner,
+    }),
+    commit: ciCommitFiles({
+      entry,
+      ids: { ...ids, run: flags },
+      recipe,
+      runner,
+    }),
+    secretLines: ciSecretCommands({
+      entry,
+      models,
+      recipe,
+      params: flags?.params,
+      runId: ids.runId,
+    }),
+  };
 }
 
 export function steps({

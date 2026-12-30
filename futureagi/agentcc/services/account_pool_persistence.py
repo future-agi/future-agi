@@ -442,9 +442,14 @@ def rehydrate_oauth_configs_to_gateway(client, org_id, headers):
 
 
 def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None):
-    """Replay durable Postgres Connected Accounts missing from the gateway pool.
+    """Put back the saved shared accounts that the gateway has lost.
 
-    Only OAuth accounts with stored credentials are replayed; accounts that were
+    Each goes to the gateway's restore route, which keeps the saved ID, owner and
+    pause. The create route would make another account under a new ID on every
+    call, which no saved record names and nobody could disconnect. A gateway
+    without the restore route answers an error, and the account stays missing.
+
+    Only OAuth accounts with stored credentials are sent; accounts that were
     never mirrored (or are not OAuth) are left for the user to reconnect.
     """
     rehydrated = 0
@@ -479,7 +484,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "user_models": user_models,
             "discovered_models": discovered_models,
             "models_verified": bool(getattr(rec, "models_verified", False)),
-            "paused": rec.paused,
+            "paused": bool(rec.paused),
             "oauth_provider": rec.oauth_provider,
             "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
             "priority": rec.priority,
@@ -488,33 +493,29 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
-        creds = payload["credentials"]
-        if isinstance(creds, dict):
-            if creds.get("access_token"):
-                payload["oauth_access_token"] = creds["access_token"]
-            if creds.get("refresh_token"):
-                payload["oauth_refresh_token"] = creds["refresh_token"]
         base_url = str(getattr(rec, "base_url", "") or "").strip()
         if base_url:
             payload["base_url"] = base_url
         try:
-            owner_headers = dict(headers or {})
-            owner_id = str(rec.owner_user_id or "")
-            if owner_id:
-                owner_headers["X-Account-Pool-User-Id"] = owner_id
-                owner_headers["X-User-ID"] = owner_id
             gw_status, _ = client.account_pools_request(
                 "POST",
-                "/-/account-pools",
-                headers=owner_headers,
+                "/-/account-pools/restore",
+                headers=headers,
                 json_body=payload,
                 timeout=5.0,
             )
-            if 200 <= gw_status < 300:
-                rehydrated += 1
         except (GatewayClientError, OSError):
             logger.warning(
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
+            )
+            continue
+        if 200 <= gw_status < 300:
+            rehydrated += 1
+        else:
+            logger.warning(
+                "account_pool_rehydrate_rejected",
+                account_id=rec.gateway_account_id,
+                status_code=gw_status,
             )
     return rehydrated
 

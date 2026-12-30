@@ -159,7 +159,7 @@ describe("ExperimentRunTracesPanel", () => {
     expect(screen.getByText(/its root span names another run/)).toBeVisible();
   });
 
-  it("accepts a run header whose nullable fields are null and says when no trace is stored yet", async () => {
+  it("accepts a run header whose nullable fields are null and says when no trace was recorded", async () => {
     experimentRunRead.mockResolvedValue(
       header(RUN_A, { metadata: {}, ordinal: null, label: null }),
     );
@@ -169,13 +169,28 @@ describe("ExperimentRunTracesPanel", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("No trace of this run is in the trace store yet."),
+        screen.getByText("No traces were recorded for this run."),
       ).toBeVisible(),
     );
+    expect(screen.queryByText(/trace store yet/)).toBeNull();
     expect(screen.getByText(`SDK run ${RUN_A}`)).toBeInTheDocument();
     expect(
       runTitle({ id: RUN_A, ordinal: 3, label: null, metadata: null }),
     ).toBe("#3");
+  });
+
+  it.each([
+    ["not_found", "No trace of this run is in the trace store yet."],
+    ["other_run", "None of this run's recorded traces can be listed."],
+  ])("explains an empty list of recorded traces: %s", async (reason, line) => {
+    experimentRunRead.mockResolvedValue(header(RUN_A));
+    experimentRunTracesList.mockResolvedValue(
+      page(RUN_A, [], [{ ...trace("trace-x", RUN_B), reason }]),
+    );
+    renderPanel(RUN_A);
+    expect(
+      await screen.findByTestId("experiment-run-traces-empty"),
+    ).toHaveTextContent(line);
   });
 
   it("pages with Next when the server has more", async () => {

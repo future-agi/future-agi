@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditLog, AuditScope
 from agentcc.models import AgentccRequestLog, AgentccToolCall
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, RefusesSupportWritesMixin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -480,7 +480,7 @@ class MCPRunStopView(_RunGuardView):
         return self._handle(request, run_id, "stop_run", audit_action="mcp_run_stop")
 
 
-class MCPRunResumeView(_RunGuardView):
+class MCPRunResumeView(RefusesSupportWritesMixin, _RunGuardView):
     @validated_request(
         request_serializer=AgentccEmptyRequestSerializer,
         reject_unknown_fields=True,

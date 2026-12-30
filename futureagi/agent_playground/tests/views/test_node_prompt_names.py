@@ -1,7 +1,8 @@
-"""The prompt behind an LLM node never takes the name of another prompt.
+"""The prompt behind an LLM node never takes the name of another prompt, and a
+workbench prompt a node links to keeps its own.
 
-Prompts are fetched by name, so a second one with the same name would make the
-workbench prompt unreachable for the SDK.
+Prompts are fetched by name, so a second one with the same name, or a new name
+for the workbench prompt, would make that one unreachable for the SDK.
 """
 
 import uuid
@@ -166,6 +167,158 @@ def test_renaming_a_node_to_a_taken_name_renames_only_the_node(
     free = authenticated_client.patch(url, {"name": "other-p"}, format="json")
     assert free.status_code == 200, free.content
     assert _prompt_of(node).name == "other-p"
+
+
+@pytest.fixture
+def save_node(authenticated_client, graph, graph_version):
+    """Save a node as the drawer does: always with its name and its prompt."""
+
+    def save(node, name, version_id=graph_version.id):
+        linked = node["prompt_template"]
+        response = authenticated_client.patch(
+            f"/agent-playground/graphs/{graph.id}/versions/{version_id}"
+            f"/nodes/{node['id']}/",
+            {
+                "name": name,
+                "prompt_template": {
+                    **PROMPT,
+                    "prompt_template_id": linked["prompt_template_id"],
+                    "prompt_version_id": linked["prompt_version_id"],
+                    "save_prompt_version": False,
+                },
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["name"] == name
+        return response.json()["result"]
+
+    return save
+
+
+@pytest.mark.parametrize(
+    ("prompt_name", "node_name", "saved_as"),
+    [
+        ("Support Reply Bot", "support_reply_bot", "support_reply_bot"),
+        ("prod-prompt", "prod_prompt", "prod_prompt"),
+        ("qa_judge_v2", "qa_judge_v2", "judge"),
+    ],
+    ids=["unedited", "unedited-dash", "node-renamed"],
+)
+def test_saving_a_node_never_renames_the_workbench_prompt_it_links_to(
+    authenticated_client,
+    production_prompt,
+    add_node,
+    save_node,
+    prompt_name,
+    node_name,
+    saved_as,
+):
+    variables = {"greeting": ["Hello", "Hi"], "customer": ["Ada"]}
+    production_prompt.name = prompt_name
+    production_prompt.variable_names = variables
+    production_prompt.save()
+    version = PromptVersion.no_workspace_objects.get(
+        original_template=production_prompt
+    )
+
+    def fetch():
+        answers = [
+            authenticated_client.get(f"/model-hub/{path}", {"name": prompt_name, **q})
+            for path, q in (
+                ("prompt-labels/get-by-name/", {"label": "production"}),
+                ("prompt-templates/get-template-by-name/", {}),
+            )
+        ]
+        assert [answer.status_code for answer in answers] == [200, 200]
+        bodies = [answer.json() for answer in answers]
+        fields = ("id", "name", "version", "prompt_config", "variable_names")
+        return [
+            {field: body.get("result", body)[field] for field in fields}
+            for body in bodies
+        ]
+
+    before = fetch()
+    node = add_node(
+        node_name,
+        prompt_template_id=str(production_prompt.id),
+        prompt_version_id=str(version.id),
+    )
+
+    node = save_node(node, node_name)
+    save_node(node, saved_as)
+
+    assert _prompt_of(node) == production_prompt
+    assert PromptTemplate.objects.get(id=production_prompt.id).name == prompt_name
+    assert fetch() == before
+    production_prompt.refresh_from_db()
+    assert production_prompt.variable_names == variables
+
+
+def test_a_copy_of_a_workbench_prompt_leaves_it_untouched(
+    production_prompt, add_node, save_node, assert_reachable
+):
+    """The import sends no prompt id, so the node gets a prompt of its own."""
+    before = PromptTemplate.no_workspace_objects.filter(id=production_prompt.id)
+    row = before.values().get()
+
+    node = save_node(add_node("prod_p", prompt_template_id=None), "prod_p")
+
+    assert _prompt_of(node) != production_prompt
+    assert before.values().get() == row
+    assert (
+        PromptVersion.no_workspace_objects.filter(
+            original_template=production_prompt
+        ).count()
+        == 1
+    )
+    assert_reachable()
+
+
+def test_saving_a_node_without_renaming_it_keeps_the_name_given_in_the_workbench(
+    add_node, save_node
+):
+    node = add_node("llm_prompt_1")
+    PromptTemplate.no_workspace_objects.filter(id=_prompt_of(node).id).update(
+        name="Refund Helper"
+    )
+
+    save_node(node, "llm_prompt_1")
+
+    assert _prompt_of(node).name == "Refund Helper"
+
+
+def test_the_prompt_a_node_made_follows_its_name_in_a_new_version(
+    authenticated_client, graph, llm_node_template, add_node, save_node
+):
+    prompt = add_node("llm_prompt_1")["prompt_template"]
+    created = authenticated_client.post(
+        f"/agent-playground/graphs/{graph.id}/versions/",
+        {
+            "status": "draft",
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": "atomic",
+                    "name": "llm_prompt_1",
+                    "node_template_id": str(llm_node_template.id),
+                    "prompt_template": {
+                        **PROMPT,
+                        "prompt_template_id": prompt["prompt_template_id"],
+                        "prompt_version_id": prompt["prompt_version_id"],
+                    },
+                }
+            ],
+        },
+        format="json",
+    )
+    assert created.status_code == 201, created.content
+    version = created.json()["result"]
+
+    node = save_node(version["nodes"][0], "summarizer", version_id=version["id"])
+
+    assert node["prompt_template"]["prompt_template_id"] == prompt["prompt_template_id"]
+    assert _prompt_of(node).name == "summarizer"
 
 
 def test_saving_a_version_leaves_the_production_prompt_reachable(

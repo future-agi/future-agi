@@ -16,7 +16,7 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from agentcc.permissions import IsOrganizationAdminOrAbove
+from agentcc.permissions import IsOrganizationAdminOrAbove, RefusesSupportWritesMixin
 from agentcc.services import managed_tool_usage as usage
 from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
@@ -174,7 +174,7 @@ class ManagedToolUsageView(APIView):
         )
 
 
-class ManagedToolSettingsView(APIView):
+class ManagedToolSettingsView(RefusesSupportWritesMixin, APIView):
     """GET and PUT /agentcc/managed-tools/settings/?workspace=."""
 
     authentication_classes = [APIKeyAuthentication]
@@ -182,9 +182,10 @@ class ManagedToolSettingsView(APIView):
     http_method_names = ["get", "put", "head", "options"]
 
     def get_permissions(self):
+        permissions = super().get_permissions()
         if self.request.method == "PUT":
-            return [IsAuthenticated(), IsOrganizationAdminOrAbove()]
-        return [IsAuthenticated()]
+            permissions.append(IsOrganizationAdminOrAbove())
+        return permissions
 
     @validated_request(
         query_serializer=ManagedToolSettingsQuerySerializer,

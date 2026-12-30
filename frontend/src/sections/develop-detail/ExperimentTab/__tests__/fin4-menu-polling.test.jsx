@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import RunRowMenu from "../RunRowMenu";
 import RunRowMenuHost from "../RunRowMenuHost";
 
+const { stopInList } = vi.hoisted(() => ({ stopInList: vi.fn() }));
 vi.mock("../cellContext", () => ({ useCell: (props) => props }));
 vi.mock("src/api/develop/runs", async (original) => ({
   ...(await original()),
@@ -14,7 +15,7 @@ vi.mock("src/api/develop/runs", async (original) => ({
   }),
 }));
 vi.mock("src/sections/common/Runs/useRunActions", () => ({
-  default: () => ({}),
+  default: () => ({ stopInList }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 const run = {
@@ -22,7 +23,7 @@ const run = {
   label: "#6A",
   experiment_id: "e6",
   target_type: "external",
-  status: "WaitingForResults",
+  status: "Running",
 };
 const context = {
   datasetId: "ds",
@@ -60,7 +61,7 @@ describe("leaderboard row menu across disposable grid cells", () => {
     render(
       <RunRowMenuHost
         menu={menu}
-        rows={[run]}
+        rows={[{ ...run, status: "WaitingForResults" }]}
         context={context}
         onClose={() => {}}
       />,
@@ -71,33 +72,36 @@ describe("leaderboard row menu across disposable grid cells", () => {
     expect(screen.queryByText(/Simulate/)).toBeNull();
   });
 
-  it("keeps the same menu DOM across polls and invokes the action", () => {
+  it("keeps the same menu DOM across polls and invokes the real shared action", () => {
     const onClose = vi.fn();
-    const copyText = vi.fn();
     const { rerender } = render(
       <RunRowMenuHost
         menu={menu}
         rows={[run]}
-        context={{ ...context, copyText }}
+        context={context}
         onClose={onClose}
       />,
     );
-    const item = screen.getByRole("menuitem", { name: "Copy run ID" });
+    const item = screen.getByRole("menuitem", { name: /^Stop/ });
+    const copyItem = screen.getByRole("menuitem", { name: "Copy run ID" });
     rerender(
       <RunRowMenuHost
         menu={{ ...menu }}
         rows={[{ ...run, updated_at: "2026-10-25T08:00:00Z" }]}
-        context={{ ...context, copyText }}
+        context={{ ...context }}
         onClose={onClose}
       />,
     );
-    expect(screen.getByRole("menuitem", { name: "Copy run ID" })).toBe(item);
+    expect(screen.getByRole("menuitem", { name: /^Stop/ })).toBe(item);
+    expect(screen.getByRole("menuitem", { name: "Copy run ID" })).toBe(
+      copyItem,
+    );
     fireEvent.click(item);
-    expect(copyText).toHaveBeenCalledWith("waiting", "Copied run id");
+    expect(stopInList).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("updates permission gates while the menu is open", () => {
+  it("updates permission and run-status gates while the menu is open", () => {
     const onClose = vi.fn();
     const { rerender } = render(
       <RunRowMenuHost
@@ -115,10 +119,38 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
+    expect(screen.getByRole("menuitem", { name: /^Stop/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getByRole("menuitem", { name: "Edit…" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
+    rerender(
+      <RunRowMenuHost
+        menu={menu}
+        rows={[{ ...run, status: "Completed" }]}
+        context={context}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.queryByRole("menuitem", { name: /^Stop/ })).toBeNull();
+  });
+
+  it("offers a waiting run no simulated upload, and its id to copy", () => {
+    const copyText = vi.fn();
+    render(
+      <RunRowMenuHost
+        menu={menu}
+        rows={[{ ...run, status: "WaitingForResults" }]}
+        context={{ ...context, copyText }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/simulat/i)).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy run ID" }));
+    expect(copyText).toHaveBeenCalledWith("waiting", "Copied run id");
   });
 
   it("refreshes experiment-group membership and closes if grouping changes", () => {

@@ -10,6 +10,7 @@ import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { switchoverSentence } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
@@ -144,15 +145,18 @@ EnvRows.propTypes = {
  * a check that failed is never taken for "this name is new".
  */
 function NameNotice({ lookup, base }) {
+  const note = useReauthNote(lookup.error, "");
   if (lookup.state === "failed")
     return (
       <Alert
         severity="error"
         data-testid="name-lookup-failed"
         action={
-          <Button size="small" color="inherit" onClick={lookup.retry}>
-            Try again
-          </Button>
+          note?.action ?? (
+            <Button size="small" color="inherit" onClick={lookup.retry}>
+              Try again
+            </Button>
+          )
         }
       >
         {lookup.name
@@ -181,6 +185,7 @@ NameNotice.propTypes = {
   lookup: PropTypes.shape({
     state: PropTypes.oneOf(["ready", "reading", "failed"]).isRequired,
     name: PropTypes.string,
+    error: PropTypes.object,
     retry: PropTypes.func,
   }).isRequired,
   base: PropTypes.object,

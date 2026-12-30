@@ -31,7 +31,11 @@ from agentcc.mcp_personal_auth import (
     PersonalConnectionAuthentication,
 )
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
+from agentcc.permissions import (
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+    may_change_gateway,
+)
 from agentcc.serializers.connector_managed_page import (
     ConnectorManagedPageResponseSerializer,
 )
@@ -1467,7 +1471,7 @@ def _catalog_refusal(gm, error):
     )
 
 
-class _CatalogParityView(APIView):
+class _CatalogParityView(RefusesSupportWritesMixin, APIView):
     """Reads need a login in the org; writes an org gateway admin."""
 
     permission_classes = [IsAuthenticated]
@@ -1477,7 +1481,7 @@ class _CatalogParityView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+            permissions.append(IsOrgGatewayAdmin())
         return permissions
 
     def _refused(self, error):
@@ -1563,9 +1567,6 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
     catalog connector. It is served on its own virtual server only
     (``connector_catalog.add_connector``). An add lists the provider's tools
     through the gateway's probe, so it spends the probe's budget too."""
-
-    def get_permissions(self):
-        return [*super().get_permissions(), RefusesSupportSession()]
 
     def get_throttles(self):
         throttles = super().get_throttles()

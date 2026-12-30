@@ -90,6 +90,62 @@ def _compose_config(*overlays: Path, **variables: str) -> dict[str, object]:
     return json.loads(result.stdout)
 
 
+def test_distributed_compose_leaves_the_mcp_secret_to_env_files() -> None:
+    """``environment`` wins over ``env_file``: an empty default there would hide the
+    secret that ``.env`` or an overlay's own ``env_file`` sets."""
+    # The file itself: some Compose versions leave env_file out of `config`.
+    written = yaml.safe_load(_read(COMPOSE_FILE))["services"]
+
+    for services in (written, _compose_config()["services"]):
+        assert {
+            name
+            for name, service in services.items()
+            if "AGENTCC_MCP_DJANGO_SECRET" in service.get("environment", {})
+        } == set()
+    for name in ("backend", "worker", "agentcc-gateway"):
+        assert [entry["path"] for entry in written[name]["env_file"]] == [".env"]
+
+
+@pytest.mark.parametrize("source", ["env", "overlay"])
+def test_distributed_compose_passes_on_the_mcp_secret(
+    tmp_path: Path, source: str
+) -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is unavailable")
+    for name in ("docker-compose.distributed.yml", ".env.example"):
+        shutil.copy(ROOT / name, tmp_path / name)
+    secret = "synthetic-mcp-secret-0123456789abcdef"
+    setting = f"AGENTCC_MCP_DJANGO_SECRET={secret}\n"
+    (tmp_path / ".env").write_text(
+        "FI_COLLECTOR_VERSION=local\n" + (setting if source == "env" else ""),
+        encoding="utf-8",
+    )
+    files = ["-f", "docker-compose.distributed.yml"]
+    if source == "overlay":
+        (tmp_path / "mcp.env").write_text(setting, encoding="utf-8")
+        (tmp_path / "overlay.yml").write_text(
+            "services:\n"
+            "  backend: {env_file: [mcp.env]}\n"
+            "  agentcc-gateway: {env_file: [mcp.env]}\n",
+            encoding="utf-8",
+        )
+        files += ["-f", "overlay.yml"]
+    result = subprocess.run(
+        ["docker", "compose", *files, "config", "--format", "json"],
+        cwd=tmp_path,
+        env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    # The workers read .env too; the overlay names only the other two.
+    workers = ["worker"] if source == "env" else []
+    for name in ("backend", "agentcc-gateway", *workers):
+        assert services[name]["environment"]["AGENTCC_MCP_DJANGO_SECRET"] == secret
+
+
 def test_compose_builds_the_shared_collector_image_with_bounded_resources() -> None:
     config = _compose_config()
     services = config["services"]

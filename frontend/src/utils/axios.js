@@ -476,6 +476,9 @@ axiosInstance.interceptors.response.use(
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
       url !== endpoints.auth.refreshToken &&
+      // Signing out has cleared this tab already and opens the sign-in page
+      // itself, with the way back.
+      url !== endpoints.auth.logout &&
       !originalRequest?._retry &&
       !signedOutOnSharedLink &&
       !omegaReauthRequired

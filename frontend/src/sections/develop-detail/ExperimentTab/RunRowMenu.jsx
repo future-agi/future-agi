@@ -65,7 +65,6 @@ const Item = ({
   tip,
   reason,
   endIcon,
-  tag,
 }) => {
   const reasonId = useId();
   const item = (
@@ -113,7 +112,6 @@ const Item = ({
             : undefined
         }
       />
-      {tag}
       {endIcon && (
         <Iconify
           icon={endIcon}
@@ -140,7 +138,6 @@ Item.propTypes = {
   tip: PropTypes.string,
   reason: PropTypes.string,
   endIcon: PropTypes.string,
-  tag: PropTypes.node,
 };
 
 /** Run actions (§3.7): one run, plus the experiment's when it is alone. */

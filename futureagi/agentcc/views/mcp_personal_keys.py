@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from agentcc.models.api_key import AgentccAPIKey
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.mcp_connect import (
     MCPPersonalKeyRequestSerializer,
@@ -26,7 +27,7 @@ _ERRORS = {
 }
 
 
-class MCPPersonalKeyView(APIView):
+class MCPPersonalKeyView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 

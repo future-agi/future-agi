@@ -83,6 +83,9 @@ vi.mock("../ExperimentTabClassic/ExperimentTabSwitch", () => ({
 vi.mock("../ExperimentTabClassic/ExperimentTabHeaderSwitch", () => ({
   default: Null,
 }));
+vi.mock("../ExperimentTab/ExperimentRunTracesPanel", () => ({
+  default: () => <div data-testid="run-traces-panel" />,
+}));
 vi.mock("../ExperimentTab/ExperimentTabHeader", () => ({ default: Null }));
 vi.mock("../DevelopBarRightSection/DevelopDataRightSection", () => ({
   default: Null,
@@ -227,6 +230,19 @@ describe("DevelopDetailView deep links (critic r3 #1)", () => {
     expect(screen.getByTestId("search").textContent).toContain(
       "tab=experiments",
     );
+  });
+
+  it("shows the run= panel on Experiments, never above another tab", async () => {
+    setLaunchOverrideForTest({ launch: false });
+    for (const tab of ["experiments", "data", "summary", "optimization"]) {
+      const view = renderAt(`/dashboard/develop/ds-1?tab=${tab}&run=run-1`);
+      await settle();
+      expect(screen.getByTestId("current-tab").textContent).toBe(tab);
+      expect(screen.queryAllByTestId("run-traces-panel")).toHaveLength(
+        tab === "experiments" ? 1 : 0,
+      );
+      view.unmount();
+    }
   });
 
   it("an invalid compare state on mount leaves compare without moving the tab", async () => {

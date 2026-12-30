@@ -144,6 +144,33 @@ func (h *HTTPHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 	writePoolJSON(w, http.StatusOK, view)
 }
 
+// restoreAccountRequest is a saved account and the member who connected it.
+type restoreAccountRequest struct {
+	RehydrateAccountPayload
+	OwnerUserID string `json:"owner_user_id"`
+}
+
+// RestoreAccount handles POST /-/account-pools/restore: the control plane puts back a
+// shared account this gateway has lost. The account keeps its ID, pause and owner, unlike
+// one that CreateAccount makes, so sending it again changes nothing.
+func (h *HTTPHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var req restoreAccountRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	view, err := h.mgr.RestoreAccount(caller, req.OwnerUserID, req.RehydrateAccountPayload)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, view)
+}
+
 // UpdateAccount handles PATCH /v1/account-pools/{id}.
 func (h *HTTPHandler) UpdateAccount(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)

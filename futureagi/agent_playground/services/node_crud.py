@@ -12,7 +12,7 @@ import jsonschema
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from agent_playground.models.choices import (
@@ -563,9 +563,14 @@ def update_node(
 
                 prompt_template_for_name_sync = None
                 if "name" in data and ptn is not None:
-                    prompt_template_for_name_sync = _resolve_prompt_template(
+                    # Checked for every rename, also when the prompt keeps its name.
+                    linked_prompt = _resolve_prompt_template(
                         ptn.prompt_template_id, organization, workspace
                     )
+                    if data["name"] != node.name and _graph_made_prompt(
+                        node.graph_version.graph_id, linked_prompt
+                    ):
+                        prompt_template_for_name_sync = linked_prompt
 
                 update_fields: list[str] = []
                 if "name" in data:
@@ -605,8 +610,8 @@ def update_node(
 
                 handler.handle_update(node, data, user, organization, workspace)
 
-                # Sync name to linked PromptTemplate (if any). When another prompt
-                # has the name, only the node takes it.
+                # The prompt a node made follows the node's name, unless another
+                # prompt has it. An imported prompt is fetched by its own name.
                 if prompt_template_for_name_sync is not None and _claim_prompt_name(
                     data["name"],
                     organization,
@@ -867,6 +872,22 @@ def _node_prompt_name(node_name: str, organization: Any, workspace: Any) -> str:
     return node_name[: PROMPT_NAME_MAX_LENGTH - len(suffix)] + suffix
 
 
+def _graph_made_prompt(graph_id: UUID, prompt_template: PromptTemplate) -> bool:
+    """Whether a node of this graph created the prompt, rather than linked to it.
+
+    No column records this, but the rows do: a node, its own prompt and the link
+    between them are inserted in that order by one request, while an imported
+    prompt is older than the node. New versions of a graph link new nodes to the
+    same prompt, so the graph's earlier, also deleted, links count.
+    """
+    return PromptTemplateNode._base_manager.filter(
+        prompt_template=prompt_template,
+        node__graph_version__graph_id=graph_id,
+        node__created_at__lte=F("prompt_template__created_at"),
+        created_at__gte=F("prompt_template__created_at"),
+    ).exists()
+
+
 def lock_prompt_templates(
     template_ids: Iterable[UUID | str], organization: Any, workspace: Any
 ) -> None:
@@ -918,7 +939,15 @@ def _sync_template_variables_before_version_write(
 ) -> None:
     # This UPDATE takes the template row lock for the surrounding transaction.
     # Do it before writing a version, in the same lock order as set-default.
-    pt.variable_names = list(variable_names)
+    saved = pt.variable_names
+    if isinstance(saved, dict):
+        # The workbench keeps each variable's sample values here, for all versions.
+        pt.variable_names = saved | {
+            name: values or saved.get(name, [])
+            for name, values in variable_names.items()
+        }
+    else:
+        pt.variable_names = list(variable_names)
     pt.save(update_fields=["variable_names", "updated_at"])
 
 

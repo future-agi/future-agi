@@ -16,7 +16,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesMcpKey, RefusesSupportSession
@@ -1079,20 +1079,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     # further, split by gateway surface instead of hiding contracts in factories.
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
-    _SUPPORT_REFUSED_ACTIONS = frozenset(
-        {
-            "update_config",
-            "update_alert_channel",
-            "test_alert_channel",
-            "update_provider",
-            "remove_provider",
-            "update_mcp_server",
-            "remove_mcp_server",
-            "test_mcp_tool",
-            "read_mcp_resource",
-            "get_mcp_prompt",
-        }
-    )
+    # The only request other than a read that a session support started may
+    # send: it asks the gateway whether it is up, and changes nothing.
+    _SUPPORT_ALLOWED_ACTIONS = frozenset({"health_check"})
 
     # The gateway's own configuration, and the calls that run as the
     # organization's admin on the gateway: these writes also need an
@@ -1128,12 +1117,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
         if (
-            self.action in ("test_playground", "test_playground_stream")
-            or self.action in self._SUPPORT_REFUSED_ACTIONS
+            getattr(getattr(self, "request", None), "method", "") not in SAFE_METHODS
+            and self.action not in self._SUPPORT_ALLOWED_ACTIONS
         ):
-            # The playground mints a gateway key and these actions mutate
-            # gateway credentials/outbound targets, so a session support
-            # started for the user may not run them.
+            # These change the gateway's configuration, call out with the
+            # organization's credentials or mint a gateway key, so a session
+            # support started for the user may not run them.
             permissions.append(RefusesSupportSession())
         if self.action == "test_playground_stream":
             permissions.append(RefusesMcpKey())

@@ -55,8 +55,10 @@ def _status(kb_id):
     return KnowledgeBaseFile.no_workspace_objects.get(id=kb_id).status
 
 
-def test_knowledge_base_without_files_is_not_started(auth_client):
-    response = auth_client.post(URL, {"name": "empty"}, format="multipart")
+# The SDK's create_kb(name) sends JSON when it has no files; the page sends a form.
+@pytest.mark.parametrize("body_format", ["multipart", "json"])
+def test_knowledge_base_without_files_is_not_started(auth_client, body_format):
+    response = auth_client.post(URL, {"name": "empty"}, format=body_format)
 
     assert response.status_code == 200, response.content
     result = response.json()["result"]
