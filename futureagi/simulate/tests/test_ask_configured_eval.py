@@ -10,6 +10,7 @@ the agent evaluator's rendering, its cuts and its usage log are the real ones.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -689,6 +690,42 @@ def test_the_gate_checks_usage_for_an_eval_priced_by_use_and_reads_no_decision_k
             answers=2,
         )
     assert stopped.value.code == "usage_limit"
+
+
+@pytest.mark.django_db
+def test_a_launch_refused_for_usage_is_reported_once(
+    organization, workspace, user, usage_refusals
+):
+    template = _agent_template(organization, workspace, user)
+    configured = configured_eval("c1", template, modality="voice").as_question()
+    launch = {
+        "organization": organization,
+        "workspace_id": workspace.id,
+        "questions": [configured],
+        "answers": 2,
+    }
+
+    # No billing in the build: there is no check, and nothing to report.
+    with patch("simulate.ee_boundary.eval_usage_check", return_value=None):
+        launch_gate(**launch)
+    usage_refusals.cache.add.assert_not_called()
+
+    paused = SimpleNamespace(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+        current_usage=0,
+        limit=0,
+    )
+    with (
+        patch("simulate.ee_boundary.eval_usage_check", return_value=paused),
+        pytest.raises(LaunchRefused) as stopped,
+    ):
+        launch_gate(**launch)
+
+    assert stopped.value.code == "usage_limit"
+    usage_refusals.assert_one_warning(organization.id)
 
 
 # --- the rows of the scenario matrix the paths above don't cover --------------------

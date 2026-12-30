@@ -1252,6 +1252,48 @@ def _model_serving_reachable(monkeypatch):
 
 
 @pytest.fixture
+def usage_refusals(monkeypatch):
+    """What evaluations refused for a usage limit told operators, from an empty cache.
+
+    The test settings share one in-memory cache, where one test's 24-hour key
+    would keep the next test's warning quiet.
+    """
+    from unittest.mock import MagicMock
+
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from tfc.utils import evaluation_denials
+
+    cache = MagicMock(wraps=LocMemCache(uuid.uuid4().hex, {}))
+    logger = MagicMock()
+    monkeypatch.setattr(evaluation_denials, "cache", cache)
+    monkeypatch.setattr(evaluation_denials, "logger", logger)
+
+    def assert_one_warning(
+        organization_id,
+        error_code="BUDGET_PAUSED",
+        dimension="ai_credits",
+        *,
+        current_usage=None,
+        limit=None,
+        refusals=1,
+    ):
+        assert cache.add.call_count == refusals
+        logger.warning.assert_called_once_with(
+            "evaluation_usage_limit_refused",
+            organization_id=str(organization_id),
+            error_code=error_code,
+            dimension=dimension,
+            current_usage=current_usage,
+            limit=limit,
+        )
+
+    return types.SimpleNamespace(
+        cache=cache, logger=logger, assert_one_warning=assert_one_warning
+    )
+
+
+@pytest.fixture
 def model_serving_down(monkeypatch):
     """Model serving is not running, as in the standalone install without ``ml``."""
     from agentic_eval.core.embeddings import serving_client

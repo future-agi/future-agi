@@ -197,7 +197,7 @@ def transports(monkeypatch, feedback_transport):
 )
 @pytest.mark.parametrize("saved_choices", [False, True])
 def test_preview_matches_native_row(
-    prepared, transports, mode, saved_choices, settings, monkeypatch
+    prepared, transports, mode, saved_choices, settings, monkeypatch, usage_refusals
 ):
     w, metric, pin, run, binding, link, body = prepared
     settings.EVAL_PINNED_VERSION_SAVED_CHOICES_ENABLED = saved_choices
@@ -220,7 +220,9 @@ def test_preview_matches_native_row(
             column_diagnostics,
         )
     if mode == "preflight":
-        transports[4].return_value.allowed = False
+        transports[4].return_value = SimpleNamespace(
+            allowed=False, error_code="BUDGET_PAUSED", dimension="ai_credits"
+        )
     if mode == "failure":
         monkeypatch.setattr(
             registry._REGISTRY["CustomPromptEvaluator"],
@@ -303,6 +305,9 @@ def test_preview_matches_native_row(
             if mode == "prompt"
             else "evaluator_execution_failed"
         )
+        if mode == "preflight":
+            # The preview and the native row are each refused.
+            usage_refusals.assert_one_warning(w["dataset"].organization_id, refusals=2)
         return
     expected = "Passed" if function else {"score": 0.5, "choices": ["Saved", "Other"]}
     assert preview["output"] == expected

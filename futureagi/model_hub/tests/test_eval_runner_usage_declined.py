@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from structlog.testing import capture_logs
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -586,3 +587,51 @@ def test_a_run_with_one_scored_row_completes(eval_run, limiter, pre_check_allows
     assert sorted(cell.status for cell in cells) == sorted(
         [CellStatus.PASS.value, CellStatus.ERROR.value]
     )
+
+
+BUDGET_PAUSED = SimpleNamespace(
+    allowed=False,
+    error_code="BUDGET_PAUSED",
+    reason="Usage is paused",
+    dimension="ai_credits",
+    current_usage=0,
+    limit=0,
+    upgrade_cta=None,
+)
+
+
+def test_a_refused_routed_call_is_reported_once_and_still_raises(usage_refusals):
+    row = MagicMock(status=APICallStatusChoices.PROCESSING.value)
+
+    with (
+        patch("ee.usage.services.metering.check_usage", return_value=BUDGET_PAUSED),
+        pytest.raises(EvalConfigError, match="Usage is paused"),
+    ):
+        EvaluationRunner._enforce_routed_usage_limit(
+            None,
+            SimpleNamespace(id="org-1"),
+            "turing_large_evaluator",
+            api_call_log_row=row,
+        )
+
+    assert row.status == APICallStatusChoices.ERROR.value
+    row.save.assert_called_once_with(update_fields=["status"])
+    usage_refusals.assert_one_warning("org-1")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_refused_run_is_reported_once_and_evaluates_nothing(
+    eval_run, limiter, organization, usage_refusals
+):
+    with (
+        patch("ee.usage.services.metering.check_usage", return_value=BUDGET_PAUSED),
+        pytest.raises(EvalConfigError, match="Usage is paused"),
+    ):
+        runner_for(eval_run).run_prompt()
+
+    assert status_of(eval_run.metric) == StatusType.ERROR.value
+    cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
+    assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * 2
+    assert limiter.logs == []
+    assert limiter.evaluator.calls == 0
+    usage_refusals.assert_one_warning(organization.id)

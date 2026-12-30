@@ -265,7 +265,9 @@ def test_xl_run_tool_call_evaluation_sanitizes_outer_exception(monkeypatch):
 
 
 @pytest.mark.requires_ee
-def test_xl_tool_eval_usage_refusal_keeps_actionable_reason(monkeypatch):
+def test_xl_tool_eval_usage_refusal_keeps_actionable_reason(
+    monkeypatch, usage_refusals
+):
     from simulate.models import AgentDefinition, CallExecution
     from simulate.temporal.activities import xl
 
@@ -322,7 +324,16 @@ def test_xl_tool_eval_usage_refusal_keeps_actionable_reason(monkeypatch):
     )
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
-        MagicMock(return_value=SimpleNamespace(allowed=False, reason=usage_message)),
+        MagicMock(
+            return_value=SimpleNamespace(
+                allowed=False,
+                reason=usage_message,
+                error_code="FREE_TIER_LIMIT",
+                dimension="ai_credits",
+                current_usage=2000,
+                limit=2000,
+            )
+        ),
     )
 
     with capture_logs() as logs:
@@ -334,6 +345,9 @@ def test_xl_tool_eval_usage_refusal_keeps_actionable_reason(monkeypatch):
     assert entry["reason"] == usage_message
     [failed] = [e for e in logs if e.get("event") == "simulate_tool_evaluation_failed"]
     assert failed["error_type"] == EvalConfigError.__name__
+    usage_refusals.assert_one_warning(
+        org.id, "FREE_TIER_LIMIT", current_usage=2000, limit=2000
+    )
 
 
 def test_separate_evals_composite_handlers_sanitize_logs(monkeypatch):

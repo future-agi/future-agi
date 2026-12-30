@@ -1,4 +1,4 @@
-"""Telemetry tests for sustained evaluation 429 rate-limit denials."""
+"""Telemetry tests for evaluations refused with a 429 or for a usage limit."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -182,3 +182,132 @@ def test_non_rate_limited_rows_do_not_increment_or_raise() -> None:
 
     assert fake_cache.store == {}
     mock_logger.warning.assert_not_called()
+
+
+def _refused(**fields) -> SimpleNamespace:
+    return SimpleNamespace(
+        **{
+            "allowed": False,
+            "error_code": "BUDGET_PAUSED",
+            "dimension": "ai_credits",
+            "current_usage": 0,
+            "limit": 0,
+            "reason": "Usage paused by the budget 'A private name'",
+            **fields,
+        }
+    )
+
+
+def test_first_usage_refusal_warns_and_the_next_24_hours_are_quiet(
+    usage_refusals,
+) -> None:
+    for _ in range(3):
+        evaluation_denials.record_usage_limit_denial("org-1", _refused())
+
+    usage_refusals.assert_one_warning("org-1", refusals=3)
+    assert {call.kwargs["timeout"] for call in usage_refusals.cache.add.mock_calls} == {
+        24 * 60 * 60
+    }
+
+
+def test_usage_refusal_warns_again_once_its_key_has_expired(usage_refusals) -> None:
+    evaluation_denials.record_usage_limit_denial("org-1", _refused())
+    usage_refusals.cache.clear()
+    evaluation_denials.record_usage_limit_denial("org-1", _refused())
+
+    assert usage_refusals.logger.warning.call_count == 2
+
+
+def test_each_organization_code_and_dimension_has_its_own_warning(
+    usage_refusals,
+) -> None:
+    refusals = [
+        ("org-1", _refused()),
+        ("org-2", _refused()),
+        ("org-1", _refused(error_code="PAYMENT_REQUIRED")),
+        ("org-1", _refused(dimension="eval_judge_runs")),
+    ]
+    for organization_id, check in refusals * 2:
+        evaluation_denials.record_usage_limit_denial(organization_id, check)
+
+    logged = [call.kwargs for call in usage_refusals.logger.warning.mock_calls]
+    assert [
+        (line["organization_id"], line["error_code"], line["dimension"])
+        for line in logged
+    ] == [(org, check.error_code, check.dimension) for org, check in refusals]
+
+
+@pytest.mark.requires_ee
+def test_a_paused_budget_is_logged_without_numbers_or_its_name(usage_refusals) -> None:
+    from ee.usage.services import metering
+
+    redis = MagicMock()
+    redis.get.return_value = b"1"
+    with (
+        patch.object(metering, "get_redis", return_value=redis),
+        patch.object(
+            metering, "_budget_pause_words", return_value="Paused by 'A private name'"
+        ),
+    ):
+        check = metering._budget_pause_refusal("org-1", "ai_credits")
+    assert (check.error_code, check.current_usage, check.limit) == (
+        "BUDGET_PAUSED",
+        0,
+        0,
+    )
+
+    evaluation_denials.record_usage_limit_denial("org-1", check)
+
+    # Compares every field, so nothing else, the reason included, was logged.
+    usage_refusals.assert_one_warning("org-1", current_usage=None, limit=None)
+
+
+def test_a_free_limit_is_logged_with_its_numbers(usage_refusals) -> None:
+    evaluation_denials.record_usage_limit_denial(
+        "org-1",
+        _refused(error_code="FREE_TIER_LIMIT", current_usage=2000.5, limit=2000),
+    )
+
+    usage_refusals.assert_one_warning(
+        "org-1", "FREE_TIER_LIMIT", current_usage=2000.5, limit=2000
+    )
+
+
+@pytest.mark.parametrize("error_code", ["BUDGET_CHECK_UNAVAILABLE", "RATE_LIMITED"])
+def test_refusals_reported_elsewhere_are_not_logged(usage_refusals, error_code) -> None:
+    evaluation_denials.record_usage_limit_denial(
+        "org-1", _refused(error_code=error_code)
+    )
+
+    usage_refusals.cache.add.assert_not_called()
+    usage_refusals.logger.warning.assert_not_called()
+
+
+def test_a_check_without_the_optional_fields_is_still_logged(usage_refusals) -> None:
+    evaluation_denials.record_usage_limit_denial(
+        "org-1", SimpleNamespace(allowed=False)
+    )
+
+    usage_refusals.assert_one_warning("org-1", "unknown", "unknown")
+
+
+def test_a_failing_cache_or_logger_never_replaces_the_refusal(usage_refusals) -> None:
+    usage_refusals.logger.warning.side_effect = RuntimeError("logging failed")
+    evaluation_denials.record_usage_limit_denial("org-1", _refused())
+    usage_refusals.logger.warning.assert_called_once()
+
+    usage_refusals.logger.reset_mock(side_effect=True)
+    usage_refusals.cache.add.side_effect = RuntimeError("redis unavailable")
+    evaluation_denials.record_usage_limit_denial("org-2", _refused())
+    usage_refusals.logger.warning.assert_not_called()
+
+
+def test_an_unreadable_check_never_replaces_the_refusal(usage_refusals) -> None:
+    class Unreadable:
+        @property
+        def error_code(self):
+            raise RuntimeError("no code")
+
+    evaluation_denials.record_usage_limit_denial("org-1", Unreadable())
+
+    usage_refusals.logger.warning.assert_not_called()

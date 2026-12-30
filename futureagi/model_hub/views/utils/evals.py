@@ -72,7 +72,11 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.evaluation_denials import (
+    EvaluationDenied,
+    raise_if_rate_limited,
+    record_usage_limit_denial,
+)
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
@@ -709,6 +713,7 @@ def run_eval_func(
         if check_usage is not None:
             usage_check = check_usage(str(org.id), api_call_type)
             if not usage_check.allowed:
+                record_usage_limit_denial(org.id, usage_check)
                 if UsageLimitExceeded is not None:
                     raise UsageLimitExceeded(usage_check)
                 else:
@@ -749,6 +754,7 @@ def run_eval_func(
                         api_call_log_row.status = APICallStatusChoices.ERROR.value
                         if hasattr(api_call_log_row, "save"):
                             api_call_log_row.save(update_fields=["status"])
+                        record_usage_limit_denial(org.id, usage_check)
                         if UsageLimitExceeded is not None:
                             raise UsageLimitExceeded(usage_check)
                         raise ValueError(str(usage_check))

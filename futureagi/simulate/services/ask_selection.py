@@ -38,6 +38,7 @@ from simulate.services.call_evidence import (
     in_workspace,
     read_call_evidence,
 )
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 
 logger = structlog.get_logger(__name__)
 
@@ -681,6 +682,7 @@ def _check_by_use(organization: Any, model: str) -> None:
         )
     check = _usage_check(organization, model)
     if check is not None and not getattr(check, "allowed", True):
+        record_usage_limit_denial(organization.id, check)
         raise LaunchRefused(
             "usage_limit",
             "Your organization has reached its usage limit for this eval's model.",

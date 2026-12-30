@@ -122,7 +122,9 @@ def _session_entry(task, project, config):
     )
 
 
-def _assert_refused(entry, code, reason, billing, stub_run_eval, cost_log):
+def _assert_refused(
+    entry, code, reason, billing, stub_run_eval, cost_log, usage_refusals
+):
     assert run_entry(entry) == EvalEntryStatus.SKIPPED
     entry.refresh_from_db()
     assert entry.status == EvalEntryStatus.SKIPPED
@@ -132,6 +134,10 @@ def _assert_refused(entry, code, reason, billing, stub_run_eval, cost_log):
     assert len(billing.calls) == 1
     assert stub_run_eval.requests == []
     assert cost_log == []
+    organization_id, _event_type = billing.calls[0]
+    usage_refusals.assert_one_warning(
+        organization_id, billing.refusal[0] or "unknown", "unknown"
+    )
 
 
 @pytest.mark.integration
@@ -148,10 +154,13 @@ class TestBillingRefusesTheEvaluatorCall:
         eval_task,
         stub_run_eval,
         cost_log,
+        usage_refusals,
     ):
         billing.refusal = (code, reason)
         entry = _span_entry(eval_task, observation_span, custom_eval_config)
-        _assert_refused(entry, code, reason, billing, stub_run_eval, cost_log)
+        _assert_refused(
+            entry, code, reason, billing, stub_run_eval, cost_log, usage_refusals
+        )
 
     @pytest.mark.parametrize(("code", "reason"), _REFUSALS)
     def test_trace_entry_is_skipped_without_an_evaluator_call(
@@ -165,10 +174,13 @@ class TestBillingRefusesTheEvaluatorCall:
         eval_task,
         stub_run_eval,
         cost_log,
+        usage_refusals,
     ):
         billing.refusal = (code, reason)
         entry = _trace_entry(eval_task, project, trace, custom_eval_config)
-        _assert_refused(entry, code, reason, billing, stub_run_eval, cost_log)
+        _assert_refused(
+            entry, code, reason, billing, stub_run_eval, cost_log, usage_refusals
+        )
 
     @pytest.mark.parametrize(("code", "reason"), _REFUSALS)
     def test_session_entry_is_skipped_without_an_evaluator_call(
@@ -181,10 +193,13 @@ class TestBillingRefusesTheEvaluatorCall:
         eval_task,
         stub_run_eval,
         cost_log,
+        usage_refusals,
     ):
         billing.refusal = (code, reason)
         entry = _session_entry(eval_task, project, custom_eval_config)
-        _assert_refused(entry, code, reason, billing, stub_run_eval, cost_log)
+        _assert_refused(
+            entry, code, reason, billing, stub_run_eval, cost_log, usage_refusals
+        )
 
     def test_a_refusal_without_a_code_or_message_still_records_a_reason(
         self,
@@ -194,6 +209,7 @@ class TestBillingRefusesTheEvaluatorCall:
         eval_task,
         stub_run_eval,
         cost_log,
+        usage_refusals,
     ):
         billing.refusal = ("", "")
         entry = _span_entry(eval_task, observation_span, custom_eval_config)
@@ -204,6 +220,7 @@ class TestBillingRefusesTheEvaluatorCall:
             billing,
             stub_run_eval,
             cost_log,
+            usage_refusals,
         )
 
 
