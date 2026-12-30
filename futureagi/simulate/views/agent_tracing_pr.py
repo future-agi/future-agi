@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from simulate.serializers.response.agent_tracing_pr import (
     AgentTracingPullRequestForbiddenSerializer,
     AgentTracingPullRequestResponseSerializer,
@@ -29,7 +30,9 @@ class AgentTracingPullRequestView(APIView):
     """POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
     traceAI auto-tracing for a connected GitHub code agent."""
 
-    permission_classes = [IsAuthenticated]
+    # The pull request goes to the customer's own repository, so a session started
+    # by support cannot open one.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
