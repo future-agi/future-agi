@@ -11,7 +11,7 @@ export const evalTaskDatasetProgressUrl = (taskId) =>
   `/tracer/eval-task/${encodeURIComponent(taskId)}/dataset-progress/`;
 
 export const evalTaskRunDatasetUrl = (taskId) =>
-  `/tracer/eval-task/${encodeURIComponent(taskId)}/run-dataset/`;
+  `/tracer/eval-task/${encodeURIComponent(taskId)}/dataset-run/`;
 
 /**
  * Build a 1-click URL that opens TaskCreatePage pre-filled for a dataset.

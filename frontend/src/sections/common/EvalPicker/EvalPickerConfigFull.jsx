@@ -138,6 +138,7 @@ import {
   buildBindingSavePayload,
   buildBindingVersionConfig,
   reconcileBindingSave,
+  savedCompositeWeightsOf,
   storedBindingPayload,
 } from "./bindingSavePayload";
 import useJuryDatasetInputs, {
@@ -856,12 +857,10 @@ const EvalPickerConfigFull = ({
         initial[c.child_id] = c.weight != null ? c.weight : 1.0;
       }
     });
-    const saved = evalData?.composite_weight_overrides || {};
-    if (saved && typeof saved === "object") {
-      Object.entries(saved).forEach(([childId, w]) => {
-        if (w != null) initial[childId] = w;
-      });
-    }
+    const saved = savedCompositeWeightsOf(evalData) || {};
+    Object.entries(saved).forEach(([childId, w]) => {
+      if (w != null) initial[childId] = w;
+    });
     setCompositeChildWeights(initial);
     setCompositeReady(true);
     compositePopulatedRef.current = true;
