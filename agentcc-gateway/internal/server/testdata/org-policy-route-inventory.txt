@@ -160,3 +160,9 @@ no-model-call POST /v1/account-pools/oauth/start
 no-model-call POST /v1/account-pools/policy
 no-model-call POST /v1/account-pools/test
 no-model-call POST /v1/account-pools/{id}/oauth/refresh
+no-model-call PUT /agentcc/account-pools/policy
+no-model-call GET /agentcc/account-pools/{id}/usage
+no-model-call POST /agentcc/account-pools/{id}/usage/refresh
+no-model-call PUT /v1/account-pools/policy
+no-model-call GET /v1/account-pools/{id}/usage
+no-model-call POST /v1/account-pools/{id}/usage/refresh

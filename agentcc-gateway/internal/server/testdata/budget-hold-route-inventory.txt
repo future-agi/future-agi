@@ -168,3 +168,9 @@ no-hold:no-model-call DELETE /v1/videos/{video_id}
 no-hold:no-model-call GET /v1/videos/{video_id}
 no-hold:no-model-call POST /v1/videos/{video_id}/cancel
 no-hold:no-model-call GET /v1/videos/{video_id}/content
+no-hold:no-model-call PUT /agentcc/account-pools/policy
+no-hold:no-model-call GET /agentcc/account-pools/{id}/usage
+no-hold:no-model-call POST /agentcc/account-pools/{id}/usage/refresh
+no-hold:no-model-call PUT /v1/account-pools/policy
+no-hold:no-model-call GET /v1/account-pools/{id}/usage
+no-hold:no-model-call POST /v1/account-pools/{id}/usage/refresh
