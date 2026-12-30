@@ -19,6 +19,7 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.utils.graph import (
     get_exposed_ports_for_versions,
     get_linked_only_input_names,
+    get_required_input_names,
 )
 from agent_playground.utils.graph_validation import validate_version_for_activation
 from agent_playground.utils.reference_locks import lock_activation_graphs
@@ -242,27 +243,33 @@ def build_input_payload(graph_version: GraphVersion, row: Row) -> dict[str, Any]
     Build an input_payload dict from a dataset row for graph execution.
 
     Maps cell values by column name to port keys.
-    All values are strings (no type conversion).
+    All values are strings (no type conversion); see _build_payload_from_cells
+    for empty cells.
     """
-    port_keys = _get_exposed_input_display_names(graph_version.id)
-
-    # Get cells for this row
     cells = Cell.no_workspace_objects.filter(row=row).select_related("column")
+    return _build_payload_from_cells(
+        _get_exposed_input_display_names(graph_version.id),
+        get_required_input_names([graph_version.id]),
+        list(cells),
+    )
 
+
+def _build_payload_from_cells(
+    port_keys: set[str], required_keys: set[str], cells: list[Cell]
+) -> dict[str, Any]:
+    """Build an input_payload dict from pre-fetched cells and port keys.
+
+    A required input whose cell was cleared (blank text) is sent as None, like
+    a cell that was never filled, so the run reports it as missing. Blank text
+    for any other input is a value and is kept.
+    """
     payload = {}
     for cell in cells:
-        if cell.column.name in port_keys:
-            payload[cell.column.name] = cell.value or ""
-
-    return payload
-
-
-def _build_payload_from_cells(port_keys: set[str], cells: list[Cell]) -> dict[str, Any]:
-    """Build an input_payload dict from pre-fetched cells and port keys."""
-    payload = {}
-    for cell in cells:
-        if cell.column.name in port_keys:
-            payload[cell.column.name] = cell.value
+        name = cell.column.name
+        if name not in port_keys:
+            continue
+        is_blank = not (cell.value or "").strip()
+        payload[name] = None if is_blank and name in required_keys else cell.value
     return payload
 
 
@@ -326,9 +333,12 @@ def execute_rows(
     for cell in all_cells:
         cells_by_row[cell.row_id].append(cell)
 
+    required_keys = get_required_input_names([graph_version.id])
     execution_ids = []
     for row in rows:
-        payload = _build_payload_from_cells(port_keys, cells_by_row.get(row.id, []))
+        payload = _build_payload_from_cells(
+            port_keys, required_keys, cells_by_row.get(row.id, [])
+        )
         execution_id = start_graph_execution(
             graph_version_id=str(graph_version.id),
             input_payload=payload,
