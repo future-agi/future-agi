@@ -1841,7 +1841,13 @@ const WorkbenchProvider = ({ children }) => {
     let cancelled = false;
     axios
       .get(endpoints.develop.runPrompt.getPromptVersions(), {
-        params: { template_id: id, page: 1 },
+        // Ask for this version by name: the list is paged, so an older
+        // version may not be on its first page.
+        params: {
+          template_id: id,
+          template_version: `v${want.replace(/^v/i, "")}`,
+          page: 1,
+        },
       })
       .then((res) => {
         const hit = (res?.data?.results ?? []).find((v) =>
@@ -1849,6 +1855,10 @@ const WorkbenchProvider = ({ children }) => {
         );
         if (cancelled) return;
         if (!hit) {
+          enqueueSnackbar(
+            `Version ${want} was not found. Showing the latest version.`,
+            { variant: "warning" },
+          );
           setVersionSettled(true);
           return;
         }
