@@ -769,6 +769,7 @@ func main() {
 	}
 	if budgetPlugin != nil {
 		srv.SetBudgetLevelSpend(budgetPlugin.LevelSpend)
+		srv.SetBudgetLevelModelSpend(budgetPlugin.LevelModelSpend)
 		srv.SetTagBudgetSpend(budgetPlugin.TagSpend)
 		h := srv.Handlers()
 		budgetPlugin.SetAdmissionEstimator(orgAdmissionEstimator(

@@ -31,7 +31,7 @@ func newQuotaPlugin(cfg *config.Config, shared *redisstate.Client) (*quotaplugin
 			return nil, nil
 		}
 		slog.Info("quota enforcement enabled", "redis", "shared")
-		plugin := quotaplugin.New(shared.Redis(), true)
+		plugin := quotaplugin.NewResilient(shared, true)
 		plugin.WaitForTurn(shared.CheckTurns().Take)
 		return plugin, nil
 	}
