@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
@@ -57,6 +58,7 @@ func scanOutputPayload(s *Server, cc *CallContext, code string) *Denial {
 		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckValidateOutputs}, Blocked: CheckValidateOutputs})
 		d := rpcDenial(ErrCodeInvalidRequest, code, "guardrail: the result is not JSON")
 		d.telemetryCode = code
+		d.Layer = denialLayerPolicy
 		return d
 	}
 	blocks := make([]ContentPart, len(strs))
@@ -74,12 +76,52 @@ func scanOutputBlocks(s *Server, cc *CallContext, synthetic *ToolCallResult, cod
 	if d != nil && code != "" {
 		out := *d
 		out.Code = code
-		if out.telemetryCode == "" {
-			out.telemetryCode = code
+		out.telemetryCode = code
+		out.Data = rewriteDenialDataCode(d.Data, code)
+		if out.Layer == "" {
+			out.Layer = denialLayerPolicy
 		}
 		return &out
 	}
 	return d
+}
+
+// rewriteDenialDataCode ensures pre-encoded denial data does not retain a stale
+// "tool_result_blocked" code when blocking a resource or prompt result.
+func rewriteDenialDataCode(raw json.RawMessage, code string) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
+		changed := false
+		for k, v := range obj {
+			if k == "code" {
+				var prev string
+				if json.Unmarshal(v, &prev) == nil && prev == "tool_result_blocked" {
+					if encoded, err := json.Marshal(code); err == nil {
+						obj[k] = encoded
+						changed = true
+					}
+				}
+			} else if bytes.Contains(v, []byte(`"tool_result_blocked"`)) {
+				if sub := rewriteDenialDataCode(v, code); len(sub) > 0 {
+					obj[k] = sub
+					changed = true
+				}
+			}
+		}
+		if changed {
+			if updated, err := json.Marshal(obj); err == nil {
+				return updated
+			}
+		}
+		return raw
+	}
+	if bytes.Contains(raw, []byte("tool_result_blocked")) {
+		return nil
+	}
+	return raw
 }
 
 // identityShaper is Deps.ResultShaper's default: results pass unchanged and

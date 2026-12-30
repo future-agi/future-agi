@@ -134,11 +134,10 @@ func sameOrigin(stream, endpoint string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("HTTP+SSE endpoint %q: %w", endpoint, err)
 	}
-	// Endpoint URLs must never carry userinfo. Besides being ambiguous to
-	// callers, userinfo on non-HTTP schemes can turn an endpoint event into
-	// an unexpected credential-bearing URL.
-	if u.User != nil && strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https" {
-		return "", fmt.Errorf("HTTP+SSE endpoint contains userinfo")
+	// Endpoint URLs must use http or https and must never carry userinfo.
+	scheme := strings.ToLower(u.Scheme)
+	if u.User != nil || (scheme != "http" && scheme != "https") {
+		return "", fmt.Errorf("HTTP+SSE endpoint must use http or https without userinfo")
 	}
 	if normalizedOrigin(u) != normalizedOrigin(base) {
 		return "", fmt.Errorf("HTTP+SSE endpoint on another origin (%s)", u.Host)

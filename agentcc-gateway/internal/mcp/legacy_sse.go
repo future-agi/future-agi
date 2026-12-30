@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,10 +18,16 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 )
 
-const maxLegacySSESessions = 256
+const (
+	maxLegacySSESessions       = 256
+	maxLegacySSESessionsPerKey = 16
+	maxLegacySSESessionsPerOrg = 64
+)
 
 type legacySSESession struct {
 	owner        Principal
+	keyBucket    string
+	orgBucket    string
 	ch           chan []byte
 	done         chan struct{}
 	mcpSessionID string
@@ -30,6 +38,82 @@ func (sess *legacySSESession) end() { sess.doneOnce.Do(func() { close(sess.done)
 
 func samePrincipal(a, b Principal) bool {
 	return a.Kind == b.Kind && a.KeyID == b.KeyID && a.UserID == b.UserID && a.OrgID == b.OrgID && a.ClientID == b.ClientID
+}
+
+func (s *Server) legacySSEKeyBucket(r *http.Request, owner Principal) string {
+	switch {
+	case owner.KeyID != "":
+		return "key:" + owner.KeyID
+	case owner.UserID != "":
+		return "user:" + owner.OrgID + "\x00" + owner.UserID + "\x00" + owner.ClientID
+	case owner.ClientID != "":
+		return "client:" + owner.OrgID + "\x00" + owner.ClientID
+	}
+	if s.keyAuth != nil {
+		if raw := requestAPIKey(r); raw != "" {
+			sum := sha256.Sum256([]byte("agentcc-mcp-session-key\x00" + raw))
+			return "keyhash:" + hex.EncodeToString(sum[:])
+		}
+	}
+	return ""
+}
+
+func (s *Server) registerLegacySSESession(id string, sess *legacySSESession, r *http.Request) (int, string, string) {
+	keyBucket := s.legacySSEKeyBucket(r, sess.owner)
+	orgBucket := sess.owner.OrgID
+	s.sseMu.Lock()
+	defer s.sseMu.Unlock()
+	if s.legacySSE == nil {
+		s.legacySSE = make(map[string]*legacySSESession)
+	}
+	if s.legacySSEByKey == nil {
+		s.legacySSEByKey = make(map[string]int)
+	}
+	if s.legacySSEByOrg == nil {
+		s.legacySSEByOrg = make(map[string]int)
+	}
+	if keyBucket != "" && s.legacySSEByKey[keyBucket] >= maxLegacySSESessionsPerKey {
+		return http.StatusTooManyRequests, "sse_session_limit_exceeded", "too many concurrent SSE sessions for this key"
+	}
+	if orgBucket != "" && s.legacySSEByOrg[orgBucket] >= maxLegacySSESessionsPerOrg {
+		return http.StatusTooManyRequests, "sse_session_limit_exceeded", "too many concurrent SSE sessions for this organization"
+	}
+	if len(s.legacySSE) >= maxLegacySSESessions {
+		return http.StatusTooManyRequests, "sse_session_limit_exceeded", "too many concurrent SSE sessions"
+	}
+	sess.keyBucket = keyBucket
+	sess.orgBucket = orgBucket
+	s.legacySSE[id] = sess
+	if keyBucket != "" {
+		s.legacySSEByKey[keyBucket]++
+	}
+	if orgBucket != "" {
+		s.legacySSEByOrg[orgBucket]++
+	}
+	return 0, "", ""
+}
+
+func (s *Server) removeLegacySSESessionLocked(id string, sess *legacySSESession) {
+	current, ok := s.legacySSE[id]
+	if !ok || (sess != nil && current != sess) {
+		return
+	}
+	delete(s.legacySSE, id)
+	if current.keyBucket != "" {
+		if n := s.legacySSEByKey[current.keyBucket] - 1; n <= 0 {
+			delete(s.legacySSEByKey, current.keyBucket)
+		} else {
+			s.legacySSEByKey[current.keyBucket] = n
+		}
+	}
+	if current.orgBucket != "" {
+		if n := s.legacySSEByOrg[current.orgBucket] - 1; n <= 0 {
+			delete(s.legacySSEByOrg, current.orgBucket)
+		} else {
+			s.legacySSEByOrg[current.orgBucket] = n
+		}
+	}
+	current.end()
 }
 
 // HandleLegacySSE serves the 2024-11-05 endpoint stream and announces its message URL.
@@ -48,20 +132,13 @@ func (s *Server) HandleLegacySSE(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 32)
 	owner := principalOfRequest(r)
 	sess := &legacySSESession{owner: owner, ch: ch, done: make(chan struct{})}
-	s.sseMu.Lock()
-	if len(s.legacySSE) >= maxLegacySSESessions {
-		s.sseMu.Unlock()
-		w.WriteHeader(http.StatusServiceUnavailable)
+	if status, code, msg := s.registerLegacySSESession(id, sess, r); status != 0 {
+		writeHTTPRefusal(w, status, code, msg)
 		return
 	}
-	s.legacySSE[id] = sess
-	s.sseMu.Unlock()
 	defer func() {
 		s.sseMu.Lock()
-		if current, ok := s.legacySSE[id]; ok && current == sess {
-			delete(s.legacySSE, id)
-			sess.end()
-		}
+		s.removeLegacySSESessionLocked(id, sess)
 		s.sseMu.Unlock()
 	}()
 	sw, err := NewSSEWriter(w, r, 25*time.Second)
@@ -181,6 +258,9 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 		select {
 		case sess.ch <- append([]byte(nil), raw...):
 		case <-sess.done:
+		case <-r.Context().Done():
+			writeHTTPRefusal(w, http.StatusGatewayTimeout, "sse_delivery_timeout", "request deadline exceeded while delivering response to SSE stream")
+			return
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)

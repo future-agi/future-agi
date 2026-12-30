@@ -73,6 +73,8 @@ type Server struct {
 	sseClients            map[string]chan []byte // session ID → SSE channel
 	sseMu                 sync.RWMutex
 	legacySSE             map[string]*legacySSESession
+	legacySSEByKey        map[string]int
+	legacySSEByOrg        map[string]int
 	guard                 ToolCallGuard    // optional static pre/post tool call guardrail
 	orgGuardFactory       OrgGuardFactory  // optional per-org input/output guardrail builder
 	orgRateCounters       sync.Map         // "<org>\x00<tool>" → *orgToolRateCounter
@@ -151,8 +153,10 @@ func NewServer(cfg ServerConfig) *Server {
 			Name:    "agentcc-gateway",
 			Version: "1.0.0",
 		},
-		sseClients: make(map[string]chan []byte),
-		legacySSE:  make(map[string]*legacySSESession),
+		sseClients:     make(map[string]chan []byte),
+		legacySSE:      make(map[string]*legacySSESession),
+		legacySSEByKey: make(map[string]int),
+		legacySSEByOrg: make(map[string]int),
 	}
 }
 
@@ -253,8 +257,7 @@ func (s *Server) closeResources() {
 		delete(s.sseClients, id)
 	}
 	for id, sess := range s.legacySSE {
-		sess.end()
-		delete(s.legacySSE, id)
+		s.removeLegacySSESessionLocked(id, sess)
 	}
 	s.sseMu.Unlock()
 }
