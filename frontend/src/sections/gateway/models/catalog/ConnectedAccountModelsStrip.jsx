@@ -29,16 +29,17 @@ export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
   });
+  const pooledModels = Array.isArray(modelsQuery.data?.models)
+    ? modelsQuery.data.models
+    : [];
+  // Read only for the sync time, so not while there is no strip to show it.
   const poolsQuery = useAccountPools({
-    enabled: POOL_MODELS_ROUTES_AVAILABLE,
+    enabled: pooledModels.length > 0,
     silent: true,
   });
   const refreshModels = useRefreshPoolModels();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
-  const pooledModels = Array.isArray(modelsQuery.data?.models)
-    ? modelsQuery.data.models
-    : [];
   const connectedProviderCount = new Set(
     pooledModels.map((m) => m?.provider).filter(Boolean),
   ).size;
@@ -106,13 +107,15 @@ export default function ConnectedAccountModelsStrip() {
             <Typography variant="s2" color="text.secondary">
               {`${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`}
             </Typography>
-            <Typography
-              variant="s3"
-              color="text.secondary"
-              data-testid="models-last-synced"
-            >
-              Last synced: {formattedSync}
-            </Typography>
+            {!poolsQuery.isLoading && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="models-last-synced"
+              >
+                Last synced: {formattedSync}
+              </Typography>
+            )}
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button

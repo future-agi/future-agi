@@ -136,4 +136,22 @@ describe("ConnectedAccountModelsStrip last sync", () => {
     renderStrip();
     expect(lastSynced()).toBe("Last synced: Not synced yet");
   });
+
+  it("claims no sync state while the accounts load", () => {
+    mockPoolsQuery.mockReturnValue({ data: undefined, isLoading: true });
+    renderStrip();
+    expect(screen.queryByTestId("models-last-synced")).toBeNull();
+  });
+
+  it.each([
+    [[], false],
+    [[{ id: "gpt-5", provider: "openai" }], true],
+  ])("reads the accounts only with models to show: %j", (models, enabled) => {
+    pools(undefined);
+    mockModelsQuery.mockReturnValue({ data: { models } });
+    renderStrip();
+    expect(mockPoolsQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled }),
+    );
+  });
 });
