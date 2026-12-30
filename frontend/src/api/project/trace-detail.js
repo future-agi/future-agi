@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import {
   isSpanLimitTraceError,
+  refusePartialTrace,
   shouldRetryTraceDetail,
 } from "./trace-detail-error";
 
@@ -14,11 +15,15 @@ import {
  * without it the backend serves the newest copy in the caller's scope.
  *
  * @param {string | null | undefined} traceId - nothing is fetched without one
- * @param {{ projectId?: string | null, testExecutionId?: string | null }} [options]
+ * A trace over the span limit comes with only its first spans. That is an error
+ * here unless the caller passes `acceptPartial`: it then says so on the page
+ * (PartialTraceNotice) or reads only the trace's own fields.
+ *
+ * @param {{ projectId?: string | null, testExecutionId?: string | null, clusterId?: string | null, acceptPartial?: boolean }} [options]
  */
 export const useGetTraceDetail = (
   traceId,
-  { projectId, testExecutionId, clusterId } = {},
+  { projectId, testExecutionId, clusterId, acceptPartial = false } = {},
 ) => {
   const queryClient = useQueryClient();
   const defaultRetry = queryClient.getDefaultOptions()?.queries?.retry;
@@ -27,7 +32,7 @@ export const useGetTraceDetail = (
     ...(testExecutionId ? { test_execution_id: testExecutionId } : {}),
     ...(clusterId ? { cluster_id: clusterId } : {}),
   };
-  return useQuery({
+  const query = useQuery({
     // Keep the trace-ID prefix used by narrow mutation invalidations.
     queryKey: [
       "trace-detail",
@@ -58,4 +63,5 @@ export const useGetTraceDetail = (
       return shouldRetryTraceDetail(failureCount, error);
     },
   });
+  return acceptPartial ? query : refusePartialTrace(query);
 };

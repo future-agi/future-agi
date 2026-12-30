@@ -462,7 +462,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	messages := models.MessagesFor(models.RouteResponses, req)
+	messages := common.WithJSONWord(req, models.MessagesFor(models.RouteResponses, req))
 	// The result of a custom call is an item of its own kind, and a tool message does
 	// not say of which kind its call was. Hosts use an id again: the latest call counts.
 	customCalls := map[string]bool{}
@@ -1017,6 +1017,10 @@ type responsesOutputItem struct {
 		Text    string `json:"text"`
 		Refusal string `json:"refusal"`
 	} `json:"content"`
+	Summary []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"summary"`
 }
 
 // call is the call that the item holds; ok is false when it is another item.
@@ -1065,18 +1069,34 @@ func (u *responsesUsage) UnmarshalJSON(data []byte) error {
 func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 	msg := models.Message{Role: "assistant"}
 	var text strings.Builder
+	var reasoning strings.Builder
 	for _, item := range r.Output {
 		if err := checkOutputItem(item.Type); err != nil {
 			return nil, err
 		}
 		if call, ok := item.call(); ok {
 			msg.ToolCalls = append(msg.ToolCalls, call)
-		} else if item.Type == "message" {
-			for _, c := range item.Content {
-				text.WriteString(c.Text)
-				text.WriteString(c.Refusal)
+		} else {
+			switch item.Type {
+			case "message":
+				for _, c := range item.Content {
+					text.WriteString(c.Text)
+					text.WriteString(c.Refusal)
+				}
+			case "reasoning":
+				for _, s := range item.Summary {
+					if s.Text != "" {
+						if reasoning.Len() > 0 {
+							reasoning.WriteString("\n")
+						}
+						reasoning.WriteString(s.Text)
+					}
+				}
 			}
 		}
+	}
+	if reasoning.Len() > 0 {
+		msg.ReasoningContent = reasoning.String()
 	}
 	if text.Len() > 0 || len(msg.ToolCalls) == 0 {
 		msg.Content, _ = json.Marshal(text.String())

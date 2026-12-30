@@ -66,6 +66,7 @@ import {
   ACCOUNT_POOL_MODELS_QUERY_KEY,
   ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
+  hasSavedOAuthClient,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
@@ -1101,6 +1102,18 @@ export default function AccountPoolsPanel({
                     spacing={1}
                   >
                     <ProviderLogo providerId={prov.id} />
+                    {prov.requiresCustomOAuthClient &&
+                      !hasSavedOAuthClient(
+                        oauthClientConfigs,
+                        prov.oauthProvider,
+                      ) && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label="Requires OAuth app"
+                          data-testid={`requires-oauth-app-${prov.id}`}
+                        />
+                      )}
                   </Stack>
                   <Box>
                     <Typography variant="s1" fontWeight={600} noWrap>
@@ -1207,6 +1220,9 @@ export default function AccountPoolsPanel({
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}
         initialScope={connectPrefill.scope}
+        allowSharedCodex={
+          sharingPolicy?.allow_shared_codex_subscriptions === true
+        }
         defaultStrategy={
           KNOWN_STRATEGIES.has(strategy) ? strategy : "cache_sticky_balanced"
         }

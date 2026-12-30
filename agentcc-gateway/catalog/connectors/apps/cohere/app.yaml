@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: cohere
-version: 1.1.0
+version: 1.2.0
 name: Cohere
 description: Run Command chat, multilingual Embed v4, and Rerank v3.5 endpoints via the Cohere REST API v2.
 vendor:

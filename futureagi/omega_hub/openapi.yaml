@@ -1959,6 +1959,11 @@ paths:
                 restoreEntries:
                   type: boolean
                   description: Bring back the entries that this suspension removed, as they were
+                shownEntries:
+                  type: array
+                  items:
+                    type: string
+                  description: The removedBySuspension of the page that was decided on. Refused with 409 when it has changed
               required:
                 - note
   /omega-hub/v1/review/audit:

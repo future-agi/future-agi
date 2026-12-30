@@ -7,6 +7,7 @@ import axios from "src/utils/axios";
 import { useGetTraceDetail } from "../trace-detail";
 import {
   isSpanLimitTraceError,
+  requireAllSpans,
   shouldRetryTraceDetail,
 } from "../trace-detail-error";
 
@@ -199,5 +200,53 @@ describe("trace detail span-limit non-retryable guard", () => {
     );
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a trace that came with only its first spans", () => {
+  const partial = {
+    trace: { id: "trace-1", tags: ["prod"] },
+    observation_spans: [],
+    spans_truncated: true,
+    trace_span_count: 1503,
+  };
+
+  beforeEach(() => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({ data: { result: partial } });
+  });
+
+  it("is a span-limit error for a view that does not say so", async () => {
+    const { result } = renderHook(() => useGetTraceDetail("trace-1"), {
+      wrapper: createQueryWrapper(),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isSuccess).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+    expect(isSpanLimitTraceError(result.current.error)).toBe(true);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("is served, from the same read, to a view that accepts it", async () => {
+    const wrapper = createQueryWrapper();
+    const { result } = renderHook(
+      () => ({
+        refused: useGetTraceDetail("trace-1"),
+        accepted: useGetTraceDetail("trace-1", { acceptPartial: true }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.accepted.data).toEqual(partial));
+    expect(result.current.accepted.isError).toBe(false);
+    expect(result.current.refused.isError).toBe(true);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("is refused where a caller asks for all spans", () => {
+    const whole = { observation_spans: [] };
+    expect(requireAllSpans(whole)).toBe(whole);
+    expect(requireAllSpans(undefined)).toBeUndefined();
+    expect(() => requireAllSpans(partial)).toThrow("more than 1,000 spans");
   });
 });

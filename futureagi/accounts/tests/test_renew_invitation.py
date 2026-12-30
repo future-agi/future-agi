@@ -31,6 +31,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
 
 INVITE_URL = "/accounts/organization/invite/"
 RESEND_URL = "/accounts/organization/invite/resend/"
+OLDER_RESEND_URL = "/accounts/user/resend-invite/"
 MEMBERS_URL = "/accounts/organization/members/"
 BODIES = Path(__file__).parent / "fixtures" / "renew_invitation_bodies.json"
 PAGE_INVITE = "00000000-0000-4000-8000-000000000001"
@@ -672,7 +673,9 @@ def _invite_from(neighbour, commit_callbacks):
             format="json",
         )
     assert answer.json()["result"]["invited"] == [EMAIL], answer.json()
-    return OrganizationInvite.objects.get(organization=organization)
+    return OrganizationInvite.objects.get(
+        organization=organization, status=InviteStatus.PENDING
+    )
 
 
 def _accept(link):
@@ -757,6 +760,181 @@ def test_a_link_that_another_organization_mailed_ends_with_its_invitation(
 
     client.delete(CANCEL_URL, {"invite_id": str(offer.id)}, format="json")
     assert _open(link).status_code == status.HTTP_400_BAD_REQUEST
+
+
+def _renew_at_the_older_address(client):
+    """The link in the email that it sends."""
+    with patch("accounts.views.workspace_management.email_helper") as mail:
+        answer = client.post(
+            OLDER_RESEND_URL,
+            {"user_id": str(User.objects.get(email=EMAIL).pk)},
+            format="json",
+        )
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    context = mail.call_args.args[2]
+    return f"https://any.example/{context['uid']}/{context['token']}"
+
+
+@pytest.mark.usefixtures("own_server")
+def test_the_older_address_renews_only_the_invitation_of_its_own_organization(
+    auth_client, invite, mailed, neighbour, commit_callbacks
+):
+    _invite_from(neighbour, commit_callbacks)
+    theirs, ours = mailed["Neighbour"], _listed_link(auth_client)
+
+    their_second = _renew_at_the_older_address(neighbour[0])
+    for link in (ours, theirs, their_second):
+        assert _open(link).status_code == status.HTTP_200_OK
+
+    our_second = _renew_at_the_older_address(auth_client)
+    assert _open(ours).status_code == status.HTTP_400_BAD_REQUEST
+    for link in (our_second, theirs, their_second):
+        assert _open(link).status_code == status.HTTP_200_OK
+
+    assert _open(our_second).json()["org_name"] == invite.organization.name
+    assert _open(their_second).json()["org_name"] == "Neighbour"
+
+
+def test_on_the_hosted_product_the_older_address_mails_a_link_that_outlives_new_terms(
+    auth_client, invite
+):
+    link = _renew_at_the_older_address(auth_client)
+    OrganizationInvite.objects.filter(pk=invite.pk).update(level=Level.MEMBER)
+    assert _open(link).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("own_server")
+@pytest.mark.parametrize("link_of", ["before", "renewed", "invited once more"])
+def test_a_link_that_another_organization_mailed_outlives_a_cancelled_invitation(
+    auth_client, organization, invite, mailed, neighbour, commit_callbacks, link_of
+):
+    client, their_organization, their_workspace = neighbour
+    offer = _invite_from(neighbour, commit_callbacks)
+    auth_client.delete(CANCEL_URL, {"invite_id": str(invite.id)}, format="json")
+    if link_of == "renewed":
+        mailed["Neighbour"] = _renew_at_the_older_address(client)
+    elif link_of == "invited once more":
+        client.delete(CANCEL_URL, {"invite_id": str(offer.id)}, format="json")
+        offer = _invite_from(neighbour, commit_callbacks)
+    link = mailed["Neighbour"]
+
+    preview = _open(link)
+    assert preview.status_code == status.HTTP_200_OK, preview.json()
+    assert preview.json()["org_name"] == "Neighbour"
+    answer = _accept(link)
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    assert answer.json()["org_name"] == "Neighbour"
+
+    offer.refresh_from_db()
+    invite.refresh_from_db()
+    assert offer.status == InviteStatus.ACCEPTED
+    assert invite.status == InviteStatus.CANCELLED
+    person = User.objects.get(email=EMAIL)
+    assert person.is_active and person.check_password(PASSWORD)
+    assert person.organization == their_organization
+    assert person.organization_role == "Viewer"
+    assert person.get_membership_level(their_organization) == Level.VIEWER
+    assert person.can_access_workspace(their_workspace)
+    # The organization that cancelled let nobody in.
+    assert person.get_membership_level(organization) is None
+    assert person.get_organization_role(organization) is None
+
+    session = APIClient()
+    session.credentials(HTTP_AUTHORIZATION=f"Bearer {answer.json()['access']}")
+    about = session.get("/accounts/user-info/")
+    assert about.status_code == status.HTTP_200_OK, about.json()
+    refused = session.get(MEMBERS_URL, HTTP_X_ORGANIZATION_ID=str(organization.pk))
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.json()
+
+
+@pytest.mark.usefixtures("own_server")
+def test_a_cancelled_invitation_to_a_workspace_lets_nobody_in_by_another_link(
+    auth_client, organization, workspace, mailed, neighbour, commit_callbacks
+):
+    """The older address gives the workspace when it invites, not when accepted."""
+    with (
+        patch("accounts.views.workspace_management.email_helper"),
+        commit_callbacks(),
+    ):
+        answer = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [EMAIL],
+                "role": "workspace_member",
+                "workspace_ids": [str(workspace.id)],
+            },
+            format="json",
+        )
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    person = User.objects.get(email=EMAIL)
+    assert person.organization == organization
+    invite = OrganizationInvite.objects.get(organization=organization)
+    _invite_from(neighbour, commit_callbacks)
+    cancelled = auth_client.delete(
+        CANCEL_URL, {"invite_id": str(invite.id)}, format="json"
+    )
+    assert cancelled.status_code == status.HTTP_200_OK, cancelled.json()
+
+    accepted = _accept(mailed["Neighbour"])
+
+    assert accepted.status_code == status.HTTP_200_OK, accepted.json()
+    person = User.objects.get(email=EMAIL)
+    assert person.organization == neighbour[1]
+    assert person.get_membership_level(organization) is None
+    assert not person.can_access_workspace(workspace)
+
+
+@pytest.mark.usefixtures("own_server")
+def test_a_link_lets_the_person_into_the_organization_that_mailed_it(
+    auth_client, organization, invite, mailed, neighbour, commit_callbacks
+):
+    """The other invitation keeps waiting; the organization joined is the home."""
+    offer = _invite_from(neighbour, commit_callbacks)
+    # A home organization without a membership row grants by the old fields alone.
+    OrganizationMembership._base_manager.filter(
+        user__email=EMAIL, organization=organization
+    ).delete()
+
+    assert _accept(mailed["Neighbour"]).status_code == status.HTTP_200_OK
+
+    offer.refresh_from_db()
+    invite.refresh_from_db()
+    assert offer.status == InviteStatus.ACCEPTED
+    assert invite.status == InviteStatus.PENDING
+    person = User.objects.get(email=EMAIL)
+    assert person.get_membership_level(neighbour[1]) == Level.VIEWER
+    assert person.get_membership_level(organization) is None
+
+    # It can still be accepted, now by a person who has an account.
+    auth_client.post(RESEND_URL, {"invite_id": str(invite.id)}, format="json")
+    invite.refresh_from_db()
+    invite.accept(person)
+    assert person.get_membership_level(organization) == Level.VIEWER
+
+
+@pytest.mark.usefixtures("own_server", "invite")
+@pytest.mark.parametrize("one_inviter", [False, True])
+def test_who_joins_by_another_organizations_link_counts_as_invited(
+    user, mailed, neighbour, commit_callbacks, one_inviter
+):
+    """An invited person is not asked to set the organization up."""
+    offer = _invite_from(neighbour, commit_callbacks)
+    if one_inviter:
+        OrganizationInvite.objects.filter(pk=offer.pk).update(invited_by=user)
+        offer.refresh_from_db()
+
+    accepted = _accept(mailed["Neighbour"])
+
+    assert accepted.status_code == status.HTTP_200_OK, accepted.json()
+    person = User.objects.get(email=EMAIL)
+    assert person.organization == neighbour[1]
+    assert person.invited_by_id == offer.invited_by_id
+    session = APIClient()
+    session.credentials(HTTP_AUTHORIZATION=f"Bearer {accepted.json()['access']}")
+    about = session.get("/accounts/user-info/").json()
+    assert about["get_started_completed"] is True
+    checks = session.get("/accounts/first-checks/").json()["result"]
+    assert checks and all(checks.values()), checks
 
 
 @pytest.mark.usefixtures("own_server")

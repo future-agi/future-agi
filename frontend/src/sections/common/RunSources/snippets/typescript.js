@@ -105,6 +105,19 @@ export function npmPackages(entry) {
 
 const isManual = (entry) => entry?.custom === true;
 
+/**
+ * The install's trace collector base URL (FI_COLLECTOR_PUBLIC_URL, OTLP/HTTP:
+ * http://localhost:4318 on Standalone), baked in as the FI_TRACES_URL default
+ * when it is known. @traceai/fi-core posts spans to <base>/tracer/v1/traces,
+ * which the collector serves and the API at FI_BASE_URL does not. Only a
+ * plain http(s) origin is kept: a placeholder or anything odd bakes in nothing.
+ */
+function collectorBase(url) {
+  const text = String(url ?? "").trim();
+  if (!/^https?:\/\/[A-Za-z0-9.\-[\]:]+\/?$/.test(text)) return "";
+  return text.replace(/\/$/, "");
+}
+
 function defaults(ids = {}) {
   return {
     datasetId: ids.datasetId ?? "",
@@ -115,6 +128,7 @@ function defaults(ids = {}) {
     inputColumn: ids.inputColumn || "input",
     tries: Math.max(1, Number(ids.tries) || 1),
     agentName: agentSlug(ids.agentName || "support_agent"),
+    collectorUrl: collectorBase(ids.collectorUrl),
   };
 }
 
@@ -434,7 +448,7 @@ const TS_PROTOCOL = Object.freeze([
   "}",
   "",
   "async function saveSnapshot(rows: Row[], parent: string, columnOrder: string[]) {",
-  "  // a version of the rows this run picked, so each one gets an example id",
+  "  // a version of this dataset's rows, so each one gets an example id",
   "  const items = rows.map(({ id, ...input }) => ({ input, legacy_row_id: id }));",
   "  const { result } = await api(",
   '    "POST",',
@@ -1084,6 +1098,9 @@ export function traceUploadScriptTs({ entry, ids }) {
   const L = [];
   L.push(...c(UPLOAD_HEADER));
   L.push(
+    "// Set FI_TRACES_URL to the trace collector's base URL to export spans.",
+  );
+  L.push(
     ...c(
       `${TS_FILE} · run ${d.runLabel} (${entry?.name ?? "your code"}) on "${d.datasetName}"`,
     ),
@@ -1116,6 +1133,19 @@ export function traceUploadScriptTs({ entry, ids }) {
   L.push(...(fw.imports ?? []));
   L.push("");
   L.push(`const FI_BASE_URL = process.env.FI_BASE_URL ?? ${lit(FI_BASE_URL)};`);
+  if (d.collectorUrl) {
+    const single = `const TRACES_URL = (process.env.FI_TRACES_URL ?? "").trim() || ${lit(d.collectorUrl)};`;
+    if (single.length <= MAX_LINE) {
+      L.push(single);
+    } else {
+      L.push('const TRACES_URL = (process.env.FI_TRACES_URL ?? "").trim()');
+      L.push(`  || ${lit(d.collectorUrl)};`);
+    }
+  } else {
+    L.push(
+      'const TRACES_URL = (process.env.FI_TRACES_URL ?? "").trim(); // trace collector',
+    );
+  }
   L.push(`const DATASET_ID = ${lit(d.datasetId)};`);
   L.push(`const EXPERIMENT_ID = ${lit(d.experimentId)};`);
   L.push(`let RUN_ID = ${lit(d.runId)}; // --run; empty: a new run id`);
@@ -1464,35 +1494,39 @@ export function traceUploadScriptTs({ entry, ids }) {
       '      attributes["graph.node.id"] = "target"; // set graph.node.* per step',
     );
   L.push("      const started = Date.now();");
-  L.push("      const done = await context.with(ctx, () =>");
-  L.push(
-    '        tracer.startActiveSpan("row", { attributes }, async (span: any) => {',
-  );
-  L.push("          const traceId = span.spanContext().traceId;");
-  L.push("          try {");
+  L.push("      const runTry = async (traceId: string | null) => {");
+  L.push("        try {");
   const call = String(a.call).replace(/^await /, "");
-  const outLine = `            const out: any = await withTimeout(async () => ${call}, timeoutS);`;
+  const outLine = `          const out: any = await withTimeout(async () => ${call}, timeoutS);`;
   if (outLine.length > MAX_LINE) {
-    L.push("            const out: any = await withTimeout(");
-    L.push(`              async () => ${call},`);
-    L.push("              timeoutS,");
-    L.push("            );");
+    L.push("          const out: any = await withTimeout(");
+    L.push(`            async () => ${call},`);
+    L.push("            timeoutS,");
+    L.push("          );");
   } else L.push(outLine);
-  L.push(`            const output = ${a.output};`);
-  L.push("            return {");
-  L.push("              output,");
-  L.push("              error: null,");
-  L.push("              traceId,");
-  L.push("              cost: costOf(out),");
-  L.push("            };");
-  L.push("          } catch (err) {");
+  L.push(`          const output = ${a.output};`);
   L.push(
-    "            return { output: null, error: String(err), traceId, cost: 0 };",
+    "          return { output, error: null, traceId, cost: costOf(out) };",
   );
-  L.push("          } finally {");
-  L.push("            span.end();");
-  L.push("          }");
-  L.push("        }),");
+  L.push("        } catch (err) {");
+  L.push(
+    "          return { output: null, error: String(err), traceId, cost: 0 };",
+  );
+  L.push("        }");
+  L.push("      };");
+  L.push("      const done = await context.with(ctx, () =>");
+  L.push("        tracer");
+  L.push(
+    '          ? tracer.startActiveSpan("row", { attributes }, async (span: any) => {',
+  );
+  L.push("              const traceId = span.spanContext().traceId;");
+  L.push("              try {");
+  L.push("                return await runTry(traceId);");
+  L.push("              } finally {");
+  L.push("                span.end();");
+  L.push("              }");
+  L.push("            })");
+  L.push("          : runTry(null),");
   L.push("      );");
 
   L.push("      const result: any = {");
@@ -1615,36 +1649,45 @@ export function traceUploadScriptTs({ entry, ids }) {
   L.push(
     "  const named = earlyTable && selectNamedRows(earlyTable.rows, which);",
   );
-  if (quiet) {
-    L.push("  // --dry-run sends nothing to Future AGI: no tracer provider");
-    L.push("  const tracerProvider = dryRun");
-    L.push("    ? null");
-    L.push("    : register({");
-    L.push("        projectType: ProjectType.EXPERIMENT,");
-    L.push("        projectName: PROJECT_NAME,");
-    L.push("        projectVersionName: RUN_LABEL,");
-    L.push("        setGlobalTracerProvider: true,");
-    L.push("      });");
-    if (fw.afterRegister?.length) {
-      L.push("  if (tracerProvider) {");
-      L.push(...fw.afterRegister.map((x) => `  ${x}`));
-      L.push("  }");
-    }
-    L.push("  const tracer = tracerProvider");
-    L.push('    ? tracerProvider.getTracer("run_and_upload")');
-    L.push(
-      '    : trace.getTracer("dry-run"); // no provider: nothing is exported',
-    );
-  } else {
-    L.push("  const tracerProvider = register({");
-    L.push("    projectType: ProjectType.EXPERIMENT,");
-    L.push("    projectName: PROJECT_NAME,");
-    L.push("    projectVersionName: RUN_LABEL,");
-    L.push("    setGlobalTracerProvider: true,");
-    L.push("  });");
-    L.push(...(fw.afterRegister ?? []));
-    L.push('  const tracer = tracerProvider.getTracer("run_and_upload");');
+  L.push("  let tracerProvider: any = null;");
+  L.push("  let tracer: any = null;");
+  L.push("  const tracesUrl = TRACES_URL;");
+  L.push("  if (dryRun) {");
+  L.push("    // nothing leaves this machine: no traces");
+  if (quiet)
+    L.push('    tracer = trace.getTracer("dry-run"); // nothing is exported');
+  L.push("  } else if (!tracesUrl) {");
+  L.push("    console.log(");
+  L.push(
+    '      "Skipping span export: to export spans, set FI_TRACES_URL to your" +',
+  );
+  L.push(
+    '        " trace collector\'s URL (http://localhost:4318 on a local install).",',
+  );
+  L.push("    );");
+  L.push("  } else {");
+  L.push(
+    "    // @traceai/fi-core 1.4+ reads FI_TRACES_URL; older versions read FI_BASE_URL.",
+  );
+  L.push("    const uploadBase = process.env.FI_BASE_URL;");
+  L.push("    process.env.FI_TRACES_URL = tracesUrl;");
+  L.push("    process.env.FI_BASE_URL = tracesUrl;");
+  L.push("    try {");
+  L.push("      tracerProvider = register({");
+  L.push("        projectType: ProjectType.EXPERIMENT,");
+  L.push("        projectName: PROJECT_NAME,");
+  L.push("        projectVersionName: RUN_LABEL,");
+  L.push("        setGlobalTracerProvider: true,");
+  L.push("      });");
+  L.push("    } finally {");
+  L.push("      if (uploadBase === undefined) delete process.env.FI_BASE_URL;");
+  L.push("      else process.env.FI_BASE_URL = uploadBase;");
+  L.push("    }");
+  if (fw.afterRegister?.length) {
+    L.push(...fw.afterRegister.map((x) => `  ${x}`));
   }
+  L.push('    tracer = tracerProvider.getTracer("run_and_upload");');
+  L.push("  }");
   if (fw.wrap) {
     L.push("  const loaded = await loadAgent(spec);");
     L.push(...fw.wrap);
@@ -1685,7 +1728,13 @@ export function traceUploadScriptTs({ entry, ids }) {
   L.push("    (!VERSION_ID || rows.some((r) =>");
   L.push("      !EXAMPLE_IDS.has(r.id) || !matchesInput(r, columnOrder)))");
   L.push("  ) {");
-  L.push("    VERSION_ID = await saveSnapshot(rows, VERSION_ID, columnOrder);");
+  L.push(
+    "    // Snapshot all live rows so --limit N never leaves a partial version.",
+  );
+  L.push("    const snapshot = fetched.length <= MAX_TRIES ? fetched : rows;");
+  L.push(
+    "    VERSION_ID = await saveSnapshot(snapshot, VERSION_ID, columnOrder);",
+  );
   L.push("    EXAMPLE_IDS = await exampleIds(VERSION_ID);");
   L.push("  }");
   L.push('  if (which === "failed" || which === "new") {');
@@ -1716,13 +1765,17 @@ export function traceUploadScriptTs({ entry, ids }) {
   L.push("  });");
   // A trace export that fails (a wrong FI_TRACES_URL, a collector that is
   // down) must not lose the results: say so, then upload them anyway.
-  L.push("  try {");
-  L.push(`    await tracerProvider${quiet ? "?" : ""}.forceFlush();`);
-  L.push("  } catch (err) {");
-  L.push('    const why = String(err).split("\\n")[0];');
+  L.push("  if (tracerProvider) {");
+  L.push("    try {");
+  L.push("      await tracerProvider.forceFlush();");
+  L.push("    } catch (err) {");
+  L.push('      const why = String(err).split("\\n")[0];');
+  L.push("      console.error(");
   L.push(
-    "    console.error(`traces not all sent (${why}); uploading the results anyway`);",
+    "        `traces not all sent (${why}); uploading the results anyway`,",
   );
+  L.push("      );");
+  L.push("    }");
   L.push("  }");
   L.push(...(fw.shutdown ?? []));
   L.push("  await upload(results, dryRun);");
@@ -1778,6 +1831,8 @@ export function traceUploadStepsTs({ entry, ids }) {
   return {
     fileName: TS_FILE,
     file,
+    // The collector address baked in as the FI_TRACES_URL default, or "".
+    collectorUrl: collectorBase(ids?.collectorUrl),
     // options-truth L3 G4 fix 5: the first picked row (`--rows T5 --limit 1`)
     tryCommand: cmd({ ...form, rows: firstRow(f?.rows), limit: 1, ...ns }),
     runCommand: run,

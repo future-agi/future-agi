@@ -29,6 +29,7 @@ import DraggableColResizer from "src/components/draggable-col-resizer";
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -1269,7 +1270,7 @@ const TracingTestMode = React.forwardRef(
           endpoints.project.getTrace(sessionFirstTraceId),
           { params: { project_id: selectedProjectId } },
         );
-        const r = resp.data?.result || {};
+        const r = requireAllSpans(resp.data?.result) || {};
         return {
           trace: r.trace,
           spans: sortSpansForMapping(
@@ -1364,7 +1365,7 @@ const TracingTestMode = React.forwardRef(
                 signal: controller.signal,
               },
             );
-            const traceResult = data?.result;
+            const traceResult = requireAllSpans(data?.result);
 
             const spans = traceResult?.observation_spans;
             const traceInfo = traceResult?.trace || {};

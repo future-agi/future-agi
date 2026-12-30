@@ -616,6 +616,10 @@ type EnrichedModelObject struct {
 	Mode              string                `json:"mode,omitempty"`
 	Deprecated        bool                  `json:"deprecated,omitempty"`
 	FallbackProviders []string              `json:"fallback_providers,omitempty"`
+	// BillingMode identifies the billing path for this model (for example, "byos").
+	BillingMode string `json:"billing_mode,omitempty"`
+	// AccountPool marks models supplied by a connected account pool.
+	AccountPool bool `json:"account_pool,omitempty"`
 }
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).

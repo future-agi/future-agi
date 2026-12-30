@@ -174,6 +174,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 	}
 
 	var msgs []models.Message
+	// openCalls has the IDs of the calls that still wait for their output. An
+	// output names its call by ID alone, so no two calls may wait under one ID.
+	// Some servers use an ID again in a later turn: an answered call frees its ID.
+	openCalls := make(map[string]bool)
 	var pendingReasoning strings.Builder
 	flushReasoningToAssistant := func() {
 		if pendingReasoning.Len() == 0 {
@@ -204,7 +208,7 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if role == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: message role is required", i))
 			}
-			content, err := translateMessageContent(item.Content)
+			content, err := translateMessageContent(role, item.Content)
 			if err != nil {
 				return nil, err
 			}
@@ -228,6 +232,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if callID == "" {
 				callID = models.NewToolCallID()
 			}
+			if openCalls[callID] {
+				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call repeats the call_id of an earlier function_call that has no function_call_output yet", i))
+			}
+			openCalls[callID] = true
 			args := item.Arguments
 			if strings.TrimSpace(args) == "" {
 				args = "{}"
@@ -268,6 +276,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if callID == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output requires call_id", i))
 			}
+			if !openCalls[callID] {
+				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output must have the call_id of an earlier function_call that has no output yet", i))
+			}
+			delete(openCalls, callID)
 			outStr, err := extractFunctionCallOutput(item.Output)
 			if err != nil {
 				return nil, err
@@ -313,7 +325,7 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 	return msgs, nil
 }
 
-func translateMessageContent(raw json.RawMessage) (json.RawMessage, error) {
+func translateMessageContent(role string, raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return json.RawMessage(`""`), nil
@@ -384,12 +396,25 @@ func translateMessageContent(raw json.RawMessage) (json.RawMessage, error) {
 				}
 				return nil, models.ErrBadRequest("invalid_input", "input_file requires file_data or file_url")
 			}
+			fileURL := models.FileLink(p.FileURL)
+			if fileURL == "" && strings.TrimSpace(p.FileURL) != "" {
+				return nil, models.ErrBadRequest("invalid_input", "input_file file_url must be an http:// or https:// URL")
+			}
+			if fileURL != "" && role != "user" {
+				// Anthropic and Gemini take instructions as text only, and no
+				// provider takes a file in an earlier answer. File data in the
+				// same part does not change this: the link would be lost.
+				return nil, models.ErrBadRequest(
+					"unsupported_responses_feature",
+					"input_file with file_url is only supported in user messages when translating /v1/responses to a non-native provider",
+				)
+			}
 			fileObj := map[string]any{}
 			if p.FileData != "" {
 				fileObj["file_data"] = p.FileData
 			}
-			if p.FileURL != "" {
-				fileObj["file_url"] = p.FileURL
+			if fileURL != "" {
+				fileObj["file_url"] = fileURL
 			}
 			if p.Filename != "" {
 				fileObj["filename"] = p.Filename

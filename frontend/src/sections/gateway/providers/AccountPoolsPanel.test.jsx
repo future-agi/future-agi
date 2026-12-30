@@ -223,8 +223,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "xai",
       "kimi",
       "qwen",
-      "devin",
-      "meta",
       "azure",
       "custom",
     ]);
@@ -331,6 +329,41 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "/agentcc/account-pools/a3",
       { scope: "workspace_pool" },
       expect.anything(),
+    );
+  });
+
+  it("supports the prefix-sticky strategy and fallback policy for an admin", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    expect(fallbackToggle).toBeChecked();
+    expect(fallbackToggle).toBeEnabled();
+    await userEvent.click(fallbackToggle);
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { fallback_to_byok: false },
+        expect.anything(),
+      ),
+    );
+
+    const strategySelect = screen.getByRole("combobox", {
+      name: /Balancing strategy/i,
+    });
+    await waitFor(() =>
+      expect(strategySelect).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    await userEvent.click(strategySelect);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Prefix-sticky" }),
+    );
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { strategy: "prefix_sticky" },
+        expect.anything(),
+      ),
     );
   });
 
@@ -537,7 +570,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(
       screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret"),
     ).toBeNull();
-    expect(screen.getByText("No limit set")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting live usage")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
     expect(api.patch).toHaveBeenCalledWith(

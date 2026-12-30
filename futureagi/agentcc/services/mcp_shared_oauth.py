@@ -130,9 +130,11 @@ def store(state, tokens) -> tuple[AgentccMCPCredential, bool]:
         if current is not None and current.kind == Kind.OAUTH:
             for name, value in fields.items():
                 setattr(current, name, value)
+            # Whose account it is now: the vendor cleanup compares the person.
+            current.created_by_id = state.user_id
             current.version += 1
             current.rotated_at = timezone.now()
-            current.save(update_fields=[*fields, "version", "rotated_at"])
+            current.save(update_fields=[*fields, "created_by", "version", "rotated_at"])
         else:
             if current is not None:
                 # A key stored by hand in the server's shared slot: replaced.

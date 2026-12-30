@@ -28,14 +28,21 @@ import (
 // return its cited vendor descriptor and dedicated vendor verification key.
 // AdminScope runs AFTER admin auth and must authorize the actor/agent/connection;
 // for connector discovery Agent is empty. It must not trust public actor headers.
+// ConnectedApps runs after admin auth and lists only what the org itself has
+// connected, never a person's own connection.
 // Organizations includes orgs with queued jobs even after connection revocation.
 type ConnectorTriggerControlPlane interface {
 	ct.BindingResolver
 	ct.SigningKeys
 	ResolveEndpoint(context.Context, string) (ct.Endpoint, ct.Vendor, []byte, error)
 	AdminScope(context.Context, *http.Request, string, string, string) (ct.Scope, error)
+	ConnectedApps(context.Context, *http.Request, string) ([]ct.ConnectedApp, error)
 	Organizations(context.Context) ([]string, error)
 }
+
+// everyConnector asks the events route for all connected apps of the org. No
+// connection can have this id: an id starts with a letter or a digit.
+const everyConnector = "-"
 
 // SetConnectorTriggers is startup-only, before serving requests.
 func (s *Server) SetConnectorTriggers(service *ct.Service, control ConnectorTriggerControlPlane) {
@@ -283,6 +290,11 @@ func (s *Server) connectorTriggerAdmin(action string) http.HandlerFunc {
 		org, agent, connector := q.Get("orgId"), q.Get("agentId"), ""
 		if action == "events" {
 			agent, connector = "", q.Get("connectorId")
+			if connector == everyConnector {
+				apps, err := s.triggerControlPlane.ConnectedApps(r.Context(), r, org)
+				triggerReply(w, 200, apps, err)
+				return
+			}
 		}
 		scope, err := s.triggerControlPlane.AdminScope(r.Context(), r, org, agent, connector)
 		if err != nil {

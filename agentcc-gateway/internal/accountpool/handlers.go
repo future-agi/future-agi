@@ -1,11 +1,14 @@
 package accountpool
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
@@ -256,6 +259,29 @@ func (h *HTTPHandler) SaveOAuthClientConfig(w http.ResponseWriter, r *http.Reque
 	writePoolJSON(w, http.StatusOK, view)
 }
 
+// DeleteOAuthClientConfig handles DELETE /-/account-pools/oauth/client-config/{provider}.
+func (h *HTTPHandler) DeleteOAuthClientConfig(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	const marker = "/oauth/client-config/"
+	idx := strings.Index(r.URL.Path, marker)
+	provider := ""
+	if idx >= 0 {
+		provider = strings.Trim(strings.TrimPrefix(r.URL.Path[idx+len(marker):], "/"), " ")
+	}
+	if provider == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "provider is required")
+		return
+	}
+	if err := h.mgr.DeleteOAuthClientConfig(caller, provider); err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{"deleted": true, "provider": provider})
+}
+
 // OAuthCallback handles GET /v1/account-pools/oauth/callback.
 func (h *HTTPHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)
@@ -380,7 +406,7 @@ func (h *HTTPHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	writePoolJSON(w, http.StatusOK, h.mgr.GetPolicy(caller.WorkspaceID))
 }
 
-// UpdatePolicy handles POST /v1/account-pools/policy.
+// UpdatePolicy handles POST or PUT /v1/account-pools/policy.
 func (h *HTTPHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)
 	if !ok {
@@ -519,4 +545,340 @@ func writePoolJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (h *HTTPHandler) GetUsage(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id := extractAccountIDFromSubpath(r, "/usage")
+	if id == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
+		return
+	}
+	view, err := h.mgr.GetAccount(caller, id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{"account_id": id, "quota": view.Quota})
+}
+func (h *HTTPHandler) RefreshUsage(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id := extractAccountIDFromSubpath(r, "/usage/refresh")
+	if id == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
+		return
+	}
+	_, err := h.mgr.GetAccount(caller, id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	acct, exists := h.mgr.store.Get(id)
+	if !exists || acct.WorkspaceID != caller.WorkspaceID {
+		writePoolError(w, http.StatusNotFound, "not_found", "Account not found")
+		return
+	}
+	if !CanAccess(caller, acct) {
+		writePoolError(w, http.StatusForbidden, "forbidden", "Insufficient permissions for this account")
+		return
+	}
+	quota, cached, source, probeErr := h.mgr.refreshUsage(r.Context(), acct)
+	if probeErr != nil {
+		// Probe failures are honest and visible, while retaining any prior quota.
+		if quota.UsageSource == "" {
+			quota.UsageSource = source
+		}
+		writePoolJSON(w, http.StatusOK, map[string]any{
+			"account_id": id, "quota": quota, "refreshed": false, "cached": cached,
+			"usage_source": source, "probe_error": sanitizeUsageProbeError(source, probeErr), "next_refresh_after_seconds": 30,
+		})
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{
+		"account_id": id, "quota": quota, "refreshed": true, "cached": cached,
+		"usage_source": source, "next_refresh_after_seconds": 30,
+	})
+}
+
+func sanitizeUsageProbeError(source string, err error) string {
+	switch source {
+	case "unsupported_provider":
+		return "provider has no live usage endpoint"
+	case "upstream_probe_error":
+		return "upstream usage probe failed"
+	case "probe_error":
+		return "unable to refresh account usage"
+	default:
+		if err != nil {
+			return "usage refresh failed"
+		}
+		return ""
+	}
+}
+
+// refreshUsage performs a provider-specific live usage probe, with a per-account
+// 30 second cache floor to prevent refresh storms. Failed probes are cached too.
+func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapshot, bool, string, error) {
+	if acct == nil {
+		return QuotaSnapshot{}, false, "probe_error", fmt.Errorf("account not found")
+	}
+	now := m.now().UTC()
+	m.usageMu.Lock()
+	if m.usageRefresh != nil {
+		if prev, ok := m.usageRefresh[acct.ID]; ok && now.Sub(prev.at) < 30*time.Second {
+			m.usageMu.Unlock()
+			return prev.quota, true, prev.source, prev.err
+		}
+	}
+	if m.usageInflight == nil {
+		m.usageInflight = make(map[string]chan struct{})
+	}
+	if wait, ok := m.usageInflight[acct.ID]; ok {
+		m.usageMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return m.quota.Snapshot(acct), false, "probe_error", ctx.Err()
+		}
+		return m.refreshUsage(ctx, acct)
+	}
+	wait := make(chan struct{})
+	m.usageInflight[acct.ID] = wait
+	m.usageMu.Unlock()
+	defer func() {
+		m.usageMu.Lock()
+		if cur, ok := m.usageInflight[acct.ID]; ok && cur == wait {
+			delete(m.usageInflight, acct.ID)
+			close(wait)
+		}
+		m.usageMu.Unlock()
+	}()
+
+	isCodex := IsCodexOAuthAccount(acct, CredentialMaterial{})
+	isAnthropic := !isCodex && (strings.EqualFold(strings.TrimSpace(acct.Provider), "anthropic") ||
+		strings.EqualFold(strings.TrimSpace(acct.OAuthProvider), "anthropic") ||
+		strings.EqualFold(strings.TrimSpace(acct.OAuthProvider), "anthropic-oauth"))
+	base := ""
+	switch {
+	case isCodex:
+		base = "https://chatgpt.com/backend-api/wham/usage"
+		if m.providerBaseOverrides != nil {
+			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["codex-usage"]), "/"); ov != "" {
+				base = ov + "/backend-api/wham/usage"
+			}
+		}
+	case isAnthropic:
+		base = "https://api.anthropic.com/api/oauth/usage"
+		if m.providerBaseOverrides != nil {
+			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["anthropic-usage"]), "/"); ov != "" {
+				base = ov + "/api/oauth/usage"
+			}
+		}
+	default:
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "unsupported_provider", fmt.Errorf("provider has no live usage endpoint"))
+	}
+	if m.refreshClient == nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "probe_error", fmt.Errorf("usage refresh HTTP client unavailable"))
+	}
+	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
+	if err == nil && mat.ActiveSecret() == "" {
+		err = fmt.Errorf("account credentials are empty")
+	}
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "probe_error", err)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, base, nil)
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "probe_error", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+mat.ActiveSecret())
+	if isAnthropic {
+		req.Header.Set("anthropic-beta", AnthropicOAuthBetaHeader)
+	}
+	if isCodex {
+		req.Header.Set("originator", codexOriginatorHeader)
+		req.Header.Set("User-Agent", codexUserAgentHeader)
+	}
+	if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
+		req.Header.Set("ChatGPT-Account-Id", id)
+	} else if id := strings.TrimSpace(mat.ChatGPTAccountID); id != "" {
+		req.Header.Set("ChatGPT-Account-Id", id)
+	}
+	resp, err := m.refreshClient.Do(req)
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", err)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if readErr != nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", readErr)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", fmt.Errorf("upstream usage returned HTTP %d", resp.StatusCode))
+	}
+	upd, parseErr := parseUsageProbePayload(body, isAnthropic, isCodex, now)
+	if parseErr != nil {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", parseErr)
+	}
+	upd.Source = "upstream_probe"
+	upd.SyncedAt = now
+	m.quota.ApplyUsageProbe(acct.ID, upd)
+	quota := m.quota.Snapshot(acct)
+	return m.cacheUsageProbe(acct.ID, quota, false, "upstream_probe", nil)
+}
+
+func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Time) (UsageProbeUpdate, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return UsageProbeUpdate{}, fmt.Errorf("invalid upstream usage JSON")
+	}
+	var upd UsageProbeUpdate
+	if v, ok := raw["plan_type"].(string); ok {
+		upd.PlanType = strings.TrimSpace(v)
+	}
+	if v, ok := raw["overage_status"].(string); ok {
+		upd.OverageStatus = strings.TrimSpace(v)
+	}
+
+	if isAnthropic {
+		var anth struct {
+			FiveHour *struct {
+				Utilization *float64 `json:"utilization"`
+				ResetsAt    string   `json:"resets_at"`
+				Status      string   `json:"status"`
+			} `json:"five_hour"`
+			SevenDay *struct {
+				Utilization *float64 `json:"utilization"`
+				ResetsAt    string   `json:"resets_at"`
+				Status      string   `json:"status"`
+			} `json:"seven_day"`
+			ExtraUsage *struct {
+				IsEnabled *bool  `json:"is_enabled"`
+				Status    string `json:"status"`
+			} `json:"extra_usage"`
+		}
+		if json.Unmarshal(body, &anth) == nil {
+			addAnthWindow := func(name string, winSec int64, util *float64, resetsAt, status string) {
+				if util == nil && strings.TrimSpace(resetsAt) == "" && strings.TrimSpace(status) == "" {
+					return
+				}
+				w := QuotaWindow{Name: name, WindowSeconds: winSec, Status: strings.TrimSpace(status)}
+				if util != nil {
+					used := clampPct(*util)
+					w.UsedPct = used
+					w.RemainingPct = round2(100 - used)
+				}
+				if t, ok := parseResetHeader(resetsAt, now); ok {
+					w.ResetsAt = &t
+					if t.After(now) {
+						w.ResetAfterSec = int64(t.Sub(now).Seconds())
+					}
+				}
+				upd.Windows = append(upd.Windows, w)
+			}
+			if anth.FiveHour != nil {
+				addAnthWindow("5h", 18000, anth.FiveHour.Utilization, anth.FiveHour.ResetsAt, anth.FiveHour.Status)
+			}
+			if anth.SevenDay != nil {
+				addAnthWindow("7d", 604800, anth.SevenDay.Utilization, anth.SevenDay.ResetsAt, anth.SevenDay.Status)
+			}
+			if anth.ExtraUsage != nil && upd.OverageStatus == "" {
+				if s := strings.TrimSpace(anth.ExtraUsage.Status); s != "" {
+					upd.OverageStatus = s
+				} else if anth.ExtraUsage.IsEnabled != nil {
+					if *anth.ExtraUsage.IsEnabled {
+						upd.OverageStatus = "enabled"
+					} else {
+						upd.OverageStatus = "disabled"
+					}
+				}
+			}
+		}
+	}
+
+	if isCodex {
+		type codexWindow struct {
+			UsedPercent        *float64        `json:"used_percent"`
+			LimitWindowSeconds int64           `json:"limit_window_seconds"`
+			ResetAfterSeconds  int64           `json:"reset_after_seconds"`
+			ResetAt            json.RawMessage `json:"reset_at"`
+		}
+		var codex struct {
+			PlanType  string `json:"plan_type"`
+			RateLimit *struct {
+				Allowed         *bool        `json:"allowed"`
+				LimitReached    *bool        `json:"limit_reached"`
+				PrimaryWindow   *codexWindow `json:"primary_window"`
+				SecondaryWindow *codexWindow `json:"secondary_window"`
+			} `json:"rate_limit"`
+		}
+		if json.Unmarshal(body, &codex) == nil {
+			if strings.TrimSpace(codex.PlanType) != "" {
+				upd.PlanType = strings.TrimSpace(codex.PlanType)
+			}
+			if codex.RateLimit != nil {
+				rlStatus := ""
+				if codex.RateLimit.LimitReached != nil && *codex.RateLimit.LimitReached {
+					rlStatus = "rejected"
+				} else if codex.RateLimit.Allowed != nil && *codex.RateLimit.Allowed {
+					rlStatus = "allowed"
+				}
+				addCodexWindow := func(name string, cw *codexWindow) {
+					if cw == nil {
+						return
+					}
+					w := QuotaWindow{
+						Name:          name,
+						WindowSeconds: cw.LimitWindowSeconds,
+						ResetAfterSec: cw.ResetAfterSeconds,
+						Status:        rlStatus,
+					}
+					if cw.UsedPercent != nil {
+						used := clampPct(*cw.UsedPercent)
+						w.UsedPct = used
+						w.RemainingPct = round2(100 - used)
+					}
+					if len(cw.ResetAt) > 0 && string(cw.ResetAt) != "null" {
+						var s string
+						if json.Unmarshal(cw.ResetAt, &s) != nil {
+							s = strings.TrimSpace(string(cw.ResetAt))
+						}
+						if t, ok := parseResetHeader(s, now); ok {
+							w.ResetsAt = &t
+							if w.ResetAfterSec == 0 && t.After(now) {
+								w.ResetAfterSec = int64(t.Sub(now).Seconds())
+							}
+						}
+					}
+					if w.ResetsAt == nil && cw.ResetAfterSeconds > 0 {
+						t := now.Add(time.Duration(cw.ResetAfterSeconds) * time.Second)
+						w.ResetsAt = &t
+					}
+					upd.Windows = append(upd.Windows, w)
+				}
+				addCodexWindow("primary", codex.RateLimit.PrimaryWindow)
+				addCodexWindow("secondary", codex.RateLimit.SecondaryWindow)
+			}
+		}
+	}
+	return upd, nil
+}
+
+func (m *Manager) cacheUsageProbe(id string, quota QuotaSnapshot, cached bool, source string, probeErr error) (QuotaSnapshot, bool, string, error) {
+	m.usageMu.Lock()
+	defer m.usageMu.Unlock()
+	if m.usageRefresh == nil {
+		m.usageRefresh = make(map[string]usageRefreshResult)
+	}
+	m.usageRefresh[id] = usageRefreshResult{at: m.now().UTC(), quota: quota, source: source, err: probeErr}
+	return quota, cached, source, probeErr
 }

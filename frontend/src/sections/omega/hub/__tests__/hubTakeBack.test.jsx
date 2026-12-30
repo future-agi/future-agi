@@ -307,6 +307,55 @@ describe("a publisher takes back what they published", () => {
     },
   );
 
+  it.each([
+    ["stays where they went", "/dashboard/hub?kind=agent"],
+    ["goes on to the new address", null],
+  ])("after a move a person %s", async (_what, to) => {
+    let answer;
+    const moved = { ref: "future-agi/weather-agent", status: "listed" };
+    serve({
+      me: meMaintainer,
+      extra: [
+        [
+          "post",
+          "/omega-hub/v1/review/entries/future-agi/first-agent/move",
+          () =>
+            new Promise((resolve) => {
+              answer = () => resolve(moved);
+            }),
+        ],
+      ],
+    });
+    renderAt(
+      <>
+        <HubEntryPage />
+        <Link to={to || AT}>Go away</Link>
+      </>,
+      { path: "/dashboard/hub/:publisher/:name/:tab?", at: AT },
+    );
+    const dialog = await pick("Move or rename");
+    fireEvent.change(within(dialog).getByLabelText("New name (optional)"), {
+      target: { value: "weather-agent" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Note/), {
+      target: { value: "The publisher asked for it." },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(answer).toBeTypeOf("function"));
+    const address = () => screen.getByTestId("location").textContent;
+    if (to) {
+      fireEvent.click(screen.getByText("Go away"));
+      await waitFor(() => expect(address()).toBe(to));
+    }
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 300);
+      });
+    });
+    expect(address()).toBe(to || "/dashboard/hub/future-agi/weather-agent");
+  });
+
   it("still speaks of the yank while its box closes", async () => {
     let yanked = false;
     serve({

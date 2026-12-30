@@ -453,6 +453,11 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
     ):
         if rec.gateway_account_id in present or not rec.encrypted_credentials:
             continue
+        # Rehydration is an organization-admin recovery path. Personal records
+        # belong to their original member and must never be replayed into the
+        # shared gateway pool during another member's visit.
+        if (str(rec.scope or "").strip().lower() or "personal") == "personal":
+            continue
         if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
             continue
         user_models = _normalize_model_ids(getattr(rec, "user_models", None))
@@ -482,14 +487,25 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        creds = payload["credentials"]
+        if isinstance(creds, dict):
+            if creds.get("access_token"):
+                payload["oauth_access_token"] = creds["access_token"]
+            if creds.get("refresh_token"):
+                payload["oauth_refresh_token"] = creds["refresh_token"]
         base_url = str(getattr(rec, "base_url", "") or "").strip()
         if base_url:
             payload["base_url"] = base_url
         try:
+            owner_headers = dict(headers or {})
+            owner_id = str(rec.owner_user_id or "")
+            if owner_id:
+                owner_headers["X-Account-Pool-User-Id"] = owner_id
+                owner_headers["X-User-ID"] = owner_id
             gw_status, _ = client.account_pools_request(
                 "POST",
                 "/-/account-pools",
-                headers=headers,
+                headers=owner_headers,
                 json_body=payload,
                 timeout=5.0,
             )
@@ -556,6 +572,26 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
             }
         )
 
+    oauth_client_configs: list[dict[str, object]] = []
+    for oauth_cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
+        secret = _decrypt_payload(oauth_cfg.encrypted_client_secret)
+        oauth_client_configs.append(
+            {
+                "workspace_id": str(oauth_cfg.organization_id),
+                "config": {
+                    "provider": oauth_cfg.provider,
+                    "client_id": oauth_cfg.client_id,
+                    "client_secret": secret.get("client_secret", "")
+                    if isinstance(secret, dict)
+                    else "",
+                    "redirect_uri": oauth_cfg.redirect_uri,
+                    "auth_url": oauth_cfg.auth_url,
+                    "token_url": oauth_cfg.token_url,
+                    "scopes": list(oauth_cfg.scopes or []),
+                },
+            }
+        )
+
     accounts: list[dict] = []
     for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
         if not rec.encrypted_credentials:
@@ -598,4 +634,8 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
                 "account": account_payload,
             }
         )
-    return {"policies": policies, "accounts": accounts}
+    return {
+        "policies": policies,
+        "accounts": accounts,
+        "oauth_client_configs": oauth_client_configs,
+    }

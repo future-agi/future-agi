@@ -1514,6 +1514,22 @@ class TraceDetailResultSerializer(serializers.Serializer):
     summary = serializers.JSONField()
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
+    spans_truncated = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True when the trace has more spans than this response can hold. "
+            "observation_spans then holds its first 1,000 spans in order of "
+            "time, and summary, graph and scores cover only those. Left out "
+            "when every span is here."
+        ),
+    )
+    trace_span_count = serializers.IntegerField(
+        required=False,
+        help_text=(
+            "How many spans the trace has. Sent only with spans_truncated; the "
+            "span list filtered by the trace ID returns all of them."
+        ),
+    )
     graph = serializers.JSONField()
     issues = TraceErrorFeedIssueSerializer(many=True, required=False)
     active_cluster_id = serializers.CharField(required=False)

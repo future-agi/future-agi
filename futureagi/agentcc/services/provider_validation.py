@@ -37,6 +37,7 @@ KNOWN_PROVIDER_NAMES = (frozenset(PROVIDER_API_FORMATS) - {"systemone", "typesaf
     "anyscale",
     "replicate",
     "openrouter",
+    "vercel",
 }
 
 PROVIDER_CREDENTIAL_ALIASES = {

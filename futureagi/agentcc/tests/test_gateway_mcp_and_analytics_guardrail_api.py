@@ -473,7 +473,12 @@ class TestGatewayMCPUpdates:
         if not synced:
             gateway_request.side_effect = GatewayClientError("gateway unavailable")
         base = f"/agentcc/gateways/{gateway_id}"
-        server = {"transport": "http", "url": "https://catalog.invalid/mcp"}
+        # A server that is itself switched off, so MCP stays off as well.
+        server = {
+            "transport": "http",
+            "url": "https://catalog.invalid/mcp",
+            "enabled": False,
+        }
         response = auth_client.post(
             f"{base}/update-mcp-server/",
             {"server_id": "qa-catalog", "config": server},
@@ -495,7 +500,7 @@ class TestGatewayMCPUpdates:
         assert reloaded.status_code == 200
         assert reloaded.json()["result"]["gateway_synced"] is synced
         status = auth_client.get(f"{base}/mcp-status/").json()["result"]
-        assert status["enabled"] is False  # saving a server does not enable MCP
+        assert status["enabled"] is False
         assert status["servers"] == [{"id": "qa-catalog", "status": "configured"}]
         for section in ("tools", "resources", "prompts"):
             listing = auth_client.get(f"{base}/mcp-{section}/")

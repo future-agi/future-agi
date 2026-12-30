@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -329,5 +330,92 @@ func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
 		if paused, err := New(client, true).SpendPaused(context.Background(), "org-1"); err == nil {
 			t.Errorf("no server, %d retries: SpendPaused = %v without an error", retries, paused)
 		}
+	}
+}
+
+type resilientQuotaRunner struct {
+	rdb         redis.UniversalClient
+	runErr      error
+	callbackErr error
+	calls       int
+}
+
+func (r *resilientQuotaRunner) Run(fn func(redis.UniversalClient) error) error {
+	r.calls++
+	if r.runErr != nil {
+		return r.runErr
+	}
+	r.callbackErr = fn(r.rdb)
+	return r.callbackErr
+}
+
+func (r *resilientQuotaRunner) Redis() redis.UniversalClient { return r.rdb }
+
+func TestQuotaPluginResilientOpenCircuitReturns503(t *testing.T) {
+	runner := &resilientQuotaRunner{
+		rdb:    newFakeRedis(t, nil),
+		runErr: redisstate.ErrCircuitOpen,
+	}
+	plugin := NewResilient(runner, true)
+	result := plugin.ProcessRequest(context.Background(), &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-open"},
+	})
+	if result.Error == nil || result.Error.Status != http.StatusServiceUnavailable || result.Error.Code != "budget_state_unavailable" {
+		t.Fatalf("open circuit result = %+v, want 503 budget_state_unavailable", result.Error)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("runner calls = %d, want 1", runner.calls)
+	}
+}
+
+func TestQuotaPluginResilientTurnWaitDoesNotEnterBreaker(t *testing.T) {
+	runner := &resilientQuotaRunner{rdb: newFakeRedis(t, nil)}
+	plugin := NewResilient(runner, true)
+	plugin.WaitForTurn(func(context.Context) (func(), error) {
+		return nil, errors.New("no local turn")
+	})
+	result := plugin.ProcessRequest(context.Background(), &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-turn"},
+	})
+	if result.Error == nil || result.Error.Status != http.StatusServiceUnavailable || result.Error.Code != "budget_state_unavailable" {
+		t.Fatalf("turn wait result = %+v, want 503 budget_state_unavailable", result.Error)
+	}
+	if runner.calls != 0 {
+		t.Fatalf("runner calls = %d, want 0 after a local turn refusal", runner.calls)
+	}
+}
+
+func TestQuotaPluginResilientCallerContextDoesNotTripBreaker(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+	}{
+		{name: "cancel", ctx: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, func() {}
+		}},
+		{name: "deadline", ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			runner := &resilientQuotaRunner{rdb: newFakeRedis(t, nil)}
+			plugin := NewResilient(runner, true)
+			result := plugin.ProcessRequest(ctx, &models.RequestContext{
+				Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-caller"},
+			})
+			if result.Error == nil || result.Error.Code != models.ErrEndedBeforeCall(ctx).Code {
+				t.Fatalf("caller context result = %+v, want %s", result.Error, models.ErrEndedBeforeCall(ctx).Code)
+			}
+			if runner.calls != 1 {
+				t.Fatalf("runner calls = %d, want 1", runner.calls)
+			}
+			if runner.callbackErr != nil {
+				t.Fatalf("callback error = %v, want nil so caller cancellation does not trip breaker", runner.callbackErr)
+			}
+		})
 	}
 }

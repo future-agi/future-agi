@@ -5,7 +5,7 @@ import {
   COLLAB_ACTIVITY_FILTERS,
   COMMENT_STATUS_FILTERS,
   collabActivityCounts,
-  commentStatusCounts,
+  threadStatusCounts,
   filterCollabActivity,
 } from "../activityModel";
 
@@ -49,7 +49,6 @@ describe("activityModel W4-1", () => {
       ev[2].at,
     ]);
     expect(filterCollabActivity(ev, "nope")).toHaveLength(4);
-    expect(commentStatusCounts(ev)).toEqual({ open: 1, resolved: 1, all: 2 });
     expect(COMMENT_STATUS_FILTERS.map((f) => f.label)).toEqual([
       "Open",
       "Resolved",
@@ -61,10 +60,11 @@ describe("activityModel W4-1", () => {
 describe("activityModel W4-1 deleted roots", () => {
   it("a deleted root with replies counts under All only", () => {
     const withDeleted = [
-      ...ev,
-      { type: "comment", at: "2026-10-19T09:00:00Z", deleted: true },
+      { root: { resolved: false } },
+      { root: { resolved: true } },
+      { root: { deleted: true } },
     ];
-    expect(commentStatusCounts(withDeleted)).toEqual({
+    expect(threadStatusCounts(withDeleted)).toEqual({
       open: 1,
       resolved: 1,
       all: 3,

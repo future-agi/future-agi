@@ -174,9 +174,8 @@ def evaluate_rule_manual_async(rule_id, triggered_by_user_id=None):
     result = None
     error_message = None
     try:
-        # Prove the full selection fits the supported ceiling before any queue
-        # write.  A cap+1 sentinel returns a specific error and zero additions
-        # when the rule matches more than 10,000 items.
+        # One run adds at most this many new items. When more are waiting, the
+        # result is ``truncated`` and the completion email says so.
         result = evaluate_rule(
             rule,
             user=triggered_by,

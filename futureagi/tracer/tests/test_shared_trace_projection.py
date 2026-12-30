@@ -170,6 +170,7 @@ def test_a_value_past_the_scrub_budget_is_hidden_on_its_own(monkeypatch) -> None
         ],
         "summary": {"total_spans": 3},
         "spans_truncated": True,
+        "trace_span_count": 1503,
     }
     result = shared_trace_projection.project_shared_trace_detail(detail, "proj-1")
 
@@ -180,6 +181,7 @@ def test_a_value_past_the_scrub_budget_is_hidden_on_its_own(monkeypatch) -> None
     assert spans[2] == {"id": "span-3", "input": "word " * 40, "output": "done"}
     assert result["summary"] == {"total_spans": 3}
     assert result["spans_truncated"] is True
+    assert result["trace_span_count"] == 1503
 
 
 def test_a_trace_of_a_thousand_spans_keeps_every_input_and_output(monkeypatch) -> None:

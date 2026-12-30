@@ -789,7 +789,7 @@ def test_browser_oauth_callback_uses_frontend_base_url_without_open_redirect(
         assert err_resp.status_code == 302
         assert (
             err_resp["Location"]
-            == "https://app.example.com/dashboard/gateway/accounts?oauth=error"
+            == "https://app.example.com/dashboard/gateway/accounts?error_code=invalid_state&oauth=error"
         )
 
         # Missing/bad cookie stays 401 with X-Content-Type-Options: nosniff
@@ -850,3 +850,80 @@ def test_oauth_start_split_origin_cors_and_samesite_none_cookie(
         cookie = start_resp.cookies[OAUTH_COOKIE_NAME]
         assert cookie["samesite"] == "None"
         assert cookie["secure"] is True
+
+
+@pytest.mark.parametrize(
+    "method, suffix",
+    [("get", "usage"), ("post", "usage/refresh")],
+)
+def test_account_usage_is_asked_as_the_caller(organization, workspace, method, suffix):
+    actor = _make_org_user(organization, workspace)
+    client = sign_in(actor, workspace=workspace)
+    snapshot = {"id": "acc_1", "quota": {"windows": [{"used_percent": 12.5}]}}
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, snapshot)
+    with patch(
+        "agentcc.views.account_pools.gateway_client.get_gateway_client",
+        return_value=gw,
+    ):
+        response = getattr(client, method)(f"/agentcc/account-pools/acc_1/{suffix}")
+        assert (response.status_code, response.json()) == (200, snapshot)
+        call = gw.account_pools_request.call_args
+        assert call.args[:2] == (method.upper(), f"/-/account-pools/acc_1/{suffix}")
+        assert call.kwargs["headers"]["X-Account-Pool-User-Id"] == str(actor.id)
+        assert call.kwargs["headers"]["X-Org-ID"] == str(organization.id)
+
+        # Another member's account: the gateway's refusal is passed on.
+        refusal = {"error": {"code": "forbidden", "message": "no"}}
+        gw.account_pools_request.return_value = (403, refusal)
+        response = getattr(client, method)(f"/agentcc/account-pools/acc_1/{suffix}")
+        assert response.status_code == 403
+    assert getattr(APIClient(), method)(
+        f"/agentcc/account-pools/acc_1/{suffix}"
+    ).status_code in (401, 403)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        {"provider": "openai-codex"},
+        {"provider": "openai", "oauth_provider": "openai-codex"},
+    ],
+    ids=["provider", "oauth provider"],
+)
+def test_a_codex_login_is_shared_only_after_an_admin_allows_it(
+    organization, workspace, names
+):
+    actor = _make_org_user(
+        organization,
+        workspace,
+        org_level=Level.OWNER,
+        org_role=OrganizationRoles.OWNER,
+    )
+    client = sign_in(actor, workspace=workspace)
+    body = {
+        **names,
+        "auth_type": "oauth",
+        "scope": "workspace",
+        "oauth_access_token": "synthetic-access",
+        "oauth_refresh_token": "synthetic-refresh",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (201, {"id": "acc_1"})
+    with patch(
+        "agentcc.views.account_pools.gateway_client.get_gateway_client",
+        return_value=gw,
+    ):
+        refused = client.post("/agentcc/account-pools", body, format="json")
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["error"]["code"] == "codex_workspace_sharing_disabled"
+        gw.account_pools_request.assert_not_called()
+
+        persist_pool_policy(
+            str(organization.id), {"allow_shared_codex_subscriptions": True}
+        )
+        allowed = client.post("/agentcc/account-pools", body, format="json")
+        assert allowed.status_code == 201, allowed.content
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert (sent["provider"], sent["oauth_provider"]) == ("openai", "openai-codex")
+    assert sent["credentials"]["access_token"] == "synthetic-access"

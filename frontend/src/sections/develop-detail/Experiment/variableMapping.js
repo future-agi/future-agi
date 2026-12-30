@@ -370,8 +370,23 @@ const OUTPUT_KEYS = new Set([
   "completion",
   "generated",
 ]);
+// Names an evaluation gives the text it scores. A dataset may hold a column
+// of the same name, so these read the run's output only when none does.
+const SCORED_TEXT_KEYS = new Set([
+  "text",
+  "content",
+  "hypothesis",
+  "generated_text",
+  "generated_value",
+  "generated_output",
+  "model_output",
+  "model_response",
+  "response_text",
+  "json_content",
+]);
 const EXPECTED_KEYS = new Set([
   "expected",
+  "expected_value",
   "expected_output",
   "expected_response",
   "expected_reply",
@@ -384,9 +399,10 @@ const EXPECTED_KEYS = new Set([
  * `Add` on an existing eval maps its keys without a form (pure): `output`
  * and its synonyms → the run output, expected / reference → the dataset's
  * expected column (`referenceColumnId`, else the first `expected` role),
- * anything else → the same-name column, a synonym, or the first input
- * column. Values are column ids or `output`. Keys left unmatched are
- * omitted (the pencil maps them).
+ * anything else → the same-name column, a synonym, the run output for a name
+ * of the scored text (`text`, `hypothesis`), or the first input column.
+ * Values are column ids or `output`. Keys left unmatched are omitted (the
+ * pencil maps them).
  * @param {string[]} keys  the eval's required keys (`[]` → `{output}`)
  * @param {{id: string, name: string, role?: string}[]} columns
  * @param {{referenceColumnId?: string}} [opts]
@@ -417,6 +433,10 @@ export function autoMapEvalKeys(keys = [], columns = [], opts = {}) {
     const hit = autoMapVariable(key, columns);
     if (hit) {
       out[key] = hit.value ?? hit.columnId;
+      return;
+    }
+    if (SCORED_TEXT_KEYS.has(k)) {
+      out[key] = "output";
       return;
     }
     if (["input", "query", "question", "prompt", "user_input"].includes(k))

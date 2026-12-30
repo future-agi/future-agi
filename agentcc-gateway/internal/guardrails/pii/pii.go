@@ -251,7 +251,22 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 					Err:     err,
 				}
 			}
-			allDetections = g.checkContent(ctx, &input.Response.Choices[i].Message, allDetections, g.remediation)
+			responseRem := g.remediation
+			if input.RewriteResponse {
+				responseRem = rem
+			}
+			choice := &input.Response.Choices[i]
+			beforeMessage, _ := json.Marshal(choice.Message)
+			allDetections = g.checkContent(ctx, &choice.Message, allDetections, responseRem)
+			for _, call := range choice.Message.FunctionCalls() {
+				allDetections = g.checkArguments(ctx, call, allDetections, responseRem)
+			}
+			if input.RewriteResponse {
+				afterMessage, _ := json.Marshal(choice.Message)
+				if string(beforeMessage) != string(afterMessage) {
+					choice.Logprobs = nil
+				}
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

@@ -53,13 +53,16 @@ func newClickHouse(o options, remainderPath string, log *slog.Logger) (*clickHou
 }
 
 // insertSettings are the README's replay settings; strict keeps unknown
-// columns an error, for rows that carry trajectory pointer columns.
+// columns an error, for rows that carry trajectory pointer columns. A path
+// repeated in a JSON column keeps its first value, as in the collector's
+// inserts, instead of failing the batch.
 func insertSettings(strict bool) url.Values {
 	skip := "1"
 	if strict {
 		skip = "0"
 	}
-	return url.Values{"input_format_skip_unknown_fields": {skip}, "input_format_null_as_default": {"1"}}
+	return url.Values{"input_format_skip_unknown_fields": {skip}, "input_format_null_as_default": {"1"},
+		"type_json_skip_duplicated_paths": {"1"}}
 }
 
 func (c *clickHouse) insert(ctx context.Context, table string, rows []map[string]any, strict bool) error {

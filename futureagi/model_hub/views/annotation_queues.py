@@ -10666,9 +10666,9 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 "status": "scheduled",
                 "workflow_id": workflow_id,
                 "message": (
-                    "Run scheduled. Automation rules support up to 10,000 matching "
-                    "items per run. If this rule exceeds that limit, nothing will "
-                    "be added and the completion email will explain how to retry."
+                    "Run scheduled. One run adds up to 10,000 new items. If more "
+                    "are waiting, the completion email will say so and the next "
+                    "run continues with them."
                 ),
             },
             status=status.HTTP_202_ACCEPTED,

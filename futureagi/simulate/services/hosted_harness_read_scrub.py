@@ -118,6 +118,11 @@ SAFE_METADATA_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# A result's own labels: which check it was and what it decided. Its reason is free text.
+RESULT_SAFE_KEYS: frozenset[str] = SAFE_METADATA_KEYS | frozenset(
+    {"domain", "name", "output_type", "result", "subject"}
+)
+
 # Additional structural keys inside serialized job.metadata (such as draft basis
 # digests and saved piece labels) that are non-free-form identifiers and stay
 # readable even when historical held secrets are unavailable.
@@ -458,6 +463,22 @@ def resolve_job_read_scrub_context(
     return ReadScrubContext(
         secret_values=deduped,
         held_values_unavailable=held_values_unavailable,
+    )
+
+
+def resolve_latest_attempt_read_scrub_context(job: Any) -> ReadScrubContext:
+    """The context the job read (``serialize_job``) uses: a job that never ran an
+    attempt held no values, so its own text (why it could not start) stays readable."""
+    from simulate.models import HostedHarnessAttempt
+
+    attempt_id = (
+        HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
+        .order_by("-attempt_number")
+        .values_list("id", flat=True)
+        .first()
+    )
+    return resolve_job_read_scrub_context(
+        job, attempt_id=attempt_id, has_attempt=attempt_id is not None
     )
 
 

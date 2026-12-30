@@ -267,3 +267,72 @@ func assertSentinelOnFirstFunctionCallPerTurn(t *testing.T, geminiPayload []byte
 		t.Fatalf("expected at least one model turn with functionCall in payload: %s", geminiPayload)
 	}
 }
+
+// Vertex AI answers a turn whose earlier call has a thought signature and arguments that
+// are empty or no JSON: they go out as {}, and the signature with them.
+func TestGeminiToolHistoryHTTP_SignedCallWithoutReadableArguments(t *testing.T) {
+	for _, arguments := range []string{"", "{bad"} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q/stream=%t", arguments, stream), func(t *testing.T) {
+				var mu sync.Mutex
+				var sent string
+				h, cleanup := newResponsesVertexHarness(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+					mu.Lock()
+					sent = string(body)
+					mu.Unlock()
+					const reply = `{"candidates":[{"content":{"role":"model","parts":[{"text":"Sunny"}]},"finishReason":"STOP"}]}`
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						fmt.Fprintf(w, "data: %s\n\n", reply)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					io.WriteString(w, reply)
+				}, nil)
+				defer cleanup()
+				body := fmt.Sprintf(`{"model":"vertex_ai_global/gemini-3.8-flash","stream":%t,"messages":[
+					{"role":"user","content":"Weather?"},
+					{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":%q},"extra_content":{"google":{"thought_signature":"c2lnbmVk"}}}]},
+					{"role":"tool","tool_call_id":"call_1","content":"no city"}]}`, stream, arguments)
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer sk-org-a")
+				w := httptest.NewRecorder()
+				h.srv.httpServer.Handler.ServeHTTP(w, req)
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Sunny") {
+					t.Fatalf("status=%d body=%s", w.Code, w.Body)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				var request struct {
+					Contents []struct {
+						Parts []struct {
+							ThoughtSignature string `json:"thoughtSignature"`
+							FunctionCall     *struct {
+								Args json.RawMessage `json:"args"`
+							} `json:"functionCall"`
+						} `json:"parts"`
+					} `json:"contents"`
+				}
+				if err := json.Unmarshal([]byte(sent), &request); err != nil {
+					t.Fatal(err)
+				}
+				calls := 0
+				for _, content := range request.Contents {
+					for _, part := range content.Parts {
+						if part.FunctionCall == nil {
+							continue
+						}
+						calls++
+						if string(part.FunctionCall.Args) != "{}" || part.ThoughtSignature != "c2lnbmVk" {
+							t.Errorf("sent %s", sent)
+						}
+					}
+				}
+				if calls != 1 {
+					t.Errorf("%d calls in %s", calls, sent)
+				}
+			})
+		}
+	}
+}

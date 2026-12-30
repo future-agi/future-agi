@@ -100,3 +100,49 @@ def test_put_with_unchanged_type_and_missing_configuration_succeeds() -> None:
     )
     attrs = {"optimiser_type": "random_search", "model": "gpt-4o"}
     assert serializer.validate(attrs) == attrs
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {"model": "gpt-4o"},
+        {"optimiser_type": "random_search"},
+        {"configuration": {"num_variations": 10**15}},
+    ],
+)
+def test_update_rejects_unchanged_stored_settings_outside_limits(attrs: dict) -> None:
+    serializer = AgentPromptOptimiserRunSerializer(
+        instance=_run_instance(configuration={"num_variations": 10**15}),
+        partial=True,
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        serializer.validate(attrs)
+    assert "num_variations must be a whole number from 1 to 100." in str(
+        exc_info.value.detail["configuration"]
+    )
+
+
+def test_update_rejects_unchanged_stored_settings_with_too_large_total() -> None:
+    serializer = AgentPromptOptimiserRunSerializer(
+        instance=_run_instance(
+            optimiser_type="promptwizard",
+            configuration={
+                "mutate_rounds": 50,
+                "refine_iterations": 8,
+                "beam_size": 1,
+            },
+        ),
+        partial=True,
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        serializer.validate({"model": "gpt-4o"})
+    assert "prompt candidates" in str(exc_info.value.detail["configuration"])
+
+
+def test_update_replaces_stored_settings_outside_limits() -> None:
+    serializer = AgentPromptOptimiserRunSerializer(
+        instance=_run_instance(configuration={"num_variations": 10**15}),
+        partial=True,
+    )
+    attrs = {"configuration": {"num_variations": 3}}
+    assert serializer.validate(attrs) == attrs

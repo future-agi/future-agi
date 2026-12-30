@@ -121,6 +121,7 @@ type Server struct {
 	managed                ManagedSettings
 	mcp                    *mcp.Server // nil when MCP is disabled (routes_mcp.go)
 	closeMCP               func()
+	mcpClientSignIn        bool // MCP clients can sign in with OAuth (routes_mcp_oauth.go)
 	a2aServer              *a2a.Server
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
@@ -163,7 +164,8 @@ type Server struct {
 
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
-	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	budgetLevelSpend      func(orgID, level, key, period string) (usd float64, known bool)
+	budgetLevelModelSpend func(orgID, level, key, period, model string) (usd float64, known bool)
 	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
 	// (admin_tag_budgets.go).
 	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
@@ -1295,7 +1297,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// path and method under it, exactly as it gates /v1. The native Google
 	// API and the speech vendors' relayed APIs are always served (their
 	// routes above), so they are always gated.
-	keyGatedRoots := append([]string{middleware.GenAIRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
+	keyGatedRoots := append([]string{middleware.GenAIRoot, middleware.GenAIV1AlphaRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
 	if cfg.MCP.Enabled {
 		keyGatedRoots = append(keyGatedRoots, mcpEndpoint(cfg))
 	}
@@ -2036,6 +2038,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
 			"catalog_enabled":         cfg.MCP.CatalogEnabled,
+			"client_oauth_enabled":    s.mcpClientSignIn, // served, not only switched on
 			"managed_servers_count":   len(cfg.MCP.ManagedServers),
 		},
 		"tools": map[string]interface{}{

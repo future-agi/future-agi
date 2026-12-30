@@ -136,9 +136,62 @@ def test_a_rename_of_the_new_publisher_waits_for_the_end(moved, monkeypatch):
         assert (_entry(name).ref, _entry(name).status) == (f"d-labs/{name}", "listed")
 
 
-def test_two_restores_that_lift_the_same_blocks(world, monkeypatch):
-    """Both entries have the same files, and both suspensions ended while each still saw the other
-    one. Each restore lifts the blocks of both entries."""
+def test_two_ends_at_once_with_the_same_files(world):
+    """Each saw the suspension of the other one, and both entries stayed removed."""
+    one, two = _suspended_with_the_same_files(world)
+    first, second = _overlapping(
+        lambda: _end(one),
+        lambda: _post(two, "publishers/d-test/unsuspend", restoreEntries=True),
+    )
+    assert (first.status_code, second.status_code) == (200, 200), second.content
+    assert (_entry().status, _entry("notes-plugin").status) == ("removed", "listed")
+    assert _done(one, "entries/c-test/first-agent/restore").json()["status"] == "listed"
+
+
+def _both_suspended(moved, first):
+    """c-test and d-test, where the entries are now, are suspended. Gives the end of `first` and
+    that of the other one, each by its own maintainer, and the handle of the other one."""
+    one, two = session_client(moved.maint_a), session_client(moved.maint_b)
+    _done(one, "publishers/d-test/suspend")
+    second = "d-test" if first == "c-test" else "c-test"
+
+    def end(client, handle):
+        return lambda **data: _post(client, f"publishers/{handle}/unsuspend", **data)
+
+    return end(one, first), end(two, second), second
+
+
+@pytest.mark.parametrize("first", ["c-test", "d-test"])
+def test_two_ends_at_once_with_moved_entries(moved, first):
+    """Each left the entries to the other one, and nothing named them afterwards."""
+    end, other, _ = _both_suspended(moved, first)
+    answers = _overlapping(
+        lambda: end(restoreEntries=True), lambda: other(restoreEntries=True)
+    )
+    assert [a.status_code for a in answers] == [200, 200], answers[1].content
+    assert {_entry().status, _entry("notes-plugin").status} == {"listed"}
+
+
+@pytest.mark.parametrize("first", ["c-test", "d-test"])
+def test_the_later_of_two_ends_shows_the_moved_entries(moved, first):
+    """As the page posts it: neither box had an entry to bring back."""
+    end, other, second = _both_suspended(moved, first)
+    answers = _overlapping(lambda: end(shownEntries=[]), lambda: other(shownEntries=[]))
+    assert [a.status_code for a in answers] == [200, 409], answers[1].content
+    rows = session_client(moved.maint_a).get(f"{REVIEW}/publishers").json()
+    row = next(row for row in rows if row["handle"] == second)
+    assert row["suspended"]
+    assert row["removedBySuspension"] == [
+        name if second == "d-test" else f"d-test/{name}"
+        for name in ("first-agent", "notes-plugin")
+    ]
+    shown = row["removedBySuspension"]
+    assert other(shownEntries=shown, restoreEntries=True).status_code == 200
+    assert {_entry().status, _entry("notes-plugin").status} == {"listed"}
+
+
+def _suspended_with_the_same_files(world):
+    """first-agent of c-test and notes-plugin of d-test, and two maintainers."""
     for name in ("first-agent", "notes-plugin"):
         publish(world, name, token=world.token_c, publisher="c-test")
     files = Version.objects.get(entry__name="first-agent")
@@ -152,6 +205,13 @@ def test_two_restores_that_lift_the_same_blocks(world, monkeypatch):
     one, two = session_client(world.maint_a), session_client(world.maint_b)
     for handle in ("c-test", "d-test"):
         _done(one, f"publishers/{handle}/suspend")
+    return one, two
+
+
+def test_two_restores_that_lift_the_same_blocks(world, monkeypatch):
+    """Both entries have the same files, and neither block was forgotten when the suspensions ended.
+    Each restore lifts the blocks of both entries."""
+    one, two = _suspended_with_the_same_files(world)
     with monkeypatch.context() as patch:
         patch.setattr(blocklist, "_forgotten", lambda rows: [])
         for handle in ("c-test", "d-test"):

@@ -35,7 +35,10 @@ type CallOptions struct {
 	Timeout time.Duration
 	// Longest bounds the call with the time for which its answer waits for the
 	// gateway's memory, which Timeout does not count; 0: no such bound.
-	Longest       time.Duration
+	Longest time.Duration
+	// GoOn is asked when the time of a call is over and nobody set that time: for how
+	// long it may go on, or why not. leave ends that. nil: the time is final.
+	GoOn          func() (more time.Duration, leave func(), full string)
 	ProgressToken string
 	// Meta entries are added to the outgoing params._meta (traceparent).
 	Meta map[string]json.RawMessage
