@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
@@ -118,6 +119,71 @@ func TestAnswerCheck_ReadsEachMessageOfAResponsesAnswer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// serveChainedChatStream answers /v1/chat/completions with a chained-redaction answer.
+func serveChainedChatStream(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/v1/chat/completions" {
+		return
+	}
+	var req models.ChatCompletionRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !req.Stream {
+		http.Error(w, "this upstream answers streams only", http.StatusBadRequest)
+		return
+	}
+	writeSSE(w, []string{
+		`data: {"id":"chain","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Order "}}]}`,
+		`data: {"id":"chain","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"123-45-6789 falcon"}}]}`,
+		`data: {"id":"chain","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		"data: [DONE]",
+	})
+}
+
+// Chained response redactions retain the separate Responses API messages for later checks.
+func TestAnswerRedaction_ChainedRulesKeepMessageTexts(t *testing.T) {
+	words := map[string]interface{}{"words": []interface{}{"falcon"}, "whole_word": true}
+	entities := map[string]interface{}{"entities": []interface{}{"ssn"}}
+	setup := postBlockSetup{
+		upstream:  serveMessages([]string{"Order", "123-45-6789 falcon"}),
+		capture:   true,
+		streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "redact"},
+		rules: []config.GuardrailRuleConfig{
+			{Name: "keyword-blocklist", Stage: "post", Mode: "sync", Action: "redact", Threshold: 0.5},
+			{Name: "pii-detection", Stage: "post", Mode: "sync", Action: "redact", Threshold: 0.5},
+		},
+		checks: map[string]guardrails.Guardrail{
+			"keyword-blocklist": blocklist.New(words),
+			"pii-detection":     pii.New(entities),
+		},
+	}
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream %t", stream), func(t *testing.T) {
+			g := newPostBlockGateway(t, setup)
+			code, body := g.do(t, "/v1/responses", responsesBody(stream))
+			got := loggedAnswer(t, g.entry(t))
+			if code != http.StatusOK || got != "Order[REDACTED:ssn] [REDACTED:blocklist]" ||
+				strings.Contains(got, "123-45-6789") || strings.Contains(got, "falcon") {
+				t.Fatalf("chained redaction failed: status=%d answer=%q body=%s", code, got, body)
+			}
+		})
+	}
+
+	chat := newPostBlockGateway(t, postBlockSetup{
+		upstream:  serveChainedChatStream,
+		streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "redact"},
+		rules:     setup.rules,
+		checks:    setup.checks,
+	})
+	code, body := chat.do(t, "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("chat stream status=%d body=%s", code, body)
+	}
+	text, finished := streamedText(parseWireStream(t, body))
+	if !finished || text != "Order [REDACTED:ssn] [REDACTED:blocklist]" ||
+		strings.Contains(text, "123-45-6789") || strings.Contains(text, "falcon") {
+		t.Fatalf("chat stream chained redaction failed: finished=%t text=%q body=%s", finished, text, body)
 	}
 }
 

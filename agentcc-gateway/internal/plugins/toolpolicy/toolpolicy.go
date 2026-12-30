@@ -231,6 +231,9 @@ nextTool:
 			// equivalence applies to it. Reading Function.Name here instead let a
 			// policy approve one capability while the provider sent another.
 			ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
+			if tool.DeclaredName != "" {
+				ref.name = tool.DeclaredName // the provider is sent a shorter form of it
+			}
 			entry, named, readable := toolview.ReadChatTool(ctx, tool.Tool)
 			if readable {
 				ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
