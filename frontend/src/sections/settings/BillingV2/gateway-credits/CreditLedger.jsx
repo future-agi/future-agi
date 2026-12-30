@@ -287,7 +287,7 @@ export default function CreditLedger() {
         <GatewayEmptyState
           icon="billing"
           title={kind ? "No entries of this kind" : "No ledger entries yet"}
-          description="Grants, top-ups and Future AGI model spend appear here as they happen."
+          description="Grants, top-ups, Future AGI model spend and platform usage paid with credits appear here."
         />
       ) : (
         <TableContainer

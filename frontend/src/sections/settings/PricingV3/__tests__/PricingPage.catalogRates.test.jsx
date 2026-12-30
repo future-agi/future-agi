@@ -92,16 +92,16 @@ describe("Billing & Pricing customer-facing safety", () => {
     });
 
     const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
-    expect(cpuRow.rate).toBe("$0.03 / vcpu_hour");
-    expect(cpuRow.allowance).toContain("First 10 vcpu_hour free");
+    expect(cpuRow.rate).toBe("$0.03 / vCPU-hour");
+    expect(cpuRow.allowance).toContain("First 10 vCPU-hours free");
 
     const ramRow = rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours");
-    expect(ramRow.rate).toBe("$0.008 / gib_hour");
-    expect(ramRow.allowance).toContain("First 20 gib_hour free");
+    expect(ramRow.rate).toBe("$0.008 / GiB-hour");
+    expect(ramRow.allowance).toContain("First 20 GiB-hours free");
 
     const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
     expect(mcpRow.rate).toBe("$0.00024 / call");
-    expect(mcpRow.allowance).toContain("First 20K call free");
+    expect(mcpRow.allowance).toContain("First 20,000 calls free");
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
@@ -214,19 +214,15 @@ describe("Billing & Pricing customer-facing safety", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "ZDR attestation",
-      "SIEM/data-lake export",
     ];
     expect(securityPackFeatureLabels(undefined, undefined)).toEqual(all);
-    expect(securityPackFeatureLabels(undefined, undefined)).not.toContain(
-      "IP allow-listing",
-    );
+    // Named by the server, but not turned on by buying the pack.
     expect(
       securityPackFeatureLabels(
         { features: { included_features: ["saml_sso", "ip_allowlist"] } },
         undefined,
       ),
-    ).toEqual(["SAML SSO", "IP allow-listing"]);
+    ).toEqual(["SAML SSO"]);
     expect(
       securityPackFeatureLabels(
         { features: { included_features: ["saml_sso", "hipaa_baa"] } },
@@ -238,7 +234,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         { features: { purchase_enabled: true } },
         { addons: [{ key: "security_pack", features: ["zdr_attestation", "byo_kms"] }] },
       ),
-    ).toEqual(["ZDR attestation", "byo kms"]);
+    ).toEqual(["byo kms"]);
   });
 
   it("keeps all legacy columns in resolveMatrixPlans when enterprise is present without V2 keys", () => {
