@@ -11,6 +11,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from tfc.permissions.rbac import IsNotViewer, IsOrganizationMember
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode, build_error_envelope
@@ -102,6 +103,7 @@ class ConfigPlanListCreateView(APIView):
         if self.request.method == "POST":
             return [
                 IsAuthenticated(),
+                RefusesSupportSession(),
                 IsOrganizationMember(),
                 HasWorkspaceContext(),
                 IsNotViewer(),
@@ -208,6 +210,7 @@ class ConfigPlanApplyView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefusesSupportSession,
         IsOrganizationMember,
         HasWorkspaceContext,
         CanApplyWorkspaceSettings,
@@ -254,6 +257,7 @@ class ConfigPlanRollbackView(APIView):
     viewer_denied_action = "create workspace settings rollback plans"
     permission_classes = [
         IsAuthenticated,
+        RefusesSupportSession,
         IsOrganizationMember,
         HasWorkspaceContext,
         IsNotViewer,
