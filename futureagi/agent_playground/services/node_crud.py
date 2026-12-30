@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jsonschema
 import structlog
@@ -42,6 +42,10 @@ from model_hub.models.run_prompt import (
     PromptTemplate,
     PromptVersion,
     UserResponseSchema,
+)
+from model_hub.serializers.prompt_template import (
+    PROMPT_NAME_MAX_LENGTH,
+    lock_prompt_name,
 )
 from tfc.routers import primary_required
 from tfc.utils.base_model import workspace_scope_q
@@ -601,8 +605,14 @@ def update_node(
 
                 handler.handle_update(node, data, user, organization, workspace)
 
-                # Sync name to linked PromptTemplate (if any)
-                if prompt_template_for_name_sync is not None:
+                # Sync name to linked PromptTemplate (if any). When another prompt
+                # has the name, only the node takes it.
+                if prompt_template_for_name_sync is not None and _claim_prompt_name(
+                    data["name"],
+                    organization,
+                    workspace,
+                    exclude_id=prompt_template_for_name_sync.pk,
+                ):
                     prompt_template_for_name_sync.name = data["name"]
                     prompt_template_for_name_sync.save(
                         update_fields=["name", "updated_at"]
@@ -811,6 +821,36 @@ def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
     return qs
 
 
+def _claim_prompt_name(
+    name: str, organization: Any, workspace: Any, *, exclude_id: Any = None
+) -> bool:
+    """Whether a node's prompt may take ``name``, which is then held for it.
+
+    A node write already holds row locks, so it does not wait for a request that
+    is just giving out the same name: that name counts as taken.
+    """
+    if not lock_prompt_name(organization, name, wait=False):
+        return False
+    prompts = _scoped_prompt_template_queryset(organization, workspace)
+    prompts = prompts.using("default").filter(name=name)
+    if exclude_id is not None:
+        prompts = prompts.exclude(pk=exclude_id)
+    return not prompts.exists()
+
+
+def _node_prompt_name(node_name: str, organization: Any, workspace: Any) -> str:
+    """The name for the prompt a new node gets: the node's own name when free.
+
+    Prompts are fetched by name, so a second prompt with the name of a workbench
+    prompt would make that one unreachable. Node names may repeat; the node keeps
+    its own.
+    """
+    if _claim_prompt_name(node_name, organization, workspace):
+        return node_name
+    suffix = f" (agent node {uuid4().hex[:8]})"
+    return node_name[: PROMPT_NAME_MAX_LENGTH - len(suffix)] + suffix
+
+
 def lock_prompt_templates(
     template_ids: Iterable[UUID | str], organization: Any, workspace: Any
 ) -> None:
@@ -904,7 +944,7 @@ def _resolve_or_create_pt_ptv(
 
         # Create new PT + new draft PTV
         pt = PromptTemplate.no_workspace_objects.create(
-            name=node_name,
+            name=_node_prompt_name(node_name, organization, workspace),
             organization=organization,
             workspace=workspace,
             created_by=user,

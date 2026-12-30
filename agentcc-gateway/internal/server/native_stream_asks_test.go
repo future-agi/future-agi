@@ -191,7 +191,7 @@ func TestACallWithPartsOfItsOwnIsOneCall(t *testing.T) {
 		a := newSSEAnswer(true, newResponsesEvents)
 		readStream(a, tc.stream)
 		rc := &models.RequestContext{Metadata: map[string]string{}}
-		a.giveTo(rc)
+		a.giveTo(t.Context(), rc)
 		var got []string
 		if rc.Response != nil {
 			for _, call := range rc.Response.Choices[0].Message.ToolCalls {
@@ -249,7 +249,7 @@ func TestCallsThatWaitAreBounded(t *testing.T) {
 // Many calls of a few bytes count with what each takes beside its text.
 func TestSmallCallsThatWaitAreBounded(t *testing.T) {
 	a := newSSEAnswer(true, newResponsesEvents)
-	a.holdAll()
+	a.holdAll(new(models.RequestContext), new(heldMemory))
 	most := a.capture.maxBytes() / itemOverhead
 	small := func(from, n int) string {
 		return many(n, func(i int) string { return responsesItem("added", from+i, shellItem("s", "")) })
@@ -268,7 +268,7 @@ func TestCallsThatWaitCountAsCalls(t *testing.T) {
 		for held, want := range map[bool]bool{false: whole, true: true} {
 			a := newSSEAnswer(true, newResponsesEvents)
 			if held {
-				a.holdAll()
+				a.holdAll(new(models.RequestContext), new(heldMemory))
 			}
 			readStream(a, many(calls, func(i int) string { return responsesItem("added", i, shellItem(fmt.Sprint(i), "")) }))
 			if a.complete() != want {

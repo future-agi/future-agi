@@ -71,3 +71,29 @@ func TestCloneCheckInputPreservesExtras(t *testing.T) {
 		t.Fatal("message bytes shared")
 	}
 }
+
+// The copy of an answer for a check is in memory of its own, and an answer that has no
+// JSON gives no copy.
+func TestCloneCheckInputOwnsItsAnswer(t *testing.T) {
+	input := answerWithMessages("", "my ", "falcon <b>")
+	input.Response.Extra = map[string]json.RawMessage{"citations": json.RawMessage(`["a"]`)}
+	input.Metadata = map[string]string{"org_id": "original"}
+	before, _ := json.Marshal(input)
+	owned, err := cloneCheckInput(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copied, _ := json.Marshal(owned); string(copied) != string(before) {
+		t.Fatalf("the check reads another answer:\n got %s\nwant %s", copied, before)
+	}
+	owned.Response.Choices[0].Message.Content[1] = 'X'
+	owned.Response.Extra["citations"][2] = 'X'
+	owned.Response.Choices[0].FinishReason = "other"
+	if after, _ := json.Marshal(input); string(after) != string(before) {
+		t.Errorf("the check wrote into the answer:\n now %s\nwas %s", after, before)
+	}
+	input.Response.Choices[0].Message.Content = json.RawMessage(`"half`)
+	if owned, err := cloneCheckInput(input); err == nil || owned != nil {
+		t.Errorf("an answer that is not JSON gives the copy %+v, error %v", owned, err)
+	}
+}

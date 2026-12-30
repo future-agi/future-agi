@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The checks at the end of a streamed answer take turns
+
+- A guardrail that can block an answer reads the whole answer before the caller gets it, so
+  the gateway keeps a streamed answer until its guardrails have read it. When it is large, the
+  guardrails that the gateway computes itself now read it in its turn, like the other work on
+  large answers (see "Large answers take turns").
+- The time limit of such a guardrail starts with its turn. A wait takes nothing from it.
+- Guardrails that ask another service do not wait for a turn, and neither do those on small
+  answers and on answers that go out while they are read.
+
+**Who notices:** nobody has to change anything. **What to do:** nothing.
+
+Proof: `TestTheChecksOfAHeldStreamTakeTurns`, `TestTheTimeOfACheckStartsWithItsTurn`,
+`TestOtherChecksStartAtOnce`, `TestTheCheckOfAStreamThatIsNotHeldStartsAtOnce`,
+`TestTheLastCheckOfTheStreamingCheckerTakesATurn`.
+
 ### A key budget whose key is gone does not stop other saves
 
 - A budget of a gateway key can outlive its key: the key was deleted or renamed, or v1.68
@@ -61,6 +77,21 @@ Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
 `TestInspectionWriter_ComparesTheRequestAfterAnEarlyAnswer`,
 `TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
 `TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
+
+### Streams that wait for a check on the answer take less memory
+
+- When a check can block the answer, the gateway holds the stream until the check has read
+  all of it. The text that it puts together for the check is now kept as the stream itself
+  is: packed, while the held streams take much memory together.
+- What the checks read, what they decide and what the client gets do not change.
+
+**Who notices:** people who run a gateway with checks that can block the answer of a stream.
+**What to do:** nothing.
+
+Proof: `TestTheTextForTheChecksIsWhatTheStreamSent`,
+`TestTheTextForTheChecksCountsAsHeld`, `TestATextThatIsLostIsNotComplete`,
+`TestATextThatComesAfterTheRequestIsNotCounted`,
+`TestStreamHold_TheTextIsGoneWhenTheClientGetsTheStream`.
 
 ### A model that only a refused provider serves gets the rule's answer
 
@@ -346,8 +377,29 @@ The events, their order and their content are the same.
 
 Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 `TestEventsOfAStreamLeaveBeforeTheGatewayWaits`, `TestEventsOfAStreamLeaveBeforeACheckOfItsText`,
-`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
-`TestStreamsThatNeverWaitLetOtherWorkRun`.
+`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`.
+
+### Streams take turns
+
+- A stream that has sent what was there lets the others go on, one at a time, and the other
+  work of the gateway between them. The Responses stream of a model of another provider does
+  this now too.
+- A stream that its client reads goes before one that waits for a check of the whole answer,
+  until that one has waited long. While both kinds wait, each gets at least every fourth turn.
+- Long streams that wait for such a check take turns by organization, and in each organization
+  the oldest request goes first.
+- A stream whose client has left ends before the others go on.
+- `/metrics` shows how many streams wait for their turn (`agentcc_streams_waiting`), and how
+  many turns there were and why (`agentcc_stream_turns_total`).
+
+**Who notices:** applications that stream while the gateway is busy, by more even pauses. The
+events, their order and their content are the same.
+**What to do:** nothing.
+
+Proof: `TestLineOrder`, `TestHeldStreamsGetEveryFourthTurn`, `TestOverdueStreamsLetOthersGoOn`,
+`TestWorkWaitsForOneStreamHoweverManyThereAre`, `TestStreamsWhoseClientsLeftEndOneByOne`,
+`TestTheStreamOfASlowProviderIsNotOverdue`, `TestOrganizationsTakeTurns`,
+`TestTheLineKnowsHeldStreamsOnEveryRoute`.
 
 ### Calls of a key without a guardrail policy take less processor time
 
@@ -379,6 +431,17 @@ Proof: `TestKeyHasNoPolicyOnlyWhenTheHeldSnapshotSaysSo`, `TestKeyHasNoPolicyFor
 Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
+
+### The checks on an answer copy it with less processor time
+
+- Each check on an answer reads a copy of its own. The text of the answer is now copied in
+  one step. What the checks read does not change.
+
+**Who notices:** people who run a gateway with checks on answers. **What to do:** nothing.
+
+Proof: `TestCloneOfAnAnswerEqualsTheCopyThroughJSON`,
+`TestCloneOfAnAnswerCopiesEveryField`, `TestCloneOfALongAnswerWritesItsTextOnce`,
+`TestCloneCheckInputOwnsItsAnswer`.
 
 ### A Messages request takes less processor time
 

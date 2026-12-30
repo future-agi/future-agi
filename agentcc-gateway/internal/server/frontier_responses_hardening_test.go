@@ -103,7 +103,7 @@ func TestResponsesUsage_CachedAndReasoningTokensExactPricing(t *testing.T) {
 
 	// Verify SSEWriter.WriteKeepAlive emits well-formed comment frame.
 	rec := httptest.NewRecorder()
-	sw := streaming.NewSSEWriter(rec)
+	sw := streaming.NewSSEWriter(rec, streaming.Stream{})
 	sw.WriteHeaders()
 	if err := sw.WriteKeepAlive(); err != nil {
 		t.Fatalf("WriteKeepAlive: %v", err)

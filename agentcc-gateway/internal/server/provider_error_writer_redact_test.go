@@ -143,7 +143,7 @@ func TestProviderErrorWritersRedactURLKeyAndBearerToken(t *testing.T) {
 
 			t.Run("openai_sse", func(t *testing.T) {
 				rec := httptest.NewRecorder()
-				sse := streaming.NewSSEWriter(rec)
+				sse := streaming.NewSSEWriter(rec, streaming.Stream{})
 				if sse == nil {
 					t.Fatal("NewSSEWriter returned nil")
 				}

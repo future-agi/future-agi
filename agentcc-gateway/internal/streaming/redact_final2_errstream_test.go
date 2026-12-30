@@ -28,7 +28,7 @@ var rf2esURLs = []struct{ name, url string }{
 func rf2esWrite(t *testing.T, apiErr *models.APIError) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	if err := NewSSEWriter(rec).WriteError(apiErr); err != nil {
+	if err := NewSSEWriter(rec, Stream{}).WriteError(apiErr); err != nil {
 		t.Fatal(err)
 	}
 	return rec.Body.String()

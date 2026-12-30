@@ -29,6 +29,7 @@ func TestRequestOnlyChecker_IsTrueForEachCheck(t *testing.T) {
 		name   string
 		config map[string]any
 		reads  bool // the InspectionRequest, or may read it
+		waits  bool // for a service
 	}{
 		{name: "pii-detection"},
 		{name: "content-moderation"},
@@ -44,9 +45,9 @@ func TestRequestOnlyChecker_IsTrueForEachCheck(t *testing.T) {
 		{name: "tool permissions", config: map[string]any{"provider": "tool_permission", "mode": "denylist", "tools": []any{"danger"}}},
 		{name: "mcp security", config: map[string]any{"provider": "mcp_security", "blocked_tools": []any{"danger"}}},
 		{name: "secret-detection", reads: true},
-		{name: "a webhook", config: map[string]any{"url": "https://example.com"}, reads: true},
-		{name: "an evaluation", config: map[string]any{"provider": "futureagi"}, reads: true},
-		{name: "an outside provider", config: map[string]any{"provider": "lakera"}, reads: true},
+		{name: "a webhook", config: map[string]any{"url": "https://example.com"}, reads: true, waits: true},
+		{name: "an evaluation", config: map[string]any{"provider": "futureagi"}, reads: true, waits: true},
+		{name: "an outside provider", config: map[string]any{"provider": "lakera"}, reads: true, waits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := orgfactory.New(nil)(tc.name, tc.config)
@@ -55,6 +56,9 @@ func TestRequestOnlyChecker_IsTrueForEachCheck(t *testing.T) {
 			}
 			if _, only := g.(guardrails.RequestOnlyChecker); only == tc.reads {
 				t.Fatalf("marked %v, want %v", only, !tc.reads)
+			}
+			if c, ok := g.(guardrails.ComputingChecker); (ok && c.ComputesOnly()) == tc.waits {
+				t.Errorf("marked as a check that only computes: %v", tc.waits)
 			}
 			if tc.reads {
 				return
