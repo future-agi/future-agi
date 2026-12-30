@@ -51,6 +51,8 @@ class AnalyzeGraphInput:
     """Input for analyzing a graph version."""
 
     graph_version_id: str
+    # The run to mark as failed when the version cannot be analyzed.
+    graph_execution_id: str = ""
 
 
 @dataclass

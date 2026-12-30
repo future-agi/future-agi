@@ -9136,7 +9136,7 @@
             "delete": {
                 "operationId": "agent-playground_graphs_versions_delete",
                 "summary": "Soft-delete a specific version and its content (nodes, ports, edges).",
-                "description": "Cannot delete if this is the only version for the graph.\nCan delete active version - graph will then have no active version.",
+                "description": "Cannot delete the only version of a graph, the active version, or a\nversion another version links to. Finished runs of the version stay in\nthe execution history; unfinished runs are cancelled and removed.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -184365,6 +184365,7 @@
                 },
                 "task_queue": {
                     "title": "Task queue",
+                    "description": "Deprecated and ignored. The server chooses the queue.",
                     "type": "string",
                     "default": "tasks_l",
                     "minLength": 1
@@ -184626,6 +184627,19 @@
                     "title": "Active version",
                     "type": "string",
                     "readOnly": true
+                },
+                "active_version_id": {
+                    "title": "Active version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "active_version_number": {
+                    "title": "Active version number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
