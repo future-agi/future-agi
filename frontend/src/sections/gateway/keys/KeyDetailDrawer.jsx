@@ -39,6 +39,7 @@ import EventTime from "../components/EventTime";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { formatPercent } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
@@ -278,6 +279,11 @@ const KeyDetailDrawer = ({
         toolbar: { show: false },
       },
       colors: [theme.palette.primary.main],
+      markers: isolatedPointMarkers(
+        sparklineSeries,
+        [theme.palette.primary.main],
+        theme.palette.background.paper,
+      ),
       stroke: { curve: "smooth", width: 2 },
       fill: { type: "solid", opacity: 0.15 },
       tooltip: {
@@ -286,7 +292,7 @@ const KeyDetailDrawer = ({
         y: { formatter: (v) => (v != null ? v.toLocaleString() : "0") },
       },
     }),
-    [theme],
+    [theme, sparklineSeries],
   );
 
   const { data: guardrailPolicies } = useGuardrailPolicies();

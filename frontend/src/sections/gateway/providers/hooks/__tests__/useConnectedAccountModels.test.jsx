@@ -379,3 +379,25 @@ describe("order, quota and refused runs", () => {
     });
   });
 });
+
+describe("modelsForAccount", () => {
+  const ids = (extra) =>
+    modelsForAccount({ id: "a", provider: "openai", ...extra }).map(
+      (m) => m.modelId,
+    );
+
+  it.each([[["*"]], [[]], [undefined]])(
+    "offers what was discovered when the account lists %j",
+    (models) => {
+      expect(
+        ids({ models, discovered_models: ["gpt-5", "gpt-5-mini"] }),
+      ).toEqual(["gpt-5", "gpt-5-mini"]);
+    },
+  );
+
+  it("keeps to the account's own list when it has one", () => {
+    expect(ids({ models: ["gpt-5"], discovered_models: ["o9"] })).toEqual([
+      "gpt-5",
+    ]);
+  });
+});

@@ -3,7 +3,7 @@
 // credentialed rule beside it keeps both, as stored, when only Fail Open changes.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderPage } from "./__tests__/helpers";
@@ -95,5 +95,24 @@ describe("Guardrails > Configuration Save and activate", () => {
       "/agentcc/gateways/gw-1/update-config/",
       { guardrails: { fail_open: true }, expected_version: 3 },
     ]);
+  });
+
+  it("shows the saved settings after a save, not the edit it was made from", async () => {
+    const user = userEvent.setup();
+    const view = renderPage(<GuardrailManagementSection />);
+    const failOpen = () => screen.getByRole("checkbox", { name: /fail open/i });
+    await user.click(failOpen());
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/You have unsaved changes/)).toBeNull(),
+    );
+
+    // Another admin turns it off again: the next read is what the page shows.
+    stored.guardrails = { ...stored.guardrails, fail_open: true };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).toBeChecked();
+    stored.guardrails = { ...stored.guardrails, fail_open: false };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).not.toBeChecked();
   });
 });

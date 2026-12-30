@@ -1,8 +1,12 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, userEvent } from "src/utils/test-utils";
 import PoliciesTab from "./PoliciesTab";
 
+let mockOrgLevel = 8;
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: mockOrgLevel }),
+}));
 vi.mock("./hooks/useGuardrailPolicies", () => ({
   useGuardrailPolicies: () => ({
     data: [
@@ -38,6 +42,7 @@ vi.mock("./hooks/useGuardrailPolicies", () => ({
   useDeleteGuardrailPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("./PolicyDialog", () => ({ default: () => null }));
+vi.mock("./hooks/useGuardrailsOff", () => ({ useGuardrailsOff: () => false }));
 
 describe("PoliciesTab", () => {
   it("hides reserved policies and shows mode and key count", () => {
@@ -46,5 +51,29 @@ describe("PoliciesTab", () => {
     expect(screen.getByText("Staging policy")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("Monitor")).toBeInTheDocument();
+  });
+
+  it.each([
+    [8, false],
+    [3, true],
+    [1, true],
+  ])("level %i sees write controls disabled: %s", async (level, disabled) => {
+    mockOrgLevel = level;
+    render(<PoliciesTab gatewayId="gateway" />);
+    const controls = [
+      screen.getByRole("button", { name: "New policy" }),
+      screen.getByRole("checkbox", { name: "Active Staging policy" }),
+    ];
+    controls.forEach((control) =>
+      disabled ? expect(control).toBeDisabled() : expect(control).toBeEnabled(),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Staging policy" }),
+    );
+    for (const name of ["Edit", "Delete"]) {
+      const item = screen.getByRole("menuitem", { name });
+      if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
+      else expect(item).not.toHaveAttribute("aria-disabled");
+    }
   });
 });

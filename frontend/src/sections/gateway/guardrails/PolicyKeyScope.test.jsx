@@ -63,6 +63,9 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useUpdateGuardrail: () => ({ mutate: updateGuardrail, isPending: false }),
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
 
 beforeEach(() => {
   create.mockReset();

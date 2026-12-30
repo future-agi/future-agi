@@ -14,6 +14,7 @@ import {
   useOldestRequestTime,
   useRequestVolume,
 } from "./hooks/useRequestLogs";
+import { countAxisLabel } from "../analytics/axisLabels";
 import { READ_TIMEOUT_CODE } from "../analytics/analyticsPageError";
 import EventTime from "../components/EventTime";
 import {
@@ -175,7 +176,7 @@ export default function RequestVolumeStrip({ filters, now }) {
         min: 0,
         tickAmount: 2,
         labels: {
-          formatter: (v) => Math.round(v).toLocaleString(),
+          formatter: (v) => countAxisLabel(v),
           style: {
             colors: [theme.palette.text.secondary],
             fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
@@ -187,12 +188,14 @@ export default function RequestVolumeStrip({ filters, now }) {
         shared: true,
         intersect: false,
         x: localTimeTooltip({ day, utc }),
-        // The counts, not the heights the bars are drawn with.
+        // The counts, not the heights the bars are drawn with. The chart also
+        // asks for points it does not have (index -1 as the pointer leaves).
         y: {
-          formatter: (_, { seriesIndex, dataPointIndex, w }) =>
-            w.config.series[seriesIndex].data[
-              dataPointIndex
-            ].count.toLocaleString(),
+          formatter: (_, { seriesIndex, dataPointIndex, w } = {}) =>
+            Number(
+              w?.config?.series?.[seriesIndex]?.data?.[dataPointIndex]?.count ??
+                0,
+            ).toLocaleString(),
         },
       },
     }),

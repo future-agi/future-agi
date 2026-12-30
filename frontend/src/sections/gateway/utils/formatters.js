@@ -23,7 +23,7 @@ export const EMPTY = "\u2014";
 export function formatNumber(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   return num.toLocaleString();
@@ -259,21 +259,28 @@ export function formatChartCost(value, { compact = false } = {}) {
 export function formatPercent(value, decimals = 1) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   return `${num.toFixed(decimals)}%`;
 }
 
 export function formatLatency(ms) {
   if (ms == null) return EMPTY;
   const num = Number(ms);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 }
 
+function validDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatDate(dateStr) {
-  if (!dateStr) return EMPTY;
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  const date = validDate(dateStr);
+  if (!date) return EMPTY;
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -281,8 +288,9 @@ export function formatDate(dateStr) {
 }
 
 export function formatDateTime(dateStr) {
-  if (!dateStr) return EMPTY;
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  const date = validDate(dateStr);
+  if (!date) return EMPTY;
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -312,9 +320,12 @@ export function formatDuration(ms) {
     .join(" ");
 }
 
-export function formatTokens(value) {
+/** A whole count with grouping ("1,234"); EMPTY when it is not a number. */
+export function formatCount(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   return num.toLocaleString();
 }
+
+export const formatTokens = formatCount;

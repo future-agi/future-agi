@@ -133,7 +133,13 @@ const hasUnsupportedAction = (check) =>
   check?.action !== undefined &&
   !checkActionsFor(check.name).includes(check.action);
 
-export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
+export default function PolicyDialog({
+  open,
+  onClose,
+  policy,
+  gatewayId,
+  canEdit = true,
+}) {
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState({});
   const [editingCheck, setEditingCheck] = useState(null);
@@ -299,7 +305,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         title={policy ? "Edit policy" : "New policy"}
         actionBtnTitle="Save policy"
         onSubmit={save}
-        isValid={!pending}
+        isValid={canEdit && !pending}
         isLoading={pending}
         modalWidth="640px"
         paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
@@ -647,4 +653,6 @@ PolicyDialog.propTypes = {
   onClose: PropTypes.func,
   policy: PropTypes.object,
   gatewayId: PropTypes.string,
+  // Without it the policy can be read, not saved.
+  canEdit: PropTypes.bool,
 };

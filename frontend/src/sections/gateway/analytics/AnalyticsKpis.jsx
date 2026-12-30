@@ -16,7 +16,7 @@ import {
   trendSampleOk,
   val,
 } from "../utils/analyticsHelpers";
-import { EMPTY } from "../utils/formatters";
+import { EMPTY, formatCount, formatPercent } from "../utils/formatters";
 import { formatMs } from "../logs/logStatus";
 
 // The p95 latency field, named once: after a "key:" the literal reads to
@@ -40,12 +40,9 @@ const P95_LATENCY_FIELD = "p95_latency_ms";
 // (stored at 0): unknown when none had one, a floor when some had none
 // (CostTotal). A floor or an unknown shows no change.
 
-const count = (v) => (v == null ? EMPTY : Number(v).toLocaleString());
-const percent = (v) => (v == null ? EMPTY : `${Number(v).toFixed(1)}%`);
-
 const KPIS = [
-  { key: "total_requests", label: "Requests", format: count },
-  { key: "total_tokens", label: "Tokens", format: count },
+  { key: "total_requests", label: "Requests", format: formatCount },
+  { key: "total_tokens", label: "Tokens", format: formatCount },
   {
     key: "total_cost",
     label: "Cost",
@@ -70,17 +67,17 @@ const KPIS = [
   {
     key: "error_rate",
     label: "Error rate",
-    format: percent,
+    format: formatPercent,
     costly: true,
     measured: true,
   },
   {
     key: "cache_hit_rate",
     label: "Cache hit rate",
-    format: percent,
+    format: formatPercent,
     measured: true,
   },
-  { key: "active_models", label: "Models used", format: count },
+  { key: "active_models", label: "Models used", format: formatCount },
 ];
 
 const NO_EARLIER_PERIOD = "No earlier period to compare";

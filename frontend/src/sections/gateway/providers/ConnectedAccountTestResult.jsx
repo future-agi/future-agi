@@ -10,6 +10,7 @@ import {
   formatAbsoluteReset,
   formatResetCountdown,
 } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 
 const STRATEGY_LABELS = {
   cache_sticky_balanced: "Cache-sticky balanced",
@@ -53,6 +54,10 @@ Fact.propTypes = {
 
 /** The outcome of one testConnectedModel run: reply plus routing evidence. */
 export default function ConnectedAccountTestResult({ result }) {
+  const resetCountdown = useLiveText(
+    () => formatResetCountdown(result?.resetsAt),
+    Boolean(result?.resetsAt),
+  );
   if (!result) return null;
   const routed = result.routedAccount;
   const routedText = routed
@@ -61,7 +66,7 @@ export default function ConnectedAccountTestResult({ result }) {
 
   if (result.status !== "ok") {
     const countdown =
-      formatResetCountdown(result.resetsAt) ||
+      resetCountdown ||
       (result.retryAfterSec > 0 ? `Retry in ${result.retryAfterSec}s` : null);
     const resetTime = formatAbsoluteReset(result.resetsAt);
     return (

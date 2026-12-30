@@ -34,6 +34,7 @@ import {
 } from "src/sections/common/format/money";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 
+import { boundPerRequestCost } from "../analytics/ModelComparison";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import {
   GatewayEmptyState,
@@ -56,6 +57,7 @@ import CostTotal from "../components/CostTotal";
 import {
   cleanCost,
   formatCost,
+  formatCount,
   formatCostUpperBound,
   formatDateTime,
 } from "../utils/formatters";
@@ -137,6 +139,25 @@ function waitingTagText(row) {
     ? `${holdsNow}. Let it ${hold} all in Org config.`
     : `${holdsNow}, and not ${held} yet.`;
 }
+
+// The average is as well known as the total it comes from: unknown when no
+// request had a price, a floor when some had none, marked when estimated.
+function AverageCost({ overview }) {
+  const { value, requests, ...pricing } = overviewCost(overview);
+  const count = Number(requests);
+  if (value == null || !(count > 0)) {
+    return <CostTotal value={null} requests={requests} {...pricing} />;
+  }
+  return (
+    <CostTotal
+      value={boundPerRequestCost(Number(value) / count)}
+      requests={requests}
+      of="average"
+      {...pricing}
+    />
+  );
+}
+AverageCost.propTypes = { overview: PropTypes.object.isRequired };
 
 const HIDDEN_SPEND = "Only an Owner or Admin sees the spend";
 
@@ -417,7 +438,7 @@ function UsedCell({ data, context }) {
       <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
         <LinearProgress
           variant="determinate"
-          value={Math.min(used, 100)}
+          value={Math.max(0, Math.min(used, 100))}
           // Neutral until the spend nears the limit: colour means status.
           color={used >= 90 ? "error" : used >= 70 ? "warning" : "inherit"}
           sx={{
@@ -736,7 +757,20 @@ export default function BudgetRBACSection() {
     () => new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
     [],
   );
-  const { data: month } = useAnalyticsOverview({ start: monthAgo });
+  const {
+    data: month,
+    isLoading: monthLoading,
+    isError: monthFailed,
+    isFetching: monthFetching,
+    refetch: refetchMonth,
+  } = useAnalyticsOverview(
+    { start: monthAgo },
+    { meta: { errorHandled: true } },
+  );
+  const monthFigure = (read) => {
+    if (month) return read(month);
+    return monthLoading ? <Skeleton width={64} /> : "—";
+  };
 
   // The rows whose spent / limit pair wrapped to two lines, as the cells
   // measure them; state only changes when a row's answer does.
@@ -785,8 +819,9 @@ export default function BudgetRBACSection() {
             row.group === "tags" &&
             tagBudgetWaits(row.name, row.entry, waitingTags),
           keyNotFound: keyMatch?.matched === false,
-          spendLoading: row.group === "org" && spend.isLoading && !spent,
-          spendFailed: row.group === "org" && spend.isError,
+          // The flags cover every period; a period that answered is neither.
+          spendLoading: row.group === "org" && spend.isLoading && !read,
+          spendFailed: row.group === "org" && spend.isError && !read,
           canEdit,
           amountsWrapped: wrappedRows.has(row.id),
           savedAtMs: savedAtMs(row.entry),
@@ -1111,40 +1146,49 @@ export default function BudgetRBACSection() {
           </>
         }
       >
-        <MetricStrip
-          wrap
-          items={[
-            {
-              key: "spent",
-              label: "Spent",
-              value: month ? <CostTotal {...overviewCost(month)} /> : "—",
-            },
-            {
-              key: "requests",
-              label: "Requests",
-              value: month
-                ? Number(val(month.total_requests) ?? 0).toLocaleString()
-                : "—",
-            },
-            {
-              key: "avg",
-              label: "Avg cost/request",
-              value: (() => {
-                if (!month) return "—";
-                const reqs = Number(val(month.total_requests) ?? 0);
-                const spent = Number(val(month.total_cost) ?? 0);
-                if (
-                  !Number.isFinite(reqs) ||
-                  reqs <= 0 ||
-                  !Number.isFinite(spent)
-                ) {
-                  return "—";
-                }
-                return formatCost(spent / reqs);
-              })(),
-            },
-          ]}
-        />
+        {monthFailed && !month ? (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={monthFetching}
+                onClick={() => refetchMonth()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            The last 30 days could not be loaded.
+          </Alert>
+        ) : (
+          <MetricStrip
+            wrap
+            items={[
+              {
+                key: "spent",
+                label: "Spent",
+                value: monthFigure((read) => (
+                  <CostTotal {...overviewCost(read)} />
+                )),
+              },
+              {
+                key: "requests",
+                label: "Requests",
+                value: monthFigure((read) =>
+                  formatCount(val(read.total_requests) ?? 0),
+                ),
+              },
+              {
+                key: "avg",
+                label: "Avg cost/request",
+                value: monthFigure((read) => <AverageCost overview={read} />),
+              },
+            ]}
+          />
+        )}
       </Section>
     </>,
   );

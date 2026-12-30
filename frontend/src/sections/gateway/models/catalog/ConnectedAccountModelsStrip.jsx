@@ -12,13 +12,26 @@ import {
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
+  useAccountPools,
   useRefreshPoolModels,
 } from "../../providers/hooks/useAccountPools";
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
+import { formatChartTime } from "../../utils/timeZone";
+
+// The model list itself carries no sync time: each account has its own, and
+// the pool's health the last refresh of them all.
+function latestSync(...times) {
+  const known = times.map((time) => Date.parse(time)).filter(Number.isFinite);
+  return known.length ? Math.max(...known) : null;
+}
 
 export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
+  });
+  const poolsQuery = useAccountPools({
+    enabled: POOL_MODELS_ROUTES_AVAILABLE,
+    silent: true,
   });
   const refreshModels = useRefreshPoolModels();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -48,14 +61,17 @@ export default function ConnectedAccountModelsStrip() {
     }
   };
 
-  const effectiveSyncTime =
-    lastSyncedAt || modelsQuery.data?.last_refreshed_at || null;
-  const formattedSync = effectiveSyncTime
-    ? new Date(effectiveSyncTime).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "Not synced yet";
+  const accounts = Array.isArray(poolsQuery.data?.accounts)
+    ? poolsQuery.data.accounts
+    : [];
+  const syncedAt = latestSync(
+    lastSyncedAt,
+    modelsQuery.data?.last_refreshed_at,
+    poolsQuery.data?.health?.last_models_refresh_at,
+    ...accounts.map((account) => account?.last_models_sync_at),
+  );
+  const formattedSync =
+    syncedAt === null ? "Not synced yet" : formatChartTime(syncedAt);
 
   // Nothing to show until an account is connected; the Connected accounts
   // page is where that starts.

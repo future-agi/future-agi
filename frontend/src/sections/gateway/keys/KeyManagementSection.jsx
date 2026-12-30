@@ -572,6 +572,7 @@ export default function KeyManagementSection() {
     prevScopeRef.current = { gatewayId, organizationId: currentOrganizationId };
     setCreateOpen(false);
     setReveal(null);
+    setRotateSecretTarget(null);
     rotateMutation.reset?.();
     // rotateMutation.reset is stable; only clear when scope actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -584,6 +585,7 @@ export default function KeyManagementSection() {
       if (event.key !== null && event.key !== "accessToken") return;
       setReveal(null);
       setCreateOpen(false);
+      setRotateSecretTarget(null);
       rotateMutation.reset?.();
     };
     window.addEventListener("storage", handleStorage);

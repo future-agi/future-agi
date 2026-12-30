@@ -9,7 +9,6 @@ import {
   Menu,
   MenuItem,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -35,6 +34,8 @@ import {
   NOT_ENFORCED_STATUS,
 } from "../utils/guardrailPipeline";
 import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
+import { AdminButton, AdminSwitch } from "../components/GatewayWriteControls";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import PolicyDialog from "./PolicyDialog";
 import GuardrailNotes from "./GuardrailNotes";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
@@ -47,6 +48,7 @@ export default function PoliciesTab({ gatewayId }) {
     refetch,
   } = useGuardrailPolicies();
   const guardrailsOff = useGuardrailsOff(gatewayId);
+  const { canEdit } = useGatewayAdmin();
   const update = useUpdateGuardrailPolicy();
   const remove = useDeleteGuardrailPolicy();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -130,7 +132,7 @@ export default function PoliciesTab({ gatewayId }) {
     <Box>
       {visible.length > 0 && (
         <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}>
-          <Button
+          <AdminButton
             variant="contained"
             color="primary"
             size="small"
@@ -138,7 +140,7 @@ export default function PoliciesTab({ gatewayId }) {
             onClick={() => setCreating(true)}
           >
             New policy
-          </Button>
+          </AdminButton>
         </Stack>
       )}
       {notes.length > 0 && (
@@ -157,14 +159,14 @@ export default function PoliciesTab({ gatewayId }) {
           title="No policies yet"
           description="Apply guardrails to chosen API keys. Org-wide checks are set on the Rules tab."
           action={
-            <Button
+            <AdminButton
               variant="contained"
               color="primary"
               size="small"
               onClick={() => setCreating(true)}
             >
               New policy
-            </Button>
+            </AdminButton>
           }
         />
       ) : (
@@ -200,7 +202,7 @@ export default function PoliciesTab({ gatewayId }) {
                 </TableCell>
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    <Switch
+                    <AdminSwitch
                       size="small"
                       inputProps={{
                         "aria-label": guardrailsOff
@@ -263,6 +265,7 @@ export default function PoliciesTab({ gatewayId }) {
         onClose={() => setMenu(null)}
       >
         <MenuItem
+          disabled={!canEdit}
           onClick={() => {
             setEditing(menu.policy);
             setMenu(null);
@@ -274,6 +277,7 @@ export default function PoliciesTab({ gatewayId }) {
           Edit
         </MenuItem>
         <MenuItem
+          disabled={!canEdit}
           onClick={() => {
             setDeleting(menu.policy);
             setMenu(null);
@@ -306,6 +310,7 @@ export default function PoliciesTab({ gatewayId }) {
         open={creating || Boolean(editing)}
         policy={editing}
         gatewayId={gatewayId}
+        canEdit={canEdit}
         onClose={close}
       />
     </Box>

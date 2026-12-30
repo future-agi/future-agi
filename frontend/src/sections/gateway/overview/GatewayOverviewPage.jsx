@@ -64,7 +64,7 @@ import { useRequestCount } from "../onboarding/useRequestCount";
 import { CopyButton, GatewayHealthChip, SettingsPanel } from "../settings/ui";
 import { isPermissionError } from "../settings/useSettingsWriteAccess";
 import CostTotal from "../components/CostTotal";
-import { overviewCost, val } from "../utils/analyticsHelpers";
+import { countFromRate, overviewCost, val } from "../utils/analyticsHelpers";
 import {
   BASE_URL_UNAVAILABLE,
   PLACEHOLDER_REQUEST_NOTE,
@@ -122,7 +122,11 @@ function providerList(data) {
   return [];
 }
 
-const num = (value) => (value == null || value === "" ? null : Number(value));
+const num = (value) => {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
 
 // The Providers page's rows (providers/provider-rows.js), so both pages agree:
 // the gateway config lists the providers (else the org config, else the
@@ -227,7 +231,9 @@ function Kpis({ overview }) {
   const latency = num(val(overview?.avg_latency_ms));
   const errorRate = num(val(overview?.error_rate));
   const cacheHitRate = num(val(overview?.cache_hit_rate));
-  const cacheHits = num(val(overview?.cache_hits));
+  // The overview read gives the hit rate, not the count.
+  const cacheHits =
+    num(val(overview?.cache_hits)) ?? countFromRate(requests, cacheHitRate);
   const errorHint = errorRateHint(requests, errorRate);
   const open = (key) => () => navigate(KPI_ANALYTICS[key]);
   return (

@@ -528,6 +528,19 @@ function oauthClientInstallFromTable(clientId, mcpUrl, clientOAuth) {
   }
 }
 
+const SDK_KEY_NOTE =
+  "SDK clients connect with a gateway API key; OAuth needs a sign-in flow in your app.";
+
+// JSON has no comments, so the file a JSON snippet goes in is said beside it.
+const JSON_SNIPPET_FILES = {
+  cursor: "~/.cursor/mcp.json",
+  windsurf: "~/.codeium/windsurf/mcp_config.json",
+  vscode: ".vscode/mcp.json",
+};
+
+/** The file a client's JSON snippet is saved in, or null for other snippets. */
+export const snippetFile = (clientId) => JSON_SNIPPET_FILES[clientId] ?? null;
+
 export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
@@ -572,7 +585,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
             },
       },
     };
-    return `// ~/.cursor/mcp.json\n${JSON.stringify(config, null, 2)}`;
+    return JSON.stringify(config, null, 2);
   }
 
   if (clientId === "windsurf") {
@@ -593,7 +606,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
             },
       },
     };
-    return `// ~/.codeium/windsurf/mcp_config.json\n${JSON.stringify(config, null, 2)}`;
+    return JSON.stringify(config, null, 2);
   }
 
   if (clientId === "vscode") {
@@ -625,7 +638,7 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
             },
           },
         };
-    return `// .vscode/mcp.json\n${JSON.stringify(config, null, 2)}`;
+    return JSON.stringify(config, null, 2);
   }
 
   if (clientId === "codex") {
@@ -670,36 +683,43 @@ omega mcp add ${serverName} --url "${mcpUrl}" --auth-token-env ${API_KEY_ENV}
 omega mcp test ${serverName}`;
   }
 
-  // Python / TS SDK
-  if (isOAuth) {
-    return `# Python (Streamable HTTP MCP client)
-from futureagi.mcp import UniversalMCPClient
+  // The public MCP SDKs, with a gateway key. Their OAuth needs a sign-in flow
+  // of the application's own, which no snippet can supply.
+  if (clientId === "sdk-ts") {
+    const note = isOAuth ? `// ${SDK_KEY_NOTE}\n` : "";
+    return `${note}// npm install @modelcontextprotocol/sdk
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-client = UniversalMCPClient(
-    url="${mcpUrl}",
-    auth="oauth",
-)
-tools = await client.list_tools()
-
-// TypeScript
-import { createUniversalMcpClient } from "@future-agi/gateway-sdk";
-const mcp = createUniversalMcpClient({ url: "${mcpUrl}", auth: "oauth" });`;
+const client = new Client({ name: "my-app", version: "1.0.0" });
+await client.connect(
+  new StreamableHTTPClientTransport(new URL(${JSON.stringify(mcpUrl)}), {
+    requestInit: {
+      headers: { Authorization: \`Bearer \${process.env.${API_KEY_ENV}}\` },
+    },
+  }),
+);
+console.log(await client.listTools());
+await client.close();`;
   }
 
-  return `# Python (Streamable HTTP MCP client)
+  const note = isOAuth ? `# ${SDK_KEY_NOTE}\n` : "";
+  return `${note}# pip install "mcp>=2"
+import asyncio
 import os
-from futureagi.mcp import UniversalMCPClient
 
-client = UniversalMCPClient(
-    url="${mcpUrl}",
-    api_key=os.environ["${API_KEY_ENV}"],
-)
-tools = await client.list_tools()
+from mcp import Client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-// TypeScript
-import { createUniversalMcpClient } from "@future-agi/gateway-sdk";
-const mcp = createUniversalMcpClient({
-  url: "${mcpUrl}",
-  apiKey: process.env.${API_KEY_ENV},
-});`;
+headers = {"Authorization": "Bearer " + os.environ["${API_KEY_ENV}"]}
+
+
+async def main():
+    async with create_mcp_http_client(headers=headers) as http_client:
+        transport = streamable_http_client(${JSON.stringify(mcpUrl)}, http_client=http_client)
+        async with Client(transport) as client:
+            print(await client.list_tools())
+
+
+asyncio.run(main())`;
 }

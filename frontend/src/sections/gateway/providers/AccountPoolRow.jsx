@@ -13,9 +13,11 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../components/frame";
 import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
   accountCapFacts,
+  accountCountdowns,
   formatCooldown,
   upstreamRateFacts,
 } from "./quotaFacts";
@@ -87,6 +89,7 @@ const NUM_SX = { display: "block", fontVariantNumeric: "tabular-nums" };
 // windows, else the provider's per-minute limits, else the caps set here. The
 // caps are listed under the first two as well, since they hold beside them.
 function QuotaAndCacheCell({ account }) {
+  useLiveText(() => accountCountdowns(account));
   const quota = account.quota || {};
   const hitPct = Math.max(
     0,
@@ -324,9 +327,14 @@ export default function AccountPoolRow({
               ? onReconnect(account)
               : onRefreshOAuth?.(account)
           }
+          title={
+            needsReauth
+              ? undefined
+              : "Renews this account's sign-in. It does not update usage or limits."
+          }
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
-          {needsReauth ? "Reconnect" : "Refresh"}
+          {needsReauth ? "Reconnect" : "Refresh token"}
         </Button>
       )}
       {onEditLimits && (
