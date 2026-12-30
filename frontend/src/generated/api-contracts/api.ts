@@ -145245,6 +145245,166 @@ export const tracerBulkExportsRead = async (
   );
 };
 
+export type tracerBulkExportsCancelCreateResponse200 = {
+  data: BulkExportStatusApi;
+  status: 200;
+};
+
+export type tracerBulkExportsCancelCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsCancelCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsCancelCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsCancelCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsCancelCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type tracerBulkExportsCancelCreateResponseSuccess =
+  tracerBulkExportsCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsCancelCreateResponseError = (
+  | tracerBulkExportsCancelCreateResponse400
+  | tracerBulkExportsCancelCreateResponse401
+  | tracerBulkExportsCancelCreateResponse403
+  | tracerBulkExportsCancelCreateResponse404
+  | tracerBulkExportsCancelCreateResponse409
+  | tracerBulkExportsCancelCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsCancelCreateResponse =
+  | tracerBulkExportsCancelCreateResponseSuccess
+  | tracerBulkExportsCancelCreateResponseError;
+
+export const getTracerBulkExportsCancelCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/cancel/`;
+};
+
+/**
+ * Stop the caller's queued or running one-off export.
+ */
+export const tracerBulkExportsCancelCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsCancelCreateResponse> => {
+  return apiMutator<tracerBulkExportsCancelCreateResponse>(
+    getTracerBulkExportsCancelCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type tracerBulkExportsRetryCreateResponse202 = {
+  data: BulkExportStatusApi;
+  status: 202;
+};
+
+export type tracerBulkExportsRetryCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsRetryCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsRetryCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsRetryCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsRetryCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsRetryCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerBulkExportsRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404 | 409 | 429>;
+};
+
+export type tracerBulkExportsRetryCreateResponseSuccess =
+  tracerBulkExportsRetryCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsRetryCreateResponseError = (
+  | tracerBulkExportsRetryCreateResponse400
+  | tracerBulkExportsRetryCreateResponse401
+  | tracerBulkExportsRetryCreateResponse403
+  | tracerBulkExportsRetryCreateResponse404
+  | tracerBulkExportsRetryCreateResponse409
+  | tracerBulkExportsRetryCreateResponse429
+  | tracerBulkExportsRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsRetryCreateResponse =
+  | tracerBulkExportsRetryCreateResponseSuccess
+  | tracerBulkExportsRetryCreateResponseError;
+
+export const getTracerBulkExportsRetryCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/retry/`;
+};
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const tracerBulkExportsRetryCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsRetryCreateResponse> => {
+  return apiMutator<tracerBulkExportsRetryCreateResponse>(
+    getTracerBulkExportsRetryCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
 export type tracerChartsFetchGraphResponse200 = {
   data: FetchGraphResponseApi;
   status: 200;
