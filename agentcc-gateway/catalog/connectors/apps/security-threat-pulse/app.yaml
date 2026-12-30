@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: security-threat-pulse
+version: 1.0.0
+name: Security Threat Pulse
+description: Security flaws under attack this week, on a five-rung evidence ladder, with sourced verdicts.
+vendor:
+  name: Security Threat Pulse
+  domains:
+  - securitythreatpulse.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://securitythreatpulse.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://securitythreatpulse.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

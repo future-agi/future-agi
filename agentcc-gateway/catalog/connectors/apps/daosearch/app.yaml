@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: daosearch
+version: 1.0.0
+name: DaoSearch
+description: Search, compare and track Chinese web novels from eleven sites, with rankings and booklists.
+vendor:
+  name: DaoSearch
+  domains:
+  - daosearch.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://daosearch.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://daosearch.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

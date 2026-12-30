@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: atlaspad
+version: 1.0.0
+name: AtlasPad
+description: 'Shared visual workspace for your AI: persistent boards, diagrams, tables, and anchored decisions.'
+vendor:
+  name: AtlasPad
+  domains:
+  - atlaspad.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://atlaspad.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://atlaspad.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

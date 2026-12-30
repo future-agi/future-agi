@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marketsensor-research
+version: 1.0.0
+name: MarketSensor
+description: US stock and ETF research, market breadth and published reports with your MarketSensor account.
+vendor:
+  name: MarketSensor
+  domains:
+  - marketsensor.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://marketsensor.ai/mcp/docs?lang=en
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://marketsensor.ai/mcp/docs?lang=en
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

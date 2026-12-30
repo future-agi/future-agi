@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: belege
+version: 1.0.0
+name: belege.ai
+description: 'German bookkeeping: find missing receipts, match payments, hand over to Lexware, sevDesk, DATEV.'
+vendor:
+  name: belege.ai
+  domains:
+  - belege.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://belege.ai/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://belege.ai/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

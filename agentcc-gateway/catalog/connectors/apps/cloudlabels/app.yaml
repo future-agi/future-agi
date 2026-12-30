@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cloudlabels
+version: 1.0.0
+name: Cloudlabels
+description: Turn your product list into print-ready label PDFs with barcodes, from your AI assistant.
+vendor:
+  name: Cloudlabels
+  domains:
+  - cloudlabels.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.cloudlabels.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.cloudlabels.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

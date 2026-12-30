@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ranked
+version: 1.0.0
+name: Ranked AI
+description: 'Your Ranked AI data in AI tools: rankings, AI visibility, audits, backlinks, content, reports.'
+vendor:
+  name: Ranked AI
+  domains:
+  - ranked.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.ranked.ai/developers/mcp/overview
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.ranked.ai/developers/mcp/overview
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

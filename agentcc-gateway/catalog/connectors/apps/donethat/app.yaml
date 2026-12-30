@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: donethat
+version: 1.0.0
+name: DoneThat
+description: Privacy-first work tracking with summaries, reports, coaching, and AI-ready long-term memory.
+vendor:
+  name: DoneThat
+  domains:
+  - donethat.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://donethat.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://donethat.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

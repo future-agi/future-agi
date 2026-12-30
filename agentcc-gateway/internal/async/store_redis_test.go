@@ -2,8 +2,11 @@ package async
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -414,5 +417,222 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	}
 	if redisCalls != 3 {
 		t.Fatalf("in-limit async payload made %d Redis calls, want 3", redisCalls)
+	}
+}
+
+// A job whose expiry has passed is not stored, so its submission must fail.
+func TestRedisStore_RefusesExpiredJob(t *testing.T) {
+	store := NewRedisStore(nil, "test:async:expired:")
+	redisCalls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		redisCalls++
+		return nil
+	}
+	expired := &Job{ID: "job-expired-1", Status: StatusQueued, ExpiresAt: time.Now().Add(-time.Hour)}
+
+	if err := store.PutErr(expired); !errors.Is(err, ErrJobExpired) {
+		t.Fatalf("PutErr expired = %v, want ErrJobExpired", err)
+	}
+	worker := NewWorker(store, WorkerConfig{MaxWorkers: 1})
+	if err := worker.SubmitErr(expired); !errors.Is(err, ErrJobExpired) {
+		t.Fatalf("SubmitErr expired = %v, want ErrJobExpired", err)
+	}
+	if redisCalls != 0 {
+		t.Fatalf("expired jobs made %d Redis calls, want 0", redisCalls)
+	}
+}
+
+// The delete that removes a job reports the status Redis had for it then, so
+// a job claimed after it was last read is not taken for a queued one.
+func TestRedisStore_DeleteForOwnerReturnsTheJobItRemoved(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"async:v1:")
+
+	for _, want := range []JobStatus{StatusQueued, StatusProcessing} {
+		now := time.Now()
+		job := &Job{
+			ID:        GenerateJobID(),
+			Status:    StatusQueued,
+			OrgID:     "org-a",
+			Principal: "org:org-a",
+			Metadata:  map[string]string{"hold": "h-1"},
+			CreatedAt: now,
+			ExpiresAt: now.Add(time.Hour),
+		}
+		if err := store.PutErr(job); err != nil {
+			t.Fatalf("PutErr: %v", err)
+		}
+		if want == StatusProcessing {
+			if _, claimed, err := store.redis.claimLease(job.ID, "worker-1", time.Minute); err != nil || claimed == nil {
+				t.Fatalf("claimLease = (%+v, %v), want the job", claimed, err)
+			}
+		}
+		if other, err := store.DeleteForOwnerErr(job.ID, "org-b", "org:org-b"); err != nil || other != nil {
+			t.Fatalf("another org's delete = (%+v, %v), want (nil, nil)", other, err)
+		}
+		removed, err := store.DeleteForOwnerErr(job.ID, "org-a", "org:org-a")
+		if err != nil || removed == nil || removed.Status != want || removed.Metadata["hold"] != "h-1" {
+			t.Fatalf("delete = (%+v, %v), want the job with status %q", removed, err, want)
+		}
+		if _, claimed, err := store.redis.claimLease(job.ID, "worker-2", time.Minute); err != nil || claimed != nil {
+			t.Fatalf("claim after the delete = (%+v, %v), want (nil, nil)", claimed, err)
+		}
+		if again, err := store.DeleteForOwnerErr(job.ID, "org-a", "org:org-a"); err != nil || again != nil {
+			t.Fatalf("second delete = (%+v, %v), want (nil, nil)", again, err)
+		}
+	}
+}
+
+// callerRouting returns new routing options with pointers, lists and raw JSON
+// set, so that a test can change one copy and compare it with another.
+func callerRouting() *models.RoutingOptions {
+	fallbacks, maxPrompt := false, 2.5
+	return &models.RoutingOptions{
+		Provider: &models.ProviderPrefs{
+			Order:          []string{"openai", "azure"},
+			Only:           []string{"openai", "azure"},
+			AllowFallbacks: &fallbacks,
+			Sort:           &models.ProviderSort{By: "price"},
+			MaxPrice:       &models.ProviderMaxPrice{Prompt: &maxPrompt},
+		},
+		Gateway:    &models.GatewayOptions{Tags: []string{"batch"}},
+		Models:     []string{"gpt-4o", "gpt-4o-mini"},
+		Route:      "fallback",
+		Plugins:    json.RawMessage(`[{"id":"web"}]`),
+		Transforms: json.RawMessage(`["middle-out"]`),
+		SessionID:  "session-1",
+		Effective:  models.EffectiveDataPolicy{ZDR: true, DataCollection: "deny"},
+	}
+}
+
+func TestStoredJob_KeepsRoutingAndCallerMetadataKeys(t *testing.T) {
+	const secret = "sk-raw-secret-never-in-redis"
+	job := &Job{
+		ID:     "job-routed",
+		Status: StatusQueued,
+		Metadata: map[string]string{
+			"authorization": "Bearer " + secret,
+			"X-Api-Key":     secret,
+			"tenant":        "acme",
+		},
+		CallerMetadataKeys: []string{"tenant", "workflow"},
+		Routing:            callerRouting(),
+	}
+	payload, err := encodeStoredJob(job)
+	if err != nil {
+		t.Fatalf("encodeStoredJob: %v", err)
+	}
+	if strings.Contains(string(payload), secret) {
+		t.Fatalf("payload holds a caller credential: %s", payload)
+	}
+	if !reflect.DeepEqual(job.Routing, callerRouting()) || !slices.Equal(job.CallerMetadataKeys, []string{"tenant", "workflow"}) {
+		t.Fatalf("encoding changed the job: routing %+v, keys %v", job.Routing, job.CallerMetadataKeys)
+	}
+
+	// The stored record is independent of the job it was made from.
+	job.Routing.Provider.Only[0] = "changed"
+	job.Routing.Plugins[0] = ' '
+	job.CallerMetadataKeys[0] = "changed"
+
+	got, err := decodeStoredJob(string(payload))
+	if err != nil {
+		t.Fatalf("decodeStoredJob: %v", err)
+	}
+	if !reflect.DeepEqual(got.Routing, callerRouting()) {
+		t.Errorf("routing = %+v, want %+v", got.Routing, callerRouting())
+	}
+	if !slices.Equal(got.CallerMetadataKeys, []string{"tenant", "workflow"}) {
+		t.Errorf("caller metadata keys = %v, want [tenant workflow]", got.CallerMetadataKeys)
+	}
+	if want := map[string]string{"tenant": "acme"}; !reflect.DeepEqual(got.Metadata, want) {
+		t.Errorf("metadata = %v, want %v", got.Metadata, want)
+	}
+}
+
+// Readers tell an unset raw JSON field from one the caller sent by comparing it
+// with nil, so a field the request did not set must still be nil when it is read.
+func TestStoredJob_UnsetRoutingFieldsStayUnset(t *testing.T) {
+	want := &models.RoutingOptions{Models: []string{"gpt-4o-mini"}, Route: "fallback"}
+	payload, err := encodeStoredJob(&Job{ID: "job-models", Status: StatusQueued, Routing: want})
+	if err != nil {
+		t.Fatalf("encodeStoredJob: %v", err)
+	}
+	got, err := decodeStoredJob(string(payload))
+	if err != nil {
+		t.Fatalf("decodeStoredJob: %v", err)
+	}
+	if !reflect.DeepEqual(got.Routing, want) {
+		t.Errorf("stored routing = %#v, want %#v", got.Routing, want)
+	}
+	if carried := RoutingOptionsFromContext(WithRoutingOptions(context.Background(), got.Routing)); !reflect.DeepEqual(carried, want) {
+		t.Errorf("routing on the context = %#v, want %#v", carried, want)
+	}
+}
+
+func TestStoredJob_ReadsARecordWithoutRoutingOrCallerKeys(t *testing.T) {
+	const record = `{"id":"job-queued","status":"queued","org_id":"org-a","principal":"org:org-a","endpoint_type":"chat",` +
+		`"request":{"model":"gpt-4o","messages":[]},"metadata":{"tenant":"acme"},` +
+		`"created_at":"2026-01-02T03:04:05Z","ttl_ns":3600000000000,"expires_at":"2026-01-03T04:04:05Z"}`
+	job, err := decodeStoredJob(record)
+	if err != nil {
+		t.Fatalf("decodeStoredJob: %v", err)
+	}
+	if job.ID != "job-queued" || job.OrgID != "org-a" || job.TTL != time.Hour || job.Request == nil || job.Request.Model != "gpt-4o" || job.Metadata["tenant"] != "acme" {
+		t.Fatalf("job = %+v, want the record's fields", job)
+	}
+	if job.Routing != nil || job.CallerMetadataKeys != nil {
+		t.Fatalf("routing = %+v, caller metadata keys = %v, want neither", job.Routing, job.CallerMetadataKeys)
+	}
+
+	payload, err := encodeStoredJob(job)
+	if err != nil {
+		t.Fatalf("encodeStoredJob: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		t.Fatalf("decode the payload: %v", err)
+	}
+	for _, name := range []string{"routing", "caller_metadata_keys"} {
+		if _, ok := fields[name]; ok {
+			t.Errorf("a job without %s stores the field: %s", name, payload)
+		}
+	}
+}
+
+func TestRedisStore_ClaimReturnsRoutingAndCallerMetadataKeys(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	submitted := NewRedisStore(client, prefix+"async:v1:")
+	claiming := NewRedisStore(client, prefix+"async:v1:")
+
+	now := time.Now()
+	job := &Job{
+		ID:        GenerateJobID(),
+		Status:    StatusQueued,
+		CreatedAt: now,
+		ExpiresAt: now.Add(time.Hour),
+
+		CallerMetadataKeys: []string{"tenant", "workflow"},
+		Routing:            callerRouting(),
+	}
+	if err := submitted.PutErr(job); err != nil {
+		t.Fatalf("PutErr: %v", err)
+	}
+	_, claimed, err := claiming.redis.claimLease(job.ID, "worker-1", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claimLease = (%+v, %v), want the job", claimed, err)
+	}
+	if !reflect.DeepEqual(claimed.Routing, callerRouting()) {
+		t.Errorf("claimed routing = %+v, want %+v", claimed.Routing, callerRouting())
+	}
+	if !slices.Equal(claimed.CallerMetadataKeys, []string{"tenant", "workflow"}) {
+		t.Errorf("claimed caller metadata keys = %v, want [tenant workflow]", claimed.CallerMetadataKeys)
 	}
 }

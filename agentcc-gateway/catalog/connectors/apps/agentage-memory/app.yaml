@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentage-memory
+version: 1.0.0
+name: Agentage Memory
+description: One memory, every AI. A shared, user-owned markdown memory your AI clients read and write over MCP.
+vendor:
+  name: Agentage Memory
+  domains:
+  - agentage.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentage.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentage.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -476,9 +477,21 @@ func TestReplicatedCancelOfAFailedBatchAnswersFailed(t *testing.T) {
 // reached; an answer the provider gave is kept.
 func TestReplicatedCancelNamesTheItemItCutOff(t *testing.T) {
 	refused := &models.APIError{Status: 400, Code: "bad", Message: "refused", ProviderStatus: 400}
-	for name, c := range map[string]struct{ err, want error }{
-		"cut off":  {models.ErrUpstreamProvider(0, "request canceled"), errors.New("cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown")},
-		"answered": {refused, refused},
+	overLimit := &models.APIError{Status: 402, Code: "managed_credits_insufficient", Message: "not enough credit"}
+	unavailable := &models.APIError{Status: 503, Code: "managed_billing_unavailable", Message: "retry shortly"}
+	charged := errors.New("cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged")
+	for name, c := range map[string]struct {
+		err, want error
+		cost      string // "" when it is not known
+	}{
+		"cut off":                     {err: models.ErrUpstreamProvider(0, "request canceled"), want: errors.New("cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown")},
+		"answered":                    {err: refused, want: refused},
+		"cut off with a known charge": {models.ErrInternal("internal server error"), charged, "0.04"},
+		"unreachable, known charge":   {models.ErrUpstreamProvider(0, "request canceled"), charged, "0.04"},
+		"refused by the gateway":      {overLimit, overLimit, "0"},
+		"no billing state":            {unavailable, unavailable, "0"},
+		"answered with a charge":      {refused, refused, "0.04"},
+		"a provider's withheld 408":   {models.UpstreamRejection(408), models.UpstreamRejection(408), "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			forEachStore(t, func(t *testing.T, store ReplicatedStore) {
@@ -487,6 +500,9 @@ func TestReplicatedCancelNamesTheItemItCutOff(t *testing.T) {
 				p := fastReplica(t, func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
 					close(entered)
 					<-ctx.Done()
+					if c.cost != "" {
+						return nil, map[string]string{"cost": c.cost, "cost_known": "true"}, c.err
+					}
 					return nil, nil, c.err
 				}, store)
 				WithKeyStore(keys, true)(p)
@@ -499,12 +515,43 @@ func TestReplicatedCancelNamesTheItemItCutOff(t *testing.T) {
 					t.Fatal(err)
 				}
 				r := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetResults()[0]
-				if r.Status != "error" || r.Error != c.want.Error() || r.CostKnown {
-					t.Fatalf("result = %+v; want error %q with an unknown cost", r, c.want)
+				if r.Status != "error" || r.Error != c.want.Error() || r.CostKnown != (c.cost != "") {
+					t.Fatalf("result = %+v; want error %q with cost %q", r, c.want, c.cost)
 				}
 			})
 		})
 	}
+}
+
+// An item that a cancel ended just before its provider call says so too, with the
+// error as the chat endpoint answers it.
+func TestReplicatedCancelNamesTheItemItEndedBeforeTheCall(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		entered := make(chan struct{})
+		keys, k := callerTestKeys()
+		chat := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(entered)
+			<-r.Context().Done()
+			w.Header().Set("x-agentcc-charge-known", "true")
+			w.Header().Set("x-agentcc-charge", "0")
+			models.WriteError(w, models.ErrEndedBeforeCall(r.Context()))
+		})
+		p := fastReplica(t, RunAsChatRequest(func() http.Handler { return chat }), store)
+		WithKeyStore(keys, true)(p)
+		b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "early", "", r7Requests(1), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForBatchSignal(t, entered)
+		if _, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		r := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetResults()[0]
+		const want = "cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged"
+		if r.Status != "error" || r.Error != want || !r.CostKnown || r.Cost != 0 {
+			t.Fatalf("result = %+v; want error %q at no cost", r, want)
+		}
+	})
 }
 
 // When the replica that accepted a delegated or API-key batch stops, the same

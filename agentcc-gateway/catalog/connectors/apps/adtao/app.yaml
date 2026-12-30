@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adtao
+version: 1.0.0
+name: AdTAO MCP
+description: Google Ads MCP with 20,000+ account peer context and staged approve-then-execute writes.
+vendor:
+  name: AdTAO MCP
+  domains:
+  - adtao.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adtao.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adtao.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

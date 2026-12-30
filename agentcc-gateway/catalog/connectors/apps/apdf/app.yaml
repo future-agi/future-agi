@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: apdf
+version: 1.0.0
+name: Apdf — PDF Tracking & Analytics
+description: 'PDF engagement layer for apps and agents: tracking links, read analytics, and a full PDF toolset.'
+vendor:
+  name: Apdf — PDF Tracking & Analytics
+  domains:
+  - apdf.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://apdf.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://apdf.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

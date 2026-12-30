@@ -74,7 +74,8 @@ def _generator():
 
 
 def _socket():
-    socket = MagicMock(direct_job=None)
+    socket = MagicMock(direct_job=None, stop_seen=False)
+    socket.is_streaming_stopped = AsyncMock(return_value=False)
     for name in (
         "notify_process_started",
         "send_error_message",

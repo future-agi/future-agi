@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mirov
+version: 1.0.0
+name: Mirov
+description: 'Social network inside your AI: find real people, message across AI apps, jobs and launches.'
+vendor:
+  name: Mirov
+  domains:
+  - mirov.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://mirov.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mirov.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

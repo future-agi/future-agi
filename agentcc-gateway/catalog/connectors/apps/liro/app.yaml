@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: liro
+version: 1.0.0
+name: Liro
+description: React + Tailwind UI components and recipes your AI coding tool can search and install.
+vendor:
+  name: Liro
+  domains:
+  - liro.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://liro.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://liro.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

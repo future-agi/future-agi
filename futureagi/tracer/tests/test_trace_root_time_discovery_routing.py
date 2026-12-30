@@ -41,6 +41,11 @@ def _setup(monkeypatch):
     monkeypatch.setattr(
         view_module, "get_annotation_labels_for_project", lambda *_args: []
     )
+    monkeypatch.setattr(
+        view_module,
+        "resolve_session_filter_values",
+        lambda filters, **_kwargs: list(filters),
+    )
     request = SimpleNamespace(
         query_params={},
         user=SimpleNamespace(pk="principal"),

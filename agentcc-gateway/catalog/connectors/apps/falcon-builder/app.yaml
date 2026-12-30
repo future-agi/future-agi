@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: falcon-builder
+version: 1.0.0
+name: Falcon Builder
+description: Build, debug, and publish production AI agent workflows in Falcon Builder from any MCP client.
+vendor:
+  name: Falcon Builder
+  domains:
+  - falconbuilder.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.falconbuilder.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.falconbuilder.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

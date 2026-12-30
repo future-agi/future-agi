@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: octri-digitalocean
+version: 1.0.0
+name: DigitalOcean API (unofficial)
+description: Unofficial. All 855 DigitalOcean API operations as tools, with approval prompts. By Octri.
+vendor:
+  name: DigitalOcean API (unofficial)
+  domains:
+  - octri.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://octri.dev/mcp-servers/digitalocean
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://octri.dev/mcp-servers/digitalocean
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

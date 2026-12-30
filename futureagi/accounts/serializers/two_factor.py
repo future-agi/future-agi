@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from accounts.webauthn_input import WebAuthnCredentialField
+
 
 class TOTPStatusSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
@@ -41,7 +43,7 @@ class TwoFactorChallengeTokenSerializer(serializers.Serializer):
 
 
 class PasskeyRegisterVerifySerializer(serializers.Serializer):
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField(registration=True)
     name = serializers.CharField(max_length=255, required=False, default="")
 
 

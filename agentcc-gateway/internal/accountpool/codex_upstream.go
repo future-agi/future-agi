@@ -518,7 +518,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
-	for scanner.Scan() {
+	for !ended && scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -610,8 +610,14 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			return nil, sanitizeCodexStreamError(ev.Error)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, readError(err)
+	if !ended { // after its terminal event, how the stream closes no longer matters
+		if err := scanner.Err(); err != nil {
+			return nil, readError(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, codexStreamCutShort()
 	}
 
 	toolCalls := make([]models.ToolCall, 0, len(toolOrder))
@@ -623,8 +629,6 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 	switch {
 	case incomplete != "":
 		finishReason = incomplete
-	case !ended:
-		finishReason = ""
 	case len(toolCalls) > 0:
 		finishReason = "tool_calls"
 	default:
@@ -917,16 +921,15 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 						usage = codexUsageToModelUsage(ev.Response.Usage)
 					}
 				}
-				if !sendChunk(models.StreamChunk{
+				sendChunk(models.StreamChunk{
 					ID:      respID,
 					Object:  "chat.completion.chunk",
 					Created: created,
 					Model:   respModel,
 					Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{}, FinishReason: &finish}},
 					Usage:   usage,
-				}) {
-					return
-				}
+				})
+				return // the answer is complete, however the stream closes
 			case "response.failed", "error":
 				failure := sanitizeCodexStreamError(ev.Error)
 				if answered && ev.Response != nil {
@@ -937,12 +940,23 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 				return
 			}
 		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			sendErr(readError(err))
+		if ctx.Err() != nil {
+			return // the caller reads the end of the call from ctx
 		}
+		if err := scanner.Err(); err != nil {
+			sendErr(readError(err))
+			return
+		}
+		sendErr(codexStreamCutShort())
 	}()
 
 	return chunks, errCh
+}
+
+// codexStreamCutShort is the error of an answer whose stream closed without
+// response.completed or response.incomplete: a part of it may be missing.
+func codexStreamCutShort() *models.APIError {
+	return models.ErrStreamEnded("OpenAI Codex upstream stream ended before the response completed")
 }
 
 // readError is err, which ended an answer of an account. When the gateway had let that

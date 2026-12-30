@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sequential
+version: 1.0.0
+name: Sequential
+description: Session replay and product analytics with an AI judge. Ask about sessions, findings and funnels.
+vendor:
+  name: Sequential
+  domains:
+  - usesequential.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.usesequential.com/docs/connect-claude-ai.md
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.usesequential.com/docs/connect-claude-ai.md
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eggapi
+version: 1.0.0
+name: EggAPI
+description: 'Generate AI images and videos from your agent: list models, start jobs, and fetch the results.'
+vendor:
+  name: EggAPI
+  domains:
+  - eggapi.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://eggapi.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eggapi.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

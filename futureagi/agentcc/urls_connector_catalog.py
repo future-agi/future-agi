@@ -7,8 +7,10 @@ from agentcc.views.connector_catalog import (
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
     ConnectorConnectionScopeView,
+    ConnectorManagedPageView,
     ConnectorParitySummaryView,
     ConnectorPartValuesView,
+    ConnectorQuickConnectView,
     ConnectorToolRouterView,
     ConnectorVirtualBundleView,
 )
@@ -43,6 +45,16 @@ urlpatterns = [
         "connectors/apps/<str:app_id>/add/",
         ConnectorAddView.as_view(),
         name="agentcc-connector-add",
+    ),
+    path(
+        "connectors/apps/<str:app_id>/quick-connect/",
+        ConnectorQuickConnectView.as_view(),
+        name="agentcc-connector-quick-connect",
+    ),
+    path(
+        "connectors/apps/<str:app_id>/managed/",
+        ConnectorManagedPageView.as_view(),
+        name="agentcc-connector-managed",
     ),
     path(
         "connectors/apps/<str:app_id>/part-values/",

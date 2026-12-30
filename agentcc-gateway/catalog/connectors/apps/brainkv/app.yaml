@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brainkv
+version: 1.0.0
+name: BrainKV
+description: Persistent, typed folder memory for AI agents with atomic patches, sandboxes, and fast search.
+vendor:
+  name: BrainKV
+  domains:
+  - brainkv.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://brainkv.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brainkv.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adrio
+version: 1.0.0
+name: Adrio
+description: Research competitor Meta ads, manage brand angles and audiences, and brief Spark to create ads.
+vendor:
+  name: Adrio
+  domains:
+  - adrio.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adrio.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adrio.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

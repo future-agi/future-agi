@@ -50,6 +50,12 @@ export function downloadText(name, text, type = "text/plain") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Save a notebook (snippets/notebook.js) as the .ipynb file `fileName`. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function downloadNotebook(fileName, jsonString) {
+  downloadText(fileName, jsonString, "application/x-ipynb+json");
+}
+
 const MONO =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
 export const COLLAPSE_OVER = 40;

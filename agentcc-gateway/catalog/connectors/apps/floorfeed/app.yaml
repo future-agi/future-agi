@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: floorfeed
+version: 1.0.0
+name: FloorFeed
+description: 'NFT market data on 13 networks, Feeding Frenzies, badges and Moments. Non-custodial: you sign all.'
+vendor:
+  name: FloorFeed
+  domains:
+  - floorfeed.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://floorfeed.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://floorfeed.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

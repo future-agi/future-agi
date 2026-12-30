@@ -5,7 +5,7 @@ and finance ActionForms for manual contract invoice & wallet credit controls.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -103,6 +103,41 @@ class ManagedCreditGrantActionForm(ActionForm):
             attrs={"placeholder": "Reason / contract ref", "size": "24"}
         ),
     )
+
+
+class CreditGrantForm(forms.Form):
+    """A credit for one or more organizations. All of it is asked for."""
+
+    amount_usd = forms.DecimalField(
+        label="Amount (USD)",
+        min_value=Decimal("0.01"),
+        max_value=Decimal("100000"),
+        decimal_places=2,
+    )
+    reason = forms.CharField(
+        max_length=200,
+        help_text="The customer can read it beside the credit.",
+        widget=forms.TextInput(attrs={"size": "60"}),
+    )
+    expires_at = forms.DateField(
+        label="Last day",
+        help_text="The credit holds until the end of this day, UTC.",
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    # Sent twice, for example by a double click, it is one credit.
+    request_id = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
+
+    def clean_reason(self) -> str:
+        reason = " ".join(self.cleaned_data["reason"].split())
+        if len(reason) < 5:
+            raise forms.ValidationError("Say in some words what the credit is for.")
+        return reason
+
+    def clean_expires_at(self) -> datetime:
+        day = self.cleaned_data["expires_at"]
+        if day <= datetime.now(UTC).date():
+            raise forms.ValidationError("The last day has to be in the future.")
+        return datetime.combine(day, time(23, 59, 59), tzinfo=UTC)
 
 
 def _has_finance_permission(request) -> bool:

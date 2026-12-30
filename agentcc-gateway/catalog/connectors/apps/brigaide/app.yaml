@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brigaide
+version: 1.0.0
+name: Brigaide
+description: AI employees with custom instructions for Claude, ChatGPT and Gemini. Subagents that learn.
+vendor:
+  name: Brigaide
+  domains:
+  - brigaide.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://app.brigaide.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.brigaide.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

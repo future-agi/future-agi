@@ -16922,24 +16922,18 @@ class CompareDatasetsStatsView(APIView):
                 deleted=False,
             ).select_related("dataset", "column")
 
-            # Group cells by dataset_id
-            cells_by_value: dict[Any, Any] = {}
-            row_ids_by_value: dict[Any, Any] = {}
-            row_ids = []
+            # A base value is matched when every compared dataset has it.
+            dataset_ids_by_value: dict[str, set[str]] = defaultdict(set)
+            row_ids_by_value: dict[str, set[str]] = defaultdict(set)
             for cell in cells_qs:
-                if str(cell.value) not in cells_by_value:
-                    cells_by_value[str(cell.value)] = []
-                    row_ids_by_value[str(cell.value)] = set()
-                cells_by_value[str(cell.value)].append(cell)
-                row_ids_by_value[str(cell.value)].add(str(cell.row_id))
+                value = str(cell.value)
+                dataset_ids_by_value[value].add(str(cell.dataset_id))
+                row_ids_by_value[value].add(str(cell.row_id))
 
-            for _value, cells in cells_by_value.items():
-                length_of_datasets = len(dataset_ids)
-                length_of_cells = len(cells)
-
-            if length_of_cells % length_of_datasets == 0:
-                row_ids_set = row_ids_by_value[str(cell.value)]
-                row_ids.extend(list(row_ids_set))
+            row_ids: list[str] = []
+            for value, matched_dataset_ids in dataset_ids_by_value.items():
+                if len(matched_dataset_ids) == len(dataset_ids):
+                    row_ids.extend(row_ids_by_value[value])
 
             # With no matched rows the stats cover every row (None, not []).
             match stat_type:

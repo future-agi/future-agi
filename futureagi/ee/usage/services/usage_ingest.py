@@ -8,8 +8,9 @@ Per item, in order, the first failure wins:
 1. schema (``$defs/Event``) -> ``malformed_event``;
 2. a version-5 id -> ``event_id_not_derived``;
 3. the credential allows ``source.system`` and ``product`` -> ``source_not_permitted``;
-4. an out-of-process credential is bound to ``org_id`` (and, for ``ee_daemon``,
-   ``workspace_id``) -> ``org_not_permitted``, before any org lookup;
+4. an out-of-process credential is bound to ``org_id`` (for ``ee_daemon``, to its
+   ``workspace_id`` or to the whole org) -> ``org_not_permitted``, before any org
+   lookup;
 5. the org exists -> ``unknown_org``;
 6. the workspace is in the org -> ``workspace_not_in_org``;
 7. the catalog (price-catalog-v1 section 1) knows the dimension and event type,
@@ -51,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
@@ -235,7 +237,8 @@ def create_service_credential(
 ) -> tuple[Any, str]:
     """Create a credential; returns it and its token (shown once, never stored).
 
-    ``bindings`` is ``[(org, workspace_id or None), ...]``.
+    ``bindings`` is ``[(org, workspace_id or None), ...]``. None stands for every
+    workspace of the org, also those made later.
     Set ``auto_bind_orgs=True`` only for platform-level service credentials
     (never ``ee_daemon``) that should bind newly provisioned or funded
     organizations automatically.
@@ -250,7 +253,7 @@ def create_service_credential(
     systems_list = list(systems)
     if auto_bind_orgs and "ee_daemon" in systems_list:
         raise ValueError(
-            "ee_daemon credentials require explicit per-workspace bindings and "
+            "ee_daemon credentials require explicit bindings and "
             "cannot enable auto_bind_orgs."
         )
 
@@ -311,7 +314,7 @@ def bind_organization_to_auto_bind_credentials(org: Organization | None) -> int:
     """Bind ``org`` org-wide to every enabled platform ``auto_bind_orgs`` credential.
 
     Skips disabled credentials and any credential whose ``systems`` includes
-    ``ee_daemon`` (which requires explicit per-workspace bindings). Returns the
+    ``ee_daemon`` (which requires explicit bindings). Returns the
     number of newly created bindings.
     """
     if org is None:
@@ -366,7 +369,11 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
             raise _Refused("source_not_permitted", f"{system}/{product} is not allowed")
         bindings = credential.bindings.filter(organization_id=item["org_id"])
         if system == "ee_daemon":
-            bound = bindings.filter(workspace_id=item["workspace_id"]).exists()
+            # A credential of the whole org counts for each of its workspaces; that
+            # this is one of them is checked below.
+            bound = bindings.filter(
+                Q(workspace_id=item["workspace_id"]) | Q(workspace_id__isnull=True)
+            ).exists()
         else:
             bound = bindings.exists()
         if not bound:

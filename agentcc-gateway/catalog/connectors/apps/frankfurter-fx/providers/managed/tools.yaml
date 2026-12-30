@@ -1,0 +1,32 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.frankfurter.dev
+serverSource: https://api.frankfurter.dev/v1/openapi.json
+tools:
+- name: get_latest_rates
+  title: Get latest FX rates
+  description: Retrieve latest ECB exchange rates from a base currency.
+  operation:
+    method: GET
+    path: /v1/latest
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      base: ISO currency code such as USD or EUR.
+      symbols: Comma-separated target currency codes.
+- name: list_currencies
+  title: List supported currencies
+  description: List all supported ISO currency codes and full names.
+  operation:
+    method: GET
+    path: /v1/currencies
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto

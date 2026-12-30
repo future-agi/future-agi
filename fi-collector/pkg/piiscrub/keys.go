@@ -155,8 +155,8 @@ func IsContentKey(key string) bool {
 // keyWholeValueExact holds the attributes conversion stores as a span's or an
 // end user's metadata, and those it reads a span's model, provider, operation
 // name, request parameters and tags columns from, including the copies some
-// adapters keep of the provider and the request parameters. They are compared
-// with the lower-cased key, so any letter case matches.
+// adapters keep of the provider, the request parameters and the tags. They are
+// compared with the lower-cased key, so any letter case matches.
 var keyWholeValueExact = []string{
 	"metadata",
 	"user.metadata",
@@ -173,6 +173,7 @@ var keyWholeValueExact = []string{
 	"gen_ai.request.parameters",
 	"llm.invocation_parameters",
 	"tag.tags",
+	"langfuse.trace.tags",
 }
 
 // keyWholeValuePrefixes name the attributes an adapter reads a span's model

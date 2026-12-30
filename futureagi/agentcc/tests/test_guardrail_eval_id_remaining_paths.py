@@ -381,6 +381,7 @@ def _shadowed(organization: Organization, shadow: dict) -> AgentccGuardrailPolic
     [
         ("patch", {"priority": 50}),
         ("patch", {"name": "aardvark", "priority": 100}),
+        ("patch", {"mode": "monitor"}),
         ("patch", {"is_active": False}),
         ("patch", {"checks": []}),
         ("delete", None),
@@ -430,6 +431,24 @@ def test_other_definition_is_pushed_as_stored(
         f"{POLICIES}{winner.id}/",
         {"priority": 50},
         error_at="guardrail_policies.alpha.checks[0].config.eval_ids",
+    )
+
+
+def test_monitor_policy_does_not_stand_in_for_an_enforced_check(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    # The enforce policy's row is the one that runs, whatever the priorities.
+    enforced = _policy(organization, "alpha", [OFF], priority=100)
+    _policy(organization, "beta", [SELECTED], priority=200, mode="monitor")
+    _synced(organization)
+    assert _running(organization)[NAME]["enabled"] is False
+    _write(
+        auth_client,
+        organization,
+        "patch",
+        f"{POLICIES}{enforced.id}/",
+        {"checks": [ON]},
+        error_at="checks[0].config.eval_ids",
     )
 
 
@@ -781,7 +800,12 @@ def test_admin_form_compares_with_the_saved_key_policy(
 
 
 @pytest.mark.parametrize(
-    "change", [{"priority": 50}, {"name": "aardvark", "priority": 100}]
+    "change",
+    [
+        {"priority": 50},
+        {"name": "aardvark", "priority": 100},
+        {"mode": "monitor"},
+    ],
 )
 def test_admin_form_checks_which_definition_wins(
     organization: Organization, change: dict

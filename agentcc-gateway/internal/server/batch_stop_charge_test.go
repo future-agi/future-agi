@@ -84,7 +84,7 @@ func TestWhatABatchOnCreditsPaysWhenItIsStopped(t *testing.T) {
 					break
 				}
 			}
-		}, "error", "", unansweredCharge("/v1/chat/completions")},
+		}, "error", "cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged", unansweredCharge("/v1/chat/completions")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, id := newBatchToStop(t, tc.answers)

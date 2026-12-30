@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: knowsme-memory
+version: 1.0.0
+name: knowsme
+description: One memory for you and your AI agents, shared by ChatGPT, Claude, Gemini, Grok, Codex and Cursor.
+vendor:
+  name: knowsme
+  domains:
+  - knowsme.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://knowsme.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://knowsme.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

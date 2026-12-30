@@ -1558,15 +1558,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         code="service_unavailable",
                     )
                 )
+            # An organization Admin or Owner may read with no workspace selected.
+            workspace = getattr(request, "workspace", None)
             builder = UserListQueryBuilderV2(
                 organization_id=_org_id,
-                workspace_id=str(request.workspace.id),
+                workspace_id=str(workspace.id) if workspace else None,
                 project_id=project_id,
                 filters=filters,
                 end_user_id=end_user_id,
-                include_null_workspace=bool(
-                    getattr(request.workspace, "is_default", False)
-                ),
+                include_null_workspace=bool(getattr(workspace, "is_default", False)),
             )
             query, params = builder.build()
             result = analytics.execute_ch_query(

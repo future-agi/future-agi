@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: polyhunter
+version: 1.0.0
+name: PolyHunter
+description: 'PolyHunter: crypto-paid micro-task marketplace. Hunters do missions, guilds post them, USDC payouts.'
+vendor:
+  name: PolyHunter
+  domains:
+  - polyhunter.co
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://polyhunter.co
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://polyhunter.co
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

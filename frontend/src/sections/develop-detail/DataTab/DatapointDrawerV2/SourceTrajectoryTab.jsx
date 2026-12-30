@@ -17,6 +17,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import SpanTreeTimeline from "src/components/traceDetail/SpanTreeTimeline";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import ValueViewer from "src/sections/common/ValueViewer/ValueViewer";
@@ -111,7 +112,7 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
   const traceId = source?.trace_id ?? picked ?? turns[0]?.trace_id ?? null;
   const { data, isLoading, isError, error } = useGetTraceDetail(
     expired ? null : traceId,
-    { projectId: source?.project_id },
+    { projectId: source?.project_id, acceptPartial: true },
   );
   // A failed extra page does not invalidate the session pages already loaded.
   const sessionFailed = sessionQ.isError && !sessionQ.isFetchNextPageError;
@@ -287,6 +288,11 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
               overflow: "hidden",
             }}
           >
+            <PartialTraceNotice
+              trace={data}
+              traceId={traceId}
+              spanId={source?.span_id}
+            />
             <Box sx={{ maxHeight: 320, overflow: "auto" }}>
               <SpanTreeTimeline
                 spans={spans}

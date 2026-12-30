@@ -1,5 +1,9 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
+from django.utils import timezone
 
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
@@ -8,6 +12,16 @@ from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.workspace import WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+
+
+def _confirm_with_previous_step(client, totp):
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        response = client.post(
+            "/accounts/2fa/totp/confirm/", {"code": totp.at(setup_time)}
+        )
+    assert response.status_code == 200, response.content
+    return totp.now()
 
 
 def _create_workspace_viewer(organization, workspace, email):
@@ -150,7 +164,7 @@ class TestTOTPSetup:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = response.json()["secret"]
         totp = pyotp.TOTP(secret)
-        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        next_code = _confirm_with_previous_step(signed_in_client, totp)
 
         # Try disable with invalid code
         response = signed_in_client.delete(
@@ -163,7 +177,7 @@ class TestTOTPSetup:
         # Disable with valid code
         response = signed_in_client.delete(
             "/accounts/2fa/totp/",
-            data={"code": totp.now()},
+            data={"code": next_code},
             content_type="application/json",
         )
         assert response.status_code == 200
@@ -198,7 +212,7 @@ class TestTOTPSetup:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = response.json()["secret"]
         totp = pyotp.TOTP(secret)
-        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        next_code = _confirm_with_previous_step(signed_in_client, totp)
 
         # Verify recovery codes exist
         assert RecoveryCode.objects.filter(user=user).count() == 10
@@ -206,7 +220,7 @@ class TestTOTPSetup:
         # Disable TOTP (last 2FA method)
         signed_in_client.delete(
             "/accounts/2fa/totp/",
-            data={"code": totp.now()},
+            data={"code": next_code},
             content_type="application/json",
         )
 

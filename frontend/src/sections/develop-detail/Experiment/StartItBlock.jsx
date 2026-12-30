@@ -20,10 +20,14 @@ import Iconify from "src/components/iconify";
 import CopyButton, { copyText } from "src/sections/common/ux/CopyButton";
 import { notify } from "src/sections/common/ux/toast";
 import ScriptBlock from "src/sections/common/RunSources/ScriptBlock";
-import { startItPlan } from "src/sections/common/RunSources/snippets/startIt";
+import {
+  fileLinksOf,
+  startItPlan,
+} from "src/sections/common/RunSources/snippets/startIt";
 import {
   ciCommitFiles,
   ciExperimentWorkflow,
+  ciRunnerOf,
   ciSecretCommands,
   ciSecrets,
   ciWorkflow,
@@ -34,6 +38,7 @@ import {
   catalogEntry,
   isOffered,
 } from "src/sections/common/RunSources/catalog";
+import { shortWayFor } from "src/sections/common/RunSources/snippets/sdkShort";
 import RunLetterBadge from "./RunLetterBadge";
 
 const TOP_CENTER = { vertical: "top", horizontal: "center" };
@@ -165,7 +170,7 @@ export function startStatusLine(r4, act) {
     : "not started · nothing runs until you start it";
 }
 
-function RunStatusRow({ run, r4, r, onCopyScript, defaultOpen = false }) {
+function RunStatusRow({ run, r4, r, onCopyFile, defaultOpen = false }) {
   // IT-R4 G1 P5: the first run's command shows without a click.
   const [open, setOpen] = useState(defaultOpen);
   const runId = r4?.reserved?.runId ?? null;
@@ -228,15 +233,31 @@ function RunStatusRow({ run, r4, r, onCopyScript, defaultOpen = false }) {
           >
             {r.command}
           </Box>
-          <Link
-            component="button"
-            type="button"
-            typography="s3"
-            onClick={onCopyScript}
-            sx={{ mt: 0.25 }}
-          >
-            {`Copy ${r.folder === "." ? r.scriptName : `${r.folder}/${r.scriptName}`}`}
-          </Link>
+          {r.gaps ? (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="start-it-gaps"
+            >
+              {r.gaps}
+            </Typography>
+          ) : null}
+          <Stack direction="row" gap={1.5} flexWrap="wrap" sx={{ mt: 0.25 }}>
+            {/* a run fagi starts has no script to save, only your agent file */}
+            {fileLinksOf(r).map((f) => (
+              <Link
+                key={f.label}
+                component="button"
+                type="button"
+                typography="s3"
+                color={f.quiet ? "text.secondary" : undefined}
+                onClick={() => onCopyFile(f)}
+                data-testid={f.testId}
+              >
+                {f.label}
+              </Link>
+            ))}
+          </Stack>
         </Box>
       ) : null}
     </Box>
@@ -246,7 +267,7 @@ RunStatusRow.propTypes = {
   run: PropTypes.object.isRequired,
   r4: PropTypes.object,
   r: PropTypes.object.isRequired,
-  onCopyScript: PropTypes.func,
+  onCopyFile: PropTypes.func,
   defaultOpen: PropTypes.bool,
 };
 
@@ -260,6 +281,8 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
   const planOf = (entries) =>
     startItPlan({
       ordinal,
+      // one fagi command or a short SDK script; the full runner stays a link
+      short: true,
       sandbox:
         entries.find(({ r4 }) => r4.sandbox && !r4.runFlags?.noSandbox)?.r4
           ?.sandbox ?? null,
@@ -339,6 +362,15 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
           models: (r4.config?.models ?? []).map((m) => m?.id ?? m),
           recipe,
           flags: r4.runFlags,
+          datasetId: ctx?.datasetId,
+          // the same choice and default as the run's own CI panel
+          runner: ciRunnerOf(
+            entry,
+            r4.slot?.ci?.runner ??
+              (shortWayFor({ tries: r4.limits?.tries }) === "cli"
+                ? "cli"
+                : "sdk"),
+          ),
         };
       };
       const all = ciList.map(cfgOf);
@@ -359,6 +391,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
           entry: c.entry,
           ids: { runLabel: c.label, runId: c.runId, run: c.flags },
           recipe: c.recipe,
+          runner: c.runner,
         }).map((f) => f.fileName);
       if (all.length === 1) {
         const c = all[0];
@@ -368,6 +401,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
           ci: ciWorkflow({
             entry: c.entry,
             ids: {
+              datasetId: ctx?.datasetId,
               datasetName: ctx?.datasetName,
               runId: c.runId,
               runLabel: c.label,
@@ -377,6 +411,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
             models: c.models,
             recipe: c.recipe,
             flags: c.flags,
+            runner: c.runner,
           }),
           instruction: `Commit ${andList([path, ...filesOf(c)])}, add ${andList(secrets)} as repository secrets and the FI_RUN_ID variable (this run's id).`,
           secretLines: ciSecretCommands({
@@ -534,14 +569,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
               r4={list[i].r4}
               r={r}
               defaultOpen={i === 0}
-              onCopyScript={() =>
-                copyAndSay(
-                  r.script,
-                  r.folder === "."
-                    ? r.scriptName
-                    : `${r.folder}/${r.scriptName}`,
-                )
-              }
+              onCopyFile={(f) => copyAndSay(f.text, f.name)}
             />
           ))}
         </Stack>

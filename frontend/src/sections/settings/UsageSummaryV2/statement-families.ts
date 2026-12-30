@@ -17,6 +17,9 @@ export interface UsageDimension {
   projected_usage?: number;
   free_allowance?: number;
   estimated_cost?: number;
+  /** The server's own family, for a meter this build does not know. */
+  family?: string;
+  is_included?: boolean;
   tier_breakdown?: Array<{
     range?: string;
     rate?: string;
@@ -278,6 +281,11 @@ const NEVER_CHARGED = new Set([
   "voice_sim_minutes",
 ]);
 
+/** A meter that costs nothing on the current plans, however much is used. */
+export const isIncludedAtNoCharge = (dim: UsageDimension): boolean =>
+  (NEVER_CHARGED.has(dim.key) || dim.is_included === true) &&
+  dimensionCost(dim) === 0;
+
 const isUsed = (dim: UsageDimension) =>
   amount(dim.current_usage) > 0 || amount(dim.current_usage_raw) > 0;
 
@@ -287,7 +295,7 @@ const isUsed = (dim: UsageDimension) =>
  * will cost money.
  */
 export const isListedByDefault = (dim: UsageDimension): boolean =>
-  dimensionCost(dim) !== 0 || (isUsed(dim) && !NEVER_CHARGED.has(dim.key));
+  dimensionCost(dim) !== 0 || (isUsed(dim) && !isIncludedAtNoCharge(dim));
 
 // The older meters that a company kept on the earlier free plan is limited by.
 // The server gives them an allowance for such a company only.
@@ -311,6 +319,13 @@ export function readsInFamilies(
   );
 }
 
+/**
+ * Whether a company on a kept earlier plan sees a meter without asking: its own
+ * older meters, and any other that it used.
+ */
+export const isShownOnKeptPlan = (dim: UsageDimension): boolean =>
+  OLDER_PLAN_METERS.has(dim.key) || isListedByDefault(dim);
+
 export interface FamilyRow extends StatementFamily {
   /** Every meter of the family that the server sent. */
   meters: UsageDimension[];
@@ -321,6 +336,7 @@ export interface FamilyRow extends StatementFamily {
 
 export interface Statement {
   families: FamilyRow[];
+  /** Meters that the switch adds to the list. */
   hiddenMeters: number;
   /** Whether one of the hidden meters was used, at no charge. */
   hiddenUse: boolean;
@@ -333,7 +349,11 @@ export function buildStatement(
   const meters = new Map<string, UsageDimension[]>();
   (Array.isArray(dimensions) ? dimensions : []).forEach((dim) => {
     if (!dim) return;
-    const { key } = familyForDimension(dim.key);
+    const own = familyForDimension(dim.key);
+    const { key } =
+      own === UNRECOGNIZED_FAMILY
+        ? FAMILY_BY_KEY.get(String(dim.family)) ?? own
+        : own;
     meters.set(key, [...(meters.get(key) ?? []), dim]);
   });
   const families = [...STATEMENT_FAMILIES, UNRECOGNIZED_FAMILY]
@@ -347,15 +367,56 @@ export function buildStatement(
         subtotal: all.reduce((sum, dim) => sum + dimensionCost(dim), 0),
       };
     });
+  const billed = families.filter(isInStatement);
   return {
     families,
-    hiddenMeters: families.reduce(
+    hiddenMeters: billed.reduce(
       (count, family) => count + family.meters.length - family.listed.length,
       0,
     ),
-    hiddenUse: families.some((family) =>
+    hiddenUse: billed.some((family) =>
       family.meters.some((dim) => isUsed(dim) && !isListedByDefault(dim)),
     ),
+  };
+}
+
+/** Prepaid usage has a panel of its own and is no row of the statement. */
+const isInStatement = (family: StatementFamily) =>
+  family.settlement !== "prepaid";
+
+export interface ShownFamily {
+  family: FamilyRow;
+  meters: UsageDimension[];
+}
+
+/**
+ * The rows that the page lists, with or without the unused meters. The table,
+ * the counts above it and the details below it all read this one list.
+ */
+export function shownFamilies(
+  statement: Statement,
+  showUnused: boolean,
+): ShownFamily[] {
+  return statement.families
+    .filter(isInStatement)
+    .map((family) => ({
+      family,
+      meters: showUnused ? family.meters : family.listed,
+    }))
+    .filter((row) => row.meters.length > 0);
+}
+
+/** How many product groups and meters are in use, of all that can be listed. */
+export function statementCounts(statement: Statement) {
+  const used = shownFamilies(statement, false);
+  const all = shownFamilies(statement, true);
+  const meters = (rows: ShownFamily[]) =>
+    rows.reduce((count, row) => count + row.meters.length, 0);
+  return {
+    usedFamilies: used.length,
+    allFamilies: all.length,
+    usedMeters: meters(used),
+    allMeters: meters(all),
   };
 }
 

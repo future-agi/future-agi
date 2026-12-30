@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: delpha
+version: 1.0.0
+name: Delpha
+description: 'Verify a company before your agent acts: commercial parent, website and contacts, with evidence.'
+vendor:
+  name: Delpha
+  domains:
+  - delpha.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://claude.ai/directory/delpha
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://claude.ai/directory/delpha
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eraser
+version: 1.0.0
+name: Eraser
+description: Generate, edit, and manage Eraser diagrams and docs with AI.
+vendor:
+  name: Eraser
+  domains:
+  - eraser.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://eraser.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eraser.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

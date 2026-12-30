@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: account
+version: 1.0.0
+name: AppSigma Account
+description: 'Your AppSigma workspace for agents: tracked apps, keyword positions, competitors, review insights.'
+vendor:
+  name: AppSigma Account
+  domains:
+  - appsigma.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://appsigma.io/agent
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://appsigma.io/agent
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

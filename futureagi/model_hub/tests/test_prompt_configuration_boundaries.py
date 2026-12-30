@@ -34,6 +34,13 @@ def preview_payload(dataset):
     }
 
 
+def _running_ws_manager():
+    """A socket manager of a run that nobody stops."""
+    ws = AsyncMock(stop_seen=False)
+    ws.is_streaming_stopped.return_value = False
+    return ws
+
+
 @pytest.fixture
 def dataset(organization, workspace):
     dataset = Dataset.objects.create(
@@ -224,7 +231,7 @@ def test_template_catalog_miss_reports_actionable_selection_once(
     prompt_version.prompt_config_snapshot["configuration"]["model"] = model
     prompt_version.save(update_fields=["prompt_config_snapshot"])
     monkeypatch.setattr(prompt_module, "USE_NEW_RUNPROMPT_HANDLERS", new_handlers)
-    ws = AsyncMock() if async_mode else MagicMock()
+    ws = _running_ws_manager() if async_mode else MagicMock()
     run = (
         async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
     )
@@ -322,7 +329,7 @@ def test_async_rerun_with_expanded_rows_reports_and_persists_guidance(
     prompt_version.save(
         update_fields=["prompt_config_snapshot", "output", "metadata", "variable_names"]
     )
-    ws = AsyncMock()
+    ws = _running_ws_manager()
 
     with capture_logs() as logs:
         async_to_sync(run_template_async)(
@@ -401,7 +408,7 @@ def test_image_template_unavailable_model_reports_guidance_without_fetching_imag
         "model_hub.views.prompt_template.convert_image_from_url_to_base64",
         fetch_image,
     )
-    ws = AsyncMock() if async_mode else MagicMock()
+    ws = _running_ws_manager() if async_mode else MagicMock()
     run = (
         async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
     )
@@ -475,7 +482,7 @@ def test_image_template_non_vision_catalog_model_preserves_modality_error(
         "model_hub.views.prompt_template.convert_image_from_url_to_base64",
         fetch_image,
     )
-    ws = AsyncMock() if async_mode else MagicMock()
+    ws = _running_ws_manager() if async_mode else MagicMock()
     run = (
         async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
     )

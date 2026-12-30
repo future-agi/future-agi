@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: python-pins
+version: 1.0.0
+name: 'Still Runs: Python code and version checks'
+description: Find removed functions in Python code and pins that crash today, with replacements and tested fixes
+vendor:
+  name: 'Still Runs: Python code and version checks'
+  domains:
+  - koreaapi.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://koreaapi.dev/py
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://koreaapi.dev/py
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

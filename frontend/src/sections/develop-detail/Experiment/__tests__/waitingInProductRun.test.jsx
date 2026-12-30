@@ -4,7 +4,14 @@
 // no Run an experiment here action) when the publish switch is turned off.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -169,8 +176,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("WaitingForResultsPanel script command guidance", () => {
-  it("renders the script commands and published install line by default with no Run an experiment here action", async () => {
+describe("WaitingForResultsPanel command guidance", () => {
+  it("renders the fagi command and its install line by default, with no Run an experiment here action", async () => {
     render(
       <QueryClientProvider client={client}>
         <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
@@ -179,13 +186,32 @@ describe("WaitingForResultsPanel script command guidance", () => {
     await tick();
 
     expect(screen.queryByTestId("run-command-unavailable")).toBeNull();
-    expect(screen.getByTestId("run-command-line").textContent).toContain(
-      "python run_and_upload.py --agent",
+    expect(screen.getByTestId("run-command-line").textContent).toBe(
+      `fagi eval run --dataset-id dataset-1 --run-id ${RUN} agent.py:target`,
     );
-    expect(
-      screen.getByTestId("run-install-line").querySelector("code")?.textContent,
-    ).toBe("pip install -U futureagi fi-instrumentation-otel requests");
-    expect(document.body.textContent).not.toMatch(/isn't on PyPI yet|\bPyPI\b/i);
+    expect(screen.getByTestId("run-install-line").textContent).toBe(
+      "npm i -g @future-agi/cli",
+    );
+    expect(screen.getByTestId("run-python-install-line").textContent).toBe(
+      "pip install -U futureagi",
+    );
+    // files are offered, and the full script waits in a closed section
+    expect(screen.getByTestId("run-download-script")).toBeEnabled();
+    expect(screen.getByTestId("run-download-notebook")).toBeEnabled();
+    expect(document.body.textContent).not.toContain("run_and_upload");
+    fireEvent.click(screen.getByTestId("run-standalone-toggle"));
+    expect(screen.getByTestId("run-standalone-install").textContent).toBe(
+      "pip install -U futureagi fi-instrumentation-otel requests",
+    );
+    expect(screen.getByTestId("run-standalone-command").textContent).toContain(
+      `python run_and_upload.py --agent agent.py:agent --run ${RUN}`,
+    );
+    expect(screen.getByTestId("resume-command-line").textContent).toContain(
+      `--rows failed --run ${RUN}`,
+    );
+    expect(document.body.textContent).not.toMatch(
+      /isn't on PyPI yet|\bPyPI\b/i,
+    );
     expect(
       screen.queryByRole("button", { name: /Run an experiment here/i }),
     ).toBeNull();

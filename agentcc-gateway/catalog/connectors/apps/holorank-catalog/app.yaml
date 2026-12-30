@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: holorank-catalog
+version: 1.0.0
+name: Holorank catalog
+description: Search AI agents, MCP servers and tools with their weekly check status. Read-only, no key.
+vendor:
+  name: Holorank catalog
+  domains:
+  - holorank.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://holorank.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://holorank.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

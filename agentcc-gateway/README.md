@@ -299,7 +299,7 @@ is unchanged by these realtime readiness checks.
 | Deepgram `/v1/speak`      | Pre-stage: buffer `Speak.text` messages until `Flush`; `Clear`/`Close` discard pending text                                                                                                                                                                                                                                                                     |
 | Cartesia `/tts/websocket` | Pre-stage: accumulate `transcript` per `context_id` until `continue` is false (or omitted); checks see `request.model` as `cartesia/<model_id>` for each model the context's requests name (a request without `model_id` uses the last one named on the connection); a `cancel` without `transcript` discards only that context's pending text and is forwarded |
 | Deepgram `/v1/listen`     | Post-stage: suppress interim hypotheses; accumulate final alternatives per channel until `speech_final` or canonical `UtteranceEnd.channel`                                                                                                                                                                                                                     |
-| Cartesia `/stt/websocket` | Post-stage: suppress interim hypotheses; inspect the complete `is_final` transcript                                                                                                                                                                                                                                                                             |
+| Cartesia `/stt/websocket` | Post-stage: suppress interim hypotheses; hold `is_final` transcripts, checking each on arrival and the utterance (their text joined exactly as received) at `flush_done` or `done`, then release them followed by that event; `error` discards the held transcripts and is forwarded                                                                            |
 
 A blocking pre-stage check on transcription cannot inspect the incoming audio. A
 blocking post-stage check on synthesis cannot inspect the outgoing audio. These
@@ -335,7 +335,11 @@ shape, or a changing alternative count closes with 1008
 `realtime_guardrail_unsupported`. Duplicate JSON keys and case aliases of protected
 protocol keys are rejected before checking or forwarding the original bytes.
 Deepgram final alternatives are checked both individually and as word-separated
-utterances; cross-segment concatenation checks are retained too. Incomplete units are discarded on disconnect,
+utterances; cross-segment concatenation checks are retained too. A Cartesia
+transcription client receives its transcripts when it sends `finalize` or `close`; an
+utterance that never gets either stays held and counts towards the bounds above, also
+with only warning/log checks. A `flush_done`, `done` or `error` event that carries
+transcript text is an unsupported event shape. Incomplete units are discarded on disconnect,
 never flushed unchecked. These boundaries add latency: incremental transcripts and
 unapproved synthesis text are not streamed through. Checks are per completed unit,
 not across separate utterances/contexts, and do not claim to classify raw audio.

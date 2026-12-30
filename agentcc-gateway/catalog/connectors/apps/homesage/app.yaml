@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: homesage
+version: 1.0.0
+name: Homesage.ai MCP
+description: Estimated values, comps, rent, rehab costs and returns for 160M+ US properties, as 30+ agent tools.
+vendor:
+  name: Homesage.ai MCP
+  domains:
+  - homesage.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://homesage.ai/products/real-estate-mcps/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://homesage.ai/products/real-estate-mcps/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

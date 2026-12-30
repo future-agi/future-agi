@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fashion-references
+version: 1.0.0
+name: Lookgrain
+description: Search fashion photos and videos by garment, light, pose or motion. Save references to boards.
+vendor:
+  name: Lookgrain
+  domains:
+  - lookgrain.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://lookgrain.com/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lookgrain.com/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

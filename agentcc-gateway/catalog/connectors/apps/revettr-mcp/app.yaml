@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: revettr-mcp
+version: 1.0.0
+name: Revettr Mcp
+description: Counterparty risk scoring for agentic commerce via x402 micropayments.
+vendor:
+  name: Revettr Mcp
+  domains:
+  - revettr.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://github.com/AlexanderLawson17/revettr-python
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/AlexanderLawson17/revettr-python
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

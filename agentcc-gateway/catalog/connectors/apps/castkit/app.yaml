@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: castkit
+version: 1.0.0
+name: CastKit
+description: Turn a long video or podcast into ranked, captioned short clips and get MP4 download links.
+vendor:
+  name: CastKit
+  domains:
+  - castkit.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://castkit.ai/agent
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://castkit.ai/agent
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

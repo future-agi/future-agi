@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sec-blast
+version: 1.0.0
+name: SEC Blast
+description: 'SEC EDGAR filings for AI agents: 10-K, 8-K, 13F, insider trades, XBRL financials, full-text search.'
+vendor:
+  name: SEC Blast
+  domains:
+  - secblast.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.secblast.com/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.secblast.com/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

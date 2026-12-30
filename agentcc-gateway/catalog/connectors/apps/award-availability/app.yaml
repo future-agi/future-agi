@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: award-availability
+version: 1.0.0
+name: 'AwardSecrets: book flights with points'
+description: 'How to book a flight with points or miles: programmes, miles, card transfers, where to check seats.'
+vendor:
+  name: 'AwardSecrets: book flights with points'
+  domains:
+  - awardsecrets.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://awardsecrets.com/api.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://awardsecrets.com/api.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

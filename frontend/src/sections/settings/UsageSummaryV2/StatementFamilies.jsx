@@ -23,8 +23,15 @@ import Iconify from "src/components/iconify";
 import Section from "src/components/section";
 import { seriesColor } from "src/theme/data-colors";
 import LoadingValue from "./LoadingValue";
-import { planMinimumText } from "./statement-figures";
-import { dimensionCost, sharedAllowanceFor } from "./statement-families";
+import { dollarMeterText, unitPriceText } from "../billingUnits";
+import { commitmentText, number } from "./statement-figures";
+import {
+  dimensionCost,
+  isIncludedAtNoCharge,
+  sharedAllowanceFor,
+  shownFamilies,
+  statementCounts,
+} from "./statement-families";
 import {
   allowanceText,
   formatTierRate,
@@ -37,16 +44,57 @@ import { fMoney } from "./usage-pricing";
 
 const numeric = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
+// The price of a meter without use, which has no rows of its own.
+function listPriceText(dim) {
+  if (dim.available === false) return "Not included in your plan";
+  if (Array.isArray(dim.mode_rates) && dim.mode_rates.length > 0) {
+    return dim.mode_rates
+      .map((mode) => `${mode.display_name}: ${fMoney(mode.usd_per_gb)} per GB`)
+      .join(" · ");
+  }
+  const prices = (Array.isArray(dim.catalog_tiers) ? dim.catalog_tiers : [])
+    .map((tier) => Number(tier.price_per_unit))
+    .filter((price) => price > 0);
+  if (prices.length === 0) return "";
+  const first = unitPriceText(prices[0], dim.display_unit);
+  return prices.length === 1
+    ? first
+    : `${first}, down to ${unitPriceText(prices.at(-1), dim.display_unit)} at volume`;
+}
+
 function MeterRates({ dim, loading }) {
   const unit = dim.display_unit;
   const tiers = Array.isArray(dim.tier_breakdown) ? dim.tier_breakdown : [];
-  if (tiers.length === 0) return null;
+  // No price per dollar, and none for what is never charged.
+  const plainText = isIncludedAtNoCharge(dim)
+    ? ""
+    : dollarMeterText(dim.key, unit) ||
+      (tiers.length === 0 ? listPriceText(dim) : "");
+  if (plainText) {
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        display="block"
+        sx={{ mt: 0.5 }}
+        data-testid={`meter-rates-${dim.key}`}
+      >
+        {plainText}
+      </Typography>
+    );
+  }
+  if (tiers.length === 0 || isIncludedAtNoCharge(dim)) return null;
   const rated = tiers.reduce((sum, tier) => sum + Number(tier.cost || 0), 0);
+  // The server gives every meter of a shared allowance the whole of it, so the
+  // free row would contradict the charge.
   const allowanceUsedElsewhere =
     Boolean(sharedAllowanceFor(dim.key)) && dimensionCost(dim) - rated >= 0.01;
+  const shownTiers = allowanceUsedElsewhere
+    ? tiers.filter((tier) => Number(tier.cost) > 0)
+    : tiers;
   return (
     <Box sx={{ mt: 0.5 }} data-testid={`meter-rates-${dim.key}`}>
-      {tiers.map((tier, index) => (
+      {shownTiers.map((tier, index) => (
         <Typography
           // eslint-disable-next-line react/no-array-index-key
           key={index}
@@ -212,6 +260,32 @@ function GroupHeader({ label, note, value, loading, testId }) {
   );
 }
 
+/** The switch for the meters that are not listed, with how many there are. */
+export function ShowUnusedSwitch({ count, checked, onChange }) {
+  return (
+    <FormControlLabel
+      control={
+        <Switch
+          size="small"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+      }
+      label={
+        <Typography variant="caption">
+          {`Show unused / $0 meters (${count})`}
+        </Typography>
+      }
+    />
+  );
+}
+
+ShowUnusedSwitch.propTypes = {
+  count: PropTypes.number.isRequired,
+  checked: PropTypes.bool.isRequired,
+  onChange: PropTypes.func.isRequired,
+};
+
 export default function StatementFamilies({
   overview,
   statement,
@@ -220,29 +294,28 @@ export default function StatementFamilies({
   onShowUnusedChange,
   loading,
 }) {
-  const group = (settlement, serverTotal) => {
-    const all = statement.families.filter(
-      (family) => family.settlement === settlement,
-    );
-    return {
-      // The server rounds the sum once; the rows are each rounded.
-      total:
-        typeof serverTotal === "number"
-          ? serverTotal
-          : all.reduce((sum, family) => sum + family.subtotal, 0),
-      rows: all
-        .map((family) => ({
-          family,
-          meters: showUnused ? family.meters : family.listed,
-        }))
-        .filter((row) => row.meters.length > 0),
-    };
-  };
+  const shown = shownFamilies(statement, showUnused);
+  const counts = statementCounts(statement);
+  const shownMeters = showUnused ? counts.allMeters : counts.usedMeters;
+  const group = (settlement, serverTotal) => ({
+    // The server rounds the sum once; the rows are each rounded.
+    total:
+      typeof serverTotal === "number"
+        ? serverTotal
+        : statement.families
+            .filter((family) => family.settlement === settlement)
+            .reduce((sum, family) => sum + family.subtotal, 0),
+    rows: shown.filter((row) => row.family.settlement === settlement),
+  });
+  // What older prices came to is in a row here, but not in the server's sum.
+  const olderUsage =
+    typeof overview.eligible_usage_usd === "number"
+      ? number(overview.usage_at_older_prices_usd)
+      : 0;
   const eligible = group("eligible", overview.eligible_usage_usd);
   const passthrough = group("passthrough", overview.passthrough_usage_usd);
   const unknown = group("unknown");
-  const empty =
-    eligible.rows.length + passthrough.rows.length + unknown.rows.length === 0;
+  const empty = shown.length === 0;
   const rows = (list) =>
     list.map(({ family, meters }) => (
       <FamilyRows
@@ -261,21 +334,27 @@ export default function StatementFamilies({
       data-testid="statement-families"
       actions={
         statement.hiddenMeters > 0 && (
-          <FormControlLabel
-            control={
-              <Switch
-                size="small"
-                checked={showUnused}
-                onChange={(event) => onShowUnusedChange(event.target.checked)}
-              />
-            }
-            label={
-              <Typography variant="caption">Show unused / $0 meters</Typography>
-            }
+          <ShowUnusedSwitch
+            count={statement.hiddenMeters}
+            checked={showUnused}
+            onChange={onShowUnusedChange}
           />
         )
       }
     >
+      {counts.allMeters > 0 && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          display="block"
+          sx={{ mb: 1 }}
+          data-testid="statement-counts"
+        >
+          <LoadingValue loading={loading}>
+            {`Showing ${shown.length} of ${counts.allFamilies} billed families, ${shownMeters} of ${counts.allMeters} meters`}
+          </LoadingValue>
+        </Typography>
+      )}
       {empty ? (
         <EmptyState
           icon="solar:pie-chart-2-linear"
@@ -293,12 +372,12 @@ export default function StatementFamilies({
             <TableBody>
               <GroupHeader
                 testId="statement-group-eligible"
-                label="Eligible usage"
+                label="Platform usage"
                 note={
-                  (periodMonthCount === 1 && planMinimumText(overview)) ||
-                  "Counts towards a plan minimum"
+                  (periodMonthCount === 1 && commitmentText(overview)) ||
+                  "Compute, storage, observability, evaluations and AI features"
                 }
-                value={eligible.total}
+                value={eligible.total + olderUsage}
                 loading={loading}
               />
               {rows(eligible.rows)}
@@ -308,8 +387,8 @@ export default function StatementFamilies({
             <TableBody>
               <GroupHeader
                 testId="statement-group-passthrough"
-                label="Billed at cost"
-                note="Vendor charges without a markup. They do not count towards a plan minimum"
+                label="Model and tool costs"
+                note="Billed at upstream cost (0% markup), on top of platform usage"
                 value={passthrough.total}
                 loading={loading}
               />

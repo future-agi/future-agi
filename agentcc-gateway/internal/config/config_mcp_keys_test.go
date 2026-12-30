@@ -114,7 +114,7 @@ func TestMCPConfigDefaultsAdditive(t *testing.T) {
 		"mcp.enabled":           {m.Enabled, false},
 		"mcp.endpoint":          {m.Endpoint, "/mcp"},
 		"mcp.max_agent_depth":   {m.MaxAgentDepth, 10},
-		"mcp.tool_call_timeout": {m.ToolCallTimeout, 30 * time.Second},
+		"mcp.tool_call_timeout": {m.ToolCallTimeout, time.Duration(0)},
 		"mcp.session_ttl":       {m.SessionTTL, 30 * time.Minute},
 		"mcp.separator":         {m.Separator, "_"},
 	})
