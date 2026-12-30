@@ -45882,8 +45882,15 @@ export const ExperimentRunReadResponse = zod.object({
     }),
     summary: zod.object({
       passed: zod.number(),
+      completed: zod.number(),
       total: zod.number(),
       pass_rate: zod.number(),
+      completion_rate: zod.number(),
+      scored: zod
+        .boolean()
+        .describe(
+          "False when no counted result has a pass/fail score: passed then counts every completed result.",
+        ),
       median_latency_ms: zod.number(),
     }),
   }),

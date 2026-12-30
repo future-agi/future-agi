@@ -1133,6 +1133,23 @@ def _is_skipped_eval_result(result_data) -> bool:
     return status in _SKIPPED_EVAL_STATUSES
 
 
+def _metadata_dict(raw: Any) -> dict[str, Any]:
+    """Evaluator metadata as a dict the preview can add its own keys to.
+
+    Evaluators return a dict, a JSON-encoded dict (the LLM judges) or nothing.
+    Any other value is kept as it is under ``raw``.
+    """
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = None
+    if isinstance(value, dict):
+        return value
+    return {"raw": raw} if raw else {}
+
+
 class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
@@ -5302,7 +5319,7 @@ class NativeEvaluationRunner(EvaluationRunner):
     def _preview_diagnostics(self, log, value, response, mappings):
         if log is None:
             response["metadata"] = {
-                **(response.get("metadata") or {}),
+                **_metadata_dict(response.get("metadata")),
                 "diagnostics": {
                     "status": "unavailable",
                     "reason": "evaluation_log_unavailable",
@@ -5332,7 +5349,10 @@ class NativeEvaluationRunner(EvaluationRunner):
             value, response, self.eval_template, getattr(self, "_native_log", None)
         )
         result["model"] = self._charged_model()
-        result["metadata"] = {**(result.get("metadata") or {}), "assessment": outcome}
+        result["metadata"] = {
+            **_metadata_dict(result.get("metadata")),
+            "assessment": outcome,
+        }
         result["reason"] = outcome.get("explanation") or result.get("reason")
         return result
 

@@ -358,8 +358,16 @@ class ExperimentRunItemCountsSerializer(serializers.Serializer):
 
 class ExperimentRunResultSummarySerializer(serializers.Serializer):
     passed = serializers.IntegerField()
+    completed = serializers.IntegerField()
     total = serializers.IntegerField()
     pass_rate = serializers.FloatField(allow_null=True)
+    completion_rate = serializers.FloatField(allow_null=True)
+    scored = serializers.BooleanField(
+        help_text=(
+            "False when no counted result has a pass/fail score: passed then "
+            "counts every completed result."
+        )
+    )
     median_latency_ms = serializers.FloatField(allow_null=True)
 
 

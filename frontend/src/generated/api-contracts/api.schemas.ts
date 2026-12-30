@@ -26428,8 +26428,12 @@ export const ExperimentRunReadApiStatus = {
 
 export interface ExperimentRunResultSummaryApi {
   passed: number;
+  completed: number;
   total: number;
   pass_rate: number;
+  completion_rate: number;
+  /** False when no counted result has a pass/fail score: passed then counts every completed result. */
+  scored: boolean;
   median_latency_ms: number;
 }
 

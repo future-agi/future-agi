@@ -345,6 +345,58 @@ def test_preview_matches_native_row(
     assert events[0].event_type == events[1].event_type == billed
 
 
+@pytest.mark.parametrize("prepared", [("text", "candidate")], indirect=True)
+@pytest.mark.parametrize("diagnostics", [False, True])
+@pytest.mark.parametrize(
+    ("metadata", "kept"),
+    [
+        ({"usage": {"tokens": 12}}, {"usage": {"tokens": 12}}),
+        # The LLM judge sends its metadata JSON-encoded.
+        ('{"usage": {"tokens": 12}}', {"usage": {"tokens": 12}}),
+        ("judge note", {"raw": "judge note"}),
+        ("[1, 2]", {"raw": "[1, 2]"}),
+        (["judge", "note"], {"raw": ["judge", "note"]}),
+        ("", {}),
+        (None, {}),
+    ],
+    ids=["dict", "json", "text", "json_list", "list", "empty", "none"],
+)
+def test_preview_keeps_evaluator_metadata_of_any_shape(
+    prepared, transports, monkeypatch, metadata, kept, diagnostics
+):
+    w, _, _, _, _, _, body = prepared
+    evaluator = registry._REGISTRY["CustomPromptEvaluator"]
+    run = evaluator.run
+
+    def run_with_metadata(self, **values):
+        result = run(self, **values)
+        result.eval_results[0]["metadata"] = metadata
+        return result
+
+    monkeypatch.setattr(evaluator, "run", run_with_metadata)
+    if diagnostics:
+        # Error localization without a usage log reports why it is missing.
+        monkeypatch.setattr(eval_runner, "log_and_deduct_cost_for_api_request", None)
+        body["experiment_preview"]["evaluator"]["error_localizer"] = True
+        kept = {
+            **kept,
+            "diagnostics": {
+                "status": "unavailable",
+                "reason": "evaluation_log_unavailable",
+            },
+        }
+
+    response = post(w, body)
+
+    assert response.status_code == 200, response.data
+    preview = response.data["result"]
+    assessment = preview["metadata"].pop("assessment")
+    assert (assessment["status"], assessment["value"]) == ("assessed", 0.5)
+    assert preview["metadata"] == kept
+    assert preview["output"] == {"score": 0.5, "choices": ["Saved", "Other"]}
+    assert preview["reason"] == "saved evidence"
+
+
 @pytest.mark.parametrize("failure", [None, "retrieve", "close"])
 def test_feedback_cleanup_preserves_the_caller_transaction(
     prepared, feedback_transport, failure

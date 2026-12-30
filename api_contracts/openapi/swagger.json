@@ -252143,14 +252143,21 @@
         "ExperimentRunResultSummary": {
             "required": [
                 "passed",
+                "completed",
                 "total",
                 "pass_rate",
+                "completion_rate",
+                "scored",
                 "median_latency_ms"
             ],
             "type": "object",
             "properties": {
                 "passed": {
                     "title": "Passed",
+                    "type": "integer"
+                },
+                "completed": {
+                    "title": "Completed",
                     "type": "integer"
                 },
                 "total": {
@@ -252161,6 +252168,16 @@
                     "title": "Pass rate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "completion_rate": {
+                    "title": "Completion rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "scored": {
+                    "title": "Scored",
+                    "description": "False when no counted result has a pass/fail score: passed then counts every completed result.",
+                    "type": "boolean"
                 },
                 "median_latency_ms": {
                     "title": "Median latency ms",
