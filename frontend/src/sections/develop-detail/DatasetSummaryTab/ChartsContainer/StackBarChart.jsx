@@ -1,5 +1,6 @@
 import { Box, Button, Checkbox, Typography, useTheme } from "@mui/material";
 import { chartAxisColors } from "src/theme/data-colors";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
 import PropTypes from "prop-types";
@@ -25,7 +26,11 @@ const getDefaultOptions = (isDark, axis) => ({
     foreColor: axis.foreColor,
   },
   theme: { mode: isDark ? "dark" : "light" },
-  tooltip: { theme: isDark ? "dark" : "light" },
+  tooltip: {
+    theme: isDark ? "dark" : "light",
+    x: escapedTooltip.x,
+    y: { title: escapedTooltip.y.title },
+  },
   grid: {
     show: true,
     strokeDashArray: 10,
