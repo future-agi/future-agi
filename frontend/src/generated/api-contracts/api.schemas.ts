@@ -4488,6 +4488,108 @@ export interface ConnectorConnectionScopeResponseApi {
   result: ConnectorConnectionScopeResultApi;
 }
 
+export interface ConnectorManagedAppIconApi {
+  light?: string;
+  dark?: string;
+  color?: string;
+}
+
+export interface ConnectorManagedAppApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  vendor: string;
+  icon_url: string;
+  description: string;
+  icon?: ConnectorManagedAppIconApi;
+}
+
+export type ConnectorManagedPageResultApiPosture =
+  (typeof ConnectorManagedPageResultApiPosture)[keyof typeof ConnectorManagedPageResultApiPosture];
+
+export const ConnectorManagedPageResultApiPosture = {
+  platform_key: "platform_key",
+  platform_oauth: "platform_oauth",
+  dcr: "dcr",
+  no_auth: "no_auth",
+  org_oauth: "org_oauth",
+  api_key: "api_key",
+} as const;
+
+export interface ConnectorManagedEndpointApi {
+  /** @minLength 1 */
+  url: string;
+  /** @minLength 1 */
+  slug: string;
+  virtual_server_id: string;
+  client_oauth_enabled: boolean;
+}
+
+export type ConnectorManagedConnectionApiState =
+  (typeof ConnectorManagedConnectionApiState)[keyof typeof ConnectorManagedConnectionApiState];
+
+export const ConnectorManagedConnectionApiState = {
+  connected: "connected",
+  needs_sign_in: "needs_sign_in",
+  not_synced: "not_synced",
+  disabled: "disabled",
+} as const;
+
+export type ConnectorManagedConnectionApiScope =
+  (typeof ConnectorManagedConnectionApiScope)[keyof typeof ConnectorManagedConnectionApiScope];
+
+export const ConnectorManagedConnectionApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export interface ConnectorManagedConnectionApi {
+  state: ConnectorManagedConnectionApiState;
+  scope: ConnectorManagedConnectionApiScope;
+  /** @minLength 1 */
+  account_label?: string;
+  /** @minLength 1 */
+  connected_at?: string;
+  can_reconnect: boolean;
+  can_disconnect: boolean;
+}
+
+export type ConnectorManagedToolApiAccess =
+  (typeof ConnectorManagedToolApiAccess)[keyof typeof ConnectorManagedToolApiAccess];
+
+export const ConnectorManagedToolApiAccess = {
+  allow: "allow",
+  ask: "ask",
+  deny: "deny",
+} as const;
+
+export interface ConnectorManagedToolApi {
+  /** @minLength 1 */
+  name: string;
+  title: string;
+  description: string;
+  access: ConnectorManagedToolApiAccess;
+}
+
+export interface ConnectorManagedPageResultApi {
+  app: ConnectorManagedAppApi;
+  posture: ConnectorManagedPageResultApiPosture;
+  /** @minLength 1 */
+  server_id: string;
+  provider_id: string;
+  endpoint: ConnectorManagedEndpointApi;
+  connection: ConnectorManagedConnectionApi;
+  requested_scopes: string[];
+  tools: ConnectorManagedToolApi[];
+  gateway_synced: boolean;
+}
+
+export interface ConnectorManagedPageResponseApi {
+  status: boolean;
+  result: ConnectorManagedPageResultApi;
+}
+
 export type MCPOAuthConfigurationApiMode =
   (typeof MCPOAuthConfigurationApiMode)[keyof typeof MCPOAuthConfigurationApiMode];
 
@@ -4637,6 +4739,110 @@ export interface ConnectorPartValuesResultApi {
 export interface ConnectorPartValuesResponseApi {
   status: boolean;
   result: ConnectorPartValuesResultApi;
+}
+
+export type ConnectorQuickConnectRequestApiScope =
+  (typeof ConnectorQuickConnectRequestApiScope)[keyof typeof ConnectorQuickConnectRequestApiScope];
+
+export const ConnectorQuickConnectRequestApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export type ConnectorQuickConnectRequestApiUrlVariables = {
+  [key: string]: string;
+};
+
+export interface ConnectorQuickConnectRequestApi {
+  /** @maxLength 64 */
+  provider_id?: string;
+  scope?: ConnectorQuickConnectRequestApiScope;
+  url_variables?: ConnectorQuickConnectRequestApiUrlVariables;
+  /** @maxLength 512 */
+  return_to?: string;
+}
+
+export type ConnectorQuickConnectResultApiStatus =
+  (typeof ConnectorQuickConnectResultApiStatus)[keyof typeof ConnectorQuickConnectResultApiStatus];
+
+export const ConnectorQuickConnectResultApiStatus = {
+  connected: "connected",
+  redirect: "redirect",
+  requires_input: "requires_input",
+} as const;
+
+export type ConnectorQuickConnectResultApiMode =
+  (typeof ConnectorQuickConnectResultApiMode)[keyof typeof ConnectorQuickConnectResultApiMode];
+
+export const ConnectorQuickConnectResultApiMode = {
+  instant: "instant",
+  no_auth: "no_auth",
+  oauth_dcr: "oauth_dcr",
+  oauth_platform: "oauth_platform",
+  api_key: "api_key",
+  own_oauth_app: "own_oauth_app",
+  url_variables: "url_variables",
+} as const;
+
+export type ConnectorQuickConnectResultApiScope =
+  (typeof ConnectorQuickConnectResultApiScope)[keyof typeof ConnectorQuickConnectResultApiScope];
+
+export const ConnectorQuickConnectResultApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export type ConnectorQuickConnectFieldApiType =
+  (typeof ConnectorQuickConnectFieldApiType)[keyof typeof ConnectorQuickConnectFieldApiType];
+
+export const ConnectorQuickConnectFieldApiType = {
+  secret: "secret",
+  text: "text",
+} as const;
+
+export interface ConnectorQuickConnectFieldApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  label: string;
+  type: ConnectorQuickConnectFieldApiType;
+  required: boolean;
+  help?: string;
+  help_url?: string;
+  default?: string;
+  pattern?: string;
+}
+
+export interface ConnectorQuickConnectResultApi {
+  status: ConnectorQuickConnectResultApiStatus;
+  mode: ConnectorQuickConnectResultApiMode;
+  /** @minLength 1 */
+  app_id: string;
+  provider_id?: string;
+  /** @minLength 1 */
+  server_id?: string;
+  scope?: ConnectorQuickConnectResultApiScope;
+  tools_count?: number;
+  mcp_url?: string;
+  virtual_server_id?: string;
+  already_connected?: boolean;
+  /** @minLength 1 */
+  authorize_url?: string;
+  expires_in?: number;
+  mcp_enabled?: boolean;
+  mcp_turned_on?: boolean;
+  gateway_synced?: boolean;
+  gateway_warning?: string;
+  reason?: string;
+  message?: string;
+  fields?: ConnectorQuickConnectFieldApi[];
+  redirect_uri?: string;
+  client_group?: string;
+}
+
+export interface ConnectorQuickConnectResponseApi {
+  status: boolean;
+  result: ConnectorQuickConnectResultApi;
 }
 
 export type ConnectorCatalogListResponseApiResultsItem = {
@@ -6945,6 +7151,11 @@ export interface ManagedCreditStatementApi {
   opening_balance: number;
   credits_by_kind: CreditsByKindApi;
   spend_by_model: SpendByModelApi[];
+  /** Platform usage debited from the credit wallet during the month. */
+  platform_usage_usd?: number;
+  platform_usage_count?: number;
+  /** Net amount of any other ledger entries (expiries, reversals, disputes). */
+  other_adjustments_usd?: number;
   /** opening_balance plus every entry of the month. */
   closing_balance: number;
 }
@@ -97854,6 +98065,10 @@ export interface UsageOverviewDimensionApi {
   usage_pct: number;
 }
 
+export type UsageOverviewResultApiBilledFamiliesItem = {
+  [key: string]: string;
+};
+
 export interface UsageOverviewResultApi {
   /** @minLength 1 */
   plan: string;
@@ -97863,11 +98078,23 @@ export interface UsageOverviewResultApi {
   /** @minLength 1 */
   period: string;
   /** @minLength 1 */
+  period_end?: string;
+  is_multi_month_range?: boolean;
+  months_in_range?: number;
+  /** @minLength 1 */
   billing_period_start: string;
   /** @minLength 1 */
   billing_period_end: string;
+  is_annual_prepaid?: boolean;
+  prepaid_minimum_usd?: number;
+  prepaid_minimum_covered_usd?: number;
   total_estimated_cost: number;
   total_with_platform: number;
+  free_tier_savings_usd?: number;
+  billed_families?: UsageOverviewResultApiBilledFamiliesItem[];
+  billed_families_total?: number;
+  active_billed_families?: number;
+  is_billing_admin?: boolean;
   dimensions: UsageOverviewDimensionApi[];
   pending_cancel: boolean;
   /** @minLength 1 */
@@ -97914,6 +98141,7 @@ export interface UsageWorkspaceBreakdownResultApi {
   period: string;
   /** @minLength 1 */
   period_end: string;
+  is_partial?: boolean;
   workspaces: UsageWorkspaceBreakdownItemApi[];
 }
 
@@ -99824,6 +100052,16 @@ export type AgentccConnectorsCatalogListParams = {
    */
   tier?: string;
   auth_mode?: AgentccConnectorsCatalogListAuthMode;
+  auth?: AgentccConnectorsCatalogListAuth;
+  one_click?: AgentccConnectorsCatalogListOneClick;
+  instant?: AgentccConnectorsCatalogListInstant;
+  /**
+   * @minLength 1
+   * @pattern ^[a-z][a-z0-9_-]{0,47}$
+   */
+  intent?: string;
+  has_triggers?: AgentccConnectorsCatalogListHasTriggers;
+  sort?: AgentccConnectorsCatalogListSort;
   connected?: AgentccConnectorsCatalogListConnected;
   /**
    * @minimum 1
@@ -99844,6 +100082,52 @@ export const AgentccConnectorsCatalogListAuthMode = {
   api_key: "api_key",
   managed: "managed",
   no_auth: "no_auth",
+} as const;
+
+export type AgentccConnectorsCatalogListAuth =
+  (typeof AgentccConnectorsCatalogListAuth)[keyof typeof AgentccConnectorsCatalogListAuth];
+
+export const AgentccConnectorsCatalogListAuth = {
+  oauth: "oauth",
+  instant: "instant",
+  no_auth: "no_auth",
+  api_key: "api_key",
+  managed: "managed",
+} as const;
+
+export type AgentccConnectorsCatalogListOneClick =
+  (typeof AgentccConnectorsCatalogListOneClick)[keyof typeof AgentccConnectorsCatalogListOneClick];
+
+export const AgentccConnectorsCatalogListOneClick = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListInstant =
+  (typeof AgentccConnectorsCatalogListInstant)[keyof typeof AgentccConnectorsCatalogListInstant];
+
+export const AgentccConnectorsCatalogListInstant = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListHasTriggers =
+  (typeof AgentccConnectorsCatalogListHasTriggers)[keyof typeof AgentccConnectorsCatalogListHasTriggers];
+
+export const AgentccConnectorsCatalogListHasTriggers = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListSort =
+  (typeof AgentccConnectorsCatalogListSort)[keyof typeof AgentccConnectorsCatalogListSort];
+
+export const AgentccConnectorsCatalogListSort = {
+  popular: "popular",
+  recommended: "recommended",
+  most_tools: "most_tools",
+  alpha: "alpha",
+  a_z: "a_z",
 } as const;
 
 export type AgentccConnectorsCatalogListConnected =

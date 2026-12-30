@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ask-your-audience
+version: 1.0.0
+name: Ask Your Audience
+description: Test concepts, messaging and ads with audience-matched digital twins in your AYA account.
+vendor:
+  name: Ask Your Audience
+  domains:
+  - askyouraudience.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://developers.askyouraudience.ai/install
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.askyouraudience.ai/install
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

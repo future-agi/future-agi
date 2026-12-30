@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: backtesting
+version: 1.0.0
+name: bckstage
+description: Backtest trading strategies in Python on NSE, BSE and MCX futures and options tick data.
+vendor:
+  name: bckstage
+  domains:
+  - bckstage.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://bckstage.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bckstage.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

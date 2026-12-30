@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ottasia
+version: 1.0.0
+name: 'OTTASIA: Where to Watch Asia'
+description: Where to watch X in Y? 30 Asian and Middle Eastern streaming markets, for any AI assistant.
+vendor:
+  name: 'OTTASIA: Where to Watch Asia'
+  domains:
+  - ottasia.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ottasia.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ottasia.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

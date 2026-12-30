@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: jdrive
+version: 1.0.0
+name: Jdrive
+description: 'Shared drive for agencies and AI agents: save, search and share files, request client approvals.'
+vendor:
+  name: Jdrive
+  domains:
+  - jdrive.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://jdrive.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://jdrive.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

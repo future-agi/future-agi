@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: jackhamr
+version: 1.0.0
+name: JackHamr
+description: Hand tasks to your JackHamr AI agents, each with its own cloud machine, and get results back.
+vendor:
+  name: JackHamr
+  domains:
+  - jackhamr.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.jackhamr.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.jackhamr.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

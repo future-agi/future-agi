@@ -520,8 +520,11 @@ import type {
   ConnectorCatalogListResponseApi,
   ConnectorConnectionScopeRequestApi,
   ConnectorConnectionScopeResponseApi,
+  ConnectorManagedPageResponseApi,
   ConnectorPartValuesRequestApi,
   ConnectorPartValuesResponseApi,
+  ConnectorQuickConnectRequestApi,
+  ConnectorQuickConnectResponseApi,
   ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
@@ -17969,6 +17972,75 @@ export const agentccConnectorsAppsConnectionPartialUpdate = async (
   );
 };
 
+export type agentccConnectorsAppsManagedListResponse200 = {
+  data: ConnectorManagedPageResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsManagedListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsManagedListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsManagedListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsManagedListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsManagedListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsAppsManagedListResponseSuccess =
+  agentccConnectorsAppsManagedListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsManagedListResponseError = (
+  | agentccConnectorsAppsManagedListResponse400
+  | agentccConnectorsAppsManagedListResponse401
+  | agentccConnectorsAppsManagedListResponse403
+  | agentccConnectorsAppsManagedListResponse404
+  | agentccConnectorsAppsManagedListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsManagedListResponse =
+  | agentccConnectorsAppsManagedListResponseSuccess
+  | agentccConnectorsAppsManagedListResponseError;
+
+export const getAgentccConnectorsAppsManagedListUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/managed/`;
+};
+
+/**
+ * GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+ */
+export const agentccConnectorsAppsManagedList = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsManagedListResponse> => {
+  return apiMutator<agentccConnectorsAppsManagedListResponse>(
+    getAgentccConnectorsAppsManagedListUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccConnectorsAppsOauthListResponse200 = {
   data: MCPOAuthConfigurationResponseApi;
   status: 200;
@@ -18316,6 +18388,101 @@ export const agentccConnectorsAppsPartValuesUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(connectorPartValuesRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse200 = {
+  data: ConnectorQuickConnectResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseSuccess =
+  agentccConnectorsAppsQuickConnectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsQuickConnectCreateResponseError = (
+  | agentccConnectorsAppsQuickConnectCreateResponse400
+  | agentccConnectorsAppsQuickConnectCreateResponse401
+  | agentccConnectorsAppsQuickConnectCreateResponse403
+  | agentccConnectorsAppsQuickConnectCreateResponse404
+  | agentccConnectorsAppsQuickConnectCreateResponse409
+  | agentccConnectorsAppsQuickConnectCreateResponse502
+  | agentccConnectorsAppsQuickConnectCreateResponse503
+  | agentccConnectorsAppsQuickConnectCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse =
+  | agentccConnectorsAppsQuickConnectCreateResponseSuccess
+  | agentccConnectorsAppsQuickConnectCreateResponseError;
+
+export const getAgentccConnectorsAppsQuickConnectCreateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/quick-connect/`;
+};
+
+/**
+ * POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+connector provisioning and OAuth start in a single HTTP round-trip.
+ */
+export const agentccConnectorsAppsQuickConnectCreate = async (
+  appId: string,
+  connectorQuickConnectRequestApi: ConnectorQuickConnectRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsQuickConnectCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsQuickConnectCreateResponse>(
+    getAgentccConnectorsAppsQuickConnectCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorQuickConnectRequestApi),
     },
   );
 };

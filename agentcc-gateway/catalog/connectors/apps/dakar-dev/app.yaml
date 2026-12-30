@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dakar-dev
+version: 1.0.0
+name: dakar.dev
+description: Domaines, hébergement web, packs site et formations de dakar.dev (Sénégal). Lecture seule, FCFA.
+vendor:
+  name: dakar.dev
+  domains:
+  - dakar.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dakar.dev/blog/serveur-mcp-dakar-dev-assistant-ia
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dakar.dev/blog/serveur-mcp-dakar-dev-assistant-ia
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

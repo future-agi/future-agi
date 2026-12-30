@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: anosys
+version: 1.0.0
+name: Anosys.ai
+description: 'Live app telemetry for Claude and AI coding: trace, debug and optimize your apps with OpenTelemetry.'
+vendor:
+  name: Anosys.ai
+  domains:
+  - anosys.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://anosys.ai/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://anosys.ai/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

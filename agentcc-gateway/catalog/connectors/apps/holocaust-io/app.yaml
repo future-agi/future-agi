@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: holocaust-io
+version: 1.0.0
+name: Holocaust IO
+description: Find primary-source Holocaust collections to cite, and facts about Holocaust IO's projects.
+vendor:
+  name: Holocaust IO
+  domains:
+  - holocaustio.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://holocaustio.org
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://holocaustio.org
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

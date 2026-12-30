@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-verifier
+version: 1.0.0
+name: AccessTag
+description: Keyless WCAG 2.2 AA, ISO 14289-1 PDF/UA & ADA Title II verifier (0-import Wasm64, metered9 pass).
+vendor:
+  name: AccessTag
+  domains:
+  - neuramance.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://accesstag.neuramance.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://accesstag.neuramance.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

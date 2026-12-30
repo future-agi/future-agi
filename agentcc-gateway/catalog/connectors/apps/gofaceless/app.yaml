@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gofaceless
+version: 1.0.0
+name: GoFaceless
+description: 'Make short videos from a chat: you in viral templates, explainers, ads and AI Series shows.'
+vendor:
+  name: GoFaceless
+  domains:
+  - gofaceless.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.gofaceless.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gofaceless.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

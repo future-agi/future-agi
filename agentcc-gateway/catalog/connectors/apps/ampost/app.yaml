@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ampost
+version: 1.0.0
+name: Ampost
+description: Schedule and publish social media posts to Instagram, LinkedIn, X, YouTube and more from AI agents
+vendor:
+  name: Ampost
+  domains:
+  - ampost.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ampost.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ampost.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-2pr
+version: 1.0.0
+name: 2pr.io
+description: Draft, schedule and publish LinkedIn posts, reply to comments and read analytics via 2pr.io.
+vendor:
+  name: 2pr.io
+  domains:
+  - 2pr.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://2pr.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://2pr.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

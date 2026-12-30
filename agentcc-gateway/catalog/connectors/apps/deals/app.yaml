@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deals
+version: 1.0.0
+name: Deals API
+description: Lunch specials, taco deals, chain offers and happy hours near you in the US. Free, no key.
+vendor:
+  name: Deals API
+  domains:
+  - dealsapi.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://dealsapi.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dealsapi.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

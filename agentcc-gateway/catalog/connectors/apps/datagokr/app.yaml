@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: datagokr
+version: 1.0.0
+name: datagokr — 공공데이터포털 검색을 더 쉽게 (find data.go.kr datasets.
+description: data.go.kr 10.9만 데이터셋을 말로 검색·미리보기(키 불필요). 활용신청·다운로드는 내 계정·키로(데스크탑 확장).
+vendor:
+  name: datagokr — 공공데이터포털 검색을 더 쉽게 (find data.go.kr datasets.
+  domains:
+  - datagokr.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://datagokr.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://datagokr.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

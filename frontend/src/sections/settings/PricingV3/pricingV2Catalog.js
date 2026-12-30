@@ -7,6 +7,7 @@
 import {
   SECURITY_PACK_FEATURE_KEYS,
   SECURITY_PACK_FEATURE_LABELS,
+  SECURITY_PACK_NOT_BUILT,
 } from "./constants";
 
 // pricing_v2.plans keyed by plan key. ee sends a list; a keyed object is
@@ -76,7 +77,13 @@ export function securityPackFeatureLabels(addon, pricingV2, only = () => true) {
         ? fromCatalog
         : SECURITY_PACK_FEATURE_KEYS;
   return keys
-    .filter((key) => typeof key === "string" && key && only(key))
+    .filter(
+      (key) =>
+        typeof key === "string" &&
+        key &&
+        !SECURITY_PACK_NOT_BUILT.includes(key) &&
+        only(key),
+    )
     .map((key) => SECURITY_PACK_FEATURE_LABELS[key] || key.replace(/_/g, " "));
 }
 

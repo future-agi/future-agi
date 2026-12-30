@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bakedbot-distribution
+version: 1.0.0
+name: BakedBot AI Distribution
+description: 'Read-only BakedBot tools: revenue-leak audits, retention, inventory, menu and compliance insights.'
+vendor:
+  name: BakedBot AI Distribution
+  domains:
+  - bakedbot.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bakedbot.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bakedbot.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

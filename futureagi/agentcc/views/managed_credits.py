@@ -657,6 +657,18 @@ def credit_statement(
         # spend is negative: the largest first
         .order_by("billed", "model", "usage_estimated")
     )
+    usage_debit_agg = during.filter(kind=ledger.Kind.USAGE_DEBIT).aggregate(
+        count=Count("id"),
+        total=Sum("amount_micros"),
+    )
+    usage_debit_micros = usage_debit_agg["total"] or 0
+    usage_debit_count = usage_debit_agg["count"] or 0
+    accounted = (
+        sum(credits.values())
+        + sum(line["billed"] for line in spend)
+        + usage_debit_micros
+    )
+    other_micros = change - accounted
     usage = (
         during.filter(kind=ledger.Kind.USAGE_DEBIT)
         .values_list("dimension")
@@ -677,7 +689,9 @@ def credit_statement(
             }
             for line in spend
         ],
-        # For the CSV; the JSON answer does not name platform usage.
+        "platform_usage_usd": usd(-usage_debit_micros),
+        "platform_usage_count": usage_debit_count,
+        "other_adjustments_usd": usd(other_micros),
         "usage_by_dimension": [(dimension, usd(total)) for dimension, total in usage],
         "closing_balance": usd(opening + change),
     }
@@ -699,7 +713,21 @@ def statement_csv_rows(statement: dict) -> list[list]:
                 "true" if line["estimated"] else "false",
             ]
         )
-    for dimension, amount in statement["usage_by_dimension"]:
+    platform_usage = statement.get("platform_usage_usd")
+    if platform_usage and Decimal(str(platform_usage)) != Decimal("0"):
+        rows.append(
+            [
+                "platform_usage",
+                "platform_usage",
+                statement.get("platform_usage_count") or "",
+                platform_usage,
+                "",
+            ]
+        )
+    other_adj = statement.get("other_adjustments_usd")
+    if other_adj and Decimal(str(other_adj)) != Decimal("0"):
+        rows.append(["other_adjustments", "", "", other_adj, ""])
+    for dimension, amount in statement.get("usage_by_dimension", []):
         rows.append(["usage_debit", dimension, "", amount, ""])
     rows.append(["closing_balance", "", "", statement["closing_balance"], ""])
     return [[csv_cell(cell) for cell in row] for row in rows]

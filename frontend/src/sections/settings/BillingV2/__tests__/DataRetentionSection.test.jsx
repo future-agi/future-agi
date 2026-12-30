@@ -163,7 +163,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(section.querySelectorAll('input[type="radio"]')).toHaveLength(0);
 
     expect(screen.getByTestId("retention-footer-summary")).toHaveTextContent(
-      "Extra retention this month: $18.40 · counts toward your $150.00 usage minimum",
+      "Extra retention, estimated for a full month: $18.40 · counts toward your $150.00 usage minimum",
     );
   });
 
@@ -315,7 +315,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     fireEvent.click(within(dialog).getByTestId("retention-window-90"));
 
     const warning = await screen.findByTestId("retention-shorten-warning");
-    expect(warning).toHaveTextContent("7-day grace window before deletion");
+    expect(warning).toHaveTextContent("7-day grace window");
     expect(warning).toHaveTextContent("Dec 16, 2026");
 
     const saveBtn = screen.getByTestId("retention-save-btn");
@@ -370,7 +370,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     fireEvent.click(within(dialog).getByTestId("retention-window-180"));
 
     const warning = await screen.findByTestId("retention-shorten-warning");
-    expect(warning).toHaveTextContent("older than 180 days will be deleted");
+    expect(warning).toHaveTextContent("older than 180 days will no longer be available");
     expect(warning).toHaveTextContent("Dec 16, 2026");
     expect(dialog).not.toHaveTextContent("Starts today");
 
@@ -1138,13 +1138,17 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     const footer = await screen.findByTestId("retention-footer-summary");
     expect(
       within(footer).getByTestId("retention-footer-extra-cost"),
-    ).toHaveTextContent("Extra retention this month: — (Unmeasured)");
+    ).toHaveTextContent(
+      "Extra retention, estimated for a full month: — (Unmeasured)",
+    );
     expect(
       within(footer).getByTestId("retention-footer-extra-cost").textContent,
     ).not.toContain("$0.00");
     expect(
       within(footer).getByTestId("retention-footer-gateway-log-cost"),
-    ).toHaveTextContent("Gateway log storage this month: $14.00");
+    ).toHaveTextContent(
+      "Gateway log storage, estimated for a full month: $14.00",
+    );
   });
 
   it("shows '$0.00' (not 'Unmeasured') when cost_complete is true and monthly_cost_usd is 0", async () => {
@@ -1172,7 +1176,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     renderWithQuery(<DataRetentionSection plan="business" />);
     const footer = await screen.findByTestId("retention-footer-summary");
     const extraCost = within(footer).getByTestId("retention-footer-extra-cost");
-    expect(extraCost).toHaveTextContent("Extra retention this month: $0.00");
+    expect(extraCost).toHaveTextContent(
+      "Extra retention, estimated for a full month: $0.00",
+    );
     expect(extraCost.textContent).not.toContain("Unmeasured");
   });
 

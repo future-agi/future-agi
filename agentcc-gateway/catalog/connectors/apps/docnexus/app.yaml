@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: docnexus
+version: 1.0.0
+name: DocNexus
+description: US provider, KOL, executive and organization search over de-identified claims data.
+vendor:
+  name: DocNexus
+  domains:
+  - docnexus.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://mcp.docnexus.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.docnexus.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: builtitmyself
+version: 1.0.0
+name: Built It Myself
+description: Search tools developers built instead of buying, and find self-built alternatives to paid products.
+vendor:
+  name: Built It Myself
+  domains:
+  - builtitmyself.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://builtitmyself.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://builtitmyself.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

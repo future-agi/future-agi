@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: people-search
+version: 1.0.0
+name: Constants People Search
+description: Find people by what they post on LinkedIn, X, Reddit and more, research them, get work contacts.
+vendor:
+  name: Constants People Search
+  domains:
+  - constants.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.constants.io/people-search
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.constants.io/people-search
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

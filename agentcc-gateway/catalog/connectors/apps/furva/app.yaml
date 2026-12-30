@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: furva
+version: 1.0.0
+name: Furva Pet Lab Interpretation
+description: Interpret dog and cat lab reports with easy to understand explanations and vet questions.
+vendor:
+  name: Furva Pet Lab Interpretation
+  domains:
+  - furva.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.furva.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.furva.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

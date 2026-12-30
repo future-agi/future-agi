@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brief
+version: 1.0.0
+name: Morning Fold
+description: Developer news, read and summarized; search, link summaries, new projects and dependency checks.
+vendor:
+  name: Morning Fold
+  domains:
+  - morningfold.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://morningfold.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://morningfold.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

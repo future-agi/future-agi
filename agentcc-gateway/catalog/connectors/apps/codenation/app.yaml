@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: codenation
+version: 1.0.0
+name: Codenation
+description: Search a hand-reviewed index of developer and SaaS tools, with checked prices and collections.
+vendor:
+  name: Codenation
+  domains:
+  - codenation.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.codenation.dev/docs/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.codenation.dev/docs/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

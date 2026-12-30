@@ -110,7 +110,7 @@ describe("UsageSummaryV2", () => {
       "/dashboard/settings/billing#ai-gateway-credits",
     );
     expect(screen.getByTestId("usage-credit-balance")).toHaveTextContent(
-      "AI Gateway credits: $12.50 available",
+      "Credit balance: $12.50 available",
     );
   });
 
@@ -800,9 +800,9 @@ describe("UsageSummaryV2", () => {
   });
 
   it("formats billing period naturally, labels current range This month, preserves unsaved input during range switch, and shows Refresh feedback", async () => {
-    // A period that has ended is not shown, so the page is read within it.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+    // The range is counted back from today, and a period that has ended is not
+    // shown, so the page is read within December.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00") });
     const { default: UsageSummaryV2, formatBillingPeriodRange } = await import(
       "../UsageSummaryV2"
     );
@@ -875,7 +875,7 @@ describe("UsageSummaryV2", () => {
     // Switch to 3M while the request is still in flight: page must NOT blank or lose input.
     await userEvent.click(screen.getByRole("button", { name: "3M" }));
     expect(screen.getByText("Usage & Billing")).toBeInTheDocument();
-    expect(screen.getByText("1 – 31 Dec 2026")).not.toBeVisible();
+    expect(screen.getByText("1 Oct – 31 Dec 2026")).not.toBeVisible();
     expect(screen.queryByText("Updated just now")).not.toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
       "250",
@@ -883,7 +883,9 @@ describe("UsageSummaryV2", () => {
 
     // Resolve 3M fetch and verify updated dates + preserved input.
     resolveRangeSwitch();
-    expect(await screen.findByText("1 Oct – 31 Dec 2026")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByText("1 Oct – 31 Dec 2026")).toBeVisible(),
+    );
     expect(await screen.findByText("Updated just now")).toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
       "250",
@@ -1049,7 +1051,7 @@ describe("UsageSummaryV2", () => {
       ).toHaveTextContent("Voice: 95 minutes");
       expect(screen.queryByText("Voice Simulation")).not.toBeInTheDocument();
       expect(screen.getByText("Range (tokens)")).toBeInTheDocument();
-      expect(screen.getByText("0 to 10000000 tokens")).toBeInTheDocument();
+      expect(screen.getByText("0 to 10,000,000 tokens")).toBeInTheDocument();
       expect(screen.getByText("5.0K tokens")).toBeInTheDocument();
       expect(screen.getByText(/\/token$/)).toBeInTheDocument();
       expect(screen.queryByText(/USD/)).not.toBeInTheDocument();
@@ -1170,7 +1172,7 @@ describe("WorkspaceBreakdown", () => {
     });
     expect(csv3m).not.toBe(csv12m);
     expect(csv3m).toContain(
-      '"Period","Dimension","Current Usage","Unit","Free Allowance","Projected","Estimated Cost"',
+      '"Period","Dimension","Current Usage","Unit","Free Allowance","Projected","Estimated Cost","Group","Shared Allowance"',
     );
     expect(csv3m).toContain(
       '"2026-10-01 to 2026-12-31","Simulations","0","runs","30","0","0"',

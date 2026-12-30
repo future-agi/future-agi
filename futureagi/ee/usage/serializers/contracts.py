@@ -688,10 +688,23 @@ class UsageOverviewResultSerializer(serializers.Serializer):
     plan_display_name = serializers.CharField()
     platform_fee = serializers.FloatField()
     period = serializers.CharField()
+    period_end = serializers.CharField(required=False)
+    is_multi_month_range = serializers.BooleanField(required=False)
+    months_in_range = serializers.IntegerField(required=False)
     billing_period_start = serializers.CharField()
     billing_period_end = serializers.CharField()
+    is_annual_prepaid = serializers.BooleanField(required=False)
+    prepaid_minimum_usd = serializers.FloatField(required=False)
+    prepaid_minimum_covered_usd = serializers.FloatField(required=False)
     total_estimated_cost = serializers.FloatField()
     total_with_platform = serializers.FloatField()
+    free_tier_savings_usd = serializers.FloatField(required=False)
+    billed_families = serializers.ListField(
+        child=serializers.DictField(), required=False
+    )
+    billed_families_total = serializers.IntegerField(required=False)
+    active_billed_families = serializers.IntegerField(required=False)
+    is_billing_admin = serializers.BooleanField(required=False)
     dimensions = UsageOverviewDimensionSerializer(many=True)
     pending_cancel = serializers.BooleanField()
     cancel_at = serializers.CharField(required=False, allow_null=True)
@@ -729,6 +742,7 @@ class UsageWorkspaceBreakdownResultSerializer(serializers.Serializer):
     dimension = serializers.CharField()
     period = serializers.CharField()
     period_end = serializers.CharField()
+    is_partial = serializers.BooleanField(required=False)
     workspaces = UsageWorkspaceBreakdownItemSerializer(many=True)
 
 

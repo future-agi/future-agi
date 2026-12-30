@@ -612,7 +612,8 @@ export default function DataRetentionSection({ plan }) {
               sx={TABULAR}
               data-testid="retention-footer-extra-cost"
             >
-              Extra retention this month: {renderRetentionCostValue()}
+              Extra retention, estimated for a full month:{" "}
+              {renderRetentionCostValue()}
               {!retentionUnmeasured ? minimumSuffix : ""}
             </Typography>
           )}
@@ -623,7 +624,7 @@ export default function DataRetentionSection({ plan }) {
               sx={TABULAR}
               data-testid="retention-footer-gateway-log-cost"
             >
-              Gateway log storage this month:{" "}
+              Gateway log storage, estimated for a full month:{" "}
               {gatewayLogUnmeasured ? "— (Unmeasured)" : usd(gatewayLogAmount)}
             </Typography>
           )}

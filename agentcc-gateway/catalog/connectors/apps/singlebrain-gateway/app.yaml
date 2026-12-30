@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: singlebrain-gateway
+version: 1.0.0
+name: SingleBrain Gateway
+description: One key for your own marketing accounts plus DataForSEO, Exa, Perplexity and Apollo, paid per call.
+vendor:
+  name: SingleBrain Gateway
+  domains:
+  - singlebrain.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://gateway.singlebrain.com/?sg_template=dir-mcp-registry&utm_source=mcp-registry&utm_medium=directory&utm_campaign=listing-sprint-20261203
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gateway.singlebrain.com/?sg_template=dir-mcp-registry&utm_source=mcp-registry&utm_medium=directory&utm_campaign=listing-sprint-20261203
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

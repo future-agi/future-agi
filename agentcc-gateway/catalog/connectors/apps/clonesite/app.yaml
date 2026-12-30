@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clonesite
+version: 1.0.0
+name: CloneSite
+description: 'Reverse engineer any website: your AI rebuilds it as your own, or copies it, and judges the result.'
+vendor:
+  name: CloneSite
+  domains:
+  - clonesite.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://clonesite.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clonesite.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: annsa
+version: 1.0.0
+name: Annsa
+description: 'The source of direction for your agents: what to build next, its spec and the calls you made.'
+vendor:
+  name: Annsa
+  domains:
+  - annsa.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://annsa.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://annsa.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

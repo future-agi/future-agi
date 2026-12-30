@@ -232,7 +232,7 @@ describe("AutoReloadForm authorization", () => {
 
     await user.click(agreement());
     const threshold = screen.getByLabelText(
-      "Reload when balance falls below (USD)",
+      "Reload when balance is at or below (USD)",
     );
     await user.clear(threshold);
     await user.type(threshold, "6");
@@ -367,7 +367,7 @@ describe("AutoReloadForm authorization", () => {
     ).toBeInTheDocument();
     expect(agreement()).toBeDisabled();
     await user.type(
-      screen.getByLabelText("Reload when balance falls below (USD)"),
+      screen.getByLabelText("Reload when balance is at or below (USD)"),
       "5",
     );
     expect(agreement()).toBeDisabled();

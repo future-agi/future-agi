@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clavem
+version: 1.0.0
+name: Clavem
+description: 'Sell and manage software licenses: products, license keys, payments, releases and trials.'
+vendor:
+  name: Clavem
+  domains:
+  - clavem.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://clavem.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clavem.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

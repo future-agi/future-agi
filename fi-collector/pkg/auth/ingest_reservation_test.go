@@ -389,6 +389,7 @@ func TestIngestReservationOnlyAgainstOwnCounter(t *testing.T) {
 	})
 	t.Run("lifetime counter", func(t *testing.T) {
 		mr, rdb, m := reservationRig(t, orgID)
+		_ = mr.Set("existing_org:"+orgID, "0")
 		_ = mr.Set(LifetimeUsageKey(orgID, "observe_ingest_gb"), "100")
 		if check, held := m.ReserveIngestBytes(ctx, orgID, 100); !check.Allowed || held != nil {
 			t.Fatalf("got %+v, reservation %v", check, held)

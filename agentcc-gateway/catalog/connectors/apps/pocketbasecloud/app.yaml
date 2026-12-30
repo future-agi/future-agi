@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pocketbasecloud
+version: 1.0.0
+name: PocketBase Cloud
+description: 'Build, preview and ship PocketBase apps on PocketBase Cloud: instances, data, deploys and logs.'
+vendor:
+  name: PocketBase Cloud
+  domains:
+  - pocketbasecloud.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcp.pocketbasecloud.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.pocketbasecloud.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

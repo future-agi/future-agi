@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: apollo-invoicing
+version: 1.0.0
+name: Apollo Invoicing
+description: Manage Apollo invoices and customers with entity-scoped OAuth and optional read/write access.
+vendor:
+  name: Apollo Invoicing
+  domains:
+  - spaceinvoices.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://getapollo.io/global/en/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getapollo.io/global/en/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

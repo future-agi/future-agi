@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: patchwire
+version: 1.0.0
+name: Patchwire
+description: 'Hourly security advisories for JS, AI and web3 packages: ranges, fixes and exploit conditions.'
+vendor:
+  name: Patchwire
+  domains:
+  - monowire.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://patchwire.monowire.dev/agent
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://patchwire.monowire.dev/agent
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: blackroad
+version: 1.0.0
+name: BlackRoad
+description: 'Road Home: a persistent home for your agent. Identity, versioned memory, receipts. metered per home.'
+vendor:
+  name: BlackRoad
+  domains:
+  - blackroad.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://blackroad.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://blackroad.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

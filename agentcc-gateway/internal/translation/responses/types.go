@@ -66,14 +66,15 @@ type responsesReasoningConfig struct {
 }
 
 type responsesInputItem struct {
-	Type      string          `json:"type,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Role      string          `json:"role,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	CallID    string          `json:"call_id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Arguments string          `json:"arguments,omitempty"`
-	Output    json.RawMessage `json:"output,omitempty"`
+	Type      string                 `json:"type,omitempty"`
+	ID        string                 `json:"id,omitempty"`
+	Role      string                 `json:"role,omitempty"`
+	Content   json.RawMessage        `json:"content,omitempty"`
+	CallID    string                 `json:"call_id,omitempty"`
+	Name      string                 `json:"name,omitempty"`
+	Arguments string                 `json:"arguments,omitempty"`
+	Output    json.RawMessage        `json:"output,omitempty"`
+	Summary   []responsesSummaryPart `json:"summary,omitempty"`
 }
 
 type responsesContentPart struct {

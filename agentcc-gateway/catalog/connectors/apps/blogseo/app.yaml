@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: blogseo
+version: 1.0.0
+name: BlogSEO
+description: 'SEO that executes: keywords, calendar, articles written, scored and published to your CMS, backlinks'
+vendor:
+  name: BlogSEO
+  domains:
+  - blogseo.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.blogseo.io/seo-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.blogseo.io/seo-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

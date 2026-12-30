@@ -76,12 +76,15 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
       /\{\s*PLATFORM_RATE_CARD_ROWS\.map\s*\(/,
     );
     expect(pricingPageSource).toMatch(
-      /buildPlatformSummaryRateRows\(data\?\.pricing\)\.map\s*\(/,
+      /buildPlatformSummaryRateRows\(\s*data\?\.pricing,/,
     );
     // shownPricing(data) is the reply's price list, with the catalog's price of
     // every gateway log storage mode.
     expect(pricingPageSource).toMatch(
-      /buildCatalogUsageRateRows\(shownPricing\(data\)\)\.map\s*\(/,
+      /buildCatalogUsageRateRows\(\s*shownPricing\(data\),/,
+    );
+    expect(pricingPageSource).toMatch(
+      /buildUsageRateTable\(\s*shownPricing\(data\),/,
     );
   });
 
@@ -125,11 +128,11 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
 
     const rows = buildCatalogUsageRateRows(customPricing);
     expect(rows.find((r) => r.key === "catalog-sandbox_vcpu_hours")?.rate).toBe(
-      "$0.06 / vCPU hour",
+      "$0.06 / vCPU-hour",
     );
     expect(
       rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours")?.rate,
-    ).toBe("$0.02 / GiB hour");
+    ).toBe("$0.02 / GiB-hour");
 
     const summaryRows = buildPlatformSummaryRateRows(customPricing);
     expect(

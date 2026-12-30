@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: perpspread-mcp
+version: 1.0.0
+name: PerpSpread — Cross-Exchange Perpetual Funding Arbitrage MCP
+description: Live 7-venue crypto funding rate spreads, L2 slippage audits, and rotation math.
+vendor:
+  name: PerpSpread — Cross-Exchange Perpetual Funding Arbitrage MCP
+  domains:
+  - perpspread.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://perpspread.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://perpspread.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

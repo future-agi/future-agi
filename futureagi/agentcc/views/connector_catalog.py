@@ -26,15 +26,29 @@ from rest_framework.views import APIView
 from accounts.permissions import RefusesSupportSession
 from agentcc import mcp_features
 from agentcc.contracts.gateway_admin import MCPServerOrgConfig
+from agentcc.mcp_personal_auth import (
+    IsIndividualPrincipal,
+    PersonalConnectionAuthentication,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
+from agentcc.serializers.connector_managed_page import (
+    ConnectorManagedPageResponseSerializer,
+)
+from agentcc.serializers.connector_quick_connect import (
+    ConnectorQuickConnectRequestSerializer,
+    ConnectorQuickConnectResponseSerializer,
+)
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog as _catalog_service
+from agentcc.services import connector_managed_page as managed_page_service
+from agentcc.services import connector_quick_connect as quick_connect_service
 from agentcc.services import connector_tool_router as _tool_router
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.connector_catalog_filter import (
+    enrich_app_one_click,
     filter_app_providers,
     is_sunset_app,
     resolve_app_alias,
@@ -70,7 +84,9 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int, bool | None, tuple[str, ...]] | None = None
+_CACHED_KEY: (
+    tuple[str, int, int, bool | None, tuple[str, ...], bool, bool, bool, bool] | None
+) = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
@@ -136,7 +152,17 @@ def _load_catalog_bundle() -> dict[str, Any]:
 
     runtime_configured = _rest_runtime_configured()
     clients_fp = installed_client_groups_fingerprint()
-    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured, clients_fp)
+    key = (
+        str(path),
+        stat.st_mtime_ns,
+        stat.st_size,
+        runtime_configured,
+        clients_fp,
+        mcp_features.upstream_oauth_enabled(),
+        mcp_features.app_registration_enabled(),
+        mcp_features.dcr_one_click_enabled(),
+        mcp_features.k2_apps_enabled(),
+    )
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
@@ -511,6 +537,18 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     auth_mode = serializers.ChoiceField(
         choices=["oauth", "api_key", "managed", "no_auth"], required=False
     )
+    auth = serializers.ChoiceField(
+        choices=["oauth", "instant", "no_auth", "api_key", "managed"], required=False
+    )
+    one_click = serializers.ChoiceField(choices=["true", "false"], required=False)
+    instant = serializers.ChoiceField(choices=["true", "false"], required=False)
+    intent = serializers.RegexField(r"^[a-z][a-z0-9_-]{0,47}$", required=False)
+    has_triggers = serializers.ChoiceField(choices=["true", "false"], required=False)
+    sort = serializers.ChoiceField(
+        choices=["popular", "recommended", "most_tools", "alpha", "a_z"],
+        required=False,
+        default="popular",
+    )
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
     limit = serializers.IntegerField(
@@ -623,11 +661,24 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
         page_num = int(query.get("page") or 1)
         limit = int(query.get("limit") or 50)
 
+        one_click_param = query.get("one_click")
+        instant_param = query.get("instant")
+        triggers_param = query.get("has_triggers")
         paged = search_and_paginate_catalog(
             apps,
             query=query.get("q") or "",
             category=query.get("category") or "",
             auth_mode=query.get("auth_mode") or "",
+            auth=query.get("auth") or "",
+            one_click=(one_click_param == "true")
+            if one_click_param is not None
+            else None,
+            instant=(instant_param == "true") if instant_param is not None else None,
+            intent=query.get("intent") or "",
+            has_triggers=(
+                (triggers_param == "true") if triggers_param is not None else None
+            ),
+            sort=query.get("sort") or "popular",
             page=page_num,
             limit=limit,
             rest_runtime_configured=_rest_runtime_configured(),
@@ -670,7 +721,13 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
         servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
-        effective_app = _apply_effective_managed_readiness(app)
+        runtime_flag = _rest_runtime_configured()
+        effective_app = enrich_app_one_click(
+            _apply_effective_managed_readiness(
+                app, rest_runtime_configured=runtime_flag
+            ),
+            rest_runtime_configured=runtime_flag,
+        )
         result = {
             **effective_app,
             "connected": effective_app["id"] in connected_ids,
@@ -1639,3 +1696,109 @@ class ConnectorParitySummaryView(_CatalogParityView):
         return self._gm.success_response(
             _tool_router.get_connector_tool_router().parity_summary()
         )
+
+
+_QUICK_CONNECT_ERRORS = dict.fromkeys(
+    (400, 401, 403, 404, 409, 502, 503), AgentccErrorResponseSerializer
+)
+
+
+class ConnectorQuickConnectView(_ConnectorCatalogBaseView):
+    """POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+    connector provisioning and OAuth start in a single HTTP round-trip.
+    """
+
+    authentication_classes = [PersonalConnectionAuthentication]
+    permission_classes = [IsAuthenticated, IsIndividualPrincipal, RefusesSupportSession]
+
+    @validated_request(
+        request_serializer=ConnectorQuickConnectRequestSerializer,
+        responses={
+            200: ConnectorQuickConnectResponseSerializer,
+            **_QUICK_CONNECT_ERRORS,
+        },
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+    )
+    def post(self, request, app_id: str):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        data = request.validated_data
+        try:
+            outcome = quick_connect_service.quick_connect(
+                org,
+                request.user,
+                app_id,
+                provider_id=data.get("provider_id"),
+                scope=data.get("scope"),
+                url_variables=data.get("url_variables") or {},
+                return_to=data.get("return_to"),
+                individual_authenticated=True,
+            )
+        except quick_connect_service.QuickConnectError as exc:
+            return self.gm.custom_error_response(exc.status, str(exc), code=exc.code)
+        except OrgConfigRejected as exc:
+            return self.gm.bad_request(str(exc))
+        except EncryptionKeyNotConfigured as exc:
+            return self.gm.bad_request(
+                log_credential_write_refused(exc, endpoint="connector_quick_connect")
+            )
+
+        response = self.gm.success_response(outcome.payload)
+        response["Cache-Control"] = "no-store"
+        if outcome.cookie is not None:
+            response.set_cookie(
+                outcome.cookie.name,
+                outcome.cookie.value,
+                max_age=outcome.cookie.max_age,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="Lax",
+            )
+        if outcome.context_cookie is not None:
+            response.set_cookie(
+                outcome.context_cookie.name,
+                outcome.context_cookie.value,
+                max_age=outcome.context_cookie.max_age,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="Lax",
+            )
+        return response
+
+
+class ConnectorManagedPageView(_ConnectorCatalogBaseView):
+    """GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+    dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+    """
+
+    @validated_request(
+        responses={200: ConnectorManagedPageResponseSerializer, **_ERRORS}
+    )
+    def get(self, request, app_id: str):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        bundle = _load_catalog_bundle()
+        try:
+            result = managed_page_service.get_managed_connector_page(
+                org,
+                request.user,
+                app_id,
+                catalog_bundle=bundle,
+            )
+        except managed_page_service.ManagedConnectorNotConnected as exc:
+            response = self.gm.custom_error_response(
+                exc.status, str(exc), code=exc.code
+            )
+            response["Cache-Control"] = "no-store"
+            return response
+
+        response = self.gm.success_response(result)
+        response["Cache-Control"] = "no-store"
+        return response

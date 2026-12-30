@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: memlo
+version: 1.0.0
+name: Memlo
+description: Hosted memory for AI agents over MCP. One memory shared by all your agents.
+vendor:
+  name: Memlo
+  domains:
+  - memlo.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://memlo.ai/?utm_source=mcp-registry&utm_medium=directory
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://memlo.ai/?utm_source=mcp-registry&utm_medium=directory
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

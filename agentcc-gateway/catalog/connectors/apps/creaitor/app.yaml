@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creaitor
+version: 1.0.0
+name: Creaitor
+description: Explore AI visibility and SEO reports, manage private drafts and set up monitoring with approval.
+vendor:
+  name: Creaitor
+  domains:
+  - creaitor.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.creaitor.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.creaitor.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

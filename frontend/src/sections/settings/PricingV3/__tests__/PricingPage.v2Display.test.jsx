@@ -624,6 +624,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(
       within(newPlans).queryByTestId("v2-plan-card-enterprise"),
     ).not.toBeInTheDocument();
+    expect(
+      within(newPlans).getByRole("button", { name: "Upgrade to Team" }),
+    ).toBeEnabled();
     // The switch states the catalog's saving for the plan an upgrade lands on.
     expect(
       within(screen.getByTestId("annual-billing-toggle")).getByText("Save ~10%"),
@@ -785,7 +788,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     const notice = await screen.findByTestId("addon-remove-timing-notice");
     expect(notice).toHaveTextContent(
-      "Removing Security Pack turns off SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export immediately. Unused time is prorated on your next invoice.",
+      "Removing Security Pack turns off SAML SSO, HIPAA BAA, audit-log export, PII masking and custom roles immediately. Unused time is prorated on your next invoice.",
     );
     expect(notice.textContent).not.toMatch(/SCIM/i);
     expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
@@ -868,12 +871,12 @@ describe("PricingPage with the Pricing V2 reply", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "ZDR attestation",
-      "SIEM/data-lake export",
     ]) {
       expect(notice).toHaveTextContent(label);
     }
-    expect(notice.textContent).not.toMatch(/IP allow-listing/);
+    expect(notice.textContent).not.toMatch(
+      /allow-list|ZDR|SIEM|siem|zdr/,
+    );
   });
 
   it("shows what each V2 add-on contains on its card and in the add dialog", async () => {
@@ -881,8 +884,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     const securityCard = screen.getByTestId("addon-card-security_pack");
     expect(securityCard).toHaveTextContent("HIPAA BAA");
-    expect(securityCard).toHaveTextContent("ZDR attestation");
-    expect(securityCard).not.toHaveTextContent(/scim/i);
+    expect(securityCard).not.toHaveTextContent(/scim|ZDR|SIEM|allow-list/i);
     expect(screen.getByTestId("addon-card-sandbox_burst")).toHaveTextContent(
       "Reserves 50 always-warm microVMs per pack",
     );
@@ -890,7 +892,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     fireEvent.click(within(securityCard).getByRole("button", { name: "Add Security Pack" }));
     const contents = await screen.findByTestId("security-pack-contents");
     expect(contents).toHaveTextContent(
-      "Turns on SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export.",
+      "Turns on SAML SSO, HIPAA BAA, audit-log export, PII masking and custom roles.",
     );
     expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
   });
@@ -987,33 +989,45 @@ describe("PricingPage with the Pricing V2 reply", () => {
     },
   });
 
-  it.each([
-    ["a new plan", () => v2Reply({ plan: "team" })],
-    ["an old plan", oldPlanReply],
-  ])(
-    "shows an org on %s how many monitors, queues and rules each plan allows",
-    async (_name, makeReply) => {
-      await renderPage(makeReply());
+  // The plan cells of one row of the comparison.
+  const limitCells = (label) => {
+    const row = screen
+      .getAllByRole("row")
+      .find((r) => r.firstChild?.textContent === label);
+    return within(row)
+      .getAllByRole("cell")
+      .slice(1)
+      .map((c) => c.textContent);
+  };
 
-      const cells = (label) => {
-        const row = screen
-          .getAllByRole("row")
-          .find((r) => r.firstChild?.textContent === label);
-        return within(row)
-          .getAllByRole("cell")
-          .slice(1)
-          .map((c) => c.textContent);
-      };
-      const three = ["3", "3", "3", "Unlimited"];
-      const one = ["1", "1", "1", "Unlimited"];
-      expect(cells("Monitors & alerts")).toEqual(three);
-      expect(cells("Annotation queues")).toEqual(three);
-      expect(cells("Automation rules")).toEqual(one);
-      expect(cells("Shadow experiments")).toEqual(one);
-      expect(cells("Gateway webhooks")).toEqual(three);
-      expect(cells("Gateway email alerts")).toEqual(three);
-    },
-  );
+  it("shows an org on a new plan how many monitors, queues and rules each plan allows", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const three = ["3", "3", "3", "Unlimited"];
+    const one = ["1", "1", "1", "Unlimited"];
+    expect(limitCells("Monitors & alerts")).toEqual(three);
+    expect(limitCells("Annotation queues")).toEqual(three);
+    expect(limitCells("Automation rules")).toEqual(one);
+    expect(limitCells("Shadow experiments")).toEqual(one);
+    expect(limitCells("Gateway webhooks")).toEqual(three);
+    expect(limitCells("Gateway email alerts")).toEqual(three);
+    // The limit has one row, not one for each of its names.
+    expect(screen.queryByText("Monitors")).not.toBeInTheDocument();
+  });
+
+  it("shows an org on an old plan the same limits of its own plans", async () => {
+    await renderPage(oldPlanReply());
+
+    // Free, PAYG, Boost, Scale and Enterprise. The reply has no Boost or Scale.
+    const three = ["3", "3", "—", "—", "Unlimited"];
+    const one = ["1", "1", "—", "—", "Unlimited"];
+    expect(limitCells("Monitors & Alerts")).toEqual(three);
+    expect(limitCells("Annotation Queues")).toEqual(three);
+    expect(limitCells("Automation Rules")).toEqual(one);
+    expect(limitCells("Shadow Experiments")).toEqual(one);
+    expect(limitCells("Gateway Webhooks")).toEqual(three);
+    expect(limitCells("Gateway Email Alerts")).toEqual(three);
+  });
 
   it.each([
     [
@@ -1143,56 +1157,54 @@ describe("PricingPage with the Pricing V2 reply", () => {
     reply.data.result.pricing = pricing;
     return reply;
   };
-  // The rows of one dimension: [tier range, price] of each tier.
-  const priceRows = (name, tiers = 1) => {
-    const first = screen
-      .getAllByRole("cell", { name })
-      .map((cell) => cell.closest("tr"))
-      .find((row) => /per /.test(row.lastChild.textContent));
+  // The rows of one dimension: [tier range, price] of each. Its name spans them.
+  const priceRows = (name) => {
+    const cell = within(screen.getByTestId("usage-rate-table")).getByRole(
+      "cell",
+      { name },
+    );
+    const first = cell.closest("tr");
     const rows = [...first.parentElement.children];
     const start = rows.indexOf(first);
     return rows
-      .slice(start, start + tiers)
+      .slice(start, start + cell.rowSpan)
       .map((row) => [...row.children].slice(-2).map((c) => c.textContent));
   };
 
   it("names units in words and states the free part of every price", async () => {
     await renderPage(withPricing(v2Reply({ plan: "team" }), TEAM_PRICING));
 
-    // fCurrency is mocked above with four decimals.
     expect(priceRows("Sandbox Compute")).toEqual([
       [
-        "First 10 vCPU hours free (shared pool), then a flat rate",
-        "$0.0480per vCPU hour",
+        "First 10 vCPU-hours, shared by sandbox and deployment compute",
+        "Free",
       ],
+      ["Above the free allowance", "$0.048 per vCPU-hour"],
     ]);
     expect(priceRows("Sandbox Persistent Volumes")).toEqual([
-      ["First 5 GB-months free, then a flat rate", "$0.1300per GB-month"],
+      ["First 5 GB-months", "Free"],
+      ["Above the free allowance", "$0.13 per GB-month"],
     ]);
     expect(priceRows("Sandbox GPU (T4)")).toEqual([
-      ["Flat rate (non-tiered)", "$0.5000per GPU hour"],
+      ["All usage", "$0.50 per GPU-hour"],
     ]);
     // The invoice takes the free gigabyte off, then prices the rest by tier.
-    expect(priceRows("Observe Ingest", 3)).toEqual([
-      [
-        "First 1 GB free (shared pool), then the next 1,024 GB",
-        "$1.0000per GB",
-      ],
-      ["1,024 – 10,240 GB", "$0.7500per GB"],
-      ["10,240+ GB", "$0.5000per GB"],
+    expect(priceRows("Observe Ingest")).toEqual([
+      ["First 1 GB, shared by trace ingest and gateway logs", "Free"],
+      ["0 – 1,024 GB", "$1.00 per GB"],
+      ["1,024 – 10,240 GB", "$0.75 per GB"],
+      ["Above 10,240 GB", "$0.50 per GB"],
     ]);
-    // Nothing is charged for these runs, not even past the allowance.
-    expect(priceRows("Setup Helper Runs")).toEqual([
-      ["Flat rate (non-tiered)", "Freeper run"],
-    ]);
+    // Nothing is ever charged for these runs, so they have no price.
+    expect(screen.queryByText("Setup Helper Runs")).not.toBeInTheDocument();
     expect(priceRows("AI Features")).toEqual([
-      ["Flat rate (non-tiered)", "$1.0000per $1 of usage"],
+      ["All usage", "Billed in dollars, as used"],
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawer = await screen.findByTestId("usage-rates-drawer-body");
-    expect(drawer).toHaveTextContent("$0.048 / vCPU hour");
-    expect(drawer).toHaveTextContent("First 10 vCPU hours free (shared pool)");
+    expect(drawer).toHaveTextContent("$0.048 / vCPU-hour");
+    expect(drawer).toHaveTextContent("First 10 vCPU-hours free (shared pool)");
     expect(drawer).toHaveTextContent("$1.00 / $1 of usage");
     expect(document.body.textContent).not.toMatch(
       /vcpu_hour|gpu_hour|gb_month|\d gb\b|per usd/,
@@ -1239,16 +1251,33 @@ describe("PricingPage with the Pricing V2 reply", () => {
   it("prices stored gateway logs per storage mode, as the invoice does", async () => {
     await renderPage(gatewayLogsReply("team"));
 
-    const free = "First 1 GB free (shared pool), then a flat rate";
-    expect(priceRows("Gateway Log Storage: Raw gateway logs")).toEqual([
-      [free, "$0.5000per GB"],
+    expect(priceRows("Gateway Log Storage")).toEqual([
+      ["First 1 GB, shared by trace ingest and gateway logs", "Free"],
+      ["Logs off (default)", "$0.00 per GB"],
+      ["Raw logs", "$0.50 per GB"],
+      ["Full traces, where already on", "$1.00 per GB"],
     ]);
-    expect(priceRows("Gateway Log Storage: Full trace and eval index")).toEqual(
-      [[free, "$1.0000per GB"]],
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent(
+      "Raw logs: $0.50 per GB · Full traces, where already on: $1.00 per GB",
     );
-    expect(
-      screen.queryByRole("cell", { name: "Gateway Log Storage" }),
-    ).not.toBeInTheDocument();
+  });
+
+  it("takes the price of each storage mode from the catalog", async () => {
+    // Invented prices.
+    const reply = gatewayLogsReply("team");
+    reply.data.result.pricing_v2.gateway_log_storage_modes = [
+      { key: "raw_050", display_name: "Raw gateway logs", usd_per_gb: 0.7 },
+      { key: "observe_100", display_name: "Full trace", usd_per_gb: 1.3 },
+    ];
+    await renderPage(reply);
+
+    expect(priceRows("Gateway Log Storage").slice(1)).toEqual([
+      ["Raw logs", "$0.70 per GB"],
+      ["Full traces, where already on", "$1.30 per GB"],
+    ]);
   });
 
   it("does not call extended retention free on Developer, which cannot buy it", async () => {
@@ -1264,9 +1293,20 @@ describe("PricingPage with the Pricing V2 reply", () => {
         ),
       }),
     );
-    expect(
-      screen.queryByRole("cell", { name: "Extended Retention" }),
-    ).not.toBeInTheDocument();
+    expect(priceRows("Extended Retention")).toEqual([
+      ["Not included on Developer", "Upgrade to Team or Business"],
+    ]);
+  });
+
+  it("gives no row to a meter at $0 without an allowance, which is not on sale", async () => {
+    await renderPage(
+      withPricing(v2Reply({ plan: "team" }), {
+        ...TEAM_PRICING,
+        unsold_meter: dimension("Unsold Meter", "run", 0, 0),
+      }),
+    );
+    expect(priceRows("Sandbox GPU (T4)")).toHaveLength(1);
+    expect(screen.queryByText("Unsold Meter")).not.toBeInTheDocument();
   });
 
   const turnAnnualOn = () =>

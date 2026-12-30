@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: diagrams
+version: 1.0.0
+name: AI Flowchart
+description: Flowcharts, UML/ER diagrams, mind maps, infographics and SOPs as editable, presentable boards
+vendor:
+  name: AI Flowchart
+  domains:
+  - aiflowchart.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aiflowchart.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aiflowchart.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,58 @@
+schema: connector-manifest/v1#provider
+app: graphhopper
+id: managed
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/graphhopper/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click GraphHopper connection managed by Future AGI. No API key required.
+  verify:
+    tool: geocode_location
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://api.apis.guru/v2/specs/graphhopper.com/1.0.0/openapi.json
+    format: openapi-3
+    sha256: e67c462ca0667fe11206fef17e0b66141e39d6c6e16e0c0968680da5d4fbe4af
+    licence: Vendor API specification at graphhopper.com
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.apis.guru/v2/specs/graphhopper.com/1.0.0/openapi.json
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

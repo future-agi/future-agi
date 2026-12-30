@@ -38,10 +38,12 @@ import {
 
 const CLIENT_TABS = [
   { id: "claude-code", label: "Claude Code" },
+  { id: "claude", label: "Claude" },
   { id: "cursor", label: "Cursor" },
   { id: "windsurf", label: "Windsurf" },
   { id: "vscode", label: "VS Code" },
   { id: "codex", label: "Codex" },
+  { id: "chatgpt", label: "ChatGPT" },
   { id: "omega-cli", label: "Omega CLI" },
   { id: "sdk", label: "Python / TS SDK" },
 ];

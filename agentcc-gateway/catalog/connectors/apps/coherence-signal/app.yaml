@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: coherence-signal
+version: 1.0.0
+name: Coherence Signal
+description: A brand's claim (website coherence) vs its reality (recent news), and the divergence.
+vendor:
+  name: Coherence Signal
+  domains:
+  - netentropyscore.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://scanner.netentropyscore.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://scanner.netentropyscore.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

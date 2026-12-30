@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: modem
+version: 1.0.0
+name: Modem
+description: Search customer feedback, topics, people and companies in Modem, and run the Modem Agent.
+vendor:
+  name: Modem
+  domains:
+  - modem.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://modem.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://modem.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

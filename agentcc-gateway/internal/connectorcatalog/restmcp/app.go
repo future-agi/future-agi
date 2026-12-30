@@ -145,7 +145,7 @@ func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bo
 				// REST provider so the gateway can authenticate managed calls
 				// with Authorization: Bearer <platform_key> while BYO calls
 				// keep sending the provider's declared API-key header/query.
-				if other.ID == app.ID && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
+				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
 						app.cred.managedBearerFallback = true
 						for i := range apps {

@@ -102,7 +102,7 @@ describe("units in the usage details", () => {
     state.chart = null;
   });
 
-  it("names the unit in the chart tooltip and the free tier line", async () => {
+  it("names the unit in the chart tooltip", async () => {
     state.get.mockResolvedValue({
       data: { result: { series: [{ date: "2026-12-01", usage: 3 }] } },
     });
@@ -110,14 +110,11 @@ describe("units in the usage details", () => {
       <UsageChart
         dimension="sandbox_vcpu_hours"
         period="2026-12"
-        freeAllowance={10}
         displayUnit="vcpu_hour"
       />,
     );
 
-    expect(
-      await screen.findByText("Free tier (10 vCPU hours)"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Daily usage")).toBeInTheDocument();
     const { formatter } = state.chart.options.tooltip.y;
     expect(formatter(3)).toBe("3 vCPU hours");
     expect(formatter(1)).toBe("1 vCPU hour");

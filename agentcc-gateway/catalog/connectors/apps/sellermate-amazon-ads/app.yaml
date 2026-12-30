@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sellermate-amazon-ads
+version: 1.0.0
+name: Sellermate Amazon Ads
+description: Ask your Amazon Ads account anything and act with guardrails. Remote MCP, OAuth, free to connect.
+vendor:
+  name: Sellermate Amazon Ads
+  domains:
+  - sellermate.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.sellermate.ai/product/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.sellermate.ai/product/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

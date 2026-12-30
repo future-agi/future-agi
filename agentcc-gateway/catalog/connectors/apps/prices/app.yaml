@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: prices
+version: 1.0.0
+name: aiduo AI Prices
+description: AI model API and subscription prices, checked against official pages. Compare and estimate costs.
+vendor:
+  name: aiduo AI Prices
+  domains:
+  - aiduo.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://aiduo.io/developers/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aiduo.io/developers/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

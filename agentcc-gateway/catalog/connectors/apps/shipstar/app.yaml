@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: shipstar
+version: 1.0.0
+name: Shipstar
+description: Generate and publish changelogs, blog posts, release emails, and social posts from your commits.
+vendor:
+  name: Shipstar
+  domains:
+  - shipstar.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.shipstar.ai/mcp/overview
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.shipstar.ai/mcp/overview
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

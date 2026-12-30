@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: social-media-tools
+version: 1.0.0
+name: hammadi.dev social media tools
+description: Read Instagram, TikTok and YouTube comments, draw giveaway winners, find influencers. No login.
+vendor:
+  name: hammadi.dev social media tools
+  domains:
+  - hammadi.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcp.hammadi.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.hammadi.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

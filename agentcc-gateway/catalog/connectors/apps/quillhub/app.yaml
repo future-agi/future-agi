@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: quillhub
+version: 1.0.0
+name: QuillHub
+description: 'Meeting transcripts for AI agents: search calls, read who said what, transcribe files and links.'
+vendor:
+  name: QuillHub
+  domains:
+  - quillhub.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://quillhub.ai/en/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://quillhub.ai/en/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
