@@ -1013,7 +1013,7 @@ def cap_scopes(found: Discovery, listed) -> Discovery:
     return replace(found, scopes=scopes)
 
 
-def ask_as_declared(found: Discovery, declared: connector_k2.Pilot) -> Discovery:
+def ask_as_declared(found: Discovery, declared: "connector_k2.Pilot") -> Discovery:
     """``found`` asking for what the catalog record of a server that takes only
     the organization's own OAuth app declares: its extra authorize parameters
     (such as the one a vendor needs before it issues a refresh token) and its
