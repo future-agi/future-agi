@@ -22328,16 +22328,12 @@ export interface RunPromptOptionsResponseApi {
   result: RunPromptOptionsResultApi;
 }
 
-export interface DatasetAddColumnRequestApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  data_type: string;
-  source?: string;
-}
+export type DatasetAddColumnsRequestApiNewColumnsDataItem = {
+  [key: string]: unknown;
+};
 
 export interface DatasetAddColumnsRequestApi {
-  new_columns_data: DatasetAddColumnRequestApi[];
+  new_columns_data: DatasetAddColumnsRequestApiNewColumnsDataItem[];
 }
 
 export type ColumnApiDataType =

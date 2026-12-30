@@ -39846,13 +39846,7 @@ export const ModelHubDevelopsAddColumnsCreateParams = zod.object({
 });
 
 export const ModelHubDevelopsAddColumnsCreateBody = zod.object({
-  new_columns_data: zod.array(
-    zod.object({
-      name: zod.string().min(1),
-      data_type: zod.string().min(1),
-      source: zod.string().optional(),
-    }),
-  ),
+  new_columns_data: zod.array(zod.looseObject({})),
 });
 
 export const modelHubDevelopsAddColumnsCreateResponseResultDataItemNameMax = 2000;

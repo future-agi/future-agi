@@ -1,5 +1,6 @@
 import json
 import math
+from typing import Any
 
 from django.conf import settings
 from django.core.validators import RegexValidator
@@ -3696,11 +3697,11 @@ class DatasetAddColumnRequestSerializer(serializers.Serializer):
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
     new_columns_data = serializers.ListField(child=serializers.JSONField())
 
-    def validate_new_columns_data(self, value):
+    def validate_new_columns_data(self, value: list[Any]) -> list[Any]:
         if not value:
             raise serializers.ValidationError("This list may not be empty.")
-        validated = []
-        errors = {}
+        validated: list[Any] = []
+        errors: dict[int, Any] = {}
         for index, item in enumerate(value):
             if not isinstance(item, dict):
                 errors[index] = ["Expected a JSON object."]
