@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -280,10 +281,12 @@ func (holdStreams) ProcessResponse(context.Context, *models.RequestContext) pipe
 }
 
 // heldTurns is how often a held stream went on so far.
-func heldTurns() (turns float64) {
+func heldTurns() float64 { return turnsOf("held") }
+
+func turnsOf(kinds ...string) (turns float64) {
 	for _, family := range streaming.Metrics() {
 		for _, sample := range family.Samples {
-			if sample.Labels["kind"] == "held" {
+			if slices.Contains(kinds, sample.Labels["kind"]) {
 				turns += sample.Value
 			}
 		}
@@ -317,6 +320,28 @@ func TestTheLineKnowsHeldStreamsOnEveryRoute(t *testing.T) {
 				t.Errorf("the client got %s", got)
 			}
 		})
+	}
+}
+
+// A stream whose text waits to be redacted gives way after each of its chunks. Its client has the
+// text when the work at the end starts.
+func TestAStreamThatIsRedactedTakesTurns(t *testing.T) {
+	const words = 20
+	rt, client := flushRoutes()[0], &flushClient{}
+	turns := func() float64 { return turnsOf("ended", "overdue", "open", "held") }
+	plugin, before := &endWaits{client: client, last: words - 1}, turns()
+	flushGateway(t, rt, nil, client, func(func(string)) string { return rt.start + rt.texts(0, words) + rt.end }, []pipeline.Plugin{plugin},
+		func(c *config.Config, static map[string]guardrails.Guardrail) {
+			check := streamResponseRedactor{}
+			static[check.Name()] = check
+			c.Guardrails.Rules = []config.GuardrailRuleConfig{{Name: check.Name(), Stage: "post", Mode: "sync", Action: "redact", Threshold: 0.5}}
+			c.Guardrails.Streaming = config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "redact"}
+		})
+	if got := turns() - before; got < words {
+		t.Errorf("%v turns for %d chunks", got, words)
+	}
+	if !plugin.ran.Load() || plugin.late.Load() {
+		t.Errorf("the client has not got the text when the work at the end starts: %s", client.text())
 	}
 }
 

@@ -56,6 +56,28 @@ func TestLineOrder(t *testing.T) {
 	}
 }
 
+// A stream whose text is withheld has nothing to flush. It has worked, and gives way too.
+func TestAStreamThatWithholdsItsTextGivesWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &flushLog{}
+		f := NewFlusher(log, Stream{})
+		f.line = lineWithoutUsher()
+		f.Withheld()
+		go f.Rest()
+		synctest.Wait()
+		x := f.line.take(time.Now())
+		if x == nil {
+			t.Fatal("the stream did not wait for its turn")
+		}
+		x.next <- struct{}{}
+		synctest.Wait()
+		f.Rest() // it has done nothing since: this waits for no turn
+		if len(*log) != 0 {
+			t.Errorf("a flush without an event: %v", *log)
+		}
+	})
+}
+
 // Held streams that are overdue always wait here. One that a client reads still gets every
 // fourth turn.
 func TestOverdueStreamsLetOthersGoOn(t *testing.T) {

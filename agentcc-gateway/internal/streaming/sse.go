@@ -65,6 +65,9 @@ func (s *SSEWriter) RelayChunk(chunk models.StreamChunk) error {
 // Rest sends the client what is written and not flushed (Flusher.Rest).
 func (s *SSEWriter) Rest() { s.flusher.Rest() }
 
+// Withheld is called after work on a chunk that the client does not get (Flusher.Withheld).
+func (s *SSEWriter) Withheld() { s.flusher.Withheld() }
+
 // End is Rest when the relay is over (Flusher.End).
 func (s *SSEWriter) End() { s.flusher.End() }
 

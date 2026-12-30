@@ -15,6 +15,7 @@ type Flusher struct {
 	to    http.Flusher
 	begun bool // the client has the first event
 	waits bool // an event is written and not flushed
+	busy  bool // the stream has worked on an event that the client does not get
 
 	line    *line
 	turn    turn
@@ -53,11 +54,18 @@ func (f *Flusher) Sent(size int) {
 // Rest sends what is written and not flushed, and lets other work run. A relay calls it
 // before each step that can wait. Safe on nil, a stream that has not started.
 func (f *Flusher) Rest() {
-	if f != nil && f.waits {
-		f.Flush()
-		f.giveWay()
+	if f == nil || !f.waits && !f.busy {
+		return
 	}
+	if f.busy = false; f.waits {
+		f.Flush()
+	}
+	f.giveWay()
 }
+
+// Withheld is called after work on an event that the client does not get, or not yet. There is
+// nothing to flush, and the stream still gives way with the next Rest.
+func (f *Flusher) Withheld() { f.busy = true }
 
 // End sends what is written and not flushed, when the relay is over. It waits for no turn: the
 // client may leave during that. Safe on nil.

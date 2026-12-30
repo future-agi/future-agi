@@ -450,6 +450,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
+						sseWriter.Withheld()
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
@@ -651,6 +652,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
+						sseWriter.Withheld()
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
