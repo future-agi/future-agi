@@ -74,32 +74,11 @@ func takeMediaOptions(body []byte, known ...string) (options MediaOptions, strea
 			delete(options, name)
 			leftOut = append(leftOut, name)
 		default:
-			options[name] = oneValuePerName(value)
+			options[name] = OneKeyPerField(value, nil) // the one that the checks read
 		}
 	}
 	slices.Sort(leftOut)
 	return options, stream, leftOut
-}
-
-// oneValuePerName is value with one value for each name in its objects: the last one,
-// which is the one that the checks read.
-func oneValuePerName(value json.RawMessage) json.RawMessage {
-	if value[0] != '{' && value[0] != '[' {
-		return value
-	}
-	dec := json.NewDecoder(bytes.NewReader(value))
-	dec.UseNumber()
-	var read any
-	if dec.Decode(&read) != nil {
-		return value
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(read) != nil {
-		return value
-	}
-	return bytes.TrimSpace(out.Bytes())
 }
 
 // withMediaOptions is the JSON object known with the options beside its own fields.
