@@ -78,6 +78,25 @@ func TestAStreamThatWithholdsItsTextGivesWay(t *testing.T) {
 	})
 }
 
+// The end of a stream sends what is left, and waits for no turn.
+func TestTheEndOfAStreamWaitsForNoTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &flushLog{}
+		f := NewFlusher(log, Stream{})
+		f.line, f.begun = lineWithoutUsher(), true
+		f.Sent(1)
+		go f.End()
+		synctest.Wait()
+		if len(*log) != 1 {
+			t.Errorf("flushes at the end: %v", *log)
+		}
+		if x := f.line.take(time.Now()); x != nil {
+			t.Error("the end waited for a turn")
+			x.next <- struct{}{}
+		}
+	})
+}
+
 // Held streams that are overdue always wait here. One that a client reads still gets every
 // fourth turn.
 func TestOverdueStreamsLetOthersGoOn(t *testing.T) {
