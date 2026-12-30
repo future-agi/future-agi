@@ -364,7 +364,7 @@ def _transcribe_via_websocket(deepgram_url, audio_bytes, api_key):
         ws = websocket.create_connection(
             deepgram_url,
             header=[f"Authorization: Token {api_key}"],
-            sslopt={"cert_reqs": ssl.CERT_NONE},
+            sslopt={"context": ssl.create_default_context()},
         )
         logger.info("Connected to Deepgram Flux")
 
