@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.30.0, sha256 `eecde2d7a8fc748bdef26342aa66698c3e813cc88aba57a5aca44e614a971846`, built from commit `53d73f999b951dbc2079244fefd226af2e54a99a`.
+This generation is bundle version 2026.12.30.1, sha256 `8ab9192211a7a2e2328d18f874bca1e8cf61686e5fced5c1b4624ff8c7eefd32`, built from commit `2e8c663c897e5fe0a56931a0eb01382b6b7dc160`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -640,7 +640,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/google-forms` | `google-forms/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gemini` | `google-gemini/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gke` | `google-gke/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-maps` | `google-maps/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-maps` | `google-maps/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-meet` | `google-meet/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-secops` | `google-secops/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-sheets` | `google-sheets/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |

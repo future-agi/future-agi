@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.30.0",
-    "sha256": "eecde2d7a8fc748bdef26342aa66698c3e813cc88aba57a5aca44e614a971846"
+    "version": "2026.12.30.1",
+    "sha256": "8ab9192211a7a2e2328d18f874bca1e8cf61686e5fced5c1b4624ff8c7eefd32"
   },
   "servers": [
     {
@@ -1815,20 +1815,6 @@
         "url": "https://{connectorsHost}/agentmail/mcp",
         "transport": "http",
         "catalog_ref": "agentmail/futureagi-rest@1.0.0"
-      }
-    },
-    {
-      "catalogRef": "agentmail/managed@2.0.0",
-      "app": "agentmail",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/agentmail/mcp",
-        "transport": "http",
-        "catalog_ref": "agentmail/managed@2.0.0"
       }
     },
     {
@@ -13226,20 +13212,6 @@
       }
     },
     {
-      "catalogRef": "cartesia/managed@1.0.0",
-      "app": "cartesia",
-      "provider": "managed",
-      "default": false,
-      "kind": "vendor_mcp",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://mcp.cartesia.ai/mcp",
-        "transport": "http",
-        "catalog_ref": "cartesia/managed@1.0.0"
-      }
-    },
-    {
       "catalogRef": "cartesia/mcp@1.0.0",
       "app": "cartesia",
       "provider": "mcp",
@@ -13721,20 +13693,6 @@
         "url": "https://{connectorsHost}/cerebras-ai/mcp",
         "transport": "http",
         "catalog_ref": "cerebras-ai/futureagi-rest@2.0.0"
-      }
-    },
-    {
-      "catalogRef": "cerebras-ai/managed@1.0.0",
-      "app": "cerebras-ai",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/cerebras-ai/mcp",
-        "transport": "http",
-        "catalog_ref": "cerebras-ai/managed@1.0.0"
       }
     },
     {
@@ -24746,20 +24704,6 @@
       }
     },
     {
-      "catalogRef": "e2b-dev/managed@1.0.0",
-      "app": "e2b-dev",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/e2b-dev/mcp",
-        "transport": "http",
-        "catalog_ref": "e2b-dev/managed@1.0.0"
-      }
-    },
-    {
       "catalogRef": "eachlabs/vendor-mcp@1.0.0",
       "app": "eachlabs",
       "provider": "vendor-mcp",
@@ -25560,7 +25504,7 @@
       }
     },
     {
-      "catalogRef": "elevenlabs/managed@2.0.0",
+      "catalogRef": "elevenlabs/managed@3.0.0",
       "app": "elevenlabs",
       "provider": "managed",
       "default": false,
@@ -25570,7 +25514,7 @@
       "server": {
         "url": "https://{connectorsHost}/elevenlabs/mcp",
         "transport": "http",
-        "catalog_ref": "elevenlabs/managed@2.0.0"
+        "catalog_ref": "elevenlabs/managed@3.0.0"
       }
     },
     {
@@ -27856,20 +27800,6 @@
       }
     },
     {
-      "catalogRef": "fal-ai/managed@2.0.0",
-      "app": "fal-ai",
-      "provider": "managed",
-      "default": false,
-      "kind": "vendor_mcp",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://mcp.fal.ai/mcp-relay",
-        "transport": "http",
-        "catalog_ref": "fal-ai/managed@2.0.0"
-      }
-    },
-    {
       "catalogRef": "falcon-builder/vendor-mcp@1.0.0",
       "app": "falcon-builder",
       "provider": "vendor-mcp",
@@ -29185,20 +29115,6 @@
         "url": "https://api.fireflies.ai/mcp",
         "transport": "http",
         "catalog_ref": "fireflies/api-key@1.1.0"
-      }
-    },
-    {
-      "catalogRef": "fireflies/managed@1.0.0",
-      "app": "fireflies",
-      "provider": "managed",
-      "default": false,
-      "kind": "vendor_mcp",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://api.fireflies.ai/mcp",
-        "transport": "http",
-        "catalog_ref": "fireflies/managed@1.0.0"
       }
     },
     {
@@ -33930,7 +33846,7 @@
       }
     },
     {
-      "catalogRef": "google-maps/futureagi-rest@1.0.0",
+      "catalogRef": "google-maps/futureagi-rest@2.0.0",
       "app": "google-maps",
       "provider": "futureagi-rest",
       "default": false,
@@ -33948,7 +33864,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-maps/mcp",
         "transport": "http",
-        "catalog_ref": "google-maps/futureagi-rest@1.0.0"
+        "catalog_ref": "google-maps/futureagi-rest@2.0.0"
       }
     },
     {
@@ -33974,7 +33890,7 @@
       }
     },
     {
-      "catalogRef": "google-maps/managed@2.0.0",
+      "catalogRef": "google-maps/managed@3.0.0",
       "app": "google-maps",
       "provider": "managed",
       "default": false,
@@ -33984,7 +33900,7 @@
       "server": {
         "url": "https://{connectorsHost}/google-maps/mcp",
         "transport": "http",
-        "catalog_ref": "google-maps/managed@2.0.0"
+        "catalog_ref": "google-maps/managed@3.0.0"
       }
     },
     {
@@ -45834,20 +45750,6 @@
       }
     },
     {
-      "catalogRef": "mem0/managed@1.0.0",
-      "app": "mem0",
-      "provider": "managed",
-      "default": false,
-      "kind": "vendor_mcp",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://mcp.mem0.ai/mcp",
-        "transport": "http",
-        "catalog_ref": "mem0/managed@1.0.0"
-      }
-    },
-    {
       "catalogRef": "mem0/mcp-oauth@1.0.0",
       "app": "mem0",
       "provider": "mcp-oauth",
@@ -51398,20 +51300,6 @@
         "url": "https://{connectorsHost}/openai/mcp",
         "transport": "http",
         "catalog_ref": "openai/futureagi-rest@1.0.1"
-      }
-    },
-    {
-      "catalogRef": "openai/managed@1.0.0",
-      "app": "openai",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/openai/mcp",
-        "transport": "http",
-        "catalog_ref": "openai/managed@1.0.0"
       }
     },
     {
@@ -69709,20 +69597,6 @@
       }
     },
     {
-      "catalogRef": "together-ai/managed@1.0.0",
-      "app": "together-ai",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/together-ai/mcp",
-        "transport": "http",
-        "catalog_ref": "together-ai/managed@1.0.0"
-      }
-    },
-    {
       "catalogRef": "toggl-track/futureagi-rest@1.0.1",
       "app": "toggl-track",
       "provider": "futureagi-rest",
@@ -71688,20 +71562,6 @@
         "url": "https://mcp.vapi.ai/mcp",
         "transport": "http",
         "catalog_ref": "vapi/api-key@1.2.0"
-      }
-    },
-    {
-      "catalogRef": "vapi/managed@1.0.0",
-      "app": "vapi",
-      "provider": "managed",
-      "default": false,
-      "kind": "vendor_mcp",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://mcp.vapi.ai/mcp",
-        "transport": "http",
-        "catalog_ref": "vapi/managed@1.0.0"
       }
     },
     {
@@ -73958,20 +73818,6 @@
         "url": "https://{connectorsHost}/xai-grok/mcp",
         "transport": "http",
         "catalog_ref": "xai-grok/futureagi-rest@2.0.0"
-      }
-    },
-    {
-      "catalogRef": "xai-grok/managed@1.0.0",
-      "app": "xai-grok",
-      "provider": "managed",
-      "default": false,
-      "kind": "rest",
-      "auth": "managed_vendor",
-      "credentialModes": ["shared"],
-      "server": {
-        "url": "https://{connectorsHost}/xai-grok/mcp",
-        "transport": "http",
-        "catalog_ref": "xai-grok/managed@1.0.0"
       }
     },
     {

@@ -99,10 +99,10 @@ def test_price_rate_micros_and_zero_markup_math():
 @pytest.mark.django_db
 def test_seed_defaults_and_custom_override_and_force():
     first = seed_default_managed_tool_rates()
-    assert first["created"] == 61
+    assert first["created"] == 54
     assert first["updated"] == 0
     assert first["skipped_custom"] == 0
-    assert ManagedToolPriceRate.objects.count() == 61
+    assert ManagedToolPriceRate.objects.count() == 54
     assert all(r.markup_bps == 0 for r in ManagedToolPriceRate.objects.all())
 
     exa = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="")

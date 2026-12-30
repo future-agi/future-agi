@@ -1775,10 +1775,29 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
     )
     all_ms_ids = (*m365_ids, "microsoft-entra-id")
     ms_apps = [a for a in raw_shipped["apps"] if a["id"] in all_ms_ids]
-    ms_provs = [p for p in raw_shipped["providers"] if p.get("app") in all_ms_ids]
+    raw_ms_provs = [p for p in raw_shipped["providers"] if p.get("app") in all_ms_ids]
     assert {a["id"] for a in ms_apps} == set(all_ms_ids)
 
-    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=ms_provs)
+    # First verify raw shipped Microsoft REST manifests without gateway
+    # connectionEnablement/clientSources stay gated even with MICROSOFT_CONNECT_ENABLED=true
+    # (prevents dead-end OAuth consent redirects before gateway serving is enabled).
+    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=raw_ms_provs)
+
+    # Then enable gateway connectionEnablement + platform clientSources on a copy
+    # to test the lifted Microsoft gate end-to-end.
+    import copy
+
+    ms_provs = copy.deepcopy(raw_ms_provs)
+    for prov in ms_provs:
+        if prov.get("app") in m365_ids:
+            prov.setdefault("x-gateway", {})["connectionEnablement"] = {
+                "schemaVersion": 1,
+                "enabled": True,
+                "operations": ["connect", "list_tools", "invoke"],
+            }
+            oauth2 = (prov.get("auth") or {}).get("oauth2")
+            if isinstance(oauth2, dict):
+                oauth2["clientSources"] = ["org", "platform"]
 
     clients_file = tmp_path / "ms-platform-clients.json"
     clients_file.write_text(
@@ -1811,8 +1830,17 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
         assert blocked.status_code == 409, (app_id, blocked.content)
         assert blocked.json()["code"] == "microsoft_coming_soon"
 
-    # 2. Opt-in with MICROSOFT_CONNECT_ENABLED=true unlocks all 6 apps!
+    # 2a. With MICROSOFT_CONNECT_ENABLED=true on raw manifests lacking
+    # x-gateway.connectionEnablement + platform clientSources, REST apps stay off.
     monkeypatch.setenv("MICROSOFT_CONNECT_ENABLED", "true")
+    for app_id in m365_ids:
+        detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
+        assert detail.status_code == 200
+        assert detail.json()["result"]["one_click"] is False, (app_id, detail.json())
+
+    # 2b. Once manifests declare gateway connectionEnablement + platform clientSources,
+    # MICROSOFT_CONNECT_ENABLED=true unlocks all 6 apps!
+    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=ms_provs)
     with patch("agentcc.services.config_push.push_org_config", return_value=True):
         for app_id in m365_ids:
             detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
@@ -1861,4 +1889,17 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
         assert (
             _query_params(entra_res["authorize_url"])["client_id"]
             == "ms-entra-platform-client-id"
+        )
+
+
+def test_deny_if_excluded_still_rejects_unproven_microsoft_grant_when_lifted():
+    """P2 #6: Even with MICROSOFT_PLATFORM_CLIENT_LIFTED=True, legacy Microsoft
+    grants with no recorded issuing client must still be rejected fail-closed."""
+    from agentcc.services import microsoft_client_identity as mci
+    from agentcc.services.mcp_connect_clients import OrgClientRequired
+
+    with pytest.raises(OrgClientRequired):
+        mci.deny_if_excluded(
+            "",
+            origins=("https://login.microsoftonline.com/organizations/v2.0",),
         )

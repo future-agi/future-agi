@@ -395,10 +395,7 @@ def admits_platform(entry) -> bool:
         record, app_id=app
     ):
         return False
-    sources = _client_sources(record)
-    if sources:
-        return connect_clients.PLATFORM in sources
-    return bool(microsoft.is_microsoft(record, app_id=app))
+    return connect_clients.PLATFORM in _client_sources(record)
 
 
 def gateway_admits(record) -> bool:

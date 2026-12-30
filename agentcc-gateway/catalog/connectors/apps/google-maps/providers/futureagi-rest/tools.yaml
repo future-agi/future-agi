@@ -36,6 +36,7 @@ tools:
       fields: Fixed Google Places field mask.
       body: Text search payload with textQuery and optional maxResultCount.
     required:
+    - fields
     - body
 - name: get_place
   title: Get Google Maps place details
@@ -55,3 +56,4 @@ tools:
       fields: Fixed Google Places field mask.
     required:
     - placeId
+    - fields

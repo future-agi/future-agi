@@ -59,56 +59,6 @@
       "response": {
         "maxBytes": 65536
       }
-    },
-    {
-      "name": "get_user_info",
-      "title": "Get ElevenLabs user info",
-      "description": "Retrieve current ElevenLabs account and tier metadata.",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "auto",
-      "operation": {
-        "method": "GET",
-        "path": "/v1/user"
-      },
-      "inputSchema": {
-        "type": "object",
-        "x-origin": "https://api.elevenlabs.io",
-        "additionalProperties": false,
-        "properties": {}
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "get_user_subscription",
-      "title": "Get ElevenLabs subscription",
-      "description": "Retrieve current character quota and subscription status.",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "auto",
-      "operation": {
-        "method": "GET",
-        "path": "/v1/user/subscription"
-      },
-      "inputSchema": {
-        "type": "object",
-        "x-origin": "https://api.elevenlabs.io",
-        "additionalProperties": false,
-        "properties": {}
-      },
-      "response": {
-        "maxBytes": 65536
-      }
     }
   ]
 }

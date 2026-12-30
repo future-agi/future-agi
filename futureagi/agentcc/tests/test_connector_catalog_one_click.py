@@ -881,12 +881,7 @@ def test_wave2_standard_key_bridging_matches_catalog_ids_and_excludes_infra_secr
         "brave-search": ("BRAVE_SEARCH_API_KEY", "bsa-test-key"),
         "deepgram": ("DEEPGRAM_API_KEY", "dg-test-key"),
         "perplexity": ("PERPLEXITY_API_KEY", "pplx-test-key"),
-        "openai": ("OPENAI_API_KEY", "sk-openai-test-key"),
         "openrouter": ("OPENROUTER_API_KEY", "sk-or-test-key"),
-        "cartesia": ("CARTESIA_API_KEY", "cart-test-key"),
-        "vapi": ("VAPI_API_KEY", "vapi-test-key"),
-        "cerebras-ai": ("CEREBRAS_API_KEY", "cbr-test-key"),
-        "together-ai": ("TOGETHER_API_KEY", "tog-test-key"),
         "fireworks-ai": ("FIREWORKS_API_KEY", "fw-test-key"),
     }
     for env_var, val in samples.values():

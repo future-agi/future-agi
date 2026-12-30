@@ -108,6 +108,7 @@
           }
         },
         "required": [
+          "fields",
           "body"
         ]
       },
@@ -147,7 +148,8 @@
           }
         },
         "required": [
-          "placeId"
+          "placeId",
+          "fields"
         ]
       },
       "response": {

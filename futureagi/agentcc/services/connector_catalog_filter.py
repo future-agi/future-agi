@@ -591,22 +591,14 @@ def _is_ready_k2_rest_oauth(
     app_id = str(provider.get("app") or "").strip().lower()
     from agentcc.services import connector_k2
     from agentcc.services import microsoft_connect_gate as microsoft
-    from agentcc.services.connector_oauth_readiness import MICROSOFT_365_APPS
 
     if microsoft.blocked(provider, app_id=app_id):
         return False
-    is_unlocked_ms = (
-        app_id in MICROSOFT_365_APPS
-        and microsoft.is_microsoft(provider, app_id=app_id)
-        and microsoft.platform_allowed(provider, app_id=app_id)
-    )
     gateway = provider.get("x-gateway")
     enablement = (
         gateway.get("connectionEnablement") if isinstance(gateway, Mapping) else None
     )
-    if not is_unlocked_ms and not (
-        isinstance(enablement, Mapping) and enablement.get("enabled") is True
-    ):
+    if not (isinstance(enablement, Mapping) and enablement.get("enabled") is True):
         return False
     auth = provider.get("auth")
     oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
