@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: house
+version: 1.0.0
+name: House
+description: Start Linux VMs, run commands and coding agents in them, edit files and share ports.
+vendor:
+  name: House
+  domains:
+  - house.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://docs.house.dev/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.house.dev/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

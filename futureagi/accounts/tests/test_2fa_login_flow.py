@@ -1,6 +1,10 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
@@ -28,9 +32,13 @@ class TestLoginWithout2FA:
 class TestLoginWith2FA:
     def _setup_totp_for_user(self, user):
         """Helper: set up and confirm TOTP for a user, return secret."""
-        device, uri, secret = create_totp_device(user)
+        _device, _uri, secret = create_totp_device(user)
         totp = pyotp.TOTP(secret)
-        confirm_totp_device(user, totp.now())
+        setup_time = timezone.now() - timedelta(seconds=30)
+        with patch(
+            "accounts.services.totp_service.timezone.now", return_value=setup_time
+        ):
+            assert confirm_totp_device(user, totp.at(setup_time)) is True
         return secret
 
     def test_login_with_2fa_returns_challenge(self, user):

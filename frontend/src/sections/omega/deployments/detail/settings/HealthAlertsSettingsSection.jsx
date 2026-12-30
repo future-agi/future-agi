@@ -78,6 +78,15 @@ const isAlertLike = (input) => (rule) =>
         "minCalls",
       ]));
 
+/** What the server checks when a policy says nothing about it. */
+const ALL_PACKAGES = "npm+os";
+
+/** Why a policy was not saved; the server's own words are for its operator. */
+const policyProblem = (error) =>
+  error?.code === "os_mirror_not_configured"
+    ? "This server has no data about faults in system packages, so Block deploy cannot cover them. Choose npm packages only under Packages checked, or ask the person who runs the server to add the data. Nothing was changed."
+    : errorText(error, "Failed to update vulnerability gate policy.");
+
 const sameCheck = (one, other) =>
   one.path === other.path &&
   one.intervalSeconds === other.intervalSeconds &&
@@ -431,6 +440,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
   const [unknownSeverity, setUnknownSeverity] = useState(
     vuln.unknownSeverity || "warn",
   );
+  const [coverage, setCoverage] = useState(vuln.coverage || ALL_PACKAGES);
   const [waiverAdvisory, setWaiverAdvisory] = useState("");
   const [waiverPkg, setWaiverPkg] = useState("");
   const [waiverExpires, setWaiverExpires] = useState("");
@@ -446,6 +456,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
     setMinSeverity(cur.minSeverity || "HIGH");
     setOsNotCollected(cur.osNotCollected || "block");
     setUnknownSeverity(cur.unknownSeverity || "warn");
+    setCoverage(cur.coverage || ALL_PACKAGES);
   }, [
     deployment.id,
     deployment.requireVerifiedImages,
@@ -503,13 +514,15 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
           maxMirrorAgeS: vuln.maxMirrorAgeS ?? 604_800,
           osNotCollected,
           unknownSeverity,
+          // An older server does not know the word and refuses it.
+          ...(vuln.coverage || coverage !== ALL_PACKAGES ? { coverage } : {}),
         },
         { idempotencyKey: newIdempotencyKey("vuln-policy") },
       );
       setNotice("Vulnerability gate policy saved.");
       onUpdated?.(updated);
     } catch (err) {
-      setError(errorText(err, "Failed to update vulnerability gate policy."));
+      setError(policyProblem(err));
     } finally {
       setPending(false);
     }
@@ -659,6 +672,19 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
               <MenuItem value="off">Off</MenuItem>
               <MenuItem value="warn">Warn</MenuItem>
               <MenuItem value="block">Block deploy</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Packages checked"
+              value={coverage}
+              onChange={(e) => setCoverage(e.target.value)}
+              disabled={!canManage || pending}
+              inputProps={{ "data-testid": "vuln-coverage-select" }}
+              sx={{ minWidth: 200 }}
+            >
+              <MenuItem value={ALL_PACKAGES}>npm and system packages</MenuItem>
+              <MenuItem value="npm">npm packages only</MenuItem>
             </TextField>
             <TextField
               select

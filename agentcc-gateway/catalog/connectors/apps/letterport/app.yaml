@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: letterport
+version: 1.0.0
+name: letterport
+description: 'Real email inboxes for AI agents: create addresses, read mail as JSON, reply in threads.'
+vendor:
+  name: letterport
+  domains:
+  - letterport.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://letterport.dev/guides/claude-code-email.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://letterport.dev/guides/claude-code-email.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

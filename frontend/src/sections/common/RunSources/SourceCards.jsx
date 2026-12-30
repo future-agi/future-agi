@@ -35,7 +35,6 @@ import {
   searchStepCards,
   stepCard,
   isHeld,
-  isRunnerDoor,
   stepCardsFor,
   stepDisambiguation,
   stepWayNames,
@@ -68,12 +67,10 @@ const stepCardColumns = (sameColumns, wide) =>
     ? "repeat(2, minmax(0, 1fr))"
     : "repeat(3, minmax(0, 1fr))";
 
-// What an open door says on hover: the script Your code hands over.
-const SDK_DOOR_TIP = {
-  code: "Run your agent from your terminal with the script and upload the results.",
-};
-const RUNNER_DOOR_TIP =
-  "Run your agent from your terminal with the script and upload the results.";
+// What an open door says on hover: the ways Your code offers, none of them a
+// required download.
+const CODE_DOOR_TIP =
+  "Run your own agent with a one-line CLI command, the Python or TypeScript SDK, a short script or a Jupyter notebook.";
 
 function SourceCard({ card, keyNum, recommended, onPick, why, availability }) {
   const reasonId = useId();
@@ -98,9 +95,7 @@ function SourceCard({ card, keyNum, recommended, onPick, why, availability }) {
         isHeld(card)
           ? `${card.line} ${unavailableReason}`
           : card.door
-            ? isRunnerDoor(card)
-              ? RUNNER_DOOR_TIP
-              : SDK_DOOR_TIP[card.door]
+            ? CODE_DOOR_TIP
             : unavailableReason ??
               (keyNum ? `${card.tip}  ·  Press ${keyNum}` : card.tip)
       }

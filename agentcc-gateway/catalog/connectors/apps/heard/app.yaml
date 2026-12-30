@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: heard
+version: 1.0.0
+name: Heard
+description: 'Let cloud agents talk to you: progress updates spoken on your Mac, and replies you send back.'
+vendor:
+  name: Heard
+  domains:
+  - heard.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.heard.dev/cloud-agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.heard.dev/cloud-agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

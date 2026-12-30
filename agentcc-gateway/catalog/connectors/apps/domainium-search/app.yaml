@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: domainium-search
+version: 1.0.0
+name: Domainium Search
+description: AI-powered domain & business name generation with real-time availability checks.
+vendor:
+  name: Domainium Search
+  domains:
+  - domainium.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://domainium.io/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://domainium.io/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

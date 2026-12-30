@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marketbasketanalysis-mcp
+version: 1.0.0
+name: Marketbasketanalysis Mcp
+description: Co-purchase intelligence and merchant ops tools for AI shopping, ecommerce, and B2B agents
+vendor:
+  name: Marketbasketanalysis Mcp
+  domains:
+  - marketbasketanalysis.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.marketbasketanalysis.com/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.marketbasketanalysis.com/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

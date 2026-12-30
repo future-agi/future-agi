@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: signal-not-noise
+version: 1.0.0
+name: Signal not Noise
+description: 'AI-driven daily-focus todo app: max 3 a day. View your list and add todos from any MCP client.'
+vendor:
+  name: Signal not Noise
+  domains:
+  - lifeisagame.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://apps.apple.com/us/app/signal-not-noise-todo-list/id6782360346
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://apps.apple.com/us/app/signal-not-noise-todo-list/id6782360346
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

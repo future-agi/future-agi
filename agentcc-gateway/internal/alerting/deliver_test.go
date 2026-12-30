@@ -1,6 +1,9 @@
 package alerting
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +13,62 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWebhookSigningAndRetry(t *testing.T) {
+	var attempts int
+	var signature, timestamp, alertID string
+	var received []byte
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received, _ = io.ReadAll(r.Body)
+		attempts++
+		signature = r.Header.Get("X-Signature-256")
+		timestamp = r.Header.Get("X-Signature-Timestamp")
+		alertID = r.Header.Get("X-Alert-ID")
+		if attempts < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+	secret := "signing-test-secret"
+	ch := NewWebhookChannelWithClientAndSecret(ts.Client(), ts.URL, nil, secret)
+	if _, err := ch.Deliver(TestAlert(time.Now())); err != nil {
+		t.Fatalf("Deliver = %v, want success after retries", err)
+	}
+	if attempts != 3 || timestamp == "" || signature == "" || alertID == "" {
+		t.Fatalf("attempts=%d timestamp=%q signature=%q alertID=%q", attempts, timestamp, signature, alertID)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(alertID + "." + timestamp + "."))
+	_, _ = mac.Write(received)
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if signature != want {
+		t.Fatalf("signature = %q, want %q", signature, want)
+	}
+}
+
+func TestGoogleChatAndPagerDutyPayloads(t *testing.T) {
+	var bodies []string
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	alert := TestAlert(time.Now())
+	if err := NewGoogleChatChannelWithClient(ts.Client(), ts.URL).Send(alert); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewPagerDutyChannelWithClient(ts.Client(), ts.URL, "routing-key").Send(alert); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[0], "cardsV2") ||
+		!strings.Contains(bodies[1], "event_action") ||
+		strings.Contains(bodies[1], "routing-key") == false {
+		t.Fatalf("unexpected preset payloads: %v", bodies)
+	}
+}
 
 func TestDeliverReportsStatusAndBody(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,11 +178,13 @@ func TestDeliverLogChannel(t *testing.T) {
 func TestNewOrgChannelTypes(t *testing.T) {
 	client := &http.Client{}
 	for kind, want := range map[string]bool{
-		"webhook": true,
-		"slack":   true,
-		"teams":   true,
-		"log":     true,
-		"unknown": false,
+		"webhook":     true,
+		"slack":       true,
+		"teams":       true,
+		"google_chat": true,
+		"pagerduty":   true,
+		"log":         true,
+		"unknown":     false,
 	} {
 		_, ok := NewOrgChannel(client, kind, "https://example.com", nil)
 		if ok != want {

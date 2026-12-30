@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: llm-latency-tracker
+version: 1.0.0
+name: LLM Latency Tracker
+description: Measured latency, time to first token and uptime for ~45 AI inference APIs, by region.
+vendor:
+  name: LLM Latency Tracker
+  domains:
+  - llmlatency.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://llmlatency.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://llmlatency.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

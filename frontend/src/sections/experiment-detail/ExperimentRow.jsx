@@ -119,6 +119,7 @@ import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderb
 import { visibleRuns } from "src/sections/develop-detail/ExperimentTab/attemptsModel";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
   rerunAllBody,
   rerunChangedBody,
   rerunFailedBody,
@@ -665,13 +666,18 @@ const ExperimentRow = () => {
         ? call.mutate({
             url: endpoints.develop.experiment.rerun,
             body: { experiment_ids: [experimentId] },
-            done: `Re-running #${experiment?.ordinal}`,
+            done: `Re-running ${experimentLabel(experiment ?? undefined)}`,
             from: rerunHere.here,
           })
         : call.mutate({
             url: endpoints.develop.experiment.reRunExperimentCell(experimentId),
             body: { source_ids: rerunHere.here.map((r) => r.run_id) },
-            done: `Re-running ${rerunHere.here.map((r) => r.label).join(", ")}`,
+            done: `Re-running ${
+              rerunHere.here
+                .map((r) => r.label ?? r.name)
+                .filter(Boolean)
+                .join(", ") || fmtCount(rerunHere.here.length, "run")
+            }`,
             from: rerunHere.here,
           });
   // IT-R3 G6 P2: `Failed rows only` re-runs the runs with rows that failed a
@@ -1654,7 +1660,7 @@ const ExperimentRow = () => {
         // "Resume later" is promised only once the server said it resumes
         // single runs.
         body={`So far about ${confirmProgress.done} of ${fmtCount(confirmProgress.total, rowNoun)} are done; every ${rowNoun} done when you stop is kept.${canResumeLater ? " You can resume the others later." : ""}`}
-        items={confirmRuns.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={confirmRuns.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Stop run"
         cancelLabel="Keep running"
         danger
@@ -1702,7 +1708,7 @@ const ExperimentRow = () => {
           .filter(Boolean)
           .join(" ")}
         items={shownFailedTargets.map((r) =>
-          `${r.label} ${r.name ?? ""}`.trim(),
+          `${r.label ?? ""} ${r.name ?? ""}`.trim(),
         )}
         confirmLabel={
           httpFailedConfirm?.unconfirmed
@@ -1749,7 +1755,7 @@ const ExperimentRow = () => {
           rowNoun,
           runs: changedItem.runs,
         })}
-        items={changedItem.runs.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={changedItem.runs.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Rerun"
         confirmDisabled={Boolean(rerunBlocked)}
         cancelLabel="Keep results"
@@ -1762,7 +1768,7 @@ const ExperimentRow = () => {
       />
       <ConfirmDialog
         open={confirm?.kind === "rerun"}
-        title={`Re-run experiment #${experiment?.ordinal ?? ""}?`}
+        title={`Re-run ${experimentLabel(experiment ?? undefined)}?`}
         body={
           rerunHere.allHere
             ? rerunAllBody({ rowNoun, allLine, runs: rerunHere.here })

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: all-lookups
+version: 1.0.0
+name: 1Lookup (all lookups)
+description: '79 lookups and a lead finder on one API key: phone, email, IP, company, web, social, property.'
+vendor:
+  name: 1Lookup (all lookups)
+  domains:
+  - 1lookup.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.1lookup.io/mcp/all-lookups
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.1lookup.io/mcp/all-lookups
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

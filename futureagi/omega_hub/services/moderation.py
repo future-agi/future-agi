@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from functools import partial
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -260,12 +260,14 @@ def restore_entry(
     *,
     removed_at: str | None = None,
     blocked_versions: list[str] | None = None,
+    only_removed: bool = False,
 ) -> Entry:
     """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
     stays unlisted, and only a second restore, of the unlisted entry, makes it public. `removed_at`
     is the time on the page the maintainer decided on, so nobody takes that second step unseen.
     `blocked_versions` are the ones that page named: their files are blocked for another reason,
-    so they stay off the Hub, and nobody finds that out only afterwards."""
+    so they stay off the Hub, and nobody finds that out only afterwards. `only_removed` refuses that
+    second step, for a caller whose page does not show that the entry is only unlisted now."""
     note = text(note, "note")
     entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
@@ -301,6 +303,13 @@ def restore_entry(
             if names
             else "The blocklist has changed since you opened this page. "
             "Look at what the page says now before you restore the entry.",
+        )
+    if only_removed and entry.status != Entry.Status.REMOVED:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This entry is not removed any more. Its publisher had unlisted it, so restore it on "
+            "its page only when they want it public again.",
         )
     entry = _restore(user, entry, note, off)
     _bring_back_left_off(blocklist.lift_entries([entry], user), user)
@@ -510,9 +519,47 @@ def called(entry: Entry, publisher: Publisher) -> str:
     return entry.name if entry.publisher_id == publisher.pk else entry.ref
 
 
+def _came_removed(publisher: Publisher) -> list[Entry]:
+    """The entries that came from another publisher while its suspension kept them removed. When that
+    one ended they could not come back under this suspended publisher, so the end of this suspension
+    decides about them."""
+    since = timezone.now() - timedelta(days=REMOVED_DAYS)
+    entries = Entry.objects.select_related("publisher").filter(
+        publisher=publisher, status=Entry.Status.REMOVED, removed_at__gte=since
+    )
+    undecided = blocklist.left_undecided(entries.values_list("pk", flat=True))
+    return [
+        entry
+        for entry in entries
+        if undecided.get(str(entry.pk), str(publisher.pk)) != str(publisher.pk)
+    ]
+
+
+def waiting_elsewhere(publisher: Publisher) -> list[Entry]:
+    """The entries that this suspension removed and that belong to another suspended publisher now:
+    the end of that suspension brings them back."""
+    if publisher.suspended_at is None:
+        return []
+    removals = AuditEvent.objects.filter(
+        action="entry.removed",
+        at__gte=publisher.suspended_at,
+        data__suspended=str(publisher.pk),
+    )
+    moved = Entry.objects.select_related("publisher").filter(
+        pk__in=list(removals.values_list("target_id", flat=True)),
+        status=Entry.Status.REMOVED,
+        publisher__suspended_at__isnull=False,
+    )
+    entries = list(moved.exclude(publisher=publisher).order_by("name"))
+    latest = audit.latest("entry.removed", (entry.pk for entry in entries))
+    ours = str(publisher.pk)
+    return [e for e in entries if latest[str(e.pk)].data.get("suspended") == ours]
+
+
 def removed_by_suspension(publisher: Publisher) -> list[Entry]:
-    """The entries that this suspension removed, wherever they are now. One that was removed for
-    its own reason is not among them, whenever that was."""
+    """The entries that this suspension removed, wherever they are now, and those that came here
+    removed by another one. One that was removed for its own reason is not among them, whenever that
+    was."""
     if publisher.suspended_at is None:
         return []
     entries = list(_removed_since(publisher, publisher.suspended_at))
@@ -532,7 +579,8 @@ def removed_by_suspension(publisher: Publisher) -> list[Entry]:
             and (entry.removed_category, entry.removed_note) == words
         )
 
-    return [entry for entry in entries if ours(entry)]
+    found = [entry for entry in entries if ours(entry)]
+    return sorted([*found, *_came_removed(publisher)], key=lambda entry: entry.name)
 
 
 def left_by_suspension(publisher: Publisher) -> list[Entry]:
@@ -583,10 +631,21 @@ def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
     )
 
 
+def _one_end_at_a_time() -> None:
+    """What an end can bring back depends on which other suspensions last, by the same files or by
+    an entry that moved. So of two ends at the same moment the second one waits here, before it
+    reads anything or locks a row, until the first is saved."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))", ["omega-hub-unsuspend"]
+        )
+
+
 def _held_for_the_end(publisher: Publisher) -> tuple[Publisher, list[Entry]]:
     """The suspended publisher, and what its suspension removed, both locked. Publishers first, then
     entries, each by key: the order of a suspension, a rename and a move. Whoever changed one of them
     finishes first, so the list is read again under the locks."""
+    _one_end_at_a_time()
     seen = Publisher.objects.get(pk=publisher.pk)
     entries = removed_by_suspension(seen)
     publishers = {seen.pk, *(entry.publisher_id for entry in entries)}
@@ -611,14 +670,32 @@ def _held_for_the_end(publisher: Publisher) -> tuple[Publisher, list[Entry]]:
 
 @transaction.atomic
 def unsuspend_publisher(
-    user, publisher: Publisher, note, *, restore_entries: bool = False
+    user,
+    publisher: Publisher,
+    note,
+    *,
+    restore_entries: bool | None = None,
+    shown: list[str] | None = None,
 ) -> Publisher:
+    """End a suspension. `restore_entries` is the maintainer's choice about the entries that can come
+    back; without one they stay removed, but nobody left them on purpose. `shown` are the ones that
+    the page offered, so nobody decides about an entry unseen."""
     note = text(note, "note")
     publisher, entries = _held_for_the_end(publisher)
     gone = files_may_be_gone(publisher)
     blocked = blocklist.blocked_besides(entries)
     can = [entry for entry in entries if not gone and entry.pk not in blocked]
+    if shown is not None and set(map(str, shown)) != {
+        called(entry, publisher) for entry in can
+    }:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "Which entries can come back has changed since you opened this page. "
+            "Look at what it says now before you end the suspension.",
+        )
     back = can if restore_entries else []
+    left_on_purpose = can if restore_entries is False else []
     publisher.suspended_at, publisher.suspended_reason = None, ""
     publisher.save()
     audit.record(
@@ -631,21 +708,20 @@ def unsuspend_publisher(
             "handle": publisher.handle,
             "entriesRemoved": len(entries),
             "entriesRestored": len(back),
-            "leftOnPurpose": len(can) - len(back),
+            "leftOnPurpose": len(left_on_purpose),
         },
     )
-    if not restore_entries:
-        # Decided for each of these, so their blocks go on counting, also against the same files of
-        # another entry. The ones that could not come back were not decided about.
-        for entry in can:
-            audit.record(
-                "entry.left_removed",
-                target_type="entry",
-                target_id=entry.pk,
-                actor=user,
-                publisher=entry.publisher,
-                data={"ref": entry.ref, "suspended": str(publisher.pk)},
-            )
+    # Decided for each of these, so their blocks go on counting, also against the same files of
+    # another entry. The ones that could not come back were not decided about.
+    for entry in left_on_purpose:
+        audit.record(
+            "entry.left_removed",
+            target_type="entry",
+            target_id=entry.pk,
+            actor=user,
+            publisher=entry.publisher,
+            data={"ref": entry.ref, "suspended": str(publisher.pk)},
+        )
     off: list[Version] = []
     if back:
         back = [locked_entry(entry) for entry in back]

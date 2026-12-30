@@ -488,7 +488,12 @@ export const useAgentPlaygroundStore = create(
                   key: PORT_KEYS.RESPONSE,
                   display_name: generateOutputLabel(nodes),
                   direction: PORT_DIRECTION.OUTPUT,
-                  data_schema: getPromptResponseDataSchema(config),
+                  // Only a prompt's response format types its port. For other
+                  // nodes the server takes the type from their template.
+                  data_schema:
+                    type === NODE_TYPES.LLM_PROMPT
+                      ? getPromptResponseDataSchema(config)
+                      : {},
                   required: true,
                 },
               ];

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: craftery
+version: 1.0.0
+name: Craftery Developer Tools
+description: 'Developer utilities: color conversion, WCAG contrast, timestamps, UUIDs, and hashing.'
+vendor:
+  name: Craftery Developer Tools
+  domains:
+  - craftery.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://craftery.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://craftery.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

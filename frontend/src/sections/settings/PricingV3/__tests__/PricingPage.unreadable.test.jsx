@@ -30,6 +30,8 @@ const BUSINESS = {
   addons: [],
 };
 
+const NOT_READ = /Billing data cannot be read at the moment/;
+
 let plans;
 
 const renderPage = () =>
@@ -72,5 +74,25 @@ describe("PricingPage when the plan can't be read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/Current: Business/)).toBeInTheDocument();
     expect(screen.queryByText("Plans couldn't be loaded")).toBeNull();
+    expect(screen.queryByText(NOT_READ)).toBeNull();
+  });
+
+  it("goes on showing the last known plan, and says that it was not read", async () => {
+    plans = { ...BUSINESS, billing_data_unread: true };
+    renderPage();
+
+    expect(await screen.findByText(/Current: Business/)).toBeInTheDocument();
+    expect(screen.getByText(NOT_READ)).toBeInTheDocument();
+    expect(screen.queryByText("Plans couldn't be loaded")).toBeNull();
+  });
+
+  it("names no plan when the server knows none, whatever else it says", async () => {
+    plans = { ...GUESS, billing_data_unread: true };
+    renderPage();
+
+    expect(
+      await screen.findByText("Plans couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Current:|Pay-as-you-go|Boost/)).toBeNull();
   });
 });

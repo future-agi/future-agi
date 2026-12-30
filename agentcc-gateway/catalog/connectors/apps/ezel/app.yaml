@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ezel
+version: 1.0.0
+name: Ezel
+description: Search U.S. case law, fetch opinions, and ask matter-aware legal questions over your documents.
+vendor:
+  name: Ezel
+  domains:
+  - ezel.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ezel.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ezel.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

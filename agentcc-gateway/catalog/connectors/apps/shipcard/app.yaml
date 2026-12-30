@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: shipcard
+version: 1.0.0
+name: shipcard
+description: Check link previews, and whether search engines and AI assistants can read your site.
+vendor:
+  name: shipcard
+  domains:
+  - blendlines.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://otterolie.github.io/shipcard/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://otterolie.github.io/shipcard/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

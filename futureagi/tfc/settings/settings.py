@@ -1050,6 +1050,10 @@ WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
 # connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
+# Bearer token GET /metrics (tfc.views.metrics) requires. Empty: every scrape
+# answers 401.
+METRICS_AUTH_TOKEN = os.getenv("METRICS_AUTH_TOKEN", "").strip()
+
 # Celery Configuration Options
 
 # Tasks run on Temporal (tfc.temporal.drop_in) and no compose file starts a
@@ -3626,10 +3630,22 @@ MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
 CORS_EXPOSE_HEADERS = list(
-    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+    dict.fromkeys(
+        [
+            *globals().get("CORS_EXPOSE_HEADERS", []),
+            "X-FI-WS-Auth-Uid",
+            # How long a page on another origin waits after a 429.
+            "Retry-After",
+        ]
+    )
 )
 (
     FI_REFRESH_COOKIE_SAMESITE,
     FI_REFRESH_COOKIE_DOMAIN,
     FI_REFRESH_COOKIE_PATH,
 ) = _refresh_cookie.refresh_cookie_options()
+
+
+AGENTCC_MCP_DJANGO_SECRET = os.getenv("AGENTCC_MCP_DJANGO_SECRET", "")
+AGENTCC_MCP_CONNECT_CALLBACK_URL = os.getenv("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
+AGENTCC_MCP_OAUTH_CALLBACK_URL = os.getenv("AGENTCC_MCP_OAUTH_CALLBACK_URL", "")

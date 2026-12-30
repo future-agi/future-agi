@@ -103,3 +103,28 @@ def test_one_that_is_stored_already_is_named_and_can_go(post, gateway, user):
     assert post(REMOVE, {"server_id": "tracker"}).status_code == 200
     assert post(REMOVE, {"server_id": "tools"}).status_code == 200
     assert _active(user).mcp["servers"] == {}
+
+
+@pytest.mark.parametrize(
+    "stored, config, enabled, turned_on",
+    [
+        ({}, SERVER, True, True),
+        ({"enabled": False}, SERVER, True, True),
+        ({"enabled": False}, {**SERVER, "enabled": True}, True, True),
+        ({"enabled": False}, {**SERVER, "enabled": False}, False, False),
+        ({"enabled": True}, {**SERVER, "enabled": False}, True, False),
+        ({"enabled": True}, SERVER, True, False),
+    ],
+)
+def test_a_saved_server_turns_mcp_on_unless_it_is_off_itself(
+    post, gateway, user, stored, config, enabled, turned_on
+):
+    row = _seed(user, {})
+    row.mcp = {**stored, "servers": {}}
+    row.save(update_fields=["mcp"])
+    answer = post(SAVE, {"server_id": "tools", "config": config})
+    assert answer.status_code == 200, answer.content
+    result = answer.json()["result"]
+    assert (result["mcp_enabled"], result["mcp_turned_on"]) == (enabled, turned_on)
+    assert (_active(user).mcp.get("enabled") is True) == enabled
+    assert "tools" in _active(user).mcp["servers"]

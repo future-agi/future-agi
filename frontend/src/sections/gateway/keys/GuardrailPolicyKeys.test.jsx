@@ -22,6 +22,7 @@ vi.mock("./hooks/useApiKeys", () => ({
     refetch: vi.fn(),
   }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({
     data: {
       id: "dashboard-id",

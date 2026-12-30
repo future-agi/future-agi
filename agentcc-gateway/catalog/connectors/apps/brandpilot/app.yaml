@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brandpilot
+version: 1.0.0
+name: Alvin's Club BrandPilot
+description: Plan and run your brand's content across X, LinkedIn, TikTok, YouTube, Instagram and Hashnode.
+vendor:
+  name: Alvin's Club BrandPilot
+  domains:
+  - alvinsclub.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://brandpilot.alvinsclub.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brandpilot.alvinsclub.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

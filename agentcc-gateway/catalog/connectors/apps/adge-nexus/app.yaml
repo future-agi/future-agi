@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adge-nexus
+version: 1.0.0
+name: AdgeAI
+description: 'Adge Nexus creative intelligence: competitor and own-brand ad insights, personas and scripts.'
+vendor:
+  name: AdgeAI
+  domains:
+  - adge.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://adge.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adge.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

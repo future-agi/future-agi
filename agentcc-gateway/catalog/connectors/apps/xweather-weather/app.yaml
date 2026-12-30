@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: xweather-weather
+version: 1.0.0
+name: Xweather Weather MCP
+description: 'Hosted MCP server for Xweather weather data: conditions, forecasts, alerts, and more.'
+vendor:
+  name: Xweather Weather MCP
+  domains:
+  - xweather.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://github.com/vaisala-xweather/xweather-mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/vaisala-xweather/xweather-mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

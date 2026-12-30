@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fluxmail
+version: 1.0.0
+name: Fluxmail Cloud
+description: Hosted MCP server for your Gmail, Outlook and IMAP mail, with mailboxes and scopes set per agent.
+vendor:
+  name: Fluxmail Cloud
+  domains:
+  - fluxmail.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://fluxmail.ai/cloud
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fluxmail.ai/cloud
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

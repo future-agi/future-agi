@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: keystone
+version: 1.0.0
+name: Keystone
+description: 'Your AI does the work in your business apps: calls, Google Maps rankings, ads, reviews and websites.'
+vendor:
+  name: Keystone
+  domains:
+  - keystonecloud.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://keystonecloud.ai/connect-your-ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://keystonecloud.ai/connect-your-ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

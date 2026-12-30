@@ -335,6 +335,24 @@ export const getUsersColumnConfig = ({ includeProject = false } = {}) => {
       cellRendererParams: { dataType: "count" },
     },
     {
+      headerName: "Active Days",
+      field: "num_active_days",
+      minWidth: 200,
+      flex: 1,
+      cellRenderer: GeneralStatCellRenderer,
+      cellRendererParams: { dataType: "count" },
+      valueFormatter: (params) => formatNumberWithCommas(params.value),
+    },
+    {
+      headerName: "Traces with Errors",
+      field: "num_traces_with_errors",
+      minWidth: 200,
+      flex: 1,
+      cellRenderer: GeneralStatCellRenderer,
+      cellRendererParams: { dataType: "count" },
+      valueFormatter: (params) => formatNumberWithCommas(params.value),
+    },
+    {
       headerName: "Evals Pass Rate (%)",
       field: "eval_score",
       valueGetter: ({ data }) => {
@@ -434,6 +452,16 @@ export const UsersFilterDefinition = () => {
     {
       propertyName: "Guardrails Triggered",
       propertyId: "num_guardrails_triggered",
+      filterType: { type: "number" },
+    },
+    {
+      propertyName: "Active Days",
+      propertyId: "num_active_days",
+      filterType: { type: "number" },
+    },
+    {
+      propertyName: "Traces with Errors",
+      propertyId: "num_traces_with_errors",
       filterType: { type: "number" },
     },
     {

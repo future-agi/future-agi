@@ -1155,7 +1155,7 @@ def test_continuous_annotation_metadata_failure_stops_before_classifier(
 )
 @pytest.mark.parametrize(
     ("wants_annotation", "expected_predicate"),
-    [(True, "1 = 1"), (False, "0 = 1")],
+    [(True, "0 = 1"), (False, "1 = 1")],
 )
 def test_continuous_builder_preserves_known_empty_annotation_label_semantics(
     builder_class,
@@ -1185,6 +1185,8 @@ def test_continuous_builder_preserves_known_empty_annotation_label_semantics(
     assert builder._annotation_label_set_known is True
     assert "from model_hub_score" not in sql.lower()
     assert expected_predicate in sql
+    if not wants_annotation:
+        assert "0 = 1" not in sql
 
 
 @pytest.mark.unit

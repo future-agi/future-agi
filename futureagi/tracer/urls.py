@@ -13,7 +13,12 @@ from tracer.views.annotation import (
     GetAnnotationLabelsView,
     TraceAnnotationView,
 )
-from tracer.views.bulk_export import BulkExportCreateView, BulkExportDetailView
+from tracer.views.bulk_export import (
+    BulkExportCancelView,
+    BulkExportCreateView,
+    BulkExportDetailView,
+    BulkExportRetryView,
+)
 from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
@@ -374,6 +379,16 @@ urlpatterns = [
         "bulk-exports/<uuid:job_id>/",
         BulkExportDetailView.as_view(),
         name="bulk-export-detail",
+    ),
+    path(
+        "bulk-exports/<uuid:job_id>/retry/",
+        BulkExportRetryView.as_view(),
+        name="bulk-export-retry",
+    ),
+    path(
+        "bulk-exports/<uuid:job_id>/cancel/",
+        BulkExportCancelView.as_view(),
+        name="bulk-export-cancel",
     ),
     path(
         "embedding-projection/",

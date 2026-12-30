@@ -7,6 +7,7 @@
 # Every value is a default; the environment still wins. pytest keeps pytest.ini's tfc.settings.test.
 export OMEGA_HUB_SETTINGS="${OMEGA_HUB_SETTINGS:-tfc.settings.settings}"
 export ENV_TYPE="${ENV_TYPE:-local}"
+export DEBUG="${DEBUG:-true}"
 export PG_PORT="${PG_PORT:-${FI_TEST_PG_PORT:-15432}}"
 export PG_TEST_DB="${PG_TEST_DB:-test_omega_hub_lane}"
 # tfc.settings.settings reaches Postgres through PGBOUNCER_HOST/PORT; locally that is the test stack.

@@ -900,11 +900,16 @@ class _Context:
         alone = len(mine) == len(groups)
         raw = {row["topic_id"] for row in mine}
         if alone and len(raw) == 1 and len(self.member_ids) == 1:
-            # The topic's row counts the same users: one read for both.
-            found = _optional("analytics").topic_users(
-                self.project, self.lens, self.tid, window=window, stamp=self.stamp
+            # Off the copy the topic's row reads its users from: one read.
+            found: int = _optional("analytics").topic_users(
+                self.project,
+                self.lens,
+                self.topic,
+                raw.pop(),
+                window=window,
+                stamp=self.stamp,
             )
-            return int(found.get(raw.pop()) or 0)
+            return found
         units = self.store.with_fact_scope(assignments, self.project, window)
         if not alone:
             units = units.filter(fact__unit=self.unit)

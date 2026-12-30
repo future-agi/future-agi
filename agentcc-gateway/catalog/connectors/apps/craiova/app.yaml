@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: craiova
+version: 1.0.0
+name: craiova.dev
+description: 'Craiova, Romania: IT companies, courses, events, cafés, games, agent skills and cookbooks.'
+vendor:
+  name: craiova.dev
+  domains:
+  - craiova.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.craiova.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.craiova.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

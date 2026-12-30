@@ -115,7 +115,11 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 			continue
 		}
 		s, _ := cfg.MCPServer(id)
-		if !s.Enabled || (!catalogEnabled && s.CatalogRef != "") {
+		if !s.Enabled {
+			continue
+		}
+		if !catalogEnabled && s.CatalogRef != "" {
+			errs[id] = errors.New("catalog_disabled: gateway has mcp.catalog_enabled=false")
 			continue
 		}
 		if why := changed[id]; why != "" {
@@ -206,6 +210,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 			Era:           s.Era,
 			Call: mcp.CallSettings{
 				Timeout:        time.Duration(s.TimeoutMs) * time.Millisecond,
+				TimeoutDefault: !s.TimeoutSet,
 				ForwardHeaders: s.ForwardHeaders,
 			},
 		},
@@ -234,6 +239,9 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 		"timeout_ms":      s.TimeoutMs,
 		"forward_headers": s.ForwardHeaders,
 		"propagate_depth": s.PropagateDepth,
+	}
+	if s.TimeoutSet {
+		fp["timeout_set"] = true
 	}
 	if s.Credential.ExpiresAt != "" {
 		fp["credential_expiry"] = s.Credential.ExpiresAt

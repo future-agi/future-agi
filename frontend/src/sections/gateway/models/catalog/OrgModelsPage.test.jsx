@@ -267,11 +267,37 @@ describe("own-provider model discovery", () => {
       within(rowFor("north/shared-model")).getByText("Configured"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/doesn.t report model type, pricing or context limits/),
+      screen.getByText(/doesn.t report the model type/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/chat supported|chat capable|ready to use/i),
     ).toBeNull();
+  });
+
+  it("shows the price and the context window that the gateway reports, and says what is not known", async () => {
+    open({
+      [gw.providers("default")]: {
+        status: true,
+        result: {
+          providers: PROVIDERS,
+          gateway_models: [
+            {
+              id: "north/shared-model",
+              owned_by: "north",
+              context_length: 200000,
+              pricing: { input: 0.0262, output: 3 },
+            },
+          ],
+        },
+      },
+    });
+    await screen.findByText("north/shared-model");
+    const priced = within(rowFor("north/shared-model"));
+    expect(priced.getByText("$0.0262 / $3.00")).toBeInTheDocument();
+    expect(priced.getByText("200K tokens")).toBeInTheDocument();
+    expect(
+      within(rowFor("south/shared-model")).getAllByText("Not known"),
+    ).toHaveLength(2);
   });
 
   it("shows loading rather than an empty list while providers are pending, then recovers", async () => {
@@ -380,7 +406,7 @@ describe("own-provider model discovery", () => {
       "/dashboard/gateway/models/south/family%2Fembed%3Av2?tab=api",
     );
     expect(
-      screen.getByText(/doesn.t report model type, pricing or context limits/),
+      screen.getByText(/doesn.t report the model type/),
     ).toBeInTheDocument();
     expect(screen.getByText(/stale/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();

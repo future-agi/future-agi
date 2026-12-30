@@ -184,6 +184,30 @@ def link_span_entries(
     return roots, orphans, cycle_cuts
 
 
+def trace_summary_from_span_dicts(
+    spans: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat span dicts.
+
+    The dicts are shaped like ``CHSpanReader.to_django_dict`` output. Returns
+    ``None`` when any span id appears more than once, matching the drawer's
+    fail-closed behavior (``ambiguous_span_identity``).
+    """
+    if any(n > 1 for n in Counter(s.get("id") for s in spans).values()):
+        return None
+    span_map: dict[str, dict[str, Any]] = {
+        s["id"]: {
+            "observation_span": s,
+            "children": [],
+            "_parent_id": s.get("parent_span_id") or None,
+        }
+        for s in spans
+    }
+    roots, orphans, _ = link_span_entries(span_map)
+    summary, _ = compute_trace_summary_and_graph(roots + orphans)
+    return summary
+
+
 def trace_summary_from_spans(
     spans: Sequence[CHSpan | SpanScalarMetrics],
 ) -> dict[str, Any] | None:
@@ -192,22 +216,12 @@ def trace_summary_from_spans(
     Returns ``None`` when any span id appears more than once, matching the
     drawer's fail-closed behavior (``ambiguous_span_identity``).
     """
-    if any(n > 1 for n in Counter(s.id for s in spans).values()):
-        return None
-    span_map: dict[str, dict[str, Any]] = {
-        s.id: {
-            "observation_span": {
-                **vars(s),
-                "span_attributes": getattr(s, "attrs_string", None) or {},
-            },
-            "children": [],
-            "_parent_id": s.parent_span_id or None,
-        }
-        for s in spans
-    }
-    roots, orphans, _ = link_span_entries(span_map)
-    summary, _ = compute_trace_summary_and_graph(roots + orphans)
-    return summary
+    return trace_summary_from_span_dicts(
+        [
+            {**vars(s), "span_attributes": getattr(s, "attrs_string", None) or {}}
+            for s in spans
+        ]
+    )
 
 
 # The keys of a span entry that are not a part attached to the span: the span
@@ -509,6 +523,7 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
+    from tracer.models.why import NOT_A_RESCORE_COPY
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
     from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
@@ -582,6 +597,7 @@ def retrieve_trace_detail_ch(
     def _resolve_eval_config_ids(selected_project_id: str) -> tuple[str, ...]:
         configs = list(
             CustomEvalConfig.objects.filter(
+                NOT_A_RESCORE_COPY,
                 project_id=selected_project_id,
                 deleted=False,
             ).select_related("eval_template")[: MAX_TRACE_DETAIL_EVAL_CONFIGS + 1]
@@ -632,6 +648,7 @@ def retrieve_trace_detail_ch(
             "project_ids": authorized_project_ids,
             "trace_id": str(trace_id),
             "eval_config_ids_resolver": _resolve_eval_config_ids,
+            "allow_truncated": True,
         }
         if annotation_label_ids_resolver is not None:
             read_kwargs["annotation_label_ids_resolver"] = annotation_label_ids_resolver
@@ -654,6 +671,7 @@ def retrieve_trace_detail_ch(
     )
     project_id = detail_read.project_id
     span_rows = list(detail_read.spans)
+    truncated_span_count = getattr(detail_read, "truncated_span_count", None)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
     # Trace metadata: PG row when present (full fidelity), else synthesized
@@ -1122,6 +1140,9 @@ def retrieve_trace_detail_ch(
     capture = compute_trace_capture_coverage(observation_spans_response)
     if capture is not None:
         result["capture_coverage"] = capture
+    if truncated_span_count is not None:
+        result["spans_truncated"] = True
+        result["trace_span_count"] = truncated_span_count
     if run_scope is None:
         from django.db import DatabaseError
 

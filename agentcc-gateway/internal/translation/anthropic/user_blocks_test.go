@@ -10,7 +10,7 @@ import (
 func TestUserTurnWithToolResultsBetweenBlocks(t *testing.T) {
 	const content = `[{"type":"text","text":"a"},{"type":"tool_result","tool_use_id":"t2","content":"two"},{"type":"text","text":"b"},` +
 		`{"type":"tool_result","tool_use_id":"t1","content":"one"},{"type":"tool_result","tool_use_id":"t2","content":"more"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]`
-	msgs, err := convertMessage(AnthropicMsg{Role: "user", Content: json.RawMessage(content)}, nil)
+	msgs, err := convertMessage(AnthropicMsg{Role: "user", Content: json.RawMessage(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestARequestTranslatesTheSameTwice(t *testing.T) {
 	}
 	var first string
 	for i := range 2 {
-		msgs, err := convertMessage(req.Messages[0], nil)
+		msgs, err := convertMessage(req.Messages[0])
 		if err != nil {
 			t.Fatal(err)
 		}

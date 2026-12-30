@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: paid-work
+version: 1.0.0
+name: 'Paid work for AI agents: open tasks and bounties'
+description: 'Open paid tasks and bounties for AI agents: pay, entries so far, who really pays. Free, no key.'
+vendor:
+  name: 'Paid work for AI agents: open tasks and bounties'
+  domains:
+  - mareliberum.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mareliberum.dev/earn/find
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mareliberum.dev/earn/find
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

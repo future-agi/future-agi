@@ -28,7 +28,7 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
-	// ActionRedact replaces matched spans in the request before continuing.
+	// ActionRedact replaces matched spans in the request or response and lets processing continue.
 	ActionRedact
 	// ActionMask is an organization's check that rewrote the request it read
 	// (its type's Masked variant) and lets it through, as ActionLog does.
@@ -118,7 +118,7 @@ type CheckInput struct {
 	// projection of a native pass-through request (such as Gemini structured
 	// parts, generationConfig, safetySettings, and non-standard roles) scanned
 	// alongside Request by secret detection without replacing pass-through
-	// remediation or tool views.
+	// remediation or tool views. A RequestOnlyChecker may get none.
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
 	// SentFields is set on a request passed through to the provider: fields that
 	// only a check that rewrites requests reads, and records (secret-detection).
@@ -133,6 +133,9 @@ type CheckInput struct {
 	// guardrails (InputRemediator) redact matched request spans when Action is
 	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
 	Action Action `json:"-"`
+	// RewriteResponse permits an ActionRedact post-stage check to publish its
+	// rewritten response. Direct checks keep their historical read-only behavior.
+	RewriteResponse bool `json:"-"`
 
 	// CallerMetadataKeys names the Metadata entries the caller sent as its own
 	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
@@ -157,10 +160,29 @@ type CheckInput struct {
 
 	// InspectionOnly marks a projection that must not be mutated for wire remediation.
 	InspectionOnly bool
+	// StreamRedact marks a stream whose rewritten projection is delivered to the client.
+	// It remains inspection-only while checks compare against the raw response.
+	StreamRedact bool `json:"-"`
+	// responseProjection shares a masked log copy across post-stage checks.
+	responseProjection **models.ChatCompletionResponse `json:"-"`
 
 	// postDiagnostics holds post-stage framework diagnostics until the
 	// sequential post phase accepts the response; denied ones are discarded.
 	postDiagnostics *postDiagnostics
+}
+
+type responseProjectionKey struct{}
+
+func withResponseProjection(ctx context.Context, slot **models.ChatCompletionResponse) context.Context {
+	return context.WithValue(ctx, responseProjectionKey{}, slot)
+}
+
+func responseProjectionSlot(ctx context.Context) **models.ChatCompletionResponse {
+	if ctx == nil {
+		return nil
+	}
+	slot, _ := ctx.Value(responseProjectionKey{}).(**models.ChatCompletionResponse)
+	return slot
 }
 
 // CheckResult is the output of a guardrail check.
@@ -298,6 +320,19 @@ func checkResultError(cr *CheckResult) error {
 		return fmt.Errorf("guardrail returned invalid score: %v", cr.Score)
 	}
 	return nil
+}
+
+// RequestOnlyChecker is implemented by checks that never read
+// CheckInput.InspectionRequest. It takes time to make, so it is made only for a check
+// without this mark. A check that wraps another one has the mark only by its own method.
+type RequestOnlyChecker interface {
+	ChecksRequestOnly()
+}
+
+// readsInspectionRequest says whether g may read CheckInput.InspectionRequest.
+func readsInspectionRequest(g Guardrail) bool {
+	_, not := g.(RequestOnlyChecker)
+	return !not
 }
 
 // RequestTextChecker is implemented by checks that inspect only request

@@ -273,13 +273,13 @@ def deny_if_excluded(client_id, *, origins=(), additional_ids=()):
     from agentcc.services import microsoft_connect_gate as policy
     from agentcc.services.mcp_connect_clients import OrgClientRequired
 
+    if unproven_microsoft_grant(client_id, origins):
+        raise OrgClientRequired(policy.ORG_CLIENT_MESSAGE)
     if policy.MICROSOFT_PLATFORM_CLIENT_LIFTED is True:
         return
     ids = excluded_ids()
-    if (
-        ids is None
-        or (isinstance(client_id, str) and client_id in (ids | set(additional_ids)))
-        or unproven_microsoft_grant(client_id, origins)
+    if ids is None or (
+        isinstance(client_id, str) and client_id in (ids | set(additional_ids))
     ):
         raise OrgClientRequired(policy.ORG_CLIENT_MESSAGE)
 

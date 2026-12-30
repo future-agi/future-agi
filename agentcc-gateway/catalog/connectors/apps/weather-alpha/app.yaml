@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: weather-alpha
+version: 1.0.0
+name: CLOB Radar Weather 2.0 — Airport METAR & 122-Member NWP.
+description: '4-tool Weather 2.0 MCP (metered.002): live airport METAR station observations & 122-member NWP edge.'
+vendor:
+  name: CLOB Radar Weather 2.0 — Airport METAR & 122-Member NWP.
+  domains:
+  - clobradar.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://clobradar.com/integrations/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clobradar.com/integrations/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

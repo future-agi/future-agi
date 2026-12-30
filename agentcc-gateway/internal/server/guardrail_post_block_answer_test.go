@@ -206,6 +206,7 @@ func piiFromOrgConfig(name string, cfg map[string]interface{}) guardrails.Guardr
 // postBlockSetup says which output checks the gateway runs.
 type postBlockSetup struct {
 	staticRule string                           // a static block rule on the output: answerBlockRule or leakageCheck
+	rules      []config.GuardrailRuleConfig     // ordered static output rules for chained coverage
 	streaming  *config.StreamingGuardrailConfig // streaming guardrails for the static rule
 	orgCheck   bool                             // the org enables data-leakage-prevention in block mode
 	capture    bool                             // the request log keeps bodies, which assembles streamed answers
@@ -256,6 +257,8 @@ type postBlockSetup struct {
 	checkTimeout time.Duration
 	// maxInFlight is how many requests may run at once, when > 0.
 	maxInFlight int
+	// plugins are more plugins of the pipeline.
+	plugins []pipeline.Plugin
 }
 
 type postBlockGateway struct {
@@ -292,7 +295,9 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 	if action == "" {
 		action = "block"
 	}
-	if s.staticRule != "" {
+	if len(s.rules) > 0 {
+		cfg.Guardrails.Rules = append([]config.GuardrailRuleConfig(nil), s.rules...)
+	} else if s.staticRule != "" {
 		cfg.Guardrails.Rules = []config.GuardrailRuleConfig{
 			{Name: s.staticRule, Stage: "post", Mode: "sync", Action: action, Threshold: 0.5},
 		}
@@ -394,6 +399,7 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 		guardrails.NewPlugin(grEngine, grRegistry, piiFromOrgConfig, policies, tenants),
 		logPlugin,
 	}
+	plugins = append(plugins, s.plugins...)
 	if s.preAnswer {
 		plugins = append(plugins, leakShortCircuit{})
 	}

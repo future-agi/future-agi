@@ -1,0 +1,41 @@
+schema: connector-manifest/v1#provider
+app: review
+id: vendor-mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://commentary.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Commentary Review account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://commentary.dev/integrations/commentary-review?distribution_source=mcp_registry
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://commentary.dev/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -97,6 +97,7 @@ vi.mock("../hooks/useApiKeys", () => ({
     error: state.error,
     refetch: state.refetch,
   }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((k) => k.id === id) || null,
     isLoading: false,
@@ -189,7 +190,10 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceRole: null }),
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
 }));
 vi.mock("src/sections/settings/BillingV2/useCentralBilling", () => ({
   useCentralBilling: ({ enabled } = {}) => ({
@@ -787,13 +791,13 @@ describe("API keys page", () => {
   );
 
   it.each([
-    ["Unknown", "org-a", true],
-    ["Viewer", "org-a", true],
-    ["Member", null, true],
-    ["Member", "org-a", false],
+    ["Unknown", "org-a", true, true],
+    ["Viewer", "org-a", true, false],
+    ["Member", null, true, false],
+    ["Member", "org-a", false, true],
   ])(
     "does not open for unavailable membership %s/%s/%s",
-    async (role, org, ready) => {
+    async (role, org, ready, keepsLink) => {
       state.role = role;
       state.organizationId = org;
       state.organizationReady = ready;
@@ -803,14 +807,14 @@ describe("API keys page", () => {
       ).toBeNull();
       expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
       expect(state.create).not.toHaveBeenCalled();
-      if (ready) {
+      if (keepsLink) {
+        expect(screen.getByTestId("where")).toHaveTextContent("?create=1");
+      } else {
         await waitFor(() =>
           expect(screen.getByTestId("where")).toHaveTextContent(
             /^\/dashboard\/gateway\/keys$/,
           ),
         );
-      } else {
-        expect(screen.getByTestId("where")).toHaveTextContent("?create=1");
       }
     },
   );

@@ -43,6 +43,7 @@ import DeleteTracesDialog from "./DeleteTracesDialog";
 import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
+import PartialTraceNotice from "./PartialTraceNotice";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
@@ -454,9 +455,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                     </Typography>
                   ))}
                 {row.loads != null && (
-                  <Typography variant="caption" color="text.secondary">
-                    {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
-                  </Typography>
+                  <Tooltip
+                    describeChild
+                    title={OBSERVE_SKILL_COPY.repeatLoadsGrouped}
+                  >
+                    <Typography variant="caption" color="text.secondary">
+                      {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
+                    </Typography>
+                  </Tooltip>
                 )}
                 {row.digestStatus && (
                   <Tooltip
@@ -930,12 +936,16 @@ const TraceDetailDrawerV2 = ({
   const ownTrace = useGetTraceDetail(open && !sharedToken ? traceId : null, {
     projectId,
     testExecutionId,
+    acceptPartial: true,
     ...(activeClusterId ? { clusterId: activeClusterId } : {}),
   });
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
-    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
+    {
+      acceptPartial: true,
+      ...(activeClusterId ? { clusterId: activeClusterId } : {}),
+    },
   );
   const asked = sharedToken ? sharedTrace : ownTrace;
   // Closed it asks for nothing any more. What it showed stays in it until it
@@ -1728,7 +1738,15 @@ const TraceDetailDrawerV2 = ({
         )}
 
         {!isError && !isLoading && (
-          <CaptureCoverageNotice coverage={data?.capture_coverage} />
+          <>
+            <PartialTraceNotice
+              trace={data}
+              traceId={traceId}
+              spanId={initialSpanId}
+              spanListAvailable={!sharedToken}
+            />
+            <CaptureCoverageNotice coverage={data?.capture_coverage} />
+          </>
         )}
         {skillTracesEnabled && !sharedToken && isDetailRead && (
           <TraceSkillsStrip
@@ -2268,8 +2286,13 @@ const TraceDetailDrawerV2 = ({
             sources={buildTraceAnnotationSources({
               traceId,
               spanId: annotateDrawerOpen?.spanId || rootSpanId,
+              rootSpanId,
               sessionId: data?.trace?.session,
               projectId,
+              targetSpanOnly: Boolean(
+                annotateDrawerOpen?.spanId &&
+                  (annotateDrawerOpen.spanId !== rootSpanId || initialSpanId),
+              ),
             })}
             onClose={() => setAnnotateDrawerOpen(null)}
             onAddLabel={() => setAddLabelDrawerOpen(true)}

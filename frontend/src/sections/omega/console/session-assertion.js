@@ -27,6 +27,9 @@ const MAX_TOKEN_LENGTH = 8192;
 // Same values as lane platform's OMEGA_STATE, plus the viewer & workspace refusals.
 export const MINT_STATE = Object.freeze({
   SIGNED_OUT: "signed-out",
+  // Still signed in, but the exchange wants a recent password or passkey check
+  // (401 omega_reauthentication_required).
+  REAUTH: "reauth",
   REFUSED: "refused",
   // The exchange refused a viewer (403 omega_viewer_not_admitted, CP P10).
   VIEWER: "viewer",
@@ -39,6 +42,7 @@ export const MINT_STATE = Object.freeze({
 
 export const VIEWER_REFUSAL_CODE = "omega_viewer_not_admitted";
 export const WORKSPACE_REQUIRED_CODE = "workspace_required";
+export const REAUTH_REQUIRED_CODE = "omega_reauthentication_required";
 
 export class AssertionMintError extends Error {
   constructor({ state, status = null, code = null, retryAfter = null }) {
@@ -68,6 +72,7 @@ function describeFailure(error) {
 }
 
 function stateFor(status, code) {
+  if (status === 401 && code === REAUTH_REQUIRED_CODE) return MINT_STATE.REAUTH;
   if (status === 401) return MINT_STATE.SIGNED_OUT;
   if (status === 403 && code === VIEWER_REFUSAL_CODE) return MINT_STATE.VIEWER;
   if (status === 403 && code === WORKSPACE_REQUIRED_CODE) {

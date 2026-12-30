@@ -22,6 +22,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: state.ready,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: state.userId } }),
 }));
@@ -49,6 +55,7 @@ vi.mock("../hooks/useApiKeys", async (importOriginal) => {
   return {
     ...original,
     useApiKeys: () => ({ data: state.keys, isLoading: false, isError: false }),
+    useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
     useApiKeyDetail: (id) => ({
       data: state.keys.find((key) => key.id === id),
       isLoading: false,

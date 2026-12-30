@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: oleander
+version: 1.0.0
+name: Oleander
+description: The all-in-one data stack for agents. Upload files, run SQL, evolve tables, and render charts.
+vendor:
+  name: Oleander
+  domains:
+  - oleander.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://oleander.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://oleander.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

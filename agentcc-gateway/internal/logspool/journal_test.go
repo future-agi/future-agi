@@ -38,10 +38,12 @@ func recoverTo(t *testing.T, j *Journal, s Spool) int {
 	return recovered.Logs
 }
 
+// add is Add, seen on the disk: Add itself stops waiting after journalWait.
 func add(j *Journal, ids ...string) {
 	for _, id := range ids {
 		j.Add(id, entry("org-a", id, 1, time.Now()))
 	}
+	j.Flush(context.Background())
 }
 
 func parts(t *testing.T, path string) int {
@@ -125,9 +127,10 @@ func TestJournalStopsAtItsLimitAndGoesOnWhenThereIsRoom(t *testing.T) {
 		id := fmt.Sprintf("req-%d", i)
 		ids = append(ids, id)
 		j.Add(id, []byte(`{"request_id":"`+id+`","pad":"`+pad+`"}`))
+		j.Flush(context.Background()) // one write each, also on a slow disk
 	}
 	if j.bytes > limit || parts(t, path) != 3 || !j.lossy {
-		t.Fatalf("%d bytes in %d parts, limit %d", j.bytes, parts(t, path), limit)
+		t.Fatalf("%d bytes in %d parts, limit %d, lossy %v", j.bytes, parts(t, path), limit, j.lossy)
 	}
 	done(j, ids[:5]...)
 	add(j, "req-late")
@@ -185,6 +188,7 @@ func TestRecoveredBatchesAreNoLargerThanASend(t *testing.T) {
 		id := fmt.Sprintf("req-%d", i)
 		j.Add(id, []byte(`{"request_id":"`+id+`","pad":"`+pad+`"}`))
 	}
+	j.Flush(context.Background())
 	if n := recoverTo(t, openJournal(t, path, 64<<20), s); n != 90 {
 		t.Fatalf("recovered %d logs, want 90", n)
 	}
@@ -227,13 +231,14 @@ func TestTheJournalDoesNotHoldCallsUp(t *testing.T) {
 	j.idle = make(chan struct{}) // the one that writes is stuck
 	j.mu.Unlock()
 	start := time.Now()
-	add(j, "req-1")
+	j.Add("req-1", entry("org-a", "req-1", 1, time.Now()))
 	if took := time.Since(start); took < journalWait || took > 20*journalWait {
 		t.Fatalf("the first call waited %v, want about %v", took, journalWait)
 	}
 	start = time.Now()
 	for i := range 100 {
-		add(j, fmt.Sprintf("req-more-%d", i))
+		id := fmt.Sprintf("req-more-%d", i)
+		j.Add(id, entry("org-a", id, 1, time.Now()))
 	}
 	if took := time.Since(start); took > journalWait {
 		t.Fatalf("100 more calls waited %v together", took)

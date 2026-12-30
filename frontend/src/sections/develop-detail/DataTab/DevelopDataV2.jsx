@@ -383,7 +383,10 @@ export const getDataSource = (
     getRows: async (params, cancelledReads = 0) => {
       gridApi = params.api;
       const { request } = params;
-      const pageNumber = Math.floor(request.startRow / DATASET_ROWS_LIMIT);
+      const pageNumber = Math.max(
+        0,
+        Math.floor(request.startRow / DATASET_ROWS_LIMIT),
+      );
       const sort = request?.sortModel?.map(({ colId, sort }) => ({
         column_id: colId,
         type: sort === "asc" ? "ascending" : "descending",

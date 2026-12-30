@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-13f
+version: 1.0.0
+name: 13F.ai
+description: 'Public-filing data: 13F fund holdings, insider and Congress stock trades, lobbying, contracts.'
+vendor:
+  name: 13F.ai
+  domains:
+  - 13f.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://13f.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://13f.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

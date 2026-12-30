@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: estuarine-mapping
+version: 1.0.0
+name: Estuarine mapping
+description: Draw estuarine maps from text, with a picture and links to open, share and change them.
+vendor:
+  name: Estuarine mapping
+  domains:
+  - estuarinemapping.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.estuarinemapping.io/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.estuarinemapping.io/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

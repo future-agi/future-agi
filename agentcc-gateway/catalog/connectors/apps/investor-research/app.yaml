@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: investor-research
+version: 1.0.0
+name: BeliefState
+description: Stock research, investor theses, dated evidence, catalysts, risks and belief changes.
+vendor:
+  name: BeliefState
+  domains:
+  - beliefstate.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://docs.beliefstate.ai/guides/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.beliefstate.ai/guides/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

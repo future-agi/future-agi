@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cayra
+version: 1.0.0
+name: Cayra Decision Intelligence
+description: Ask questions in plain language, get answers from your business database. No SQL required.
+vendor:
+  name: Cayra Decision Intelligence
+  domains:
+  - cayra.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cayra.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cayra.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

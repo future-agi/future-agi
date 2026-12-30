@@ -73,3 +73,31 @@ A successful Teams Workflow delivery can return any `2xx` status, including
 `202 Accepted`. Other responses and network failures are recorded as delivery
 failures and are handled like failures for the other alert channels. The URL is
 masked after it is saved and is not included in delivery logs.
+
+## Webhook, Google Chat and PagerDuty channels
+
+Webhook alerts use a versioned JSON envelope. The envelope contains
+`schema_version`, `alert_id`, `rule`, `metric`, `value`, `threshold`, `window`,
+`fired_at`, `service`, `org`, `scope` and an optional `dashboard_url`. Fields can
+be added within a version without renaming or removing existing fields.
+
+Choose **Google Chat** to send a `cardsV2` card, or **PagerDuty** to send a
+PagerDuty Events API v2 trigger. PagerDuty uses the alert ID as `dedup_key` and
+requires a routing key. Google Chat, PagerDuty and signed generic webhook
+endpoints must use HTTPS. Unsigned generic webhooks may use HTTP.
+Organization endpoints also go through the gateway's outbound address
+checks and redirects are refused.
+
+Generic Webhook channels may have a signing secret. The gateway signs
+`<alert_id>.<timestamp>.<body>` with HMAC-SHA256 and sends `X-Alert-ID`,
+`X-Signature-Timestamp` plus `X-Signature-256: sha256=<hex>`. Verify the
+signature over the received bytes and
+reject timestamps outside the replay window selected by your receiver. Signing
+secrets and routing keys are write-only after saving. Credential-bearing URLs and
+header values are masked, while plain webhook and standard PagerDuty URLs remain
+visible.
+
+HTTP network errors, `429` and `5xx` responses are retried for up to three attempts in total with
+bounded backoff. Other `4xx` responses are returned immediately. Alert delivery
+runs in the background, and delivery successes and failures are exposed through
+the gateway metrics endpoint.

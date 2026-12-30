@@ -375,4 +375,51 @@ describe("AgentPlaygroundView", () => {
       queryClient.clear();
     }
   });
+
+  describe("after a rollback", () => {
+    // The graph read names the newest version, which the rollback left inactive.
+    const NEWEST = { id: "v-2", version_number: 2, status: "inactive" };
+    const RESTORED = { id: "v-1", version_number: 1, status: "active" };
+    const serve = (pages) =>
+      vi.spyOn(axios, "get").mockImplementation((url, config) => {
+        if (url === endpoints.agentPlayground.graphDetail(GRAPH_ID))
+          return Promise.resolve(graphResponse(NEWEST));
+        if (url === endpoints.agentPlayground.graphVersions(GRAPH_ID)) {
+          const page = config?.params?.page_number ?? 1;
+          return Promise.resolve({
+            data: {
+              result: {
+                versions: pages[page - 1],
+                metadata: { next_page: pages[page] ? page + 1 : null },
+              },
+            },
+          });
+        }
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+
+    it.each([
+      ["the first page of versions", [[NEWEST, RESTORED]]],
+      ["a later page of versions", [[NEWEST], [RESTORED]]],
+    ])("opens on the active version from %s", async (_, pages) => {
+      serve(pages);
+      const { view, queryClient } = renderPlayground(
+        `/dashboard/agents/playground/${GRAPH_ID}/build`,
+      );
+      try {
+        await waitFor(() =>
+          expect(window.location.search).toBe("?version=v-1"),
+        );
+        expect(useAgentPlaygroundStore.getState().currentAgent).toMatchObject({
+          version_id: "v-1",
+          version_name: "Version 1",
+          version_status: "active",
+          is_draft: false,
+        });
+      } finally {
+        view.unmount();
+        queryClient.clear();
+      }
+    });
+  });
 });

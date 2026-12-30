@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alphaquick-market-data
+version: 1.0.0
+name: AlphaQuick market data
+description: 'Catalogue of order book and trade history: Binance, Bybit, OKX, Deribit, Hyperliquid. Free samples.'
+vendor:
+  name: AlphaQuick market data
+  domains:
+  - alphaquick.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.alphaquick.io/guides/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.alphaquick.io/guides/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

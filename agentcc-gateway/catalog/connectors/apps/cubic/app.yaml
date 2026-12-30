@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cubic
+version: 1.0.0
+name: cubic
+description: Triage cubic AI code review findings, start PR reviews, and read wikis, scans, and team learnings.
+vendor:
+  name: cubic
+  domains:
+  - cubic.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.cubic.dev/ide/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.cubic.dev/ide/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

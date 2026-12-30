@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: modal
+version: 1.0.0
+name: Modal
+description: Run serverless Python compute, GPUs, and sandboxes on Modal via remote MCP.
+vendor:
+  name: Modal
+  domains:
+  - modal.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+- ai
+tags:
+- gpu
+- serverless
+- compute
+docsUrl: https://modal.com/docs
+defaultProvider: managed
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://modal.com/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

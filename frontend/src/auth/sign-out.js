@@ -15,9 +15,10 @@ export const SIGN_OUT_LANDING = paths.auth.jwt.login;
  * so Back does not return to it). `logout` clears the session before its
  * first await, so the navigation renders together with the signed-out state;
  * a failed server call is already logged by `logout` and never keeps the
- * person on the page.
+ * person on the page. `returnTo` is the page of this app the sign-in page opens
+ * afterwards.
  */
-export function signOutToSignIn(logout, navigate) {
+export function signOutToSignIn(logout, navigate, { returnTo } = {}) {
   // Called first and not awaited: its synchronous part signs this tab out, so
   // the sign-in page never renders for a still-signed-in session (GuestGuard
   // would send that one straight back to the dashboard).
@@ -27,6 +28,9 @@ export function signOutToSignIn(logout, navigate) {
   } catch {
     pending = undefined;
   }
-  navigate(SIGN_OUT_LANDING, { replace: true });
+  const landing = returnTo
+    ? `${SIGN_OUT_LANDING}?returnTo=${encodeURIComponent(returnTo)}`
+    : SIGN_OUT_LANDING;
+  navigate(landing, { replace: true });
   return Promise.resolve(pending).catch(() => undefined);
 }

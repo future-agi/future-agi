@@ -1176,6 +1176,16 @@ func (s *RedisStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthCli
 	return nil
 }
 
+// DeleteOAuthClientConfig removes a persisted workspace OAuth client config from Redis.
+func (s *RedisStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	if workspaceID == "" || provider == "" {
+		return ErrInvalidInput
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	return s.rdb.HDel(ctx, s.oauthConfigHashKey(workspaceID), provider).Err()
+}
+
 // ListOAuthClientConfigs returns all persisted workspace OAuth client configs from Redis.
 func (s *RedisStore) ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig {
 	if workspaceID == "" {

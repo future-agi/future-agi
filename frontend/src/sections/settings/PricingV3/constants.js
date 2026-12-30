@@ -64,15 +64,19 @@ export const ADDON_ICONS = {
 // ── Security Pack contents ──────────────────────────────────────────────
 // What the Security Pack turns on, in billing.yaml order. The plans reply
 // sends these keys as the add-on's `included_features`; this list is the
-// fallback when it does not. IP allow-listing is not listed here: no
-// Security Pack entitlement enforces it, so it shows only when the reply
-// names it.
+// fallback when it does not.
 export const SECURITY_PACK_FEATURE_KEYS = Object.freeze([
   "saml_sso",
   "hipaa_baa",
   "audit_logs",
   "data_masking",
   "custom_roles",
+]);
+
+// The reply can name these, but buying the pack turns none of them on, so no
+// page says that it does.
+export const SECURITY_PACK_NOT_BUILT = Object.freeze([
+  "ip_allowlist",
   "zdr_attestation",
   "siem_export",
 ]);
@@ -83,9 +87,6 @@ export const SECURITY_PACK_FEATURE_LABELS = Object.freeze({
   audit_logs: "audit-log export",
   data_masking: "PII masking",
   custom_roles: "custom roles",
-  ip_allowlist: "IP allow-listing",
-  zdr_attestation: "ZDR attestation",
-  siem_export: "SIEM/data-lake export",
 });
 // ── Add-on purchase availability ────────────────────────────────────────
 
@@ -324,6 +325,20 @@ export function getV2FeatureGroups() {
           },
         },
         {
+          label: "Concurrent simulation jobs",
+          key: "max_hosted_sandbox_jobs",
+          type: "v2",
+          optional: true,
+          format: (v) => formatV2Custom(v),
+        },
+        {
+          label: "Monitors",
+          key: "monitors",
+          type: "v2",
+          optional: true,
+          format: (v) => formatV2Count(v),
+        },
+        {
           label: "Concurrent GPUs",
           key: "gpu_concurrency",
           type: "v2",
@@ -385,8 +400,9 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
   Object.freeze({
     key: "sandboxes_deployments",
     surface: "Sandboxes & Deployments (CPU / RAM)",
-    rate: "$0.048/vCPU-hr + $0.015/GiB-hr",
-    allowance: "10 vCPU-hr + 20 GiB-hr / mo free",
+    rate: "$0.03/vCPU-hr + $0.008/GiB-hr",
+    allowance:
+      "10 vCPU-hr + 20 GiB-hr free, every month on Team and Business, once on Developer",
     rule: "Active per-second compute only · paused, hibernated & approval-wait = $0",
   }),
   Object.freeze({
@@ -400,8 +416,9 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     key: "rl_environments",
     surface: "RL Environments & Simulate",
     rate: "Active sandbox compute + model credits + Evals",
-    allowance: "Includes Text & Voice Simulation",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals · real-call scoring $0.02/min",
+    allowance:
+      "Text simulation is also priced per token, voice has no extra fee",
+    rule: "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals · real-call scoring $0.02/min",
   }),
   Object.freeze({
     key: "evals",

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crispmade-pdf
+version: 1.0.0
+name: CrispMade PDF
+description: Generate print-ready PDF invoices, receipts, reports, certificates, Markdown, and HTML/CSS.
+vendor:
+  name: CrispMade PDF
+  domains:
+  - crispmade.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://pdf.crispmade.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdf.crispmade.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

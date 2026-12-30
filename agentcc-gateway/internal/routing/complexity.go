@@ -26,6 +26,7 @@ var complexityKeywords = []string{
 	"analyze", "compare", "evaluate", "reason",
 	"step by step", "chain of thought", "think through",
 	"explain why", "prove", "derive", "synthesize", "critique",
+	"hard question", "difficult", "complex", "challenging", "debug", "architect",
 }
 
 // complexityTier is a sorted, compiled tier entry.

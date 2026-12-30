@@ -94,14 +94,19 @@ func noteRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider p
 		rc.ChatRoute, drops = p.ChatRouteDrops(req)
 	}
 	joined := rc.SetRouteDrops(append(slices.Clone(leftOut), models.RouteNotes(req, drops)...))
-	if w == nil {
-		return
+	if w != nil {
+		setDropsHeader(w.Header(), joined)
 	}
+}
+
+// setDropsHeader names joined, the notes of the attempt that answers, in place of what
+// an earlier attempt left there.
+func setDropsHeader(h http.Header, joined string) {
 	if joined == "" {
-		w.Header().Del("x-agentcc-translation-drops")
+		h.Del("x-agentcc-translation-drops")
 		return
 	}
-	w.Header().Set("x-agentcc-translation-drops", joined)
+	h.Set("x-agentcc-translation-drops", joined)
 }
 
 type streamOutcome struct {

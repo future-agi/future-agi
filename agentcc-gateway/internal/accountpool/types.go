@@ -157,32 +157,53 @@ type Account struct {
 }
 
 // QuotaSnapshot captures live rate-limit, spend, prompt-cache, and cooldown telemetry for an account.
+type QuotaWindow struct {
+	Name          string     `json:"name"`
+	UsedPct       float64    `json:"used_pct,omitempty"`
+	RemainingPct  float64    `json:"remaining_pct,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	ResetsAt      *time.Time `json:"resets_at,omitempty"`
+	Label         string     `json:"label,omitempty"`
+	WindowSeconds int64      `json:"window_seconds,omitempty"`
+	ResetAfterSec int64      `json:"reset_after_seconds,omitempty"`
+	LimitName     string     `json:"limit_name,omitempty"`
+}
 type QuotaSnapshot struct {
-	RPMRemaining             int64      `json:"rpm_remaining,omitempty"`
-	RPMLimit                 int64      `json:"rpm_limit,omitempty"`
-	TPMRemaining             int64      `json:"tpm_remaining,omitempty"`
-	TPMLimit                 int64      `json:"tpm_limit,omitempty"`
-	RPMRemainingPct          float64    `json:"rpm_remaining_pct"`
-	TPMRemainingPct          float64    `json:"tpm_remaining_pct"`
-	HeadroomPct              float64    `json:"headroom_pct"`
-	UtilizationPct           float64    `json:"utilization_pct"`
-	DailyTokensUsed          int64      `json:"daily_tokens_used"`
-	DailyTokenCap            int64      `json:"daily_token_cap,omitempty"`
-	MonthlyUSDUsed           float64    `json:"monthly_usd_used"`
-	MonthlyUSDCap            float64    `json:"monthly_usd_cap,omitempty"`
-	CacheReadTokens          int64      `json:"cache_read_tokens"`
-	CacheWriteTokens         int64      `json:"cache_write_tokens"`
-	TotalPromptTokens        int64      `json:"total_prompt_tokens"`
-	CacheHitRatePct          float64    `json:"cache_hit_rate_pct"`
-	EstimatedCacheSavingsUSD float64    `json:"estimated_cache_savings_usd"`
-	StickySessions           int        `json:"sticky_sessions"`
-	CooldownUntil            *time.Time `json:"cooldown_until,omitempty"`
-	CooldownReason           string     `json:"cooldown_reason,omitempty"`
-	ConsecutiveFailures      int        `json:"consecutive_failures"`
-	TotalRequests            int64      `json:"total_requests"`
-	TotalFailovers           int64      `json:"total_failovers"`
-	LastStatusCode           int        `json:"last_status_code,omitempty"`
-	LastUpdatedAt            *time.Time `json:"last_updated_at,omitempty"`
+	Windows                  []QuotaWindow `json:"windows,omitempty"`
+	RPMResetAt               *time.Time    `json:"rpm_reset_at,omitempty"`
+	TPMResetAt               *time.Time    `json:"tpm_reset_at,omitempty"`
+	RepresentativeWindow     string        `json:"representative_window,omitempty"`
+	PlanType                 string        `json:"plan_type,omitempty"`
+	OverageStatus            string        `json:"overage_status,omitempty"`
+	UsageSource              string        `json:"usage_source,omitempty"`
+	UsageSyncedAt            *time.Time    `json:"usage_synced_at,omitempty"`
+	DailyResetAt             *time.Time    `json:"daily_reset_at,omitempty"`
+	MonthlyResetAt           *time.Time    `json:"monthly_reset_at,omitempty"`
+	RPMRemaining             int64         `json:"rpm_remaining,omitempty"`
+	RPMLimit                 int64         `json:"rpm_limit,omitempty"`
+	TPMRemaining             int64         `json:"tpm_remaining,omitempty"`
+	TPMLimit                 int64         `json:"tpm_limit,omitempty"`
+	RPMRemainingPct          float64       `json:"rpm_remaining_pct"`
+	TPMRemainingPct          float64       `json:"tpm_remaining_pct"`
+	HeadroomPct              float64       `json:"headroom_pct"`
+	UtilizationPct           float64       `json:"utilization_pct"`
+	DailyTokensUsed          int64         `json:"daily_tokens_used"`
+	DailyTokenCap            int64         `json:"daily_token_cap,omitempty"`
+	MonthlyUSDUsed           float64       `json:"monthly_usd_used"`
+	MonthlyUSDCap            float64       `json:"monthly_usd_cap,omitempty"`
+	CacheReadTokens          int64         `json:"cache_read_tokens"`
+	CacheWriteTokens         int64         `json:"cache_write_tokens"`
+	TotalPromptTokens        int64         `json:"total_prompt_tokens"`
+	CacheHitRatePct          float64       `json:"cache_hit_rate_pct"`
+	EstimatedCacheSavingsUSD float64       `json:"estimated_cache_savings_usd"`
+	StickySessions           int           `json:"sticky_sessions"`
+	CooldownUntil            *time.Time    `json:"cooldown_until,omitempty"`
+	CooldownReason           string        `json:"cooldown_reason,omitempty"`
+	ConsecutiveFailures      int           `json:"consecutive_failures"`
+	TotalRequests            int64         `json:"total_requests"`
+	TotalFailovers           int64         `json:"total_failovers"`
+	LastStatusCode           int           `json:"last_status_code,omitempty"`
+	LastUpdatedAt            *time.Time    `json:"last_updated_at,omitempty"`
 }
 
 // CacheUsage captures token and prompt-cache telemetry for a single upstream completion.
@@ -298,14 +319,15 @@ type AccountView struct {
 
 // PoolModelSummary describes a model available across caller-accessible pools.
 type PoolModelSummary struct {
-	ID              string   `json:"id"`
-	Provider        string   `json:"provider"`
-	AccountCount    int      `json:"account_count"`
-	ActiveAccounts  int      `json:"active_accounts"`
-	CoolingAccounts int      `json:"cooling_accounts"`
-	HeadroomPct     float64  `json:"headroom_pct"`
-	Scopes          []Scope  `json:"scopes"`
-	AuthTypes       []string `json:"auth_types"`
+	ID              string        `json:"id"`
+	Provider        string        `json:"provider"`
+	AccountCount    int           `json:"account_count"`
+	ActiveAccounts  int           `json:"active_accounts"`
+	CoolingAccounts int           `json:"cooling_accounts"`
+	HeadroomPct     float64       `json:"headroom_pct"`
+	Scopes          []Scope       `json:"scopes"`
+	AuthTypes       []string      `json:"auth_types"`
+	Quota           QuotaSnapshot `json:"quota"`
 }
 
 // PoolHealthSummary summarizes aggregate pool status for a caller.
@@ -338,25 +360,27 @@ type PoolHealthSummary struct {
 
 // CreateAccountRequest is the payload for POST /v1/account-pools.
 type CreateAccountRequest struct {
-	Provider          string     `json:"provider"`
-	Label             string     `json:"label"`
-	AuthType          AuthType   `json:"auth_type"`
-	Scope             Scope      `json:"scope"`
-	APIKey            string     `json:"api_key,omitempty"`
-	AccessToken       string     `json:"access_token,omitempty"`
-	RefreshToken      string     `json:"refresh_token,omitempty"`
-	OAuthAccessToken  string     `json:"oauth_access_token,omitempty"`
-	OAuthRefreshToken string     `json:"oauth_refresh_token,omitempty"`
-	TokenExpiresAt    *time.Time `json:"token_expires_at,omitempty"`
-	BaseURL           string     `json:"base_url,omitempty"`
-	Models            []string   `json:"models,omitempty"`
-	Priority          int        `json:"priority,omitempty"`
-	Weight            int        `json:"weight,omitempty"`
-	DailyTokenCap     int64      `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap     float64    `json:"monthly_usd_cap,omitempty"`
-	Strategy          Strategy   `json:"strategy,omitempty"`
-	OAuthProvider     string     `json:"oauth_provider,omitempty"`
-	OAuthScopes       []string   `json:"oauth_scopes,omitempty"`
+	Provider          string              `json:"provider"`
+	Label             string              `json:"label"`
+	AuthType          AuthType            `json:"auth_type"`
+	Scope             Scope               `json:"scope"`
+	OwnerUserID       string              `json:"owner_user_id,omitempty"`
+	APIKey            string              `json:"api_key,omitempty"`
+	AccessToken       string              `json:"access_token,omitempty"`
+	RefreshToken      string              `json:"refresh_token,omitempty"`
+	OAuthAccessToken  string              `json:"oauth_access_token,omitempty"`
+	OAuthRefreshToken string              `json:"oauth_refresh_token,omitempty"`
+	TokenExpiresAt    *time.Time          `json:"token_expires_at,omitempty"`
+	BaseURL           string              `json:"base_url,omitempty"`
+	Models            []string            `json:"models,omitempty"`
+	Priority          int                 `json:"priority,omitempty"`
+	Weight            int                 `json:"weight,omitempty"`
+	DailyTokenCap     int64               `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap     float64             `json:"monthly_usd_cap,omitempty"`
+	Strategy          Strategy            `json:"strategy,omitempty"`
+	OAuthProvider     string              `json:"oauth_provider,omitempty"`
+	Credentials       *CredentialMaterial `json:"credentials,omitempty"`
+	OAuthScopes       []string            `json:"oauth_scopes,omitempty"`
 }
 
 // OAuthClientConfigRequest configures a workspace's OAuth2 app credentials for a provider.
@@ -507,24 +531,6 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 			Category:      "frontier",
 		},
 		{
-			ID:            "devin",
-			Name:          "Devin / Cognition",
-			AuthModes:     []string{"oauth2"},
-			OAuthProvider: "devin-oauth",
-			DefaultBase:   "https://api.devin.ai/v1",
-			Models:        []string{},
-			Category:      "developer",
-		},
-		{
-			ID:            "meta",
-			Name:          "Meta Llama",
-			AuthModes:     []string{"oauth2"},
-			OAuthProvider: "meta-oauth",
-			DefaultBase:   "https://api.llama.com/v1",
-			Models:        []string{"muse-ember", "muse-wonder-1.0", "llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"},
-			Category:      "open-weights",
-		},
-		{
 			ID:          "deepseek",
 			Name:        "DeepSeek",
 			AuthModes:   []string{"oauth2"},
@@ -597,7 +603,7 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 // codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
 // when live provider model discovery is unavailable.
 func codexFallbackModels() []string {
-	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o4-mini"}
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"}
 }
 
 // DefaultModelsForProvider returns suggested fallback model IDs when a caller omits models.
@@ -609,7 +615,7 @@ func DefaultModelsForProvider(provider string) []string {
 	case "openai", "openai-oidc":
 		return []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":
-		return []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-4-5"}
+		return []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-4-5"}
 	case "google", "gemini", "google-oauth", "vertex":
 		return []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-flash"}
 	case "xai", "grok":

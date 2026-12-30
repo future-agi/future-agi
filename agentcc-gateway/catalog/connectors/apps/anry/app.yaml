@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: anry
+version: 1.0.0
+name: Anry
+description: Finds where a store loses sales between the ad click and the order, and writes the fix.
+vendor:
+  name: Anry
+  domains:
+  - anry.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://anry.io/mcp/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://anry.io/mcp/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

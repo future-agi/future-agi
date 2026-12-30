@@ -57,6 +57,10 @@ func initCapability(d *wiringDeps) error {
 	if d.orgLedger != nil {
 		ledger = d.orgLedger.Ledger()
 	}
+	var guard capability.SpendGuard
+	if d.spendGuard != nil { // a nil *Guard in the interface would not be nil
+		guard = d.spendGuard
+	}
 	m := d.cfg.Managed
 	creds := capability.NewRotatingCredentials(d.cfg.Providers)
 	// Only the echo test vendors (a fixture run) may be plain http on a local
@@ -67,6 +71,7 @@ func initCapability(d *wiringDeps) error {
 		Cards:                    cards,
 		Credentials:              creds,
 		Ledger:                   ledger,
+		SpendGuard:               guard,
 		MarkupBps:                m.ToolMarkupBps(),
 		ProcessingFeeBps:         m.ProcessingFeeBps,
 		HoldTTL:                  m.HoldTTL,

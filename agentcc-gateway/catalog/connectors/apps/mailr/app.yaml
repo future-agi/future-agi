@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mailr
+version: 1.0.0
+name: Mailr
+description: Print and mail postcards, letters and folded mailers to US addresses, with proofs and prices first.
+vendor:
+  name: Mailr
+  domains:
+  - mailr.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mailr.dev/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mailr.dev/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

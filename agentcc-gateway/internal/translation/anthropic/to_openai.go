@@ -24,7 +24,7 @@ import (
 //   - thinking config          → Extra["anthropic_thinking_config"]
 //   - output_config.format     → response_format (json_schema)
 //   - top_k                    → dropped, recorded in drops
-//   - tool names > 64 chars    → truncated, mapping stored in Extra["tool_name_mapping"]
+//   - tool names > 64 chars    → shortened, mapping stored in Extra["tool_name_mapping"]
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
 	var req MessagesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -63,22 +63,15 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		drops = append(drops, "output_format_unsupported")
 	}
 
-	// ── Tools + tool name truncation ───────────────────────────────────────────
-	toolNameMapping := map[string]string{} // short → original
+	// ── Tools ──────────────────────────────────────────────────────────────────
 	if len(req.Tools) > 0 {
 		oaiTools := make([]models.Tool, 0, len(req.Tools))
 		for _, at := range req.Tools {
-			name := at.Name
-			if len(name) > 64 {
-				short := name[:64]
-				toolNameMapping[short] = name
-				name = short
-			}
 			oaiTools = append(oaiTools, models.Tool{
 				Type:           "function",
 				AllowedCallers: at.AllowedCallers,
 				Function: models.ToolFunction{
-					Name:        name,
+					Name:        at.Name,
 					Description: at.Description,
 					Parameters:  at.InputSchema,
 					Strict:      at.Strict,
@@ -88,13 +81,6 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		}
 		out.Tools = oaiTools
 	}
-	if len(toolNameMapping) > 0 {
-		b, err := json.Marshal(toolNameMapping)
-		if err != nil {
-			return nil, nil, fmt.Errorf("anthropic: marshal tool_name_mapping: %w", err)
-		}
-		out.Extra["tool_name_mapping"] = b
-	}
 
 	// ── tool_choice translation ────────────────────────────────────────────────
 	// Anthropic and OpenAI disagree on the wire shape:
@@ -103,7 +89,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	//   OpenAI:    "auto" | "none" | "required" |
 	//              {"type":"function","function":{"name":"foo"}}
 	if req.ToolChoice != nil {
-		translated, tcDrops, err := translateAnthropicToolChoice(req.ToolChoice, toolNameMapping)
+		translated, tcDrops, err := translateAnthropicToolChoice(req.ToolChoice)
 		if err != nil {
 			return nil, nil, fmt.Errorf("anthropic: tool_choice: %w", err)
 		}
@@ -161,7 +147,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 
 	// Conversation turns.
 	for _, am := range req.Messages {
-		converted, err := convertMessage(am, toolNameMapping)
+		converted, err := convertMessage(am)
 		if err != nil {
 			return nil, nil, fmt.Errorf("anthropic: convert message role=%q: %w", am.Role, err)
 		}
@@ -177,6 +163,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	out.Messages = msgs
+	shortenToolNames(out)
 	if asksForCitations(req.Messages) {
 		drops = append(drops, "citations_unsupported")
 	}
@@ -247,14 +234,12 @@ func flattenSystem(raw json.RawMessage) (models.Message, error) {
 }
 
 // convertMessage converts one Anthropic message into zero or more OpenAI
-// messages. The toolNameMapping is used for any tool_result blocks whose
-// function name needs to be truncated (lookup is by tool_use_id, not name,
-// so no name substitution is needed here).
+// messages. Tool names stay as the client wrote them (shortenToolNames).
 //
 // Returns multiple messages when the Anthropic turn contains tool_result
 // blocks, which must become separate role:"tool" messages emitted BEFORE
 // the main user message.
-func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, error) {
+func convertMessage(am AnthropicMsg) ([]models.Message, error) {
 	// Fast path: content is a plain string.
 	var plain string
 	if err := json.Unmarshal(am.Content, &plain); err == nil {
@@ -707,14 +692,7 @@ func extractText(blocks []ContentBlock) string {
 // translateAnthropicToolChoice converts an Anthropic tool_choice object into the
 // OpenAI equivalent. Anthropic uses {"type":"auto|any|none|tool", "name":...};
 // OpenAI uses the strings "auto"/"none"/"required" or a function-selector object.
-//
-// toolNameMapping maps truncated (short) → original; we invert it so a request
-// that selects a tool by its original (long) name still maps to the truncated
-// name that was actually sent to the upstream as a tool definition.
-func translateAnthropicToolChoice(
-	raw json.RawMessage,
-	toolNameMapping map[string]string,
-) (json.RawMessage, []string, error) {
+func translateAnthropicToolChoice(raw json.RawMessage) (json.RawMessage, []string, error) {
 	var obj struct {
 		Type string `json:"type"`
 		Name string `json:"name,omitempty"`
@@ -736,23 +714,7 @@ func translateAnthropicToolChoice(
 		if obj.Name == "" {
 			return nil, drops, fmt.Errorf("tool_choice type=tool requires name")
 		}
-		name := obj.Name
-		// Invert short→original so selection by original name resolves back to
-		// the truncated name actually forwarded to the upstream.
-		for short, orig := range toolNameMapping {
-			if orig == name {
-				name = short
-				break
-			}
-		}
-		wrapped, err := json.Marshal(map[string]any{
-			"type":     "function",
-			"function": map[string]string{"name": name},
-		})
-		if err != nil {
-			return nil, drops, err
-		}
-		return wrapped, drops, nil
+		return functionChoice(obj.Name), drops, nil
 	default:
 		if string(raw) == "null" {
 			return nil, nil, nil
@@ -918,6 +880,7 @@ func SettleMessagesThinking(body []byte, targetModel string, req *models.ChatCom
 		Active:               true,
 		AskedLow:             askedLow,
 		SentThinking:         sentThinking,
+		SentEffort:           parsed.OutputConfig != nil && strings.TrimSpace(parsed.OutputConfig.Effort) != "",
 		NonGemini3Level:      nonGemini3Level,
 		FirstHadThinkingDrop: hasDrop(drops, "thinking_unsupported"),
 	}

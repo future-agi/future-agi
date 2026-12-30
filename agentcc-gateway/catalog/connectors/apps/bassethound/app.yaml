@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bassethound
+version: 1.0.0
+name: Bassethound
+description: 'Company intelligence for AI agents: a five-layer domain dossier in one sniff_domain call.'
+vendor:
+  name: Bassethound
+  domains:
+  - bassethound.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://bassethound.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bassethound.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

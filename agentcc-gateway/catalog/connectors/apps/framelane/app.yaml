@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: framelane
+version: 1.0.0
+name: FrameLane
+description: Render video and run AI media tasks from a single declarative JSON request.
+vendor:
+  name: FrameLane
+  domains:
+  - framelane.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://framelane.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://framelane.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

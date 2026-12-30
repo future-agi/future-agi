@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: baby-generator
+version: 1.0.0
+name: Baby Generator MCP
+description: AI baby portrait prompts, DZ/MZ twins odds calculator, and F1/F2 polygenic trait simulator.
+vendor:
+  name: Baby Generator MCP
+  domains:
+  - babygenerator.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://babygenerator.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://babygenerator.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

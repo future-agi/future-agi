@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hospital-directory
+version: 1.0.0
+name: China Med Voyage — verified hospital directory
+description: Search 108 verified Chinese hospitals by city, specialty and insurance direct billing. Read-only.
+vendor:
+  name: China Med Voyage — verified hospital directory
+  domains:
+  - chinamedvoyage.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.chinamedvoyage.com/en/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.chinamedvoyage.com/en/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

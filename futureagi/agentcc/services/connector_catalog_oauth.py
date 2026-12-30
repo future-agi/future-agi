@@ -299,6 +299,21 @@ def oauth2_by_org_app(record: Mapping[str, object] | None) -> bool:
     )
 
 
+def record_sets_host(template: str, raw_variables: object) -> bool:
+    """Return True when the catalog record itself decides the host of template.
+
+    The host is fixed, or the record declares each variable in it with a
+    pattern of its own. A host variable without one takes any value.
+    """
+    declared = raw_variables if isinstance(raw_variables, Mapping) else {}
+    for name in _TEMPLATE_VAR_RE.findall(urlsplit(template).netloc):
+        spec = declared.get(name)
+        pattern = spec.get("pattern") if isinstance(spec, Mapping) else None
+        if not isinstance(pattern, str) or not pattern:
+            return False
+    return True
+
+
 def parse_url_variables(
     template: str, raw_variables: Mapping[str, object] | None
 ) -> dict[str, URLVariable]:

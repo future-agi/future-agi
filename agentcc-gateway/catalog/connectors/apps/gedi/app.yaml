@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gedi
+version: 1.0.0
+name: Gedi
+description: Read connected social analytics and prepare paused Instagram automation drafts. Gedi OAuth required.
+vendor:
+  name: Gedi
+  domains:
+  - gedi.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.gedi.dev/gedi-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gedi.dev/gedi-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

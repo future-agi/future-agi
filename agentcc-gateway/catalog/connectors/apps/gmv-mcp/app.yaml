@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gmv-mcp
+version: 1.0.0
+name: GMV Ecommerce Tools Directory
+description: Search verified ecommerce AI tools, skills, checked pricing, alternatives, and task guides.
+vendor:
+  name: GMV Ecommerce Tools Directory
+  domains:
+  - gmv.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://gmv.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gmv.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

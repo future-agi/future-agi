@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rillow
+version: 1.0.0
+name: Rillow
+description: Keyword research, Google's top 10 pages, a content plan and daily rank tracking for your AI agent
+vendor:
+  name: Rillow
+  domains:
+  - rillow.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://rillow.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rillow.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -13,6 +13,12 @@ func (s *Server) SetBudgetLevelSpend(spend func(orgID, level, key, period string
 	s.budgetLevelSpend = spend
 }
 
+// SetBudgetLevelModelSpend lets limits report spend for one model without
+// substituting the key's cumulative spend.
+func (s *Server) SetBudgetLevelModelSpend(spend func(orgID, level, key, period, model string) (usd float64, known bool)) {
+	s.budgetLevelModelSpend = spend
+}
+
 // keyBudgetSpend is the spend and the rest of key's budget, stored under
 // budgetKey, or nil for both when the gateway does not know the spend. It
 // counts a key's calls under the key's ID and name; a budget stored under the

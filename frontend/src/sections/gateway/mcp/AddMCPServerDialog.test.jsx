@@ -64,7 +64,10 @@ describe("AddMCPServerDialog", () => {
   it("does not offer a stdio transport", () => {
     render(<AddMCPServerDialog open onClose={vi.fn()} gatewayId="default" />);
 
-    expect(screen.queryByLabelText(/Transport/)).toBeNull();
+    expect(screen.getByLabelText(/Transport/)).toHaveTextContent(
+      "Streamable HTTP",
+    );
+    expect(screen.queryByText(/stdio/i)).toBeNull();
     expect(screen.queryByLabelText(/Command/)).toBeNull();
   });
 

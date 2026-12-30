@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ideation
+version: 1.0.0
+name: Ideation
+description: Actwise Ideation helps founders benchmark startup and product ideas before they build.
+vendor:
+  name: Ideation
+  domains:
+  - actwise.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://actwise.ai/home/ideation
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://actwise.ai/home/ideation
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

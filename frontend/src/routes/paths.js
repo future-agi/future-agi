@@ -46,6 +46,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      deploymentSlack: `${ROOTS.DASHBOARD}/settings/integrations/deployment-slack`,
       webhookEndpoint: (id) =>
         `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
       workspaceWebhookEndpoint: (workspaceId, id) =>
@@ -196,6 +197,7 @@ export const paths = {
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
       accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      connectorDetail: (appId) => `${ROOTS.DASHBOARD}/gateway/connectors/${encodeURIComponent(appId)}`,
       integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
       models: `${ROOTS.DASHBOARD}/gateway/models`,
       playground: `${ROOTS.DASHBOARD}/gateway/playground`,

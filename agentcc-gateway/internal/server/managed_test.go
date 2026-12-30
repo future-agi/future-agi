@@ -97,12 +97,42 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 			(*costs)(w, r)
 			return
 		}
-		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		legacy := strings.HasSuffix(r.URL.Path, "/completions") && !strings.HasSuffix(r.URL.Path, "/chat/completions")
+		if !legacy && !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		var req models.ChatCompletionRequest
 		raw, _ := io.ReadAll(r.Body)
+		if legacy {
+			var comp models.CompletionRequest
+			_ = json.Unmarshal(raw, &comp)
+			req.Model, req.Stream = comp.Model, comp.Stream
+			u.mu.Lock()
+			u.body = string(raw)
+			u.models = append(u.models, comp.Model)
+			u.auths = append(u.auths, r.Header.Get("Authorization"))
+			u.mu.Unlock()
+			if s, ok := u.failFor.Load(comp.Model); ok {
+				w.WriteHeader(s.(int))
+				w.Write([]byte(`{"error":{"message":"upstream down","type":"server_error"}}`))
+				return
+			}
+			if s := u.status.Load(); s != 0 {
+				w.WriteHeader(int(s))
+				w.Write([]byte(`{"error":{"message":"upstream down","type":"server_error"}}`))
+				return
+			}
+			if comp.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: {\"id\":\"c1\",\"object\":\"text_completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"text\":\"hi\",\"finish_reason\":\"stop\"}]}\n\n", comp.Model)
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"id":"c1","object":"text_completion","model":%q,"choices":[{"index":0,"text":"hi","finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":1,"total_tokens":1001}}`, comp.Model)
+			return
+		}
 		_ = json.Unmarshal(raw, &req)
 		r.Body = io.NopCloser(bytes.NewReader(raw)) // for a script
 		u.mu.Lock()

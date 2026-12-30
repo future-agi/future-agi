@@ -45,6 +45,7 @@ _SPANS_TABLE_DDL = """
 CREATE TABLE IF NOT EXISTS spans (
     id String,
     trace_id String,
+    trace_session_id Nullable(UUID),
     project_id UUID,
     start_time DateTime64(3, 'UTC'),
     created_at DateTime64(3, 'UTC'),
@@ -53,6 +54,18 @@ CREATE TABLE IF NOT EXISTS spans (
 )
 ENGINE = ReplacingMergeTree(_version, is_deleted)
 ORDER BY (project_id, start_time, id)
+"""
+
+# Same columns, engine and key as v2/schema/019_id_remap.sql. The eval monitor
+# statements resolve session ids through it.
+_SESSION_REMAP_DDL = """
+CREATE TABLE IF NOT EXISTS trace_session_id_remap (
+    old_id UUID,
+    new_id UUID,
+    version DateTime64(6, 'UTC') DEFAULT now64(6, 'UTC')
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY old_id
 """
 
 _EVAL_METRICS_HOURLY_DDL = """
@@ -81,6 +94,7 @@ def ch_pass_rate_store(settings, custom_eval_config):
         try:
             _ensure_ch_eval_logger_table(http)
             http.command(_SPANS_TABLE_DDL)
+            http.command(_SESSION_REMAP_DDL)
             http.command(_EVAL_METRICS_HOURLY_DDL)
 
             def seed_bucket(

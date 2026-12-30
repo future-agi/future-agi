@@ -982,6 +982,8 @@ class DashboardQuerySeriesPointSerializer(serializers.Serializer):
 class DashboardQuerySeriesSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     data = DashboardQuerySeriesPointSerializer(many=True)
+    # Whole-window value of the series (exact trace reads only).
+    aggregate_value = serializers.FloatField(allow_null=True, required=False)
 
 
 class DashboardQueryMetricResultSerializer(serializers.Serializer):
@@ -1079,6 +1081,7 @@ class DashboardQueryResultSerializer(serializers.Serializer):
     query_cached = serializers.BooleanField(required=False)
     query_refresh_failed = serializers.BooleanField(required=False)
     query_refreshing = serializers.BooleanField(required=False)
+    query_queued = serializers.BooleanField(required=False)
     query_snapshot_version_ceiling = serializers.IntegerField(
         min_value=1, required=False
     )

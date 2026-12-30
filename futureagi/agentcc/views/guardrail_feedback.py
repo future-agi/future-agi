@@ -2,9 +2,10 @@ from collections import defaultdict
 
 import structlog
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccRequestLog
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
@@ -54,6 +55,14 @@ class AgentccGuardrailFeedbackViewSet(
     serializer_class = AgentccGuardrailFeedbackSerializer
     queryset = AgentccGuardrailFeedback.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read feedback, not answer for the reviewer.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _workspace_scoped_queryset(self):
         qs = super().get_queryset()

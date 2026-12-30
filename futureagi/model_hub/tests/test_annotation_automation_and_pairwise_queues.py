@@ -514,7 +514,9 @@ class TestEvaluateActionRuleOutcome:
             conditions={"scope": {"project_id": str(project.pk)}},
             created_by=user,
         )
-        selection = SimpleNamespace(ids=["t1", "t2", "t3"], total_matching=3)
+        selection = automation_destinations.RuleBatch(
+            ids=["t1", "t2", "t3"], matched=3, sampled=3
+        )
         target = "model_hub.services.automation_actions"
         with (
             patch(

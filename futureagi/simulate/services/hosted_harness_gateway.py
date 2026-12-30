@@ -10226,7 +10226,9 @@ class HostedHarnessGateway:
                 # A validation certifies the pair and runs nothing.
                 steps = list(bundle_steps)
                 if certify and (
-                    solvability := _solvability_step(job, dispatch_payload)
+                    solvability := _solvability_step(
+                        job, dispatch_payload, simulator_env=simulator_env
+                    )
                 ):
                     steps.append(solvability)
                     solvability_scheduled = True
@@ -10367,10 +10369,15 @@ class HostedHarnessGateway:
                     )
                     solvability = (
                         _solvability_step(
-                            job, dispatch_payload, contract=fallback_contract
+                            job,
+                            dispatch_payload,
+                            simulator_env=simulator_env,
+                            contract=fallback_contract,
                         )
                         if fallback_contract
-                        else _solvability_step(job, dispatch_payload)
+                        else _solvability_step(
+                            job, dispatch_payload, simulator_env=simulator_env
+                        )
                     )
                     if solvability is not None and (
                         needs_solvability_check
@@ -16872,10 +16879,35 @@ def _authoring_archive_has_complete_solvability_coverage(body: bytes | None) -> 
     return _is_solvability_coverage_complete(doc)
 
 
+def _solvability_model(simulator_env: Mapping[str, str]) -> str | None:
+    """Select the active sandbox-allowed model for ``fi.alk.harness.cli solvability``.
+
+    Derived directly from ``_sandbox_model_allowlist(simulator_env)`` so the
+    ``--model`` passed to solvability can never drift outside the ephemeral
+    sandbox key's ``AllowedModels``. Prefers ``ALK_HOSTED_AGENTCC_MODEL`` (when
+    configured in the allowlist), then ``ALK_HARNESS_MODEL`` (preserving
+    production's authoring/harness model default when unset while picking
+    ``vertex_ai/gemini-3.8-flash`` on dev), then the first non-empty allowlist
+    entry (``SIMULATOR_LLM_MODEL``). Returns ``None`` when the allowlist has no
+    models (e.g. CLI-harness runs with empty ``simulator_env``).
+    """
+    allowlist = [m for m in _sandbox_model_allowlist(simulator_env) if m]
+    if not allowlist:
+        return None
+    for candidate in (
+        str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
+        str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
+    ):
+        if candidate and candidate in allowlist:
+            return candidate
+    return allowlist[0]
+
+
 def _solvability_step(
     job: HostedHarnessJob,
     payload: Mapping[str, Any] | None,
     *,
+    simulator_env: Mapping[str, str],
     contract: Mapping[str, Any] | None = None,
 ) -> SandboxCommandStep | None:
     """Post-seal pass@k solvability command for non-live CUA environments.
@@ -16898,10 +16930,17 @@ def _solvability_step(
         return None
     if has_live_sites(payload, contract=effective_contract, is_payload=True):
         return None
+    model = _solvability_model(simulator_env)
+    if not model:
+        structlog_logger.info(
+            "solvability_skipped_no_allowed_model",
+            job_id=str(getattr(job, "id", "")),
+        )
+        return None
     return SandboxCommandStep(
         "python -m fi.alk.harness.cli solvability "
         "--authoring /work/authoring --source /work/source "
-        "--k 4 --per-category 2 --model vertex_ai/gemini-3.7-flash "
+        f"--k 4 --per-category 2 --model {shlex.quote(model)} "
         "--budget-seconds 1800",
         harness=True,
     )

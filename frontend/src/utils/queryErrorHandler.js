@@ -36,16 +36,20 @@ const _extractParts = (result) => {
 const extractErrorMessage = (result) =>
   _extractParts(result) || "Something went wrong";
 
+// meta.errorHandled: true, or a function of the error for a caller that
+// reports only some failures itself.
+const reportedByCaller = (owner, error) => {
+  const handled = owner?.options?.meta?.errorHandled;
+  return typeof handled === "function" ? handled(error) : Boolean(handled);
+};
+
 // The app's QueryCache and MutationCache onError: toasts a failed read or
 // write unless its caller reports the failure itself (meta.errorHandled).
 export const handleError = (error, variable, context, mutation) => {
   if (error?.statusCode == RESPONSE_CODES.LIMIT_REACHED) return;
   // The axios layer already sends the tab to the waitlist screen.
   if (isWaitlistedError(error)) return;
-  if (
-    mutation?.options?.meta?.errorHandled ||
-    variable?.options?.meta?.errorHandled
-  )
+  if (reportedByCaller(mutation, error) || reportedByCaller(variable, error))
     return;
   // The workspace recovery explains this refusal (one info line). If it ends
   // without a line of its own, the usual toast is shown after all.

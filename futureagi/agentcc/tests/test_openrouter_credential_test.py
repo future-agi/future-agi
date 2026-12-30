@@ -526,7 +526,7 @@ def test_a_typed_key_perplexity_rejects_is_called_refused():
 
     assert response.status_code == 502
     assert response.data["code"] == "provider_auth_rejected"
-    assert asked.call_args.args == ("https://api.perplexity.ai/v1/models",)
+    assert asked.call_args.args == ("https://api.perplexity.ai/orchestrator/v1/models",)
     session.get.assert_not_called()
 
 

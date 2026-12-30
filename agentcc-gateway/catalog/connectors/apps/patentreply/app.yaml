@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: patentreply
+version: 1.0.0
+name: PatentReply
+description: The USPTO prosecution record for your AI. Connect once and work any U.S. patent application.
+vendor:
+  name: PatentReply
+  domains:
+  - patentreply.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.patentreply.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.patentreply.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

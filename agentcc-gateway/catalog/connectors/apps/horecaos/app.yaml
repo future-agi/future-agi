@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: horecaos
+version: 1.0.0
+name: HoReCaOS
+description: 'Run your restaurant from your AI: sales, menu, stock, reservations, staff, invoices, reviews.'
+vendor:
+  name: HoReCaOS
+  domains:
+  - horecaos.org
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://horecaos.org
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://horecaos.org
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

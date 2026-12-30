@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: whale-data
+version: 1.0.0
+name: Deep Blue Alpha — Ethereum Whale Data
+description: 'Live Ethereum whale flows: token activity, top tokens, latest moves, Whale Sentiment Index.'
+vendor:
+  name: Deep Blue Alpha — Ethereum Whale Data
+  domains:
+  - deepbluealpha.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://deepbluealpha.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deepbluealpha.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

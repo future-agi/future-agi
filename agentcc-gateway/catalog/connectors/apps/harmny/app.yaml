@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: harmny
+version: 1.0.0
+name: Harmny
+description: Harmny career frameworks, competencies, goals, org metrics and tasks as live context in MCP clients.
+vendor:
+  name: Harmny
+  domains:
+  - harmny.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://harmny.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://harmny.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

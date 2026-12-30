@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: apisign
+version: 1.0.0
+name: APISign
+description: Send documents for legally binding e-signature and manage the reusable templates behind them.
+vendor:
+  name: APISign
+  domains:
+  - apisign.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://apisign.io/docs/api/mcp?ref=mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://apisign.io/docs/api/mcp?ref=mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

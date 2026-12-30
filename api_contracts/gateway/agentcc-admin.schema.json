@@ -2079,6 +2079,12 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "signing_secret": {
+          "type": "string"
+        },
+        "routing_key": {
+          "type": "string"
         }
       }
     },
@@ -3235,6 +3241,7 @@
       "required": [
         "enabled",
         "org_enabled",
+        "access_default",
         "servers",
         "sessions",
         "tools",
@@ -3247,6 +3254,10 @@
         },
         "org_enabled": {
           "type": "boolean"
+        },
+        "access_default": {
+          "type": "string",
+          "enum": ["deny", "allow"]
         },
         "servers": {
           "type": "array",

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: vixai-connect
+version: 1.0.0
+name: VixAI Connect
+description: Create, review, publish and schedule Instagram images, carousels and Reels with AI assistants.
+vendor:
+  name: VixAI Connect
+  domains:
+  - vixai.app
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://vixai.app/en/developers/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://vixai.app/en/developers/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

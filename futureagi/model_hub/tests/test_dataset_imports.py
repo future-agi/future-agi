@@ -683,7 +683,8 @@ REFUSED_SHEET_BODIES = [
     # The same sessions body with nothing unknown at the top level.
     (
         lambda a, p: _sessions_body(p),
-        {"source": ["filters", "window"], "target": ["dataset_id"]},
+        # The window is declared now (TH-16381); sessions filters are not.
+        {"source": ["filters"], "target": ["dataset_id"]},
     ),
     # A sessions source is declared now, but not past the Observe selection
     # cap of 200 ids.

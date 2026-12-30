@@ -309,6 +309,36 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 "Prompt version not found or not accessible."
             ) from e
 
+    def _validate_agent_version(self, data):
+        """Accept only a version of the chosen agent in the caller's organization."""
+        version_id = data.get("agent_definition_version_id")
+        if not version_id:
+            return
+        request = self.context.get("request")
+        if not request:
+            raise serializers.ValidationError("Request context is required.")
+        from simulate.models import AgentVersion
+
+        agent_definition_id = data.get("agent_definition_id")
+        organization = request_organization(request)
+        if (
+            organization is None
+            or not agent_definition_id
+            or not AgentVersion.objects.filter(
+                id=version_id,
+                agent_definition_id=agent_definition_id,
+                deleted=False,
+                organization=organization,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {
+                    "agent_definition_version_id": (
+                        "Agent version not found or not accessible."
+                    )
+                }
+            )
+
     def validate(self, data):
         """Cross-field validation — absorbs Phase 0 checks 0.1.1 – 0.1.3."""
         kind = data.get("kind", Scenarios.ScenarioTypes.DATASET)
@@ -335,6 +365,8 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                     )
                 }
             )
+
+        self._validate_agent_version(data)
 
         if kind == Scenarios.ScenarioTypes.GRAPH:
             if not data.get("generate_graph") and not data.get("graph"):

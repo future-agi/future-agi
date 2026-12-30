@@ -206,7 +206,7 @@ func TestSecretsGuardrail_MultipartRedactionPreservesNonTextParts(t *testing.T) 
 	}
 }
 
-func TestSecretsGuardrail_ResponseNotMutatedByActionRedact(t *testing.T) {
+func TestSecretsGuardrail_ResponseRedactionRequiresPostRewrite(t *testing.T) {
 	token := "sk-proj-" + strings.Repeat("Synthetic9", 3)
 	raw, _ := json.Marshal("Reply with " + token)
 	input := &guardrails.CheckInput{
@@ -217,37 +217,20 @@ func TestSecretsGuardrail_ResponseNotMutatedByActionRedact(t *testing.T) {
 	}
 
 	g := New(map[string]interface{}{"types": []interface{}{"openai_key"}})
-	r := g.Check(context.Background(), input)
-	if r.Pass {
+	result := g.Check(context.Background(), input)
+	if result.Pass {
 		t.Fatal("expected detection")
 	}
 	if string(input.Response.Choices[0].Message.Content) != string(raw) {
-		t.Fatalf("output stage must not be mutated: got %s, want %s", input.Response.Choices[0].Message.Content, raw)
+		t.Fatalf("direct output check must not mutate the response: got %s, want %s", input.Response.Choices[0].Message.Content, raw)
 	}
 
-	// Post-stage checks also receive the original request alongside the reply.
-	input.Request = makeInput("Summarize the message").Request
-	for _, tc := range []struct {
-		name   string
-		action guardrails.Action
-	}{
-		{"redact", guardrails.ActionRedact},
-		{"configured_mask", guardrails.ActionBlock},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			action := tc.action
-			input.Action = action
-			check := g
-			if action == guardrails.ActionBlock {
-				check = New(map[string]interface{}{"remediation": "mask"})
-			}
-			result := check.Check(context.Background(), input)
-			if result.Pass || result.Score <= 0 {
-				t.Fatal("expected a response match when the request is also present")
-			}
-			if string(input.Response.Choices[0].Message.Content) != string(raw) {
-				t.Fatal("post-stage scan changed the response")
-			}
-		})
+	input.RewriteResponse = true
+	result = g.Check(context.Background(), input)
+	if result.Pass {
+		t.Fatal("expected a response match")
+	}
+	if got := string(input.Response.Choices[0].Message.Content); got == string(raw) || strings.Contains(got, token) {
+		t.Fatalf("post-stage rewrite retained the token: %s", got)
 	}
 }

@@ -220,13 +220,9 @@ export default function AgentListView({ embedded = false }) {
 
   const handleRowClick = useCallback(
     (row) => {
-      if (!row?.activeVersionId) {
-        navigate(`/dashboard/agents/playground/${row.id}/build`);
-      } else {
-        navigate(
-          `/dashboard/agents/playground/${row.id}/build?version=${row.activeVersionId}`,
-        );
-      }
+      // No `?version=`: the list's version id is the newest version, not the
+      // active one after a rollback. The playground opens the active version.
+      navigate(`/dashboard/agents/playground/${row.id}/build`);
     },
     [navigate],
   );

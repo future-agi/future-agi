@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: joyrise
+version: 1.0.0
+name: Joyrise
+description: Joyrise writes and publishes SEO articles on your website. Set it up and read results from chat.
+vendor:
+  name: Joyrise
+  domains:
+  - joyrise.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://joyrise.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://joyrise.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

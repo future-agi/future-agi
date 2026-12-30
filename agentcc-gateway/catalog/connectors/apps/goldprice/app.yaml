@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: goldprice
+version: 1.0.0
+name: goldprice.dev
+description: Spot and futures prices for gold, silver, copper, platinum and palladium.
+vendor:
+  name: goldprice.dev
+  domains:
+  - goldprice.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://goldprice.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://goldprice.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
