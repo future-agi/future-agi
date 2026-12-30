@@ -162,7 +162,7 @@ from agentcc.serializers.provider_credential import (
     unencodable_text_error,
     validated_service_account_json,
 )
-from agentcc.services import mcp_admin
+from agentcc.services import mcp_admin, mcp_revisions
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
@@ -4081,7 +4081,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 del servers[server_id]
                 allow_server_removal(server_id)
                 revoke_server_credentials(org, server_id)
-                cfg.mcp = {**mcp_cfg, "servers": servers}
+                mcp_cfg = {**mcp_cfg, "servers": servers}
+                # A server added later under the same ID must not be held to
+                # the tool pins of the one removed.
+                if pins := mcp_revisions.pins_of(mcp_cfg):
+                    mcp_revisions.set_pins(mcp_cfg, pins)
+                cfg.mcp = mcp_cfg
 
             try:
                 new_config, synced = self._update_mcp_servers(
