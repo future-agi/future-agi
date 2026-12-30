@@ -1,4 +1,4 @@
-"""Zero-DB unit tests for TH-16855, TH-16858 (A & B), and TH-16859 #6."""
+"""Zero-DB unit tests for runs list cost, last-run freshness and draft edits."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ from simulate.signals import _evidence_import_case_ws_notify
 from simulate.utils.websocket_notifications import EnvironmentUpdateResource
 
 # ---------------------------------------------------------------------------
-# TH-16855: Runs list tokens & cost/credits
+# Runs list tokens & cost/credits
 # ---------------------------------------------------------------------------
 
 
@@ -370,7 +370,9 @@ def test_run_test_executions_view_attaches_batched_total_tokens_and_cost():
 
     with (
         patch.object(run_test_views, "request_organization", return_value=org),
-        patch.object(run_test_views, "run_test_workspace_filter", return_value=MagicMock()),
+        patch.object(
+            run_test_views, "run_test_workspace_filter", return_value=MagicMock()
+        ),
         patch.object(run_test_views, "get_object_or_404", return_value=rt),
         patch.object(run_test_views, "user_executions", return_value=mock_exec_qs),
         patch.object(
@@ -381,17 +383,13 @@ def test_run_test_executions_view_attaches_batched_total_tokens_and_cost():
         patch.object(
             run_test_views.ExtendedPageNumberPagination,
             "get_paginated_response",
-            side_effect=lambda data: SimpleNamespace(data={"results": data, "count": len(data)}),
+            side_effect=lambda data: SimpleNamespace(
+                data={"results": data, "count": len(data)}
+            ),
         ),
-        patch.object(
-            run_test_views, "hosted_receipt_outcomes", return_value={}
-        ),
-        patch.object(
-            run_test_views, "run_version_labels", return_value={}
-        ),
-        patch.object(
-            run_test_views, "default_baseline_candidates", return_value={}
-        ),
+        patch.object(run_test_views, "hosted_receipt_outcomes", return_value={}),
+        patch.object(run_test_views, "run_version_labels", return_value={}),
+        patch.object(run_test_views, "default_baseline_candidates", return_value={}),
         patch.object(
             run_test_views,
             "run_verdict_summaries",
@@ -460,7 +458,7 @@ def test_reverse_one_to_one_cache_avoids_db_lookup_for_hosted_harness_job():
 
 
 # ---------------------------------------------------------------------------
-# TH-16858 A: Environments last_run stop/status_reason + last_completed_run
+# Environments last_run stop/status_reason + last_completed_run
 # ---------------------------------------------------------------------------
 
 
@@ -752,7 +750,7 @@ def test_environment_rows_deduplicates_last_and_last_completed_execution_ids():
 
 
 # ---------------------------------------------------------------------------
-# TH-16858 B: EvidenceImportCase WS signal + bulk transition notifications
+# EvidenceImportCase WS signal + bulk transition notifications
 # ---------------------------------------------------------------------------
 
 
@@ -912,7 +910,7 @@ def test_evidence_drafts_schedule_import_update_emits_evidence_import_event():
 
 
 # ---------------------------------------------------------------------------
-# TH-16859 #6: Non-behavioural draft edits (must_pass) preserve proved view
+# Non-behavioural draft edits (must_pass) preserve proved view
 # ---------------------------------------------------------------------------
 
 

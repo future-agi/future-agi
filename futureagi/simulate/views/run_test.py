@@ -7041,7 +7041,9 @@ class RunTestExecutionsView(APIView):
                     .values("test_execution_id")
                     .annotate(
                         total_tokens=Sum(
-                            _safe_json_float("conversation_metrics_data", "total_tokens")
+                            _safe_json_float(
+                                "conversation_metrics_data", "total_tokens"
+                            )
                         )
                     )
                 )

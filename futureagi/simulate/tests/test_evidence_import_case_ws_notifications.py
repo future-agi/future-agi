@@ -1,4 +1,4 @@
-"""Tests for EVIDENCE_IMPORT WebSocket notifications on EvidenceImportCase transitions (TH-16858 B)."""
+"""Tests for EVIDENCE_IMPORT WebSocket notifications on EvidenceImportCase transitions."""
 
 from __future__ import annotations
 

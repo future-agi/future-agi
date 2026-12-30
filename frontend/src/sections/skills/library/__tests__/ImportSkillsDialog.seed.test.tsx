@@ -49,7 +49,7 @@ const bundle = (name = "refund-policy") => ({
   checks: { summary: { errors: 0, warnings: 0, infos: 0 }, items: [] },
 });
 
-describe("ImportSkillsDialog initialUploadSeed (TH-16850)", () => {
+describe("ImportSkillsDialog initialUploadSeed", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.limits.mockReturnValue({ data: {} });

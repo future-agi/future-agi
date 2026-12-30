@@ -4129,8 +4129,12 @@ def test_agentcc_probe_resolves_separate_us_eu_dev_defaults(
     )
 
     _clear_agentcc_default_config(monkeypatch, settings)
-    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com")
-    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com")
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com"
+    )
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com"
+    )
     monkeypatch.setenv(
         "AGENTCC_DEFAULT_BASE_URL_DEV", "https://gateway.dev.futureagi.com"
     )

@@ -1,4 +1,4 @@
-"""Tests for total_tokens and cost fields on GET /simulate/run-tests/{id}/executions/ (TH-16855)."""
+"""Tests for total_tokens and cost fields on GET /simulate/run-tests/{id}/executions/."""
 
 from __future__ import annotations
 
@@ -180,7 +180,9 @@ def test_runs_list_returns_total_tokens_and_cost_matching_run_detail(
         conversation_metrics_data={},
     )
 
-    with patch("simulate.selectors.run_cost.is_cloud_billing_active", return_value=True):
+    with patch(
+        "simulate.selectors.run_cost.is_cloud_billing_active", return_value=True
+    ):
         expected_detail_cost = run_cost_summary(hosted_exec, run_job)
         response = auth_client.get(
             f"/simulate/run-tests/{run_test.id}/executions/",
@@ -258,7 +260,9 @@ def test_runs_list_tokens_and_cost_do_not_introduce_n_plus_one_queries(
 
     url = f"/simulate/run-tests/{run_test.id}/executions/?limit=20"
     headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
-    with patch("simulate.selectors.run_cost.is_cloud_billing_active", return_value=True):
+    with patch(
+        "simulate.selectors.run_cost.is_cloud_billing_active", return_value=True
+    ):
         with CaptureQueriesContext(connection) as small:
             resp_small = auth_client.get(url, **headers)
         assert resp_small.status_code == status.HTTP_200_OK

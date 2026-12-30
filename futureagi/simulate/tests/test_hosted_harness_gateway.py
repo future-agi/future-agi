@@ -938,8 +938,12 @@ def test_agentcc_egress_and_model_host_use_regional_deployment_config(
         "FUTUREAGI_CLOUD_GATEWAY_URL",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com")
-    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com")
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com"
+    )
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com"
+    )
     monkeypatch.setenv(
         "AGENTCC_DEFAULT_BASE_URL_DEV", "https://gateway.dev.futureagi.com"
     )
@@ -955,9 +959,7 @@ def test_agentcc_egress_and_model_host_use_regional_deployment_config(
     assert _is_model_api_host("crm.example.com") is False
 
 
-def test_agentcc_egress_and_model_host_honor_hosted_gateway_env(
-    monkeypatch, settings
-):
+def test_agentcc_egress_and_model_host_honor_hosted_gateway_env(monkeypatch, settings):
     from simulate.services.hosted_harness_gateway import _is_model_api_host
 
     for name in (

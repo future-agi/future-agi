@@ -1,4 +1,4 @@
-"""Tests for environment list last_run stop/status_reason and last_completed_run (TH-16858 A)."""
+"""Tests for environment list last_run stop/status_reason and last_completed_run."""
 
 from __future__ import annotations
 

@@ -1,9 +1,9 @@
 """Unit tests for sandbox log readiness-check and PostgreSQL log classification.
 
 Covers:
-- TH-16853: Readiness check statuses ``pass`` and ``warn`` / ``warning`` from
+- Readiness check statuses ``pass`` and ``warn`` / ``warning`` from
   ``finding_to_preflight_check`` do not falsely fail with ``error_count: 1``.
-- TH-16854: PostgreSQL ``LOG:`` (including routine shutdown ``logical
+- PostgreSQL ``LOG:`` (including routine shutdown ``logical
   replication launcher ... exited with exit code 1``) classifies as ``info``
   without weakening PostgreSQL ``ERROR:``/``FATAL:``/``PANIC:`` or real
   non-LOG non-zero exit code error classification.
@@ -67,7 +67,9 @@ def _preflight_logs_for_checks(monkeypatch, checks, *, preflight_status=None):
                 "sandbox_id": "sbx-read-1",
                 "started_at": started.isoformat(),
                 "finished_at": finished.isoformat(),
-                "exit_code": 0 if status == HarnessAgentVersionRuntime.PreflightStatus.PASSED else 1,
+                "exit_code": 0
+                if status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+                else 1,
                 "command_status": "finished",
             },
         },
@@ -292,11 +294,26 @@ class TestPostgresLogClassification:
     @pytest.mark.parametrize(
         ("line", "expected_level"),
         [
-            ("2026-12-29 10:15:32.123 UTC [16155] WARNING:  there is no transaction in progress", "warn"),
-            ("2026-12-29 10:15:32.123 UTC [16155] DEBUG1:  reaping dead processes", "debug"),
-            ('2026-12-29 10:15:32.123 UTC [16155] ERROR:  relation "missing" does not exist', "error"),
-            ('2026-12-29 10:15:32.123 UTC [16155] FATAL:  database "missing" does not exist', "error"),
-            ("2026-12-29 10:15:32.123 UTC [16155] PANIC:  could not locate a valid checkpoint record", "error"),
+            (
+                "2026-12-29 10:15:32.123 UTC [16155] WARNING:  there is no transaction in progress",
+                "warn",
+            ),
+            (
+                "2026-12-29 10:15:32.123 UTC [16155] DEBUG1:  reaping dead processes",
+                "debug",
+            ),
+            (
+                '2026-12-29 10:15:32.123 UTC [16155] ERROR:  relation "missing" does not exist',
+                "error",
+            ),
+            (
+                '2026-12-29 10:15:32.123 UTC [16155] FATAL:  database "missing" does not exist',
+                "error",
+            ),
+            (
+                "2026-12-29 10:15:32.123 UTC [16155] PANIC:  could not locate a valid checkpoint record",
+                "error",
+            ),
             ("UTC [16155] FATAL:  password authentication failed", "error"),
             ("ERROR:  duplicate key value violates unique constraint", "error"),
             ("FATAL:  the database system is starting up", "error"),

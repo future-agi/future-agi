@@ -372,7 +372,7 @@ describe("ShareDialog retry (R2, R3)", () => {
     expect(screen.queryByText(/Network Error/)).not.toBeInTheDocument();
   });
 
-  it("TH-16857: HTTP 403 on create stops showing Generating share link, shows permission error, and hides Retry", async () => {
+  it("HTTP 403 on create stops showing Generating share link, shows permission error, and hides Retry", async () => {
     mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
     emptyRead();
     const view = render(

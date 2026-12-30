@@ -173,7 +173,7 @@ class DefaultBaselineResponseSerializer(serializers.Serializer):
 class RunExecutionCostSummarySerializer(RunCostSummarySerializer):
     """Header-level run cost summary preserving decimal credit limits."""
 
-    max_credits = serializers.DecimalField(
+    max_credits = serializers.DecimalField(  # type: ignore[assignment]
         max_digits=12,
         decimal_places=2,
         coerce_to_string=False,

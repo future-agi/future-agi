@@ -372,7 +372,7 @@ def _eval_prompt_ast(
             and isinstance(node.args[0], (ast.List, ast.Tuple))
         ):
             sep = node.func.value.value
-            parts: list[tuple[str, str]] = []
+            joined: list[tuple[str, str]] = []
             has_literal = False
             has_skill = False
             for index, elt in enumerate(node.args[0].elts):
@@ -380,11 +380,11 @@ def _eval_prompt_ast(
                 if evaluated is None:
                     return None
                 if index > 0 and sep:
-                    parts.append(("literal", sep))
-                parts.extend(evaluated[0])
+                    joined.append(("literal", sep))
+                joined.extend(evaluated[0])
                 has_literal = has_literal or evaluated[1]
                 has_skill = has_skill or evaluated[2]
-            return parts, has_literal or bool(node.args[0].elts), has_skill
+            return joined, has_literal or bool(node.args[0].elts), has_skill
         formatted = _format_call_placeholder(node)
         if formatted is None:
             return None

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cleanExtractedPrompt } from "../promptText";
 
 describe("cleanExtractedPrompt", () => {
-  it("cleans the TH-16852 reproduction Python concatenation with _load_skill", () => {
+  it("cleans the reported Python concatenation with _load_skill", () => {
     const raw =
       '"You are a senior Billing & Revenue Operations specialist.\\n"' +
       ' + _load_skill("refund-policy") + ' +

@@ -1609,8 +1609,7 @@ def test_clean_extracted_prompt_handles_multiline_adjacent_parenthesized_and_joi
 
     joined = '"\\n\\n".join(["Intro.", _load_skill("refund-policy"), "Outro."])'
     assert (
-        clean_extracted_prompt(joined)
-        == "Intro.\n\n[Skill: refund-policy]\n\nOutro."
+        clean_extracted_prompt(joined) == "Intro.\n\n[Skill: refund-policy]\n\nOutro."
     )
 
     assert clean_extracted_prompt('_load_skill("refund-policy")') == (
@@ -1764,9 +1763,7 @@ def test_fill_version_prompt_cleans_source_prompt_unit(monkeypatch):
         "filter",
         lambda **kwargs: _FakeVersionQS(),
     )
-    monkeypatch.setattr(
-        service, "merged_snapshot", lambda **kwargs: {"merged": kwargs}
-    )
+    monkeypatch.setattr(service, "merged_snapshot", lambda **kwargs: {"merged": kwargs})
 
     fake_version = types.SimpleNamespace(id=uuid.uuid4(), description="")
     service._fill_version_prompt(

@@ -2227,8 +2227,8 @@ def draft_rows(environment: HostedHarnessJob):
     if not drafts_apply(environment):
         return None
     head = environment_head(environment)
-    draft = fresh_draft(head, "suite")
-    if draft is None:
+    draft = fresh_draft(head, "suite") if head is not None else None
+    if head is None or draft is None:
         return None
     documents = draft.documents or {}
     pairs = documents.get("pairs") or []
