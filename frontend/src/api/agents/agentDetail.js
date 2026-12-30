@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   queryOptions,
   useMutation,
@@ -573,9 +574,10 @@ const hasActiveEnvLastRun = (data) =>
   );
 
 const isRunEvent = (event) =>
-  event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
-  (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
-    event.environment_id !== event.job_id);
+  Boolean(event) &&
+  (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+    (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+      event.environment_id !== event.job_id));
 
 const isRunOfListedEnvironment = (event, data) =>
   (data?.results ?? []).some((row) =>
@@ -599,23 +601,39 @@ const agentEnvironmentsStatusSignature = (data) =>
 export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(agentId && enabled);
+  const detailRefreshAgentRef = useRef(null);
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     dedupeKey: agentKeys.environments(agentId),
-    matches: (event) =>
-      isRunEvent(event)
-        ? isRunOfListedEnvironment(
-            event,
-            queryClient.getQueryData(agentKeys.environments(agentId)),
-          )
-        : event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
-          event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
-          event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW ||
-          event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT,
-    onInvalidate: () => {
+    matches: (event) => {
+      if (isRunEvent(event)) {
+        return isRunOfListedEnvironment(
+          event,
+          queryClient.getQueryData(agentKeys.environments(agentId)),
+        );
+      }
+      const matched =
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT;
+      if (matched) detailRefreshAgentRef.current = agentId;
+      return matched;
+    },
+    onInvalidate: (event) => {
+      const refreshDetail =
+        detailRefreshAgentRef.current === agentId ||
+        event?.type !== "environment_update" ||
+        !isRunEvent(event.data);
+      detailRefreshAgentRef.current = null;
       queryClient.invalidateQueries({
         queryKey: agentKeys.environments(agentId),
       });
+      if (refreshDetail) {
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        });
+      }
     },
   });
 
