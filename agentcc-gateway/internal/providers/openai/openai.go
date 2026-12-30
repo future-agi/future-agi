@@ -245,6 +245,17 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 		reqCopy.N = nil
 	}
 	if p.isGroq() {
+		for _, message := range reqCopy.Messages {
+			if message.Role == "assistant" && message.ReasoningContent != "" {
+				reqCopy.Messages = slices.Clone(reqCopy.Messages)
+				for j := range reqCopy.Messages {
+					if reqCopy.Messages[j].Role == "assistant" {
+						reqCopy.Messages[j].ReasoningContent = ""
+					}
+				}
+				break
+			}
+		}
 		p.normalizeGroqThinking(&reqCopy)
 	}
 	if p.acceptsMessagePrefix() {

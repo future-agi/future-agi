@@ -206,3 +206,28 @@ func TestResponsesToChat_ExtractsReasoningSummary(t *testing.T) {
 		t.Fatalf("Content = %q, want 42", got)
 	}
 }
+
+func TestGroqPrepareChatRequestStripsAssistantReasoningContentWithoutMutatingCaller(t *testing.T) {
+	p, err := New("groq", config.ProviderConfig{BaseURL: "https://api.groq.com/openai/v1", Type: "groq", APIKey: "k"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	req := &models.ChatCompletionRequest{
+		Model: "qwen/qwen3-32b",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"hi"`)},
+			{Role: "assistant", Content: json.RawMessage(`"answer"`), ReasoningContent: "private reasoning"},
+			{Role: "assistant", Content: json.RawMessage(`"second"`), ReasoningContent: "more reasoning"},
+		},
+	}
+	out := p.prepareChatRequest(req, false)
+	for i, message := range out.Messages {
+		if message.Role == "assistant" && message.ReasoningContent != "" {
+			t.Fatalf("out.Messages[%d].ReasoningContent = %q, want empty", i, message.ReasoningContent)
+		}
+	}
+	if req.Messages[1].ReasoningContent != "private reasoning" || req.Messages[2].ReasoningContent != "more reasoning" {
+		t.Fatalf("caller messages mutated: %+v", req.Messages)
+	}
+}

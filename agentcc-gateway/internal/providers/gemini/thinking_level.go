@@ -85,6 +85,7 @@ func fitLevel(tc *geminiThinkingConfig, model string, vertexAI bool) (changed bo
 		}
 		changed = fit != tc.ThinkingLevel
 		tc.ThinkingLevel = fit
+		tc.ThinkingBudget = nil
 		return changed
 	}
 	return false

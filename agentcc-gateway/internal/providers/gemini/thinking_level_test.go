@@ -94,3 +94,20 @@ func TestGeminiGetsALevelThatItsModelHas(t *testing.T) {
 		}
 	}
 }
+
+func TestFitLevelClearsBudgetForGemini3AndKeepsBoundedBudgetFor25(t *testing.T) {
+	levelConfig := &geminiThinkingConfig{IncludeThoughts: true, ThinkingLevel: "high", ThinkingBudget: func() *int { n := 64000; return &n }()}
+	fitLevel(levelConfig, "gemini-3.1-pro", false)
+	if levelConfig.ThinkingBudget != nil || levelConfig.ThinkingLevel != "high" {
+		t.Fatalf("Gemini 3 config = %+v, want level=high budget=nil", levelConfig)
+	}
+	for _, level := range []string{"low", "medium", "high"} {
+		t.Run(level, func(t *testing.T) {
+			c := &geminiThinkingConfig{IncludeThoughts: true, ThinkingLevel: level}
+			fitLevel(c, "gemini-2.5-flash", false)
+			if c.ThinkingLevel != "" || c.ThinkingBudget == nil || *c.ThinkingBudget <= 0 || *c.ThinkingBudget > 24576 {
+				t.Fatalf("Gemini 2.5 config = %+v, want bounded budget", c)
+			}
+		})
+	}
+}

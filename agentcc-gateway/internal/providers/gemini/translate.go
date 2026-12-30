@@ -818,19 +818,27 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 				switch strings.ToLower(strings.TrimSpace(obj.Type)) {
 				case "disabled":
 					tc.ThinkingLevel = "none"
-					zero := 0
-					tc.ThinkingBudget = &zero
+					tc.IncludeThoughts = false
+					tc.ThinkingBudget = nil
 					set = true
 				case "enabled":
-					if obj.BudgetTokens != nil {
-						b := *obj.BudgetTokens
-						tc.ThinkingBudget = &b
-					} else {
+					tc.ThinkingBudget = nil
+					if obj.BudgetTokens == nil {
 						tc.ThinkingLevel = "medium"
+					} else if *obj.BudgetTokens <= 0 {
+						tc.ThinkingLevel = "none"
+						tc.IncludeThoughts = false
+					} else if *obj.BudgetTokens <= 2048 {
+						tc.ThinkingLevel = "low"
+					} else if *obj.BudgetTokens <= 12288 {
+						tc.ThinkingLevel = "medium"
+					} else {
+						tc.ThinkingLevel = "high"
 					}
 					set = true
 				case "adaptive":
 					tc.ThinkingLevel = "medium"
+					tc.ThinkingBudget = nil
 					set = true
 				}
 			}
