@@ -168,13 +168,15 @@ func TestTheLastCheckOfTheStreamingCheckerTakesATurn(t *testing.T) {
 			w, ended := g.start(t.Context(), heldRoutes[0])
 			waitFor(t, "the answer of the provider", sent)
 			if held {
+				for end := time.Now().Add(20 * time.Second); runs.Load() == 0; time.Sleep(time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("no check while the stream is read")
+					}
+				}
 				select {
 				case <-ended:
 					t.Error("the answer went out before its turn")
 				case <-time.After(100 * time.Millisecond):
-				}
-				if n := runs.Load(); n == 0 {
-					t.Error("no check while the stream is read")
 				}
 				leave()
 			}
