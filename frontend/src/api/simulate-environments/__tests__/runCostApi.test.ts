@@ -134,7 +134,7 @@ describe("run budgets API helpers", () => {
     // RunCostDetailSerializer (simulate/serializers/harness_job.py). Usage
     // reported during a run sends no update, nor does an Epoch's check run.
     const cost = (
-      state: RunCostDetailApi["state"],
+      state: NonNullable<RunCostDetailApi>["state"],
       credits: number,
     ): RunCostDetailApi => ({
       credits,

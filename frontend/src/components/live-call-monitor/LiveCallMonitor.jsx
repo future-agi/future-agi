@@ -24,7 +24,7 @@ import {
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
-import Iconify from "src/components/iconify";
+import SvgColor from "src/components/svg-color";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -483,7 +483,10 @@ export default function LiveCallMonitor({ callId, open, onClose }) {
           {connected && <Chip label="LIVE" size="small" color="error" />}
         </Stack>
         <IconButton size="small" onClick={handleClose}>
-          <Iconify icon="solar:close-linear" width={13} />
+          <SvgColor
+            src="/assets/icons/custom/lucide--x.svg"
+            sx={{ width: 13, height: 13 }}
+          />
         </IconButton>
       </Box>
 
