@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: nws-weather
-version: 1.0.0
+version: 2.0.0
 name: National Weather Service
 description: Query US NOAA weather alerts, forecasts, and observation stations via weather.gov.
 vendor:
@@ -17,7 +17,7 @@ tags:
 - alerts
 - noaa
 docsUrl: https://www.weather.gov/documentation/services-web-api
-defaultProvider: managed
+defaultProvider: futureagi-rest
 lifecycle:
   status: active
 sources:

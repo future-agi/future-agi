@@ -89,7 +89,7 @@ func NewManagedToolPriceTable(cards ...ManagedToolPriceCard) *ManagedToolPriceTa
 }
 
 // DefaultManagedToolPriceTable returns a table seeded with fallback defaults
-// for all 26 Instant-Managed connectors.
+// for all 61 Instant-Managed connectors.
 func DefaultManagedToolPriceTable() *ManagedToolPriceTable {
 	return NewManagedToolPriceTable(defaultManagedToolPriceCards()...)
 }
@@ -304,5 +304,40 @@ func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPric
 		mk("valyu", "search", 0.006, "2026-12-12", "https://www.valyu.network/pricing"),
 		mk("arxiv-papers-mcp", "query", 0.0, "2026-12-13", "https://info.arxiv.org/help/api/index.html"),
 		mk("noaa-weather-mcp", "query", 0.0, "2026-12-13", "https://www.weather.gov/documentation/services-web-api"),
+		mk("cartesia", "call", 0.005, "2026-12-30", "https://cartesia.ai/pricing"),
+		mk("deepgram", "call", 0.0043, "2026-12-30", "https://deepgram.com/pricing"),
+		mk("elevenlabs", "call", 0.010, "2026-12-30", "https://elevenlabs.io/pricing"),
+		mk("google-gemini", "call", 0.002, "2026-12-30", "https://ai.google.dev/gemini-api/docs/pricing"),
+		mk("google-maps", "call", 0.005, "2026-12-30", "https://mapsplatform.google.com/pricing/"),
+		mk("mistral-ai", "call", 0.002, "2026-12-30", "https://mistral.ai/pricing"),
+		mk("agentmail", "call", 0.001, "2026-12-30", "https://agentmail.to/pricing"),
+		mk("fal-ai", "call", 0.010, "2026-12-30", "https://fal.ai/pricing"),
+		mk("browser-use", "session", 0.010, "2026-12-30", "https://browser-use.com/pricing"),
+		mk("cohere", "call", 0.002, "2026-12-30", "https://cohere.com/pricing"),
+		mk("openai", "call", 0.005, "2026-12-30", "https://openai.com/api/pricing/"),
+		mk("openrouter", "call", 0.005, "2026-12-30", "https://openrouter.ai/pricing"),
+		mk("vapi", "call", 0.005, "2026-12-30", "https://vapi.ai/pricing"),
+		mk("hugging-face", "call", 0.001, "2026-12-30", "https://huggingface.co/pricing"),
+		mk("hyperbrowser", "session", 0.010, "2026-12-30", "https://www.hyperbrowser.ai/pricing"),
+		mk("bright-data", "page", 0.002, "2026-12-30", "https://brightdata.com/pricing"),
+		mk("alpha-vantage", "call", 0.001, "2026-12-30", "https://www.alphavantage.co/premium/"),
+		mk("twelve-data", "call", 0.001, "2026-12-30", "https://twelvedata.com/pricing"),
+		mk("finnhub", "call", 0.001, "2026-12-30", "https://finnhub.io/pricing"),
+		mk("hunter", "call", 0.010, "2026-12-30", "https://hunter.io/pricing"),
+		mk("apollo", "call", 0.010, "2026-12-30", "https://www.apollo.io/pricing"),
+		mk("assemblyai", "call", 0.005, "2026-12-30", "https://www.assemblyai.com/pricing"),
+		mk("ipinfo", "call", 0.0005, "2026-12-30", "https://ipinfo.io/pricing"),
+		mk("etherscan", "call", 0.0005, "2026-12-30", "https://etherscan.io/apis"),
+		mk("scrapfly", "page", 0.002, "2026-12-30", "https://scrapfly.io/pricing"),
+		mk("scrapingant", "page", 0.002, "2026-12-30", "https://scrapingant.com/pricing/"),
+		mk("fireflies", "call", 0.002, "2026-12-30", "https://fireflies.ai/pricing"),
+		mk("mem0", "call", 0.001, "2026-12-30", "https://mem0.ai/pricing"),
+		mk("recraft", "call", 0.040, "2026-12-30", "https://www.recraft.ai/pricing"),
+		mk("together-ai", "call", 0.002, "2026-12-30", "https://www.together.ai/pricing"),
+		mk("fireworks-ai", "call", 0.002, "2026-12-30", "https://fireworks.ai/pricing"),
+		mk("cerebras-ai", "call", 0.001, "2026-12-30", "https://cerebras.ai/pricing"),
+		mk("frankfurter-fx", "query", 0.0, "2026-12-30", "https://frankfurter.dev/"),
+		mk("wikipedia", "query", 0.0, "2026-12-30", "https://en.wikipedia.org/api/rest_v1/"),
+		mk("nws-weather", "query", 0.0, "2026-12-30", "https://www.weather.gov/documentation/services-web-api"),
 	}
 }

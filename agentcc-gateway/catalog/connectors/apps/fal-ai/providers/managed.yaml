@@ -1,14 +1,14 @@
 schema: connector-manifest/v1#provider
 app: fal-ai
 id: managed
-version: 1.0.0
+version: 2.0.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
   label: unknown
 transport:
   kind: http
-  url: https://api.fal.ai/v1/mcp/platform
+  url: https://mcp.fal.ai/mcp-relay
   variant: streamable
   era: auto
 hosted: true
@@ -34,8 +34,8 @@ lifecycle:
   status: active
 sources:
 - fact: transport.url
-  url: https://fal.ai/docs/documentation/setting-up/platform-mcp
-  fetchedAt: '2026-12-29'
+  url: https://docs.fal.ai/model-apis/mcp
+  fetchedAt: '2026-12-30'
 x-omega:
   ee: exclude
   oss: exclude

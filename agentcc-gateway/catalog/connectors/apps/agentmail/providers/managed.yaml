@@ -1,16 +1,16 @@
 schema: connector-manifest/v1#provider
 app: agentmail
 id: managed
-version: 1.0.0
-kind: vendor_mcp
-publisher: vendor
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
   label: unknown
 transport:
   kind: http
-  url: https://mcp.agentmail.to/mcp
+  url: https://{connectorsHost}/agentmail/mcp
   variant: streamable
-  era: auto
 hosted: true
 trusted: false
 accountModes:
@@ -21,21 +21,38 @@ auth:
   billingModel: managed_mcp_credits
   requiresUserKey: false
   help: Instant 1-click AgentMail connection managed by Future AGI. No API key required.
+  verify:
+    tool: list_inboxes
 tools:
-  source: upstream_mcp
+  source: operations
   defaultPosture: ask
+  generated: tools.generated.json
 pricing:
   model: futureagi_managed
   billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://docs.agentmail.to/openapi.json
+    format: openapi-3
+    sha256: 81b41d8d3828b0bb13295bafb790d89004403b5de4e53d20a567a2f7e2a4281b
+    licence: Vendor API specification at agentmail.to
 quality:
   tier: listed
   owner: connectors
 lifecycle:
   status: active
 sources:
-- fact: transport.url
-  url: https://docs.agentmail.to/integrations/mcp.md
-  fetchedAt: '2026-12-29'
+- fact: upstream.spec
+  url: https://docs.agentmail.to/openapi.json
+  fetchedAt: '2026-12-30'
 x-omega:
   ee: exclude
   oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

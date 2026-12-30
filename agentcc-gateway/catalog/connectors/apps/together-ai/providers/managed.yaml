@@ -1,0 +1,58 @@
+schema: connector-manifest/v1#provider
+app: together-ai
+id: managed
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/together-ai/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click Together AI connection managed by Future AGI. No API key required.
+  verify:
+    tool: list_models
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://docs.together.ai/openapi.yaml
+    format: openapi-3
+    sha256: 77613d5006fa1606c17c10a01a536cdbde263e799fda4a48d204dbc030be2a02
+    licence: Vendor API specification at together.ai
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://docs.together.ai/openapi.yaml
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

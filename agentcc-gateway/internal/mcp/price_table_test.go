@@ -71,8 +71,11 @@ func (t *stubPriceMetaTenancy) ReloadStatic(config.MCPConfig) {}
 
 func TestManagedToolPriceTableDefaultsAndRefresh(t *testing.T) {
 	tbl := DefaultManagedToolPriceTable()
-	if got := tbl.Count(); got != 26 {
-		t.Fatalf("default price table count = %d, want 26", got)
+	if got := tbl.Count(); got != 61 {
+		t.Fatalf("default price table count = %d, want 61", got)
+	}
+	if _, ok := tbl.Lookup("cartesia", "list_voices"); !ok {
+		t.Fatalf("expected cartesia default price card")
 	}
 	card, ok := tbl.Lookup("fagi.exa", "search")
 	if !ok {

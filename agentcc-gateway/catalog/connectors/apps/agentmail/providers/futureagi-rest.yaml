@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#provider
-app: nws-weather
-id: managed
+app: agentmail
+id: futureagi-rest
 version: 1.0.0
 kind: rest
 hostKind: vendor_saas
@@ -9,33 +9,36 @@ vendorStatus:
   label: unknown
 transport:
   kind: http
-  url: https://{connectorsHost}/nws-weather/mcp
+  url: https://{connectorsHost}/agentmail/mcp
   variant: streamable
 hosted: true
 trusted: false
 accountModes:
 - agent
 auth:
-  kind: managed_vendor
-  managedBy: futureagi
-  billingModel: managed_mcp_credits
-  requiresUserKey: false
-  help: Instant 1-click National Weather Service connection managed by Future AGI. No API key required.
+  kind: api_key
+  credentialParts:
+  - in: header
+    name: Authorization
+    prefix: 'Bearer '
+    secret: true
+    label: AgentMail API key
+    help: API key from your AgentMail console.
+    helpUrl: https://docs.agentmail.to/
   verify:
-    tool: get_active_alerts
+    tool: list_inboxes
 tools:
   source: operations
   defaultPosture: ask
   generated: tools.generated.json
 pricing:
-  model: futureagi_managed
-  billingModel: managed_mcp_credits
+  model: vendor_plan
 upstream:
   spec:
-    url: https://api.weather.gov/openapi.json
+    url: https://docs.agentmail.to/openapi.json
     format: openapi-3
-    sha256: 70b5bf949a65658546758d176da955587103fb71d9ee363af7ce8fe5f4c09657
-    licence: Vendor API specification at weather.gov
+    sha256: 81b41d8d3828b0bb13295bafb790d89004403b5de4e53d20a567a2f7e2a4281b
+    licence: Vendor API specification at agentmail.to
 quality:
   tier: listed
   owner: connectors
@@ -43,8 +46,8 @@ lifecycle:
   status: active
 sources:
 - fact: upstream.spec
-  url: https://api.weather.gov/openapi.json
-  fetchedAt: '2026-12-29'
+  url: https://docs.agentmail.to/openapi.json
+  fetchedAt: '2026-12-30'
 x-omega:
   ee: exclude
   oss: exclude

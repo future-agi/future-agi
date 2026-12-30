@@ -105,6 +105,7 @@ def _base_env(settings, monkeypatch):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("AGENTCC_CONNECTOR_CLIENTS_FILE", raising=False)
     monkeypatch.delenv("AGENTCC_MANAGED_VENDOR_ENABLED", raising=False)
+    monkeypatch.delenv("MICROSOFT_CONNECT_ENABLED", raising=False)
 
 
 def _write_test_bundle(tmp_path, monkeypatch, apps: list[dict], providers: list[dict]):
@@ -1750,3 +1751,114 @@ def test_dcr_403_automatically_falls_back_to_preregistered_platform_oauth(
         assert q["client_id"] == "figma-plat-client-id"
         assert q["code_challenge_method"] == "S256"
         assert q["scope"] == "mcp:connect"
+
+
+def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    """Wave 2: Lifting MICROSOFT_PLATFORM_CLIENT_LIFTED unlocks all 6 active
+    Microsoft 365/Entra apps when MICROSOFT_CONNECT_ENABLED=true and a Microsoft
+    platform OAuth client is configured, while remaining cleanly fail-closed when
+    MICROSOFT_CONNECT_ENABLED is disabled.
+    """
+    import gzip
+
+    from agentcc.services.connector_catalog_parts import bundle_path
+
+    raw_shipped = json.load(gzip.open(bundle_path()))
+    m365_ids = (
+        "microsoft-outlook",
+        "microsoft-teams",
+        "microsoft-sharepoint",
+        "microsoft-onedrive",
+        "microsoft-excel",
+    )
+    all_ms_ids = (*m365_ids, "microsoft-entra-id")
+    ms_apps = [a for a in raw_shipped["apps"] if a["id"] in all_ms_ids]
+    ms_provs = [p for p in raw_shipped["providers"] if p.get("app") in all_ms_ids]
+    assert {a["id"] for a in ms_apps} == set(all_ms_ids)
+
+    _write_test_bundle(tmp_path, monkeypatch, apps=ms_apps, providers=ms_provs)
+
+    clients_file = tmp_path / "ms-platform-clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                "microsoft": {
+                    "client_id": "ms-entra-platform-client-id",
+                    "client_secret": "ms-entra-platform-client-secret",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", "true")
+
+    # 1. Fail-closed when MICROSOFT_CONNECT_ENABLED is unset/false
+    monkeypatch.delenv("MICROSOFT_CONNECT_ENABLED", raising=False)
+    for app_id in all_ms_ids:
+        detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
+        assert detail.status_code == 200, (app_id, detail.content)
+        assert detail.json()["result"]["one_click"] is False
+        assert detail.json()["result"]["one_click_mode"] is None
+
+        blocked = auth_client.post(_qc_url(app_id), {}, format="json")
+        assert blocked.status_code == 409, (app_id, blocked.content)
+        assert blocked.json()["code"] == "microsoft_coming_soon"
+
+    # 2. Opt-in with MICROSOFT_CONNECT_ENABLED=true unlocks all 6 apps!
+    monkeypatch.setenv("MICROSOFT_CONNECT_ENABLED", "true")
+    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+        for app_id in m365_ids:
+            detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
+            assert detail.status_code == 200, (app_id, detail.content)
+            card = detail.json()["result"]
+            assert card["one_click"] is True, (app_id, card)
+            assert card["one_click_mode"] == "oauth_platform"
+
+            resp = auth_client.post(_qc_url(app_id), {}, format="json")
+            assert resp.status_code == 200, (app_id, resp.content)
+            res = resp.json()["result"]
+            assert res["status"] == "redirect"
+            assert res["mode"] == "oauth_platform"
+            assert res["server_id"] == app_id
+            assert res["authorize_url"].startswith(
+                "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?"
+            )
+            q = _query_params(res["authorize_url"])
+            assert q["client_id"] == "ms-entra-platform-client-id"
+            assert q["code_challenge_method"] == "S256"
+            assert "__Host-fagi_mcp_qc_ctx" in resp.cookies
+
+        # microsoft-entra-id requires an Entra tenant UUID, then 1-click redirects!
+        entra_prompt = auth_client.post(
+            _qc_url("microsoft-entra-id"), {}, format="json"
+        )
+        assert entra_prompt.status_code == 200, entra_prompt.content
+        entra_p = entra_prompt.json()["result"]
+        assert entra_p["status"] == "requires_input"
+        assert entra_p["mode"] == "url_variables"
+        assert [f["name"] for f in entra_p["fields"]] == ["tenant"]
+
+        tenant_uuid = "11111111-2222-3333-4444-555555555555"
+        entra_go = auth_client.post(
+            _qc_url("microsoft-entra-id"),
+            {"url_variables": {"tenant": tenant_uuid}},
+            format="json",
+        )
+        assert entra_go.status_code == 200, entra_go.content
+        entra_res = entra_go.json()["result"]
+        assert entra_res["status"] == "redirect"
+        assert entra_res["mode"] == "oauth_platform"
+        assert entra_res["authorize_url"].startswith(
+            f"https://login.microsoftonline.com/{tenant_uuid}/oauth2/v2.0/authorize?"
+        )
+        assert (
+            _query_params(entra_res["authorize_url"])["client_id"]
+            == "ms-entra-platform-client-id"
+        )

@@ -1,0 +1,132 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.x.ai/openapi.json",
+    "sha256": "688c239c1eda123f3056ff61a2f9a24fcfe7ca8a83e546d78c4b37a68591583e"
+  },
+  "tools": [
+    {
+      "name": "list_language_models",
+      "title": "List xAI Grok language models",
+      "description": "List Grok language models with context windows and pricing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/language-models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.x.ai",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_models",
+      "title": "List xAI models",
+      "description": "List all models accessible to the authenticating xAI API key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.x.ai",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_api_key_info",
+      "title": "Get xAI API key info",
+      "description": "Retrieve metadata and permissions for the authenticating xAI API key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api-key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.x.ai",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_response",
+      "title": "Run xAI Grok Responses API",
+      "description": "Run a Grok reasoning or web-search turn via POST /v1/responses.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.x.ai",
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "Responses API request payload with model and input.",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "input"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "description": "Grok model ID such as grok-3-mini."
+              },
+              "input": {
+                "type": "string",
+                "description": "Prompt text for the model."
+              }
+            }
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

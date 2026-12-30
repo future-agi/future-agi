@@ -27,14 +27,39 @@ from tfc.temporal.schedules.managed_tool_pricing import (
 
 def test_all_26_managed_tool_cards_verified_and_zero_markup():
     assert DEFAULT_MANAGED_TOOL_MARKUP_BPS == 0
-    assert len(VERIFIED_MANAGED_TOOL_CARDS) == 26
+    assert len(VERIFIED_MANAGED_TOOL_CARDS) == 61
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.markup_bps == 0
-        assert re.fullmatch(r"2026-12-(?:1[1-4])", card.last_verified_at)
+        assert re.fullmatch(r"2026-12-(?:1[1-4]|30)", card.last_verified_at)
         assert card.source_url.startswith("https://")
         assert card.billed_micros_per_unit == card.upstream_micros_per_unit
 
-    for free_app in ("sec-edgar", "arxiv-papers-mcp", "noaa-weather-mcp"):
+    for wave2_app in (
+        "cartesia",
+        "google-gemini",
+        "google-maps",
+        "mistral-ai",
+        "elevenlabs",
+        "agentmail",
+        "fal-ai",
+        "browser-use",
+        "cohere",
+        "openrouter",
+        "deepgram",
+        "openai",
+        "vapi",
+        "cerebras-ai",
+        "together-ai",
+    ):
+        assert get_managed_tool_price_card(wave2_app) is not None
+    for free_app in (
+        "sec-edgar",
+        "arxiv-papers-mcp",
+        "noaa-weather-mcp",
+        "frankfurter-fx",
+        "wikipedia",
+        "nws-weather",
+    ):
         card = get_managed_tool_price_card(free_app)
         assert card is not None
         assert card.upstream_micros_per_unit == 0
@@ -55,7 +80,7 @@ def test_go_gateway_price_table_matches_django_catalog_to_the_micro():
         app_id, unit, usd_str, verified_at, url = m.groups()
         go_cards[app_id] = (unit, round(float(usd_str) * 1_000_000), verified_at, url)
 
-    assert len(go_cards) == 26
+    assert len(go_cards) == 61
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.app_id in go_cards
         go_unit, go_micros, go_verified_at, go_url = go_cards[card.app_id]
@@ -101,18 +126,18 @@ def test_managed_tool_pricing_schedule_and_sync_activity():
 
     res = sync_managed_tool_price_cards()
     assert res["status"] == "synced"
-    assert res["card_count"] == 26
+    assert res["card_count"] == 61
     assert res["default_markup_bps"] == 0
     payload = get_managed_tool_price_cards_payload()
     assert payload["schema"] == "tool-price-card-v1"
-    assert payload["count"] == 26
-    assert len(payload["cards"]) == 26
+    assert payload["count"] == 61
+    assert len(payload["cards"]) == 61
     for card in payload["cards"]:
         assert "usd_per_unit" in card
         assert "vendor_pricing_url" in card
         assert card["vendor_pricing_url"].startswith("https://")
     activity_res = sync_managed_tool_price_cards_activity()
-    assert activity_res["card_count"] == 26
+    assert activity_res["card_count"] == 61
 
 
 def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
@@ -140,7 +165,7 @@ def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
     assert ok.status_code == 200
     body = ok.json()
     assert body["schema"] == "tool-price-card-v1"
-    assert body["count"] == 26
+    assert body["count"] == 61
     assert body["default_markup_bps"] == 0
     exa = next(c for c in body["cards"] if c["app_id"] == "exa")
     assert exa["usd_per_unit"] == 0.004

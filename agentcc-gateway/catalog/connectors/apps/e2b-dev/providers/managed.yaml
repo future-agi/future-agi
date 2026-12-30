@@ -1,5 +1,5 @@
 schema: connector-manifest/v1#provider
-app: wikipedia
+app: e2b-dev
 id: managed
 version: 1.0.0
 kind: rest
@@ -9,7 +9,7 @@ vendorStatus:
   label: unknown
 transport:
   kind: http
-  url: https://{connectorsHost}/wikipedia/mcp
+  url: https://{connectorsHost}/e2b-dev/mcp
   variant: streamable
 hosted: true
 trusted: false
@@ -20,9 +20,9 @@ auth:
   managedBy: futureagi
   billingModel: managed_mcp_credits
   requiresUserKey: false
-  help: Instant 1-click Wikipedia connection managed by Future AGI. No API key required.
+  help: Instant 1-click E2B connection managed by Future AGI. No API key required.
   verify:
-    tool: get_page_summary
+    tool: list_e2b_sandboxes
 tools:
   source: operations
   defaultPosture: ask
@@ -32,10 +32,10 @@ pricing:
   billingModel: managed_mcp_credits
 upstream:
   spec:
-    url: https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json
-    format: swagger-2
-    sha256: 1cf742858d8d483ddc57f63ba628c983acfa5a9883421a23cd1b449cfa3991bc
-    licence: Vendor API specification at wikipedia.org
+    url: https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml
+    format: openapi-3
+    sha256: 09628ab529292af1f924b38079e23aa1f4d8796f02dfdf5b10484a2aa9722c59
+    licence: Vendor API specification at e2b.dev
 quality:
   tier: listed
   owner: connectors
@@ -43,8 +43,8 @@ lifecycle:
   status: active
 sources:
 - fact: upstream.spec
-  url: https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json
-  fetchedAt: '2026-12-29'
+  url: https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml
+  fetchedAt: '2026-12-30'
 x-omega:
   ee: exclude
   oss: exclude

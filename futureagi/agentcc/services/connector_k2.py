@@ -326,6 +326,8 @@ PILOT_GROUPS = {
     "microsoft-excel": "microsoft",
     "microsoft_entra": "microsoft",
     "microsoft-entra": "microsoft",
+    "microsoft_entra_id": "microsoft",
+    "microsoft-entra-id": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
@@ -358,7 +360,7 @@ def pilot_provider(entry) -> bool:
 
 # The pilot apps that may be served with FutureAGI's platform client.
 PLATFORM_CLIENT_APPS = frozenset(
-    app for app, group in PILOT_GROUPS.items() if group == "google"
+    app for app, group in PILOT_GROUPS.items() if group in ("google", "microsoft")
 )
 
 
@@ -378,15 +380,25 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client: only a Google pilot record that declares the platform source does.
-    Microsoft's pilots stay on the organization's own client, whatever their
-    record declares."""
+    client. Google pilots require ``platform`` in ``clientSources``; Microsoft
+    pilots require the Microsoft connect gate + lifted platform client policy
+    and must not declare an org-only ``clientSources`` list."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
-    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
-        connect_clients.PLATFORM in _client_sources(record)
-    )
+    if not isinstance(record, Mapping):
+        return False
+    app = record.get("app")
+    if app not in PLATFORM_CLIENT_APPS:
+        return False
+    if microsoft.blocked(record, app_id=app) or not microsoft.platform_allowed(
+        record, app_id=app
+    ):
+        return False
+    sources = _client_sources(record)
+    if sources:
+        return connect_clients.PLATFORM in sources
+    return bool(microsoft.is_microsoft(record, app_id=app))
 
 
 def gateway_admits(record) -> bool:

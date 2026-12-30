@@ -1,0 +1,125 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml",
+    "sha256": "09628ab529292af1f924b38079e23aa1f4d8796f02dfdf5b10484a2aa9722c59"
+  },
+  "tools": [
+    {
+      "name": "list_e2b_sandboxes",
+      "title": "List E2B sandboxes",
+      "description": "List active Firecracker microVM sandboxes in your E2B account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.e2b.dev",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e2b_sandbox",
+      "title": "Get E2B sandbox",
+      "description": "Fetch status and metadata for one E2B sandbox by sandboxID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sandboxes/{sandboxID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.e2b.dev",
+        "additionalProperties": false,
+        "properties": {
+          "sandboxID": {
+            "type": "string",
+            "description": "E2B sandbox identifier."
+          }
+        },
+        "required": [
+          "sandboxID"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sandbox_templates",
+      "title": "List E2B templates",
+      "description": "List sandbox templates available in your E2B team.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.e2b.dev",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sandbox_template",
+      "title": "Get E2B template",
+      "description": "Fetch metadata and build history for an E2B sandbox template.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{templateID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.e2b.dev",
+        "additionalProperties": false,
+        "properties": {
+          "templateID": {
+            "type": "string",
+            "description": "E2B template identifier."
+          }
+        },
+        "required": [
+          "templateID"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

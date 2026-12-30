@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: google-gemini
-version: 1.1.0
+version: 1.2.0
 name: Google Gemini API
 description: Generate multimodal content, count tokens, compute text embeddings, and list uploaded files via.
 vendor:

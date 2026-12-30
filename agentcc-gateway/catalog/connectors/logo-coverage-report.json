@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2026.12.29.0",
-  "catalog_sha256": "7cacefe28868771821f8a11e28d0b6afbbca882386bb6029fbda221c528e9bdd",
+  "catalog_version": "2026.12.30.0",
+  "catalog_sha256": "eecde2d7a8fc748bdef26342aa66698c3e813cc88aba57a5aca44e614a971846",
   "bundled_registry_entries": 808,
   "svg_asset_files": 858,
   "broken_svg_count": 0,
@@ -1478,14 +1478,14 @@
     }
   ],
   "active_catalog": {
-    "total": 2896,
-    "product_mark": 400,
+    "total": 2900,
+    "product_mark": 402,
     "catalog_icon": 5,
     "suite_parent": 4,
-    "initials": 2487,
+    "initials": 2489,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 85.88,
-    "covered_product_specific": 405
+    "initials_share_pct": 85.83,
+    "covered_product_specific": 407
   },
   "full_catalog": {
     "total": 4148,
@@ -2431,6 +2431,7 @@
     "dystro",
     "ekhata",
     "e2a",
+    "e2b-dev",
     "eachlabs",
     "earlyexercisecalculator-site",
     "earningpaths-atlas",
@@ -3970,6 +3971,7 @@
     "wrike",
     "x402-weather-pulse",
     "sec-8k",
+    "xai-grok",
     "xainvault",
     "xweather-weather",
     "yacht-intelligence",
