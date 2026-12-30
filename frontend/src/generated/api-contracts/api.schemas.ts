@@ -30764,7 +30764,6 @@ export type PromptCreateDraftRequestApiMetadata = { [key: string]: unknown };
 
 export interface PromptCreateDraftRequestApi {
   prompt_config: PromptCreateDraftRequestApiPromptConfigItem[];
-  /** @maxLength 2000 */
   name?: string;
   is_draft?: boolean;
   variable_names?: PromptCreateDraftRequestApiVariableNames;
@@ -30976,10 +30975,7 @@ export interface PromptRunConfigurationApi {
 }
 
 export interface PromptRunRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
+  /** @minLength 1 */
   name?: string;
   /** @minLength 1 */
   version?: string;

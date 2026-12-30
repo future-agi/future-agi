@@ -57238,8 +57238,6 @@ export const ModelHubPromptTemplatesBulkDeleteBody = zod.object({
  * Create a draft version of the PromptTemplate and return its details.
  */
 export const modelHubPromptTemplatesCreateDraftBodyNameDefault = ``;
-export const modelHubPromptTemplatesCreateDraftBodyNameMax = 2000;
-
 export const modelHubPromptTemplatesCreateDraftBodyIsDraftDefault = true;
 export const modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault = {};
 export const modelHubPromptTemplatesCreateDraftBodyDescriptionDefault = ``;
@@ -57249,10 +57247,7 @@ export const ModelHubPromptTemplatesCreateDraftBody = zod.object({
   prompt_config: zod.array(
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
-  name: zod
-    .string()
-    .max(modelHubPromptTemplatesCreateDraftBodyNameMax)
-    .default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
+  name: zod.string().default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
   is_draft: zod
     .boolean()
     .default(modelHubPromptTemplatesCreateDraftBodyIsDraftDefault),
@@ -57846,16 +57841,10 @@ export const ModelHubPromptTemplatesRunTemplateParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this prompt template."),
 });
 
-export const modelHubPromptTemplatesRunTemplateBodyNameMax = 2000;
-
 export const modelHubPromptTemplatesRunTemplateBodyRunIndexMin = 0;
 
 export const ModelHubPromptTemplatesRunTemplateBody = zod.object({
-  name: zod
-    .string()
-    .min(1)
-    .max(modelHubPromptTemplatesRunTemplateBodyNameMax)
-    .optional(),
+  name: zod.string().min(1).optional(),
   version: zod.string().min(1).optional(),
   prompt_config: zod
     .array(

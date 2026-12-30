@@ -263108,7 +263108,6 @@
                     "title": "Name",
                     "type": "string",
                     "default": "",
-                    "maxLength": 2000,
                     "x-nullable": true
                 },
                 "is_draft": {
@@ -263543,7 +263542,6 @@
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "maxLength": 2000,
                     "minLength": 1
                 },
                 "version": {
