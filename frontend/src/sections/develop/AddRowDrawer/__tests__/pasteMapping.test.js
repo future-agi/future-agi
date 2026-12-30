@@ -9,6 +9,7 @@ import {
   mappedRows,
   mappingSummary,
   mappingProblem,
+  schemaRejected,
 } from "../pasteMapping";
 
 // IT-R3 G5 P4: paste any sheet.
@@ -203,5 +204,50 @@ describe("pasteMapping", () => {
     expect(
       mappingProblem([""], { "": CREATE }, [{ id: "c", name: "column" }]),
     ).toMatch(/already exists/i);
+  });
+
+  it("coerces valid boolean strings and native booleans under a reject schema", () => {
+    const cols = [
+      { id: "c-q", name: "question", data_type: "text" },
+      { id: "c-flag", name: "flag", data_type: "boolean" },
+    ];
+    const schema = {
+      enforce: "reject",
+      declared: {
+        type: "object",
+        properties: {
+          question: { type: "string" },
+          flag: { type: "boolean" },
+        },
+        required: ["question", "flag"],
+      },
+    };
+
+    const csvParsed = parsePasted(
+      "question,flag\na,true\nb,false\nc, TRUE \nd, False \ne,maybe",
+    );
+    const csvMapping = defaultMapping(csvParsed.columns, cols);
+    const csvRows = mappedRows(csvParsed.rows, csvParsed.columns, csvMapping);
+    const csvRejected = schemaRejected(csvRows, cols, schema);
+    expect(csvRejected).toHaveLength(1);
+    expect(csvRejected[0].index).toBe(4);
+    expect(csvRejected[0].issues[0].message).toBe("flag must be true or false");
+
+    const jsonlParsed = parsePasted(
+      '{"question":"x","flag":true}\n{"question":"y","flag":false}',
+    );
+    const jsonlMapping = defaultMapping(jsonlParsed.columns, cols);
+    const jsonlRows = mappedRows(
+      jsonlParsed.rows,
+      jsonlParsed.columns,
+      jsonlMapping,
+    );
+    expect(schemaRejected(jsonlRows, cols, schema)).toEqual([]);
+
+    const nativeRows = [
+      { cells: { "c-q": "ok", "c-flag": true }, metadata: {} },
+      { cells: { "c-q": "ok", "c-flag": false }, metadata: {} },
+    ];
+    expect(schemaRejected(nativeRows, cols, schema)).toEqual([]);
   });
 });

@@ -61,7 +61,10 @@ import {
   useDevelopFilterStore,
 } from "../states";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-import { useAsOfVersion } from "src/api/develop/dataset-versions";
+import {
+  parseVersionParam,
+  useAsOfVersion,
+} from "src/api/develop/dataset-versions";
 import PropTypes from "prop-types";
 import SyntheticSummaryDrawer from "../../develop/AddRowDrawer/EditSyntheticData/SyntheticSummaryDrawer";
 import { useEditSyntheticDataStore } from "../../develop/AddRowDrawer/EditSyntheticData/state";
@@ -153,16 +156,24 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   // As-of mode (`?version=5`, §3.2): every write is off while viewing an
   // older version.
   const [searchParams] = useSearchParams();
-  const latestVersion = tableData?.data?.result?.metadata?.version?.number;
-  const asOfVersion = Number.parseInt(searchParams.get("version") ?? "", 10);
-  // While the link resolves or is unavailable the live table is not read,
-  // so latestVersion is unknown: still read-only, with the reason.
-  const { liveRowsHeld } = useAsOfVersion(dataset, {
+  const asOfVersion = parseVersionParam(searchParams.get("version"));
+  // While the link resolves, is unavailable, or points to a non-latest version
+  // in N1, stay read-only even when get-dataset-table omits metadata.version.
+  const {
+    isAsOf,
+    liveRowsHeld,
+    latest: latestVersionEntry,
+  } = useAsOfVersion(dataset, {
     enabled: Boolean(dataset) && searchParams.has("version"),
   });
+  const latestVersion =
+    latestVersionEntry?.number ??
+    tableData?.data?.result?.metadata?.version?.number;
   const asOf =
-    Number.isFinite(asOfVersion) &&
-    (liveRowsHeld || (latestVersion != null && asOfVersion !== latestVersion));
+    asOfVersion != null &&
+    (isAsOf ||
+      liveRowsHeld ||
+      (latestVersion != null && asOfVersion !== latestVersion));
   const isSyntheticDataset = Boolean(
     tableData?.data?.result?.synthetic_dataset,
   );
@@ -288,6 +299,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     if (b.event) trackEvent(b.event, { [PropertyName.id]: dataset });
   };
   const addBlank = () => {
+    if (writeOff) return;
     // L1 (the capability contract): the real backend has no change-set; a blank row
     // is written at once (dev's add_empty_rows), then the grid refreshes. It
     // follows the Row view's write mode, which can't edit a staged `new-` row.
@@ -377,6 +389,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           startIcon={<Iconify icon="solar:add-linear" width={14} />}
           endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={() => {
+            if (writeOff) return;
             trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
             setAddRowDrawerOpen(true);
           }}
@@ -499,6 +512,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
             disabled: writeOff,
             reason: writeOff ? writeReason || undefined : undefined,
             run: () => {
+              if (writeOff) return;
               trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
               setAddRowDrawerOpen(true);
             },
@@ -639,7 +653,8 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         </FloatingSelectionBar>
       )}
       <AddRowDrawer
-        open={addRowDrawerOpen}
+        open={addRowDrawerOpen && !asOf}
+        readOnly={asOf}
         onClose={() => setAddRowDrawerOpen(false)}
       />
       {attachEvalTaskOpen && (

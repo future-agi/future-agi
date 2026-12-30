@@ -213,8 +213,9 @@ export function validateRow(valuesByName, declared, { columns = [] } = {}) {
       if (/^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) value = Number(t);
     }
     if (col.boolean && typeof value === "string") {
-      if (value.toLowerCase() === "true") value = true;
-      else if (value.toLowerCase() === "false") value = false;
+      const t = value.trim().toLowerCase();
+      if (t === "true") value = true;
+      else if (t === "false") value = false;
     }
     issues.push(...validateValue(value, schema, [{ type: "key", key: name }]));
   });

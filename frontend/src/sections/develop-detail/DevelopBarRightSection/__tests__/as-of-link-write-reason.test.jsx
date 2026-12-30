@@ -144,6 +144,7 @@ const renderToolbar = (path, { table, versions } = {}) => {
   );
 };
 const addColumn = () => (h.actions ?? []).find((a) => a.id === "add-column");
+const addRow = () => (h.actions ?? []).find((a) => a.id === "addRow");
 
 beforeEach(() => {
   setLaunchOverrideForTest({ launch: false });
@@ -185,5 +186,24 @@ describe("dataset toolbar under a version link", () => {
     });
     expect(addColumn()).toBeDefined();
     expect(addColumn().reason ?? "").not.toMatch(/Read-only/);
+    expect(addRow()).toMatchObject({ disabled: false });
+  });
+
+  it("disables Add rows on a historical version even when table metadata omits version", () => {
+    const tableWithoutVersion = {
+      data: {
+        result: {
+          table: [{ row_id: "r1" }],
+          column_config: [],
+          metadata: { total_rows: 1 },
+        },
+      },
+    };
+    renderToolbar("/develop/ds-1?version=1", {
+      table: tableWithoutVersion,
+      versions: versionsAnswer([2, 1], 2),
+    });
+    expect(addRow()).toMatchObject({ disabled: true, reason: READ_ONLY(1) });
+    expect(addColumn()).toMatchObject({ disabled: true, reason: READ_ONLY(1) });
   });
 });

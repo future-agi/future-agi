@@ -17,12 +17,14 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const {
+  countDatasetRows,
   datasetFile,
   datasetRecords,
   defaultMessageRoles,
   fetchDatasetRows,
   formatBlocker,
   generatedColumnsOf,
+  sanitizeExportFilter,
   userColumnsOf,
 } = await import("../datasetExport");
 
@@ -368,5 +370,73 @@ describe("W3-6 B2 · dataset export model", () => {
       "expected",
       "metadata",
     ]);
+  });
+
+  it("strips non-API UI metadata keys like label from export filter_config", async () => {
+    expect(
+      sanitizeExportFilter({
+        column_id: "system:row_ids",
+        id: "ui-only-id",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1", "r2"],
+          label: "2 selected rows",
+          ui_hint: "strip-me",
+        },
+      }),
+    ).toEqual({
+      column_id: "system:row_ids",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "in",
+        filter_value: ["r1", "r2"],
+      },
+    });
+
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          metadata: { total_rows: 1, dataset_name: "GS", has_more: false },
+          column_config: COLUMNS,
+          table: [ROWS[0]],
+        },
+      },
+    });
+
+    const dirtyFilters = [
+      {
+        column_id: "system:row_ids",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1"],
+          label: "1 selected row",
+        },
+      },
+    ];
+
+    await fetchDatasetRows({ datasetId: "DS", filters: dirtyFilters });
+    await countDatasetRows({
+      datasetId: "DS",
+      isLatest: true,
+      filters: dirtyFilters,
+    });
+
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    for (const [, { params }] of mocks.get.mock.calls) {
+      const sent = JSON.parse(params.filters);
+      expect(sent).toEqual([
+        {
+          column_id: "system:row_ids",
+          filter_config: {
+            filter_type: "categorical",
+            filter_op: "in",
+            filter_value: ["r1"],
+          },
+        },
+      ]);
+      expect(sent[0].filter_config).not.toHaveProperty("label");
+    }
   });
 });
