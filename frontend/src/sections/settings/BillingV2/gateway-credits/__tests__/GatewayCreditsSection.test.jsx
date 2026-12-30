@@ -164,7 +164,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "full" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -178,7 +178,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "summary" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -197,7 +197,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "full" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -216,7 +216,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     expect(
       screen.getByText(/gateway refuses requests to Future AGI models until credit is added/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/no credit is being spent/i)).toBeNull();
+    expect(screen.queryByText(/no credit is spent on them/i)).toBeNull();
   });
 
   it("renders cleanly at $0 on Cloud without contradicting credit banners when managed models are not enabled", () => {
@@ -225,11 +225,11 @@ describe("GatewayCreditsSection zero-balance banners", () => {
 
     renderSection({ variant: "full" });
 
-    expect(screen.getByText(/ai gateway credits/i)).toBeInTheDocument();
+    expect(screen.getByText(/^credit balance$/i)).toBeInTheDocument();
     expect(screen.getAllByText("$0.00").length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByText(
-        /the gateway serves no future agi models right now, so no credit is being spent/i,
+        /the gateway serves no future agi models right now, so no credit is spent on them/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -250,7 +250,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     expect(screen.getByText("$0.00")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /the gateway serves no future agi models right now, so no credit is being spent/i,
+        /the gateway serves no future agi models right now, so no credit is spent on them/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);

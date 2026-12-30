@@ -36,13 +36,16 @@ import { lowBalanceStatus } from "./lowBalanceAlert";
 import { balanceTooltip, formatAmount, formatBalance } from "./format";
 import { useCheckoutReturn } from "./useCheckoutReturn";
 
+const CREDITS_TEXT =
+  "1 credit = $1. Pays for Future AGI models as you use them, and for platform usage above your monthly commitment when the month closes.";
+
 const GATEWAY_WARNINGS = {
   syncing:
     "The gateway is receiving this balance now; its live figures appear in a moment.",
   unreachable:
     "The gateway's live balance could not be read. The balance shown is the ledger's, which is the record.",
   managed_models_disabled:
-    "The gateway serves no Future AGI models right now, so no credit is being spent.",
+    "The gateway serves no Future AGI models right now, so no credit is spent on them. Your credits still pay for platform usage.",
 };
 
 // At or below zero the gateway refuses Future AGI model calls (402
@@ -124,7 +127,7 @@ function autoReloadStatus(summary, answer) {
     const amount = reload.amount_usd;
     const threshold = reload.threshold_usd;
     return amount != null && threshold != null
-      ? `Auto-reload on · adds ${formatAmount(amount)} when the balance falls below ${formatAmount(threshold)}`
+      ? `Auto-reload on · adds ${formatAmount(amount)} when the balance is at or below ${formatAmount(threshold)}`
       : "Auto-reload on";
   }
   return "Auto-reload off";
@@ -313,10 +316,10 @@ export default function GatewayCreditsSection({ variant = "full" }) {
             variant="subtitle2"
             fontWeight={600}
           >
-            AI Gateway credits
+            Credit balance
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            Model credits at provider list price · 1 credit = $1
+            {CREDITS_TEXT}
           </Typography>
         </Box>
         {alerts}
@@ -388,10 +391,10 @@ export default function GatewayCreditsSection({ variant = "full" }) {
               variant="subtitle1"
               fontWeight={600}
             >
-              AI Gateway credits
+              Credit balance
             </Typography>
             <Typography typography="s1" color="text.secondary">
-              Direct model credits at provider list price · 1 credit = $1.
+              {CREDITS_TEXT}
             </Typography>
           </Box>
           {addCreditsButton}

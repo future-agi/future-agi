@@ -287,7 +287,6 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.fitchsolutions.com",
   "mcp.flowable.com",
   "mcp.flowroute.com",
-  "mcp.fly.io",
   "mcp.forwardemail.net",
   "mcp.fr24api.flightradar24.com", // gitleaks:allow
   "mcp.fragomen.com",

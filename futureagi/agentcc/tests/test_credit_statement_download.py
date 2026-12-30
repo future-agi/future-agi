@@ -115,6 +115,13 @@ def _adds_up(lines):
     *parts, closing = lines
     assert closing["line"] == "closing_balance"
     total = sum(Decimal(part["amount_usd"]) for part in parts)
+    # ``platform_usage`` is a positive summary of the debit detail rows; do
+    # not count that summary a second time when reconciling the ledger.
+    total -= sum(
+        Decimal(part["amount_usd"])
+        for part in parts
+        if part["line"] == "platform_usage"
+    )
     assert total == Decimal(closing["amount_usd"])
     return total
 
@@ -174,6 +181,9 @@ def test_the_json_answer_keeps_its_fields(organization, granted_at, auth_client)
         "opening_balance",
         "credits_by_kind",
         "spend_by_model",
+        "platform_usage_usd",
+        "platform_usage_count",
+        "other_adjustments_usd",
         "closing_balance",
     }
     assert Decimal(str(statement["closing_balance"])) == Decimal("67.5")

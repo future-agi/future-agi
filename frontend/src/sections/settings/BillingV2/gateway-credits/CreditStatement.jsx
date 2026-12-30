@@ -24,6 +24,7 @@ import {
   monthLabel,
   recentMonths,
 } from "./format";
+import { otherEntriesOf } from "./statementEntries";
 
 // Every statement credit line (the statement's CREDIT_KINDS), in words.
 const CREDIT_LABELS = {
@@ -68,6 +69,7 @@ export default function CreditStatement() {
   const credits = Object.entries(data?.credits_by_kind || {}).filter(
     ([, amount]) => Number(amount) !== 0,
   );
+  const otherEntries = otherEntriesOf(data);
 
   return (
     <Box
@@ -163,6 +165,13 @@ export default function CreditStatement() {
                   <TableCell align="right">
                     {formatAmount(-Number(line.spend_usd))}
                   </TableCell>
+                </TableRow>
+              ))}
+              {otherEntries.map(({ label, amount }) => (
+                <TableRow key={label}>
+                  <TableCell>{label}</TableCell>
+                  <TableCell />
+                  <TableCell align="right">{formatAmount(amount)}</TableCell>
                 </TableRow>
               ))}
               <TableRow sx={{ "& td": { borderBottom: 0, fontWeight: 600 } }}>

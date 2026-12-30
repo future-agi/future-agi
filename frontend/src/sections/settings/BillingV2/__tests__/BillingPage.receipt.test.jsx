@@ -133,7 +133,7 @@ describe("the receipt of a payment", () => {
     // The opened row says how much.
     fireEvent.click(screen.getByText(label));
     expect(
-      await screen.findByText(`$${refunded} was given back.`),
+      await screen.findByText(`$${refunded}.00 was given back.`),
     ).toBeInTheDocument();
   });
 
