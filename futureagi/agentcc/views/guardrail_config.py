@@ -1,9 +1,10 @@
 import structlog
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.guardrail_expression import read_expression
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
@@ -117,6 +118,14 @@ class AgentccGuardrailConfigViewSet(
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read the reference lists, not run a check.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @swagger_auto_schema(responses={200: PIIEntitiesResponseSerializer})
     @action(detail=False, methods=["get"], url_path="pii-entities")
