@@ -998,6 +998,290 @@ def test_pending_client_approval_is_not_marked_one_click_ready():
     assert enriched["providers"][0].get("connect") is None
 
 
+def test_square_mcp_pending_client_approval_card_consistency_with_and_without_platform_client(
+    tmp_path, monkeypatch
+):
+    """A [dcr, preregistered] provider with pending clientApproval (like square/mcp)
+    must stay 100% consistent across is_platform_oauth_client_configured,
+    connector_catalog._app_record, enrich_app_one_click, and ConnectorCatalogAppView:
+    - Without a configured platform client: no false 1-click badge, connect.state is
+      registration_required, own_app.required is True, availability is needs_setup.
+    - With a configured platform client: 1-click oauth_platform ready, connect.state is
+      ready, own_app is not required, availability is available, supports_one_click_oauth
+      is True.
+    - A DCR-only pending-approval provider (like gamma/mcp) never claims oauth_platform
+      even if a stray client entry exists.
+    """
+    from agentcc.services import connector_catalog as cc
+    from agentcc.services import connector_catalog_filter as ccf
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "true")
+
+    square_app = {
+        "id": "square",
+        "version": "1.0.0",
+        "name": "Square",
+        "description": "Payments and commerce",
+        "eeCategory": "commerce",
+        "categories": ["payments"],
+        "defaultProvider": "mcp",
+        "lifecycle": {"status": "active"},
+        "vendor": {"name": "Square", "domains": ["squareup.com"]},
+    }
+    square_mcp = {
+        "id": "mcp",
+        "app": "square",
+        "version": "1.1.1",
+        "kind": "vendor_mcp",
+        "hosted": True,
+        "accountModes": ["agent", "user"],
+        "transport": {
+            "kind": "http",
+            "url": "https://mcp.squareup.com/mcp",
+            "era": "auto",
+        },
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "authorizeUrl": "https://mcp.squareup.com/authorize",
+                "tokenUrl": "https://mcp.squareup.com/token",
+                "scopes": [],
+                "pkce": True,
+                "tokenBody": "form",
+                "clientAuth": "body",
+                "registration": ["dcr", "preregistered"],
+            },
+            "clientApproval": {
+                "required": True,
+                "program": "Square MCP DCR redirect-URI domain allowlist",
+                "url": "https://forms.gle/tFJLDX4skizJMp9X8",
+                "source": "https://developer.squareup.com/docs/mcp",
+            },
+        },
+        "tools": {"source": "upstream_mcp", "defaultPosture": "ask"},
+        "pricing": {"model": "vendor_plan"},
+        "quality": {"tier": "listed", "owner": "connectors"},
+        "lifecycle": {"status": "active"},
+    }
+    gamma_app = {
+        "id": "gamma",
+        "version": "1.0.0",
+        "name": "Gamma",
+        "description": "Presentations",
+        "eeCategory": "productivity",
+        "categories": ["design"],
+        "defaultProvider": "mcp",
+        "lifecycle": {"status": "active"},
+        "vendor": {"name": "Gamma", "domains": ["gamma.app"]},
+    }
+    gamma_mcp = {
+        "id": "mcp",
+        "app": "gamma",
+        "version": "1.0.1",
+        "kind": "vendor_mcp",
+        "hosted": True,
+        "accountModes": ["agent", "user"],
+        "transport": {
+            "kind": "http",
+            "url": "https://mcp.gamma.app/mcp",
+            "era": "auto",
+        },
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "authorizeUrl": "https://auth.gamma.app/oauth/authorize",
+                "tokenUrl": "https://auth.gamma.app/oauth/token",
+                "scopes": ["generate"],
+                "pkce": True,
+                "tokenBody": "form",
+                "clientAuth": "body",
+                "registration": ["dcr"],
+            },
+            "clientApproval": {
+                "required": True,
+                "program": "Gamma MCP redirect-URI allowlist",
+                "url": "https://developers.gamma.app/docs/gamma-mcp-server",
+                "source": "https://developers.gamma.app/docs/gamma-mcp-server",
+            },
+        },
+        "tools": {"source": "upstream_mcp", "defaultPosture": "ask"},
+        "pricing": {"model": "vendor_plan"},
+        "quality": {"tier": "listed", "owner": "connectors"},
+        "lifecycle": {"status": "active"},
+    }
+
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "schema": "connector-catalog-bundle/v1",
+                "version": "2026.12.30.3",
+                "sha256": "0" * 64,
+                "sourceCommit": "1" * 40,
+                "apps": [square_app, gamma_app],
+                "providers": [square_mcp, gamma_mcp],
+                "platforms": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    cc.clear_bundle_cache()
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+    try:
+
+        def _app_record_for(app_id: str) -> dict:
+            entry = cc.load_bundle().apps[app_id]
+            rec = cc._app_record(entry, [])
+            assert rec is not None
+            return rec
+
+        # 1. Without a Square platform client configured: NO false 1-click anywhere.
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("square", square_mcp)
+            is False
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "square", square_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        )
+        card_no_plat = _app_record_for("square")
+        prov_no_plat = card_no_plat["providers"][0]
+        assert card_no_plat["availability"] == "needs_setup"
+        assert card_no_plat["supports_one_click_oauth"] is False
+        assert prov_no_plat["connect"]["state"] == "registration_required"
+        assert prov_no_plat["connect"]["one_click_ready"] is False
+        assert prov_no_plat["connect"]["own_app"]["required"] is True
+
+        enriched_no_plat = ccf.enrich_app_one_click(
+            {**square_app, "providers": [square_mcp]},
+            upstream_oauth=True,
+            dcr_enabled=True,
+        )
+        assert enriched_no_plat["one_click"] is False
+        assert enriched_no_plat["one_click_mode"] is None
+        assert enriched_no_plat.get("supports_one_click_oauth") is not True
+
+        with (
+            patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+            patch.object(catalog_views, "_add_catalog_available", return_value=True),
+            patch.object(
+                catalog_views.managed_tool_pricing,
+                "get_managed_pricing_summary",
+                return_value=None,
+            ),
+        ):
+            resp_no = catalog_views.ConnectorCatalogAppView.as_view()(
+                _make_catalog_request("/agentcc/connectors/catalog/square/"),
+                app_id="square",
+            )
+            assert resp_no.status_code == 200
+            res_no = resp_no.data["result"]
+            assert res_no["one_click"] is False
+            assert res_no["one_click_mode"] is None
+            assert res_no.get("supports_one_click_oauth") is not True
+
+        # 2. With a Square (and stray Gamma) platform client installed:
+        #    Square unlocks oauth_platform consistently across every layer,
+        #    while DCR-only Gamma stays blocked.
+        clients_file = tmp_path / "clients.json"
+        clients_file.write_text(
+            json.dumps(
+                {
+                    "square": {
+                        "client_id": "sq-platform-client-id",
+                        "client_secret": "sq-platform-client-secret",
+                    },
+                    "gamma": {
+                        "client_id": "gamma-stray-id",
+                        "client_secret": "gamma-stray-secret",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        clients_file.chmod(0o600)
+        monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+        monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+        monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("square", square_mcp)
+            is True
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "square", square_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            == "oauth_platform"
+        )
+        card_plat = _app_record_for("square")
+        prov_plat = card_plat["providers"][0]
+        assert card_plat["availability"] == "available"
+        assert card_plat["supports_one_click_oauth"] is True
+        assert prov_plat["connect"]["state"] == "ready"
+        assert prov_plat["connect"]["one_click_ready"] is True
+        assert (prov_plat["connect"].get("own_app") or {}).get("required") is not True
+
+        enriched_plat = ccf.enrich_app_one_click(
+            {**square_app, "providers": [square_mcp]},
+            upstream_oauth=True,
+            dcr_enabled=True,
+        )
+        assert enriched_plat["one_click"] is True
+        assert enriched_plat["one_click_mode"] == "oauth_platform"
+        assert enriched_plat["supports_one_click_oauth"] is True
+        assert enriched_plat["providers"][0]["connect"]["state"] == "ready"
+        assert enriched_plat["providers"][0]["connect"]["one_click_ready"] is True
+        assert enriched_plat["providers"][0]["connect"]["registration"] == "platform"
+
+        with (
+            patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+            patch.object(catalog_views, "_add_catalog_available", return_value=True),
+            patch.object(
+                catalog_views.managed_tool_pricing,
+                "get_managed_pricing_summary",
+                return_value=None,
+            ),
+        ):
+            resp_yes = catalog_views.ConnectorCatalogAppView.as_view()(
+                _make_catalog_request("/agentcc/connectors/catalog/square/"),
+                app_id="square",
+            )
+            assert resp_yes.status_code == 200
+            res_yes = resp_yes.data["result"]
+            assert res_yes["one_click"] is True
+            assert res_yes["one_click_mode"] == "oauth_platform"
+            assert res_yes["supports_one_click_oauth"] is True
+            assert res_yes["providers"][0]["connect"]["state"] == "ready"
+            assert res_yes["providers"][0]["connect"]["one_click_ready"] is True
+
+        # DCR-only pending-approval Gamma must NEVER claim oauth_platform.
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("gamma", gamma_mcp)
+            is False
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "gamma", gamma_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        )
+        gamma_card = _app_record_for("gamma")
+        assert gamma_card["availability"] == "needs_setup"
+        assert gamma_card["supports_one_click_oauth"] is False
+        assert gamma_card["providers"][0]["connect"]["state"] == "registration_required"
+        assert gamma_card["providers"][0]["connect"]["own_app"]["required"] is True
+    finally:
+        cc.clear_bundle_cache()
+
+
 @pytest.mark.django_db
 def test_overlay_managed_pricing_reflects_live_db_override_without_stale_cache(
     monkeypatch,
