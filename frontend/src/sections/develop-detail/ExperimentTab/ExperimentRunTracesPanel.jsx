@@ -30,16 +30,22 @@ const shortId = (value) =>
     ? `${value.slice(0, 8)}…${value.slice(-6)}`
     : value;
 
-// The run's own uploaded results: nothing counted yet gives no score.
+// The run's own uploaded results: nothing counted yet gives no score. With no
+// pass/fail score (scored: false) the server counts every completed row as
+// passed, so only the completion is shown. A server without `scored` keeps
+// the pass rate.
 const scoreText = (summary) => {
   if (!summary || !(summary.total > 0) || summary.pass_rate == null) return "";
-  const parts = [
-    `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
-  ];
+  const unscored = summary.scored === false;
+  const parts = [];
+  if (!unscored)
+    parts.push(
+      `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
+    );
   if (
     summary.completion_rate != null &&
     summary.completed != null &&
-    summary.completed !== summary.passed
+    (unscored || summary.completed !== summary.passed)
   )
     parts.push(
       `Completed ${(summary.completion_rate * 100).toFixed(1)}% (${summary.completed}/${summary.total})`,
