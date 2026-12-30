@@ -6,6 +6,7 @@ import ManagedModelsCard from "../ManagedModelsCard";
 
 vi.mock("../hooks/useManagedModels", () => ({
   useSetManagedModelsEnabled: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetManagedDataCollection: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 const status = {
@@ -50,6 +51,8 @@ describe("F2 organization-disabled managed card", () => {
       screen.getByText(/Call eligible catalog models/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/one key for every model/)).toBeNull();
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Model usage balance (USD)" }),
+    ).toBeChecked();
   });
 });

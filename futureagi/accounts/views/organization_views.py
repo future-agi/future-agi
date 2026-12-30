@@ -10,6 +10,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AdditionalOrganizationCreateResponseSerializer,
@@ -186,7 +187,11 @@ class OrganizationUpdateAPIView(APIView):
     Only accessible to Owner or Admin of the organization.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresUserSignIn,
+        RefusesSupportSession,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(

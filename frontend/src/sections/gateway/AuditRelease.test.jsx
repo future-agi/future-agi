@@ -39,6 +39,7 @@ vi.mock("./providers/ui/CreditBalanceChip", () => ({ default: () => null }));
 vi.mock("./keys/CreateKeyDialog", () => ({ default: () => null }));
 vi.mock("./keys/EditKeyDialog", () => ({ default: () => null }));
 vi.mock("./keys/hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((k) => k.id === id),
     isLoading: false,

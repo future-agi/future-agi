@@ -115,7 +115,11 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 			continue
 		}
 		s, _ := cfg.MCPServer(id)
-		if !s.Enabled || (!catalogEnabled && s.CatalogRef != "") {
+		if !s.Enabled {
+			continue
+		}
+		if !catalogEnabled && s.CatalogRef != "" {
+			errs[id] = errors.New("catalog_disabled: gateway has mcp.catalog_enabled=false")
 			continue
 		}
 		if why := changed[id]; why != "" {

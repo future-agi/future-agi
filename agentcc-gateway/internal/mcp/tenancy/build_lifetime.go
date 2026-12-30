@@ -83,7 +83,7 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 			// Resolve once, then transfer custody to the credential transport.
 			// The closure captures metadata only, never an AuthOverride/header.
 			expires, check := auth.ExpiresAt, auth.Check
-			cfg.Auth = mcp.PinnedClientAuth(auth.Header, func(call context.Context) error {
+			cfg.Auth = mcp.GovernedClientAuth(auth.Header, func(call context.Context) error {
 				if userExpired(life, expires, time.Now()) {
 					return mcp.CredentialRequired(sp.id, "needs_reauth")
 				}
@@ -96,7 +96,7 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 					return mcp.CredentialRequired(sp.id, "needs_reauth")
 				}
 				return call.Err()
-			})
+			}, sp.perUser || check != nil)
 		} else {
 			if len(auth.Header) > 0 {
 				cfg.Auth = authFromOverride(*auth)

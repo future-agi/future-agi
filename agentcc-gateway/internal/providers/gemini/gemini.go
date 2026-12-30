@@ -409,7 +409,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
-	// OME-1514: refuse unenforceable parallel_tool_calls=false (or native
+	// Refuse unenforceable parallel_tool_calls=false (or native
 	// disable_parallel_tool_use) on Gemini whenever tools are callable.
 	if len(prepared.Tools) > 0 && !geminiToolChoiceIsNone(prepared.ToolChoice) && geminiDisablesParallelTools(req) {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce parallel_tool_calls=false")

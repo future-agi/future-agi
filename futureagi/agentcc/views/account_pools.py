@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from django.http import HttpResponseRedirect, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
@@ -42,6 +43,7 @@ from agentcc.serializers.account_pools import (
     AccountPoolTestRequestSerializer,
     AccountPoolTestResponseSerializer,
     AccountPoolUpdateRequestSerializer,
+    AccountPoolUsageSnapshotSerializer,
 )
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.services import gateway_client
@@ -159,6 +161,28 @@ def _payload_has_api_key(data):
     return _credentials_have_api_key(data) or _credentials_have_api_key(
         data.get("credentials")
     )
+
+
+def _normalize_oauth_create_credentials(data):
+    """Merge nested and flat OAuth token spellings into the gateway payload."""
+    payload = dict(data or {})
+    nested = payload.get("credentials")
+    creds = dict(nested) if isinstance(nested, dict) else {}
+    for target, names in (
+        ("access_token", ("oauth_access_token", "access_token")),
+        ("refresh_token", ("oauth_refresh_token", "refresh_token")),
+    ):
+        if not creds.get(target):
+            for name in names:
+                if payload.get(name):
+                    creds[target] = payload[name]
+                    break
+    payload["credentials"] = creds
+    if creds.get("access_token"):
+        payload["oauth_access_token"] = creds["access_token"]
+    if creds.get("refresh_token"):
+        payload["oauth_refresh_token"] = creds["refresh_token"]
+    return payload
 
 
 def _oauth_create_error(data):
@@ -423,12 +447,14 @@ def _merge_oauth_client_configs(gateway_configs, persisted_configs):
             client_id = str(item.get("client_id") or "").strip()
             if not prov or not client_id:
                 continue
+            has_secret = bool(item.get("has_client_secret") or item.get("has_secret"))
             merged[prov] = {
                 "provider": prov,
                 "client_id": client_id,
                 "redirect_uri": str(item.get("redirect_uri") or "").strip(),
                 "configured": True,
-                "has_secret": bool(item.get("has_secret")),
+                "has_secret": has_secret,
+                "has_client_secret": has_secret,
             }
     return list(merged.values())
 
@@ -569,6 +595,7 @@ class AccountPoolsCollectionView(APIView):
             return err
         org_id, user_id, _ = caller
         data = request.data if isinstance(request.data, dict) else {}
+        data = _normalize_oauth_create_credentials(data)
         invalid = _oauth_create_error(data)
         if invalid is not None:
             return invalid
@@ -576,15 +603,23 @@ class AccountPoolsCollectionView(APIView):
         payload["auth_type"] = str(data["auth_type"]).strip().lower()
         # Ownership is always the verified caller, never a client-supplied id.
         payload["owner_user_id"] = user_id
-        if _is_codex_provider(payload.get("provider")):
-            payload["provider"] = "openai-codex"
-            payload.setdefault("oauth_provider", "openai-codex")
         payload["scope"] = _account_scope(payload.get("scope"))
-        blocked = _codex_workspace_sharing_error(
-            org_id, payload.get("provider"), payload.get("scope")
+        # Either field can name a Codex login, and the gateway stores it under
+        # "openai": the sharing rule is checked before that rewrite.
+        codex = next(
+            (
+                name
+                for name in (payload.get("provider"), payload.get("oauth_provider"))
+                if _is_codex_provider(name)
+            ),
+            None,
         )
+        blocked = _codex_workspace_sharing_error(org_id, codex, payload["scope"])
         if blocked is not None:
             return blocked
+        if codex is not None:
+            payload["provider"] = "openai"
+            payload.setdefault("oauth_provider", "openai-codex")
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools", caller, json_body=payload
         )
@@ -616,6 +651,49 @@ class AccountPoolsCollectionView(APIView):
                     or payload.get("oauth_provider", ""),
                 )
         return Response(body or {}, status=gw_status)
+
+
+class AccountPoolsUsageView(APIView):
+    """Proxy one pooled account usage snapshot to the gateway."""
+
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(responses={200: AccountPoolUsageSnapshotSerializer})
+    def get(self, request, account_id):
+        if not _SAFE_ID_RE.fullmatch(str(account_id)):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
+            )
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        code, body = _forward_gateway(
+            "GET", f"/-/account-pools/{account_id}/usage", caller
+        )
+        return Response(body or {}, status=code)
+
+
+class AccountPoolsUsageRefreshView(APIView):
+    """Proxy one pooled account usage refresh to the gateway."""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=AgentccEmptyRequestSerializer,
+        responses={200: AccountPoolUsageSnapshotSerializer},
+    )
+    def post(self, request, account_id):
+        if not _SAFE_ID_RE.fullmatch(str(account_id)):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
+            )
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        code, body = _forward_gateway(
+            "POST", f"/-/account-pools/{account_id}/usage/refresh", caller
+        )
+        return Response(body or {}, status=code)
 
 
 class AccountPoolsDetailView(APIView):
@@ -801,7 +879,7 @@ def _frontend_origin() -> str | None:
 def _oauth_cookie_samesite() -> Literal["Lax", "Strict", "None"]:
     raw = str(getattr(settings, "FI_REFRESH_COOKIE_SAMESITE", "Lax") or "Lax")
     if raw == "Strict":
-        return "Strict"
+        return "Lax"
     if raw == "None":
         return "None"
     return "Lax"
@@ -824,7 +902,7 @@ def _oauth_start_response(request, gw_status, body, caller):
             secure = (
                 samesite == "None"
                 or request.is_secure()
-                or not getattr(settings, "DEBUG", False)
+                or (_frontend_origin() or "").startswith("https://")
             )
             resp.set_cookie(
                 OAUTH_COOKIE_NAME,
@@ -1262,6 +1340,13 @@ class AccountPoolsOAuthCallbackView(APIView):
                 f"{origin}{OAUTH_RETURN_PATH}" if origin else OAUTH_RETURN_PATH
             )
             sep = "&" if "?" in target_path else "?"
+            error_obj = body.get("error") if isinstance(body, dict) else None
+            error_code = error_obj.get("code") if isinstance(error_obj, dict) else None
+            if outcome != "connected" and isinstance(error_code, str) and error_code:
+                safe_code = re.sub(r"[^A-Za-z0-9_.-]", "_", error_code)[:80]
+                sep_code = "&" if "?" in target_path else "?"
+                target_path = f"{target_path}{sep_code}error_code={safe_code}"
+                sep = "&"
             redirect_resp = HttpResponseRedirect(f"{target_path}{sep}oauth={outcome}")
             redirect_resp["Cache-Control"] = "no-store"
             redirect_resp["Referrer-Policy"] = "no-referrer"

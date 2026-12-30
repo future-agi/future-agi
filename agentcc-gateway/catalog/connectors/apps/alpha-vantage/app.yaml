@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: alpha-vantage
-version: 1.1.0
+version: 1.2.0
 name: Alpha Vantage
 description: Market data API serving stock series, balance sheets, macro data, and news sentiment.
 vendor:
@@ -19,7 +19,7 @@ tags:
 - fundamentals
 - sentiment
 docsUrl: https://www.alphavantage.co/documentation/
-defaultProvider: managed
+defaultProvider: futureagi-rest
 lifecycle:
   status: active
 sources:

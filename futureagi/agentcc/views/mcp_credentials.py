@@ -1,16 +1,18 @@
 """The MCP credential vault API (M14), under /agentcc/mcp/credentials/.
 
 Members of the org may list its credentials, which never carry a value; only
-an org Owner or Admin (``IsOrgGatewayAdmin``) may write. The org is the
+an org Owner or Admin (``IsOrgGatewayAdmin``) may write, and never through a
+session started by support (``RefusesSupportSession``). The org is the
 request's, so another org's credential answers 404.
 """
 
 import structlog
 from django.db.models import Q
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.status import HTTP_201_CREATED, HTTP_404_NOT_FOUND
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.mcp_personal_auth import IsIndividualPrincipal, is_individual_member
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.permissions import IsOrgGatewayAdmin
@@ -49,16 +51,16 @@ class _CredentialPagination(ExtendedPageNumberPagination):
 
 
 class _VaultView(APIView):
-    """Reads need a login in the org; writes an org gateway admin."""
+    """Reads need a login in the org; writes an org gateway admin, not acting
+    through a session started by support."""
 
     permission_classes = [IsAuthenticated]
-    write_methods = frozenset({"POST", "DELETE"})
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permissions = super().get_permissions()
-        if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsOrgGatewayAdmin(), RefusesSupportSession()])
         return permissions
 
     def _org(self, request):

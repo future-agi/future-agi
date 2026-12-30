@@ -15,6 +15,7 @@ import {
   useMCPTools,
   useRemoveMCPServer,
 } from "../hooks/useMCPConfig";
+import { useMCPCredentials } from "../hooks/useMCPCredentials";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
   HOSTED_UNAVAILABLE_TITLE,
@@ -95,14 +96,27 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const [removeId, setRemoveId] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const removeMutation = useRemoveMCPServer();
+  // The vault is asked only when a server refers to a credential in it.
+  // Without its answer a card still says "Stored credential", so a failed read
+  // is not reported here.
+  const usesVault =
+    !runtimeOff &&
+    Object.values(config?.mcp?.servers || {}).some(
+      (server) => server?.credential?.credential_id,
+    );
+  const vaultRows = useMCPCredentials({
+    gatewayId,
+    enabled: usesVault,
+    meta: { errorHandled: true },
+  }).data?.rows;
 
-  // This API serves no credential vault (agentcc/urls_mcp_credentials.py has
-  // no routes), so a server's auth is read from its inline config only.
+  // A server's credential kind and header come from the vault's metadata,
+  // never its value; without a vault they are read from its inline config.
   // While the status read fails, a card's health says the status is unknown,
   // as the banner does, not "Not connected".
   const rows = useMemo(
     () =>
-      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, [], {
+      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, vaultRows, {
         statusRead: !statusError,
         tools: mcpTools,
       }).map((row) =>
@@ -118,7 +132,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, mcpTools, runtimeOff],
+    [config, mcpStatus, vaultRows, statusError, mcpTools, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;

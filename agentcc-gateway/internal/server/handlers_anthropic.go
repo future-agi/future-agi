@@ -34,6 +34,23 @@ import (
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
+// copyAnthropicCallerHeaders preserves client identity and SDK telemetry when
+// a native request is forwarded to an Anthropic OAuth provider.
+func copyAnthropicCallerHeaders(dst map[string]string, src http.Header) {
+	for key, values := range src {
+		lower := strings.ToLower(key)
+		if lower != "anthropic-version" && lower != "anthropic-beta" &&
+			lower != "anthropic-dangerous-direct-browser-access" &&
+			lower != "user-agent" && lower != "x-app" &&
+			lower != "x-claude-code-session-id" && !strings.HasPrefix(lower, "x-stainless-") {
+			continue
+		}
+		if len(values) > 0 && values[0] != "" {
+			dst[lower] = values[0]
+		}
+	}
+}
+
 // MappingRestorer is satisfied by translators that can restore truncated tool
 // names when converting a response back to native format.  We type-assert to
 // this interface when the canonical request carries a tool_name_mapping in its
@@ -110,6 +127,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, timeout, isStream)
+	ctx = models.WithUpstreamHeaderObserver(ctx, rc.RecordUpstreamHeaders)
 	defer cancel()
 
 	// An accepted native-only restriction binds before selection. Unrestricted
@@ -135,11 +153,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	// Build Anthropic-specific headers to forward.
 	anthropicHeaders := make(map[string]string)
-	for _, key := range []string{"anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access"} {
-		if v := r.Header.Get(key); v != "" {
-			anthropicHeaders[key] = v
-		}
-	}
+	copyAnthropicCallerHeaders(anthropicHeaders, r.Header)
 
 	// Credit-funded requests always take canonical execution, including its
 	// allowlist and cost reporting. A BYOK primary can also fall back to
@@ -399,6 +413,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx = models.WithUpstreamHeaderObserver(ctx, rc.RecordUpstreamHeaders)
 	defer cancel()
 
 	provider, orgCfg, _, err := h.resolveAnthropicRoute(ctx, r, rc, body)
@@ -441,11 +456,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		anthropicHeaders := make(map[string]string)
-		for _, key := range []string{"anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access"} {
-			if v := r.Header.Get(key); v != "" {
-				anthropicHeaders[key] = v
-			}
-		}
+		copyAnthropicCallerHeaders(anthropicHeaders, r.Header)
 		// The provider gets the whole prompt to count it, so the request
 		// goes through the pipeline as /v1/messages does: the key is
 		// authenticated, the call is rate-limited and logged, and the checks
@@ -1346,13 +1357,24 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if canonicalResp == nil {
+		canonicalResp = rc.Response
+		if canonicalResp != nil {
+			canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
+		}
+	}
+	if canonicalResp != nil && rc.MessagesThinkingIntent.Active && rc.MessagesThinkingIntent.SentThinking {
+		servedModel := canonicalResp.Model
+		if servedModel == "" {
+			servedModel = rc.ResolvedModel
+		}
+		if servedModel != "" && anthropictrans.IsGemini3TextModel(servedModel) {
+			setTranslationDrop(rc, "thinking_unsupported", true)
+		}
+	}
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
 		return
-	}
-	if canonicalResp == nil {
-		canonicalResp = rc.Response
-		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{

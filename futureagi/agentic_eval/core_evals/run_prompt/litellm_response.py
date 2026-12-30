@@ -21,6 +21,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.services.provider_key_auth import (
     ProviderKeyRejectedError,
     is_short_circuited,
@@ -1159,7 +1160,11 @@ class RunPrompt:
             url = api_key.pop("api_base")
             headers = api_key.pop("headers")
 
-            response = requests.post(url, headers=headers, json=payload)
+            response = post_custom_endpoint(
+                url=url,
+                headers=headers,
+                payload=payload,
+            )
             response_content = response.text
             end_time = time.time()
 

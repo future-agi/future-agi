@@ -161,12 +161,17 @@ const EVERY_KEY = {
 };
 
 describe("an edit that changes nothing", () => {
-  it("keeps every stored key of the server, under the spelling it was stored with", () => {
+  it("keeps every stored key of the server; the timeout and headers, which the dialog edits, in snake_case", () => {
     openStored({
       ...EVERY_KEY,
       credential: { mode: "shared", credential_id: "c1", state: "active" },
     });
     save("Save");
-    expect(saved()).toEqual(EVERY_KEY);
+    const { timeoutMs, forwardHeaders, ...rest } = EVERY_KEY;
+    expect(saved()).toEqual({
+      ...rest,
+      timeout_ms: timeoutMs,
+      forward_headers: forwardHeaders,
+    });
   });
 });

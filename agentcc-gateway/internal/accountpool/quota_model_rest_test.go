@@ -133,23 +133,26 @@ func TestHoldCountsTheAskedModelsRest(t *testing.T) {
 func TestAccountModelKey(t *testing.T) {
 	acct := &Account{Provider: "xai", Models: []string{"Grok-4.5", "xai/grok-4.6", "vendor/m", "*"}}
 	for asked, want := range map[string]string{
-		"grok-4.5":       "grok-4.5",
-		"GROK-4.5":       "grok-4.5",
-		"xai/grok-4.5":   "grok-4.5",
-		"xai/grok-4.6":   "grok-4.6",
-		"vendor/m":       "vendor/m",
-		"xai/vendor/m":   "vendor/m",
-		"grok-4.5:other": "",
-		"unknown":        "",
-		"*":              "",
-		"":               "",
+		"grok-4.5":            "grok-4.5",
+		"GROK-4.5":            "grok-4.5",
+		"xai/grok-4.5":        "grok-4.5",
+		"x-ai/grok-4.5":       "grok-4.5",
+		"xai/grok-4.6":        "grok-4.6",
+		"vendor/m":            "vendor/m",
+		"xai/vendor/m":        "vendor/m",
+		"openrouter/grok-4.5": "",
+		"vercel/grok-4.5":     "",
+		"grok-4.5:other":      "",
+		"unknown":             "",
+		"*":                   "",
+		"":                    "",
 	} {
 		if got := accountModelKey(acct, asked); got != want {
 			t.Errorf("key of %q = %q, want %q", asked, got, want)
 		}
 	}
 	for i := range 1000 {
-		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "grok-4.5" {
+		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "" {
 			t.Fatalf("a made-up prefix gives the key %q", got)
 		}
 	}

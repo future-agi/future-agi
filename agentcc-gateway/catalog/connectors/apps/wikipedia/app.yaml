@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: wikipedia
-version: 1.0.0
+version: 2.0.0
 name: Wikipedia
 description: Fetch Wikipedia article summaries, extracts, and page metadata via Wikimedia REST API.
 vendor:
@@ -18,7 +18,7 @@ tags:
 - wiki
 - reference
 docsUrl: https://en.wikipedia.org/api/rest_v1/
-defaultProvider: managed
+defaultProvider: futureagi-rest
 lifecycle:
   status: active
 sources:

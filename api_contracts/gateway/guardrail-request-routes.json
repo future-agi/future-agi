@@ -318,6 +318,10 @@
       "why": "Account pool OAuth token refresh; no model request is sent"
     },
     {
+      "pattern": "POST /v1/account-pools/{id}/usage/refresh",
+      "why": "Account pool usage refresh; no model request is sent"
+    },
+    {
       "pattern": "POST /v1/tools/search",
       "why": "Tool catalog discovery; no model request is sent"
     },

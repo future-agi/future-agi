@@ -104,17 +104,38 @@ _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
 _OPENROUTER_HOST = "openrouter.ai"
 _OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 _OPENROUTER_KEY_PATH = "/api/v1/key"
+_HUGGING_FACE_ROUTER_HOST = "router.huggingface.co"
+_HUGGING_FACE_KEY_URL = "https://huggingface.co/api/whoami-v2"
+_VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh"
+_VERCEL_AI_GATEWAY_HOST = "ai-gateway.vercel.sh"
+_VERCEL_AI_GATEWAY_KEY_PATH = "/v1/credits"
+_PERPLEXITY_BASE_URL = "https://api.perplexity.ai"
 _PERPLEXITY_HOST = "api.perplexity.ai"
-# Where to ask about a key, by the host of its provider, when the model list at
-# the provider's address says nothing about the key: Hugging Face lists its
-# models for any key, and Perplexity's list is not under the address that its
-# chat calls use.
+_PERPLEXITY_KEY_PATH = "/orchestrator/v1/models"
 _KEY_CHECK_URLS = {
-    "router.huggingface.co": "https://huggingface.co/api/whoami-v2",
-    _PERPLEXITY_HOST: "https://api.perplexity.ai/v1/models",
+    _PERPLEXITY_HOST: f"https://api.perplexity.ai{_PERPLEXITY_KEY_PATH}",
 }
-# In all, also where a network drops the traffic to one of these addresses.
 _KEY_CHECK_SECONDS = 3
+_PRESET_DEFAULT_BASE_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+    "google": "https://generativelanguage.googleapis.com",
+    "gemini": "https://generativelanguage.googleapis.com",
+    "cohere": "https://api.cohere.com",
+    "groq": "https://api.groq.com/openai",
+    "mistral": "https://api.mistral.ai",
+    "together": "https://api.together.xyz",
+    "fireworks": "https://api.fireworks.ai/inference",
+    "deepinfra": "https://api.deepinfra.com",
+    "perplexity": _PERPLEXITY_BASE_URL,
+    "cerebras": "https://api.cerebras.ai",
+    "xai": "https://api.x.ai",
+    "huggingface": f"https://{_HUGGING_FACE_ROUTER_HOST}",
+    "openrouter": _OPENROUTER_BASE_URL,
+    "deepseek": "https://api.deepseek.com",
+    "vercel": _VERCEL_AI_GATEWAY_BASE_URL,
+    "vercel-ai-gateway": _VERCEL_AI_GATEWAY_BASE_URL,
+}
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -328,13 +349,29 @@ def _is_openrouter_host(base_url: str) -> bool:
     return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
 
 
-def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
-    """Return True when the credential targets OpenRouter.
+def _is_vercel_gateway_host(base_url: str) -> bool:
+    host = _url_host(base_url)
+    return host == _VERCEL_AI_GATEWAY_HOST or host.endswith(
+        f".{_VERCEL_AI_GATEWAY_HOST}"
+    )
 
-    A saved address decides. The name does so only without one: a company's own
-    server can have that name, and it may refuse OpenRouter's key path for a
-    key that works.
-    """
+
+def _is_perplexity_host(base_url: str) -> bool:
+    host = _url_host(base_url)
+    return host == _PERPLEXITY_HOST or host.endswith(f".{_PERPLEXITY_HOST}")
+
+
+def _vercel_gateway_key_url(base_url: str) -> str:
+    if not base_url:
+        return _VERCEL_AI_GATEWAY_BASE_URL + _VERCEL_AI_GATEWAY_KEY_PATH
+    parsed = urlsplit(base_url)
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, _VERCEL_AI_GATEWAY_KEY_PATH, "", "")
+    )
+
+
+def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
+    """Return True when the credential targets OpenRouter."""
     if base_url:
         return _is_openrouter_host(base_url)
     return (provider_name or "").strip().lower() == "openrouter"
@@ -1044,6 +1081,10 @@ class AgentccProviderCredentialViewSet(
             api_format = requested_format or api_format
             if "api_path_prefix" in request.data:
                 api_path_prefix = request.data.get("api_path_prefix")
+            if not base_url:
+                base_url = _PRESET_DEFAULT_BASE_URLS.get(
+                    (provider_name or "").strip().lower(), ""
+                )
         api_key = request.data.get("api_key") or api_key or ""
         base_url = base_url or ""
         api_format = api_format or "openai"
@@ -1072,7 +1113,9 @@ class AgentccProviderCredentialViewSet(
 
         try:
             if not uses_saved_key:
-                self._refuse_key_of_public_listing(base_url, api_key)
+                self._refuse_key_of_public_listing(
+                    base_url, api_key, provider_name=provider_name
+                )
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
@@ -1223,10 +1266,21 @@ class AgentccProviderCredentialViewSet(
                     api_path_prefix,
                     refuse_redirects=True,
                 )
-            elif _url_host(base_url) == _PERPLEXITY_HOST:
-                self._probe_key(_KEY_CHECK_URLS[_PERPLEXITY_HOST], api_key)
+            elif _is_perplexity_host(base_url) or (
+                not base_url
+                and (cred.provider_name or "").strip().lower() == "perplexity"
+            ):
+                # Its models are not listed under the address of its chat calls,
+                # so this check is the whole test and every failure of it counts.
+                self._probe_key(
+                    _KEY_CHECK_URLS[_PERPLEXITY_HOST],
+                    api_key,
+                    within=_KEY_CHECK_SECONDS,
+                )
             else:
-                self._refuse_key_of_public_listing(base_url, api_key)
+                self._refuse_key_of_public_listing(
+                    base_url, api_key, provider_name=cred.provider_name
+                )
                 self._fetch_models_from_provider(
                     cred.provider_name,
                     base_url,
@@ -1259,26 +1313,48 @@ class AgentccProviderCredentialViewSet(
         ) as e:
             return outcome(*_provider_test_error_outcome(e))
 
-    def _refuse_key_of_public_listing(self, base_url: str, api_key: str) -> None:
+    def _refuse_key_of_public_listing(
+        self, base_url: str, api_key: str, *, provider_name: str | None = None
+    ) -> None:
         """Raise the refusal of a key whose model listing says nothing about it.
 
-        OpenRouter and Hugging Face list their models for any key, and
-        Perplexity's list is elsewhere. Only their own hosts are asked: another
-        address under the same provider name may answer such a path in any way.
-        Any other failure of this check is no verdict on the key: the listing
-        goes on and reports its own error.
+        OpenRouter, Hugging Face and Vercel list their models for any key, and
+        Perplexity's list is elsewhere. Only their own hosts are asked: another address under the same
+        provider name may answer such a path in any way. Any other failure of
+        this check is no verdict on the key: the listing goes on and reports
+        its own error.
         """
         refusals: tuple[int, ...] = (401, 403)
-        check_url = _KEY_CHECK_URLS.get(_url_host(base_url))
         try:
             if _is_openrouter_host(base_url):
                 self._probe_openrouter_key(base_url, api_key)
-            elif check_url:
-                # Not the address of the model calls, so a network may block
-                # it, and a key may not be allowed to use it: only a 401 is
-                # about the key.
+            elif _url_host(base_url) == _HUGGING_FACE_ROUTER_HOST or (
+                not base_url and (provider_name or "").lower() == "huggingface"
+            ):
                 refusals = (401,)
-                self._probe_key(check_url, api_key, within=_KEY_CHECK_SECONDS)
+                self._probe_key(
+                    _HUGGING_FACE_KEY_URL, api_key, within=_KEY_CHECK_SECONDS
+                )
+            elif _is_vercel_gateway_host(base_url) or (
+                not base_url
+                and (provider_name or "").lower() in ("vercel", "vercel-ai-gateway")
+            ):
+                refusals = (401,)
+                self._probe_key(
+                    _vercel_gateway_key_url(base_url),
+                    api_key,
+                    base_url=base_url,
+                    within=_KEY_CHECK_SECONDS,
+                )
+            elif _is_perplexity_host(base_url) or (
+                not base_url and (provider_name or "").lower() == "perplexity"
+            ):
+                refusals = (401,)
+                self._probe_key(
+                    _KEY_CHECK_URLS[_PERPLEXITY_HOST],
+                    api_key,
+                    within=_KEY_CHECK_SECONDS,
+                )
         except http_requests.HTTPError as e:
             if getattr(e.response, "status_code", None) in refusals:
                 raise
@@ -1314,7 +1390,6 @@ class AgentccProviderCredentialViewSet(
 
         ``base_url`` is the saved or typed address that ``url`` was built from,
         which has to pass the address checks; empty for a fixed address.
-        ``within`` limits the whole call, in seconds.
         """
         _validate_header_api_key(api_key)
         timeout = (3.05, 15)
@@ -1523,7 +1598,10 @@ class AgentccProviderCredentialViewSet(
             else _DEFAULT_API_PATH_PREFIX
         )
         url = _join_api_endpoint(
-            base_url or "https://api.openai.com/v1", prefix, "/models"
+            base_url
+            or _PRESET_DEFAULT_BASE_URLS.get(name, "https://api.openai.com/v1"),
+            prefix,
+            "/models",
         )
         return _read_listing(
             http,
