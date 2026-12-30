@@ -222,6 +222,38 @@ it("creates and attaches a decision rubric without dropping its connection or ty
   );
 });
 
+it.each([
+  ["experiment", "My code eval"],
+  ["dataset", "my_code_eval"],
+])(
+  "adds a newly created eval to a host of type %s as %s",
+  async (source, savedName) => {
+    const onSave = vi.fn();
+    updateDraftSpy.mockClear();
+    renderWithSource(source, { onSave });
+    await screen.findByText("Draft");
+    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+      { target: { value: "my_code_eval" } },
+    );
+    await act(async () => {
+      capturedProps.dataset.onReadyChange(true, { input: "output" });
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save & Add Evaluation" }),
+    );
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ name: savedName }),
+      ),
+    );
+    expect(updateDraftSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "my_code_eval", publish: true }),
+    );
+  },
+);
+
 describe("EvalPickerCreateNew — onReadyChange wiring (TH-5013 regression)", () => {
   beforeEach(() => {
     capturedProps.simulation = null;

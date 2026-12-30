@@ -65,6 +65,7 @@ import CodeParamList from "./CodeParamList";
 import useMappedCodeParams from "./hooks/useMappedCodeParams";
 import {
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   splitCodeEvaluateParams,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
@@ -162,6 +163,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     requireInputs,
     hideCompositeCreate,
     defaultContextOptions,
+    existingEvals,
+    takenEvalNames,
   } = useEvalPickerContext();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
@@ -766,7 +769,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       onSave({
         templateId: draftId,
         evalTemplateId: draftId,
-        name: name.trim(),
+        // The template keeps the typed name; the experiment's eval is named
+        // as the wizard names one added from that template.
+        name:
+          source === "experiment"
+            ? defaultExperimentEvalName(name, [
+                ...takenEvalNames,
+                ...existingEvals.map((e) => e?.name),
+              ])
+            : name.trim(),
         model,
         mapping: sentMapping,
         ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
@@ -828,6 +839,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     codeEvalsOff,
     fagiLocked,
     source,
+    existingEvals,
+    takenEvalNames,
     onFiltersChange,
     localFilterForm,
     decision.active,

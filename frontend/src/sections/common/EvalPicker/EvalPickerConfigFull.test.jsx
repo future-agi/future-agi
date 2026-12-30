@@ -224,6 +224,7 @@ const configFullTree = ({
   sourceTimeWindow,
   evalData,
   requireInputs,
+  takenEvalNames,
   onSave = () => {},
 } = {}) => (
   <EvalPickerProvider
@@ -237,6 +238,7 @@ const configFullTree = ({
     sourceTimeWindow={sourceTimeWindow}
     initialEval={evalData || null}
     requireInputs={requireInputs}
+    takenEvalNames={takenEvalNames}
   >
     <EvalPickerConfigFull
       evalData={evalData || DEFAULT_EVAL_DATA}
@@ -1175,6 +1177,45 @@ describe("EvalPickerConfigFull — saved eval name in edit mode", () => {
       expect(input).toBeDisabled();
       unmount();
     }
+  });
+});
+
+describe("EvalPickerConfigFull — default name of a new eval", () => {
+  const nameInput = () =>
+    screen.findByPlaceholderText("e.g. toxicity-check, my-custom-eval");
+
+  it("starts an experiment's eval with the wizard's name", async () => {
+    renderConfigFull({ source: "experiment", takenEvalNames: ["Tone"] });
+    const input = await nameInput();
+    await waitFor(() => expect(input).toHaveValue("Toxicity"));
+  });
+
+  it("follows the names in use as they load, until the user types a name", async () => {
+    const { rerender } = renderConfigFull({ source: "experiment" });
+    const input = await nameInput();
+    await waitFor(() => expect(input).toHaveValue("Toxicity"));
+
+    rerender(
+      configFullTree({ source: "experiment", takenEvalNames: ["Toxicity"] }),
+    );
+    await waitFor(() => expect(input).toHaveValue("Toxicity_v2"));
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "Toxicity strict");
+    rerender(
+      configFullTree({ source: "experiment", takenEvalNames: ["Other"] }),
+    );
+    expect(input).toHaveValue("Toxicity strict");
+  });
+
+  it("keeps the timestamped name on a dataset, whose hidden evals still hold their names", async () => {
+    renderConfigFull({ source: "dataset" });
+    const input = await nameInput();
+    await waitFor(() =>
+      expect(input.value).toMatch(
+        /^toxicity_dataset_\d{2}_[a-z]{3}_\d{4}_\d{2}_\d{2}$/,
+      ),
+    );
   });
 });
 

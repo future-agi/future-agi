@@ -399,6 +399,9 @@ const EvalPickerDrawer = ({
   extraColumns = [],
   onEvalAdded,
   existingEvals = [],
+  // Names already in use where the eval is added; the default name avoids
+  // them. Unlike existingEvals, they do not disable rows in the list.
+  takenEvalNames = [],
   drawerType = "temporary",
   width = 960,
   // When editing an existing eval, pass its template info here to skip the
@@ -514,6 +517,7 @@ const EvalPickerDrawer = ({
         extraColumns={extraColumns}
         sourcePreviewData={sourcePreviewData}
         existingEvals={existingEvals}
+        takenEvalNames={takenEvalNames}
         onEvalAdded={onEvalAdded}
         onClose={onClose}
         initialEval={initialEval}
@@ -560,6 +564,7 @@ EvalPickerDrawer.propTypes = {
   extraColumns: PropTypes.array,
   onEvalAdded: PropTypes.func,
   existingEvals: PropTypes.array,
+  takenEvalNames: PropTypes.arrayOf(PropTypes.string),
   drawerType: PropTypes.string,
   width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   initialEval: PropTypes.object,

@@ -116,6 +116,7 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
   getSourceModeVariables,
@@ -367,6 +368,8 @@ const EvalPickerConfigFull = ({
     requireInputs,
     defaultContextOptions,
     hasEarlierResults,
+    existingEvals,
+    takenEvalNames,
   } = useEvalPickerContext();
   const bindingEdit = isEditMode && CREATE_VERSION_EDIT_HOSTS.has(source);
   const normalizedEvalData = useMemo(
@@ -460,7 +463,21 @@ const EvalPickerConfigFull = ({
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
-  const [evalName, setEvalName] = useState("");
+  const [enteredName, setEvalName] = useState("");
+  // The name is part of what makes two runs' scores comparable, so an eval
+  // added to an experiment starts with the name the experiment wizard gives
+  // it, until the user types another.
+  const namedLikeWizard = source === "experiment" && !isEditMode;
+  const [nameEdited, setNameEdited] = useState(false);
+  const evalName =
+    namedLikeWizard && !nameEdited && fullEval
+      ? defaultExperimentEvalName(
+          fullEval.name ||
+            normalizedEvalData?.name ||
+            getEvalBaseName(fullEval),
+          [...takenEvalNames, ...existingEvals.map((e) => e?.name)],
+        )
+      : enteredName;
   // Instance note on UserEvalMetric.config.description. Only dataset bindings
   // have this field; other hosts keep their config free of a blank key.
   const showInstanceDescription = source === "dataset";
@@ -1653,10 +1670,12 @@ const EvalPickerConfigFull = ({
       // "is_good_summary_dataset_14_may_2026_15_42". The source slug ties
       // the name to where the eval was created (dataset / experiment /
       // workbench / …); the timestamp avoids collisions on the backend
-      // uniqueness check for same-source same-day repeats.
+      // uniqueness check for same-source same-day repeats, which can refuse a
+      // name the picker cannot see (a dataset eval removed with its column
+      // kept). An experiment add is named above instead.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
-      } else {
+      } else if (!namedLikeWizard) {
         const baseName =
           fullEval.name ||
           normalizedEvalData?.name ||
@@ -2881,11 +2900,15 @@ const EvalPickerConfigFull = ({
           disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
-            const raw = e.target.value
-              .toLowerCase()
-              .replace(/\s+/g, "-")
-              .replace(/[^a-z0-9_-]/g, "");
+            // An experiment's eval names are free text ("Task completion").
+            const raw = namedLikeWizard
+              ? e.target.value
+              : e.target.value
+                  .toLowerCase()
+                  .replace(/\s+/g, "-")
+                  .replace(/[^a-z0-9_-]/g, "");
             setEvalName(raw);
+            setNameEdited(true);
             setIsDirty(true);
           }}
           error={!nameLocked && evalName.length >= 51}
@@ -2894,7 +2917,9 @@ const EvalPickerConfigFull = ({
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
-                : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
+                : namedLikeWizard
+                  ? `${evalName.length}/50`
+                  : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
           FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
           sx={{ "& .MuiInputBase-root": { fontSize: "11px", height: 32 } }}

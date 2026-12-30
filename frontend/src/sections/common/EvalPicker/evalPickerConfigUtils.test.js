@@ -5,6 +5,7 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   extractCodeEvaluateParams,
   mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
@@ -12,6 +13,36 @@ import {
   hostContextDefaults,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
+
+describe("defaultExperimentEvalName", () => {
+  it("gives the name the experiment wizard saves, with no timestamp", () => {
+    expect(defaultExperimentEvalName("task_completion")).toBe(
+      "Task completion",
+    );
+    expect(defaultExperimentEvalName("toxicity")).toBe("Toxicity");
+    expect(defaultExperimentEvalName("pii-check-2")).toBe("pii-check-2");
+  });
+
+  it("adds a version only when that exact name is in use", () => {
+    expect(defaultExperimentEvalName("toxicity", ["toxicity", "Tone"])).toBe(
+      "Toxicity",
+    );
+    expect(defaultExperimentEvalName("toxicity", ["Toxicity"])).toBe(
+      "Toxicity_v2",
+    );
+    expect(
+      defaultExperimentEvalName("toxicity", ["Toxicity", "Toxicity_v2"]),
+    ).toBe("Toxicity_v3");
+  });
+
+  it("keeps within the 50 characters the server accepts", () => {
+    const first = defaultExperimentEvalName("a".repeat(60));
+    expect(first).toHaveLength(50);
+    const second = defaultExperimentEvalName("a".repeat(60), [first]);
+    expect(second).toHaveLength(50);
+    expect(second.endsWith("_v2")).toBe(true);
+  });
+});
 
 describe("contextOptionsForRowType", () => {
   it("maps each known row type to its default data_injection flags", () => {

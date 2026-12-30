@@ -4,6 +4,8 @@ The synchronous activity bodies are called directly against the test database,
 in the order a workflow calls them.
 """
 
+from unittest.mock import patch
+
 import pytest
 
 from agent_playground.models import (
@@ -18,6 +20,8 @@ from agent_playground.models.choices import (
     GraphVersionStatus,
     PortDirection,
 )
+from agent_playground.services.dataset_bridge import execute_rows
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from tfc.temporal.agent_playground.activities import (
     _analyze_graph_sync,
     _get_ready_nodes_sync,
@@ -90,6 +94,35 @@ def test_empty_or_wrong_value_is_named_at_once(version, tone_type, payload, prob
     # Only the node behind it still waits; nothing is left to be called a deadlock.
     assert node_id not in ready["pending_node_ids"]
     assert ready["branch_skip_node_ids"] == []
+
+
+def test_cleared_dataset_cell_is_named_as_missing(
+    version, organization, workspace, user
+):
+    """A cell filled and then cleared ends like one that was never filled."""
+    dataset = Dataset.no_workspace_objects.create(
+        name="Inputs", organization=organization, workspace=workspace, user=user
+    )
+    row = Row.no_workspace_objects.create(dataset=dataset, order=1)
+    for name, value in (("question", ""), ("tone", "calm")):
+        column = Column.no_workspace_objects.create(
+            name=name, data_type="text", dataset=dataset, source="OTHERS"
+        )
+        Cell.no_workspace_objects.create(
+            dataset=dataset, row=row, column=column, value=value
+        )
+    with patch(
+        "agent_playground.services.dataset_bridge.start_graph_execution",
+        return_value="run",
+    ) as start:
+        execute_rows(version, dataset)
+
+    run, topology, _ = _start(version, start.call_args.kwargs["input_payload"])
+    ready = _get_ready_nodes_sync(str(run.id), str(version.id), topology)
+
+    ((_, reason),) = ready["skip_nodes"]
+    assert reason == "Missing required input: 'question'"
+    assert ready["ready_node_ids"] == []
 
 
 def test_complete_inputs_run(version):
