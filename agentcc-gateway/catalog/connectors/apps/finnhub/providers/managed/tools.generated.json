@@ -1,0 +1,155 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://finnhub.io/static/swagger.json",
+    "sha256": "341adc6ad111fdb05e34f26703b1eedbe48405111d19f403fd0a6c69edfee07a"
+  },
+  "tools": [
+    {
+      "name": "get_quote",
+      "title": "Get Finnhub stock quote",
+      "description": "Fetch real-time US stock quote data for a ticker symbol via Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/quote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://finnhub.io",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol such as AAPL or MSFT."
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_symbols",
+      "title": "Search Finnhub symbols",
+      "description": "Search stock symbols, ISINs, and company names via Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://finnhub.io",
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query such as apple or AAPL."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Optional exchange filter such as US."
+          }
+        },
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_profile",
+      "title": "Get Finnhub company profile",
+      "description": "Retrieve company profile metadata, market cap, and industry for a stock symbol.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/profile2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://finnhub.io",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol such as AAPL."
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_news",
+      "title": "Get Finnhub company news",
+      "description": "List recent company news articles for a US stock symbol within a date range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/company-news"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://finnhub.io",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol such as AAPL."
+          },
+          "from": {
+            "type": "string",
+            "description": "Start date in YYYY-MM-DD format."
+          },
+          "to": {
+            "type": "string",
+            "description": "End date in YYYY-MM-DD format."
+          }
+        },
+        "required": [
+          "symbol",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -674,7 +674,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
-				if ctx.Err() == nil {
+				if end.ReadFailed(ctx, err) {
 					errs <- common.ReadError(err, 0, "bedrock converse: stream read")
 				}
 				return

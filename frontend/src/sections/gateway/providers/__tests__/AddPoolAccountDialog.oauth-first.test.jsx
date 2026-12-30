@@ -46,6 +46,11 @@ function renderDialog(props = {}) {
   );
 }
 
+const enterClientId = (value = "cid-workspace-1") =>
+  fireEvent.change(screen.getByTestId("pool-oauth-client-id-input"), {
+    target: { value },
+  });
+
 describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   beforeEach(() => {
     mockPost.mockReset();
@@ -79,15 +84,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   });
 
   it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff", () => {
-    for (const providerId of [
-      "anthropic",
-      "openai",
-      "google",
-      "github",
-      "devin",
-      "meta",
-      "custom",
-    ]) {
+    for (const providerId of ["openai", "google", "github", "custom"]) {
       const view = renderDialog({ initialProvider: providerId });
       expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
       expect(screen.queryByTestId("pool-cli-command")).toBeNull();
@@ -150,7 +147,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     const claude = OAUTH_SUBSCRIPTION_PROVIDERS.find(
       (p) => p.id === "anthropic",
     );
-    expect(claude.cliCommand).toBeUndefined();
+    expect(claude.cliCommand).toBe("claude setup-token");
   });
 
   it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {
@@ -418,6 +415,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         },
       });
       const { unmount } = renderDialog({ initialProvider: "google" });
+      enterClientId();
       fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
       expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
       unmount();
@@ -427,6 +425,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         response: { data: { error: { code: "oauth_client_not_configured" } } },
       });
       renderDialog({ initialProvider: "google" });
+      enterClientId();
       fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
       expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
     } finally {
@@ -709,7 +708,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         },
       });
       const view = renderDialog({ initialProvider: providerId });
-      fireEvent.click(screen.getByTestId("toggle-oauth-client-config-btn"));
+      enterClientId();
       fireEvent.change(screen.getByTestId("pool-custom-base-url-input"), {
         target: { value: baseUrl },
       });
@@ -727,5 +726,56 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       });
       view.unmount();
     }
+  });
+
+  it("asks for the OAuth app before sign-in, and not once one is saved", () => {
+    const view = renderDialog({ initialProvider: "google" });
+    const start = screen.getByTestId("pool-start-oauth-btn");
+    expect(start).toBeDisabled();
+    expect(screen.getByTestId("oauth-client-required")).toHaveTextContent(
+      "Google Gemini sign-in uses your own OAuth app.",
+    );
+    enterClientId();
+    expect(start).toBeEnabled();
+    expect(screen.queryByTestId("oauth-client-required")).toBeNull();
+    view.unmount();
+
+    renderDialog({
+      initialProvider: "google",
+      oauthClientConfigs: [
+        { provider: "google-oauth", client_id: "cid-saved", configured: true },
+      ],
+    });
+    expect(screen.queryByTestId("oauth-client-required")).toBeNull();
+    // The server has no route to remove it, so nothing offers that.
+    expect(screen.queryByTestId("delete-oauth-client-config-btn")).toBeNull();
+  });
+
+  it("keeps Codex personal until the pool policy lets the team share it", async () => {
+    mockPost.mockResolvedValue({ data: {} });
+    const view = renderDialog({ initialProvider: "anthropic" });
+    const team = () => screen.getByTestId("pool-scope-option-workspace_pool");
+    expect(team()).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByTestId("pool-provider-select"), {
+      target: { value: "openai" },
+    });
+    expect(team()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("codex-sharing-hint")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/start",
+        expect.objectContaining({
+          provider: "openai-codex",
+          scope: "personal",
+        }),
+        expect.anything(),
+      ),
+    );
+    view.unmount();
+
+    renderDialog({ initialProvider: "openai", allowSharedCodex: true });
+    expect(team()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("codex-sharing-hint")).toBeNull();
   });
 });

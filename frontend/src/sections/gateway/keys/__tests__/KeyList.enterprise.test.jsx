@@ -37,6 +37,7 @@ vi.mock("../hooks/useApiKeys", () => ({
     error: null,
     refetch: vi.fn(),
   }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((k) => k.id === id) || null,
     isLoading: false,

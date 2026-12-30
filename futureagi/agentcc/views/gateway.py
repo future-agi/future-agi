@@ -1452,6 +1452,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_node_logging: dict[str, Any] | None = None
             gateway_node_batch: dict[str, Any] | None = None
             gateway_max_request_ms: int | None = None
+            gateway_default_request_ms: int | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1491,6 +1492,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             longest = raw_server.get("max_request_timeout_ms")
                             if type(longest) is int and longest > 0:
                                 gateway_max_request_ms = longest
+                            default_timeout = raw_server.get(
+                                "default_request_timeout_ms"
+                            )
+                            if type(default_timeout) is int and default_timeout > 0:
+                                gateway_default_request_ms = default_timeout
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1577,6 +1583,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_max_request_ms is not None:
                 gateway_info["max_request_timeout_ms"] = gateway_max_request_ms
+            if gateway_default_request_ms is not None:
+                gateway_info["default_request_timeout_ms"] = gateway_default_request_ms
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
@@ -3982,8 +3990,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
+            outcome = {"turned_on": False}
+
             def updater(cfg):
-                mcp_cfg = cfg.mcp or {}
+                mcp_cfg = dict(cfg.mcp or {})
                 if add_only and server_id in (mcp_cfg.get("servers") or {}):
                     raise _ServerIdTaken(
                         f'A server with the ID "{server_id}" exists already. '
@@ -3993,6 +4003,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
                     raise SettingsRefused(reason)
+                # Saving a server that is switched off is no reason to turn MCP on.
+                if (
+                    mcp_cfg.get("enabled") is not True
+                    and server_config.get("enabled", True) is not False
+                ):
+                    mcp_cfg["enabled"] = True
+                    outcome["turned_on"] = True
                 servers = dict(mcp_cfg.get("servers") or {})
                 # A client can send back the placeholder a read shows.
                 # URL credentials and header values are put back first: the
@@ -4052,6 +4069,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "config_saved": True,
                 "gateway_synced": synced,
                 "connection_state": "not_attempted",
+                "mcp_enabled": bool((new_config.mcp or {}).get("enabled") is True),
+                "mcp_turned_on": outcome["turned_on"],
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -4145,6 +4164,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -4159,6 +4179,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")
+            base = request.validated_data.get("base")
             if not guardrail_config:
                 return self._gm.bad_request("config is required")
             # Checked before the write: the database error for such text
@@ -4171,6 +4192,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
+                if base is not None and mcp_cfg.get("guardrails") != base:
+                    raise SettingsRefused(
+                        "conflict: MCP guardrails were modified by another user; reload and retry"
+                    )
                 mcp_cfg["guardrails"] = guardrail_config
                 cfg.mcp = mcp_cfg
 
@@ -4191,6 +4216,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except DatabaseError as e:
             logger.error("update_mcp_guardrails_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
+        except SettingsRefused as e:
+            return self._gm.custom_error_response(
+                409, str(e), code="mcp_guardrails_changed"
+            )
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_guardrails_error", e)
 

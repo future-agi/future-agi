@@ -314,6 +314,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var sawFinishReason, sawOutput bool
+	var end common.StreamEnd
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -354,6 +355,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 				models.ErrorTypeAttr(err), "provider", p.id)
 			continue
 		}
+		end.Sees(&chunk)
 		for _, c := range chunk.Choices {
 			if c.FinishReason != nil && *c.FinishReason != "" {
 				sawFinishReason = true
@@ -375,13 +377,16 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() == nil {
+		if end.ReadFailed(ctx, err) {
 			return common.ReadError(err, 0, "stream read")
 		}
 		return nil
 	}
-	// A stream that closes in good order is complete, also without a finish reason
-	// and [DONE].
+	// A stream that closes in good order is complete, also without any finish reason
+	// and [DONE]. One that finished some of its choices and not the others is not.
+	if ctx.Err() == nil && sawFinishReason && !end.Complete() {
+		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+	}
 	if ctx.Err() == nil && sawOutput && !sawFinishReason {
 		slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 	}

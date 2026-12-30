@@ -523,33 +523,29 @@ export default function RetentionChangeDialog({
                   {logStorageOptions.map((opt) => {
                     const selected = selectedLogMode === opt.key;
                     return (
-                      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
                       <Box
                         key={opt.key}
-                        data-testid={`gateway-log-option-${opt.key}`}
-                        onClick={() => {
-                          if (!busy) setSelectedLogMode(opt.key);
-                        }}
                         sx={{
-                          px: 1.5,
-                          py: 1.25,
                           borderRadius: 1.25,
                           border: "1px solid",
                           borderColor: selected ? "primary.main" : "divider",
                           bgcolor: selected
                             ? "action.selected"
                             : "background.paper",
-                          cursor: busy ? "default" : "pointer",
                           transition: "border-color 120ms ease",
                         }}
                       >
                         <FormControlLabel
+                          data-testid={`gateway-log-option-${opt.key}`}
                           value={opt.key}
                           disabled={busy}
                           sx={{
                             m: 0,
+                            px: 1.5,
+                            py: 1.25,
                             width: "100%",
                             alignItems: "flex-start",
+                            cursor: busy ? "default" : "pointer",
                             "& .MuiFormControlLabel-label": { width: "100%" },
                           }}
                           control={

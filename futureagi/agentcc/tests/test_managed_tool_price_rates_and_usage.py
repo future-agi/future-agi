@@ -103,10 +103,10 @@ def test_price_rate_micros_and_zero_markup_math():
 @pytest.mark.django_db
 def test_seed_defaults_and_custom_override_and_force():
     first = seed_default_managed_tool_rates()
-    assert first["created"] == 26
+    assert first["created"] == 34
     assert first["updated"] == 0
     assert first["skipped_custom"] == 0
-    assert ManagedToolPriceRate.objects.count() == 26
+    assert ManagedToolPriceRate.objects.count() == 34
     assert all(r.markup_bps == 0 for r in ManagedToolPriceRate.objects.all())
 
     exa = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="")
@@ -237,7 +237,7 @@ def test_internal_tool_price_rates_endpoint_auth_and_overrides():
     assert ok.status_code == 200
     body = ok.json()
     assert body["schema"] == "tool-price-card-v1"
-    assert body["count"] == 27
+    assert body["count"] == 35
     override_cards = [
         c
         for c in body["cards"]

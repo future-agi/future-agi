@@ -3,8 +3,10 @@ package azure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -12,11 +14,12 @@ import (
 )
 
 // A stream that its server closes in good order is complete, with or without a finish
-// reason and [DONE].
+// reason and [DONE]. One that finished some of its choices and not the others is broken.
 func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
 	cases := []struct {
 		name       string
 		body       string
+		wantErr    bool
 		wantChunks int
 	}{
 		{
@@ -40,6 +43,29 @@ func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
 			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: [DONE]\n\n",
 			wantChunks: 1,
+		},
+		{
+			name: "one_of_two_choices_finished_without_done",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+			wantErr:    true,
+			wantChunks: 2,
+		},
+		{
+			name: "both_choices_finished_without_done_succeeds",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+			wantErr:    false,
+			wantChunks: 3,
+		},
+		{
+			name: "one_of_two_choices_finished_with_done_succeeds",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: [DONE]\n\n",
+			wantErr:    false,
+			wantChunks: 2,
 		},
 	}
 
@@ -79,7 +105,18 @@ func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
 			if gotChunks != tc.wantChunks {
 				t.Errorf("got %d chunks, want %d", gotChunks, tc.wantChunks)
 			}
-			if gotErr != nil {
+			if tc.wantErr {
+				if gotErr == nil {
+					t.Fatalf("expected incomplete stream error, got nil")
+				}
+				var apiErr *models.APIError
+				if !errors.As(gotErr, &apiErr) || apiErr.Status != http.StatusBadGateway {
+					t.Errorf("error = %v, want a 502", gotErr)
+				}
+				if !strings.Contains(gotErr.Error(), "ended before completing") {
+					t.Errorf("error = %q, want message containing %q", gotErr.Error(), "ended before completing")
+				}
+			} else if gotErr != nil {
 				t.Fatalf("unexpected error: %v", gotErr)
 			}
 		})

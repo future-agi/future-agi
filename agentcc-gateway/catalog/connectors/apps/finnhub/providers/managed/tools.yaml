@@ -1,0 +1,77 @@
+schema: connector-gen/rest-overlay/v1
+server: https://finnhub.io
+serverSource: https://finnhub.io/static/swagger.json
+tools:
+- name: get_quote
+  title: Get Finnhub stock quote
+  description: Fetch real-time US stock quote data for a ticker symbol via Finnhub.
+  operation:
+    method: GET
+    path: /api/v1/quote
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      symbol: Ticker symbol such as AAPL or MSFT.
+    required:
+    - symbol
+- name: search_symbols
+  title: Search Finnhub symbols
+  description: Search stock symbols, ISINs, and company names via Finnhub.
+  operation:
+    method: GET
+    path: /api/v1/search
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      q: Search query such as apple or AAPL.
+      exchange: Optional exchange filter such as US.
+    required:
+    - q
+- name: get_company_profile
+  title: Get Finnhub company profile
+  description: Retrieve company profile metadata, market cap, and industry for a stock symbol.
+  operation:
+    method: GET
+    path: /api/v1/stock/profile2
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      symbol: Ticker symbol such as AAPL.
+    required:
+    - symbol
+- name: get_company_news
+  title: Get Finnhub company news
+  description: List recent company news articles for a US stock symbol within a date range.
+  operation:
+    method: GET
+    path: /api/v1/company-news
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      symbol: Ticker symbol such as AAPL.
+      from: Start date in YYYY-MM-DD format.
+      to: End date in YYYY-MM-DD format.
+    required:
+    - symbol
+    - from
+    - to

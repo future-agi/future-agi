@@ -53,7 +53,7 @@ test(
       backendChecks: [
         "each request's agent, attempt and generation fields are stored in PG agentcc_request_log under the org",
         "the outcome event is stored once in PG agentcc_request_outcome under the org it names, though the batch is delivered twice, and is not a request log",
-        "the list endpoint filters by run_id and by step",
+        "the list endpoint filters by run_id, and by step from a start time",
         "the request without agent fields shows a dash in both columns",
         "the CSV holds the one filtered request with its agent, step, run and API key name",
       ],
@@ -290,7 +290,12 @@ test(
     });
 
     await test.step("API: the step filter returns the row the table shows", async () => {
-      const filtered = await listFor({ step: "plan" });
+      // A step alone could name most of the history, so the list asks for a
+      // start time with it (_apply_fact_filters in agentcc/views/request_log.py).
+      const filtered = await listFor({
+        step: "plan",
+        started_after: new Date(now - 60_000).toISOString(),
+      });
       expect(filtered.results.map((row) => row.request_id)).toEqual([planned]);
       expect(filtered.results[0]).toMatchObject({
         agent_run_id: runId,

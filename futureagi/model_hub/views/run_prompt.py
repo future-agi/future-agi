@@ -3773,7 +3773,10 @@ class PreviewRunPromptColumnView(APIView):
                                 raise
                             failed_at = _preview_monotonic()
                             next_timeout = preview_deadline - failed_at - retry_wait
-                            if next_timeout < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS:
+                            if (
+                                next_timeout
+                                < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS
+                            ):
                                 raise
                             row_timeout = next_timeout
                             _preview_sleep(retry_wait)

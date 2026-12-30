@@ -22,7 +22,6 @@ import pytest
 
 from tracer.models.trace_scan import TraceScanResult, TraceScanStatus
 from tracer.queries.trace_scanner import (
-    SWEEP_ABANDON_REASON,
     filter_already_scanned,
     mark_traces_failed,
     write_scan_results,

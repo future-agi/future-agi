@@ -29,15 +29,15 @@ func TestRedisStore_AllIndexBoundedAcrossTTLCyclesWithoutCount(t *testing.T) {
 				Status:       StatusCompleted,
 				EndpointType: "chat.completions",
 				CreatedAt:    now,
-				TTL:          35 * time.Millisecond,
-				ExpiresAt:    now.Add(35 * time.Millisecond),
+				TTL:          250 * time.Millisecond,
+				ExpiresAt:    now.Add(250 * time.Millisecond),
 			}
 			if err := store.PutErr(job); err != nil {
 				t.Fatalf("PutErr cycle %d/%d: %v", cycle, i, err)
 			}
 		}
 		if cycle < cycles-1 {
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(500 * time.Millisecond)
 		}
 	}
 

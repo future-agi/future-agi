@@ -89,7 +89,7 @@ func NewManagedToolPriceTable(cards ...ManagedToolPriceCard) *ManagedToolPriceTa
 }
 
 // DefaultManagedToolPriceTable returns a table seeded with fallback defaults
-// for all 26 Instant-Managed connectors.
+// for all 34 Instant-Managed connectors.
 func DefaultManagedToolPriceTable() *ManagedToolPriceTable {
 	return NewManagedToolPriceTable(defaultManagedToolPriceCards()...)
 }
@@ -304,5 +304,13 @@ func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPric
 		mk("valyu", "search", 0.006, "2026-12-12", "https://www.valyu.network/pricing"),
 		mk("arxiv-papers-mcp", "query", 0.0, "2026-12-13", "https://info.arxiv.org/help/api/index.html"),
 		mk("noaa-weather-mcp", "query", 0.0, "2026-12-13", "https://www.weather.gov/documentation/services-web-api"),
+		mk("elevenlabs", "call", 0.010, "2026-12-30", "https://elevenlabs.io/pricing"),
+		mk("google-gemini", "call", 0.002, "2026-12-30", "https://ai.google.dev/gemini-api/docs/pricing"),
+		mk("google-maps", "call", 0.035, "2026-12-30", "https://mapsplatform.google.com/pricing/"),
+		mk("cohere", "call", 0.002, "2026-12-30", "https://cohere.com/pricing"),
+		mk("finnhub", "call", 0.001, "2026-12-30", "https://finnhub.io/pricing"),
+		mk("frankfurter-fx", "query", 0.0, "2026-12-30", "https://frankfurter.dev/"),
+		mk("wikipedia", "query", 0.0, "2026-12-30", "https://en.wikipedia.org/api/rest_v1/"),
+		mk("nws-weather", "query", 0.0, "2026-12-30", "https://www.weather.gov/documentation/services-web-api"),
 	}
 }

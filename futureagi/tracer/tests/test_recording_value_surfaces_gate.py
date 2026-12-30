@@ -35,9 +35,6 @@ from tracer.services.clickhouse.filter_value_reads import (
     read_span_system_filter_value_cursor_page,
     read_span_system_filter_values,
 )
-from tracer.services.clickhouse.query_builders.dataset_dashboard import (
-    DatasetQueryBuilder,
-)
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,

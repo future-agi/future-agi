@@ -195,9 +195,9 @@ describe("UsageSummary OSS usage-only vs hosted plan and credit-terms links", ()
   // decimal places, negative when the organization owes (UsdField,
   // futureagi/agentcc/serializers/managed_credits.py).
   it.each([
-    [34.99942, "AI Gateway credits: $34.99942 available"],
-    [0, "AI Gateway credits: $0.00 available"],
-    [-3.2, "AI Gateway credits: -$3.20 available"],
+    [34.99942, "Credit balance: $34.99942 available"],
+    [0, "Credit balance: $0.00 available"],
+    [-3.2, "Credit balance: -$3.20 available"],
   ])("shows the AI Gateway credit balance %s", async (available, text) => {
     mockUseCentralBilling.mockReturnValue({
       isCloud: true,

@@ -175,11 +175,7 @@ export const TTL_KEYS = [
 // both) is sent back under that spelling, unchanged.
 const CARRIED = [
   "enabled",
-  "timeout_ms",
-  "timeoutMs",
   "era",
-  "forward_headers",
-  "forwardHeaders",
   "labels",
   "propagate_depth",
   "propagateDepth",
@@ -238,6 +234,30 @@ function storedTtlSeconds(cfg) {
   return seconds != null && seconds >= 0 ? Math.floor(seconds) : null;
 }
 
+// The timeout and forwarded headers, stored under either spelling. The dialog
+// edits both and saves them in snake_case only: a second spelling sent along
+// would win over the edited or cleared value.
+export const storedTimeoutMs = (cfg) => cfg?.timeout_ms ?? cfg?.timeoutMs;
+export const storedForwardHeaders = (cfg) =>
+  cfg?.forward_headers ?? cfg?.forwardHeaders ?? [];
+
+export const parseHeaderNames = (text) =>
+  String(text || "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+const HEADER_NAME = /^[A-Za-z0-9-]+$/;
+// The caller's own sign-in never travels to an outside server.
+const NEVER_FORWARDED = new Set(["authorization", "cookie"]);
+
+/** The first header name that cannot be forwarded, or null. */
+export const refusedHeaderName = (names) =>
+  names.find(
+    (name) =>
+      !HEADER_NAME.test(name) || NEVER_FORWARDED.has(name.toLowerCase()),
+  ) ?? null;
+
 // Edit only non-secret fields. A missing enabled flag keeps the saved default.
 export function serverForm(editServer, hasCredential = false) {
   const cfg = editServer?.config || {};
@@ -251,6 +271,9 @@ export function serverForm(editServer, hasCredential = false) {
     header: cfg.auth?.header || editServer?.storedHeader || "",
     apiKey: "",
     toolsCacheTtl: ttl == null ? "" : String(ttl),
+    transport: cfg.transport || "http",
+    timeoutMs: String(storedTimeoutMs(cfg) ?? ""),
+    forwardHeaders: storedForwardHeaders(cfg).join(", "),
   };
 }
 

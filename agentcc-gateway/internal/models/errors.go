@@ -48,11 +48,12 @@ type ErrorDetail struct {
 
 // APIError is an error that carries HTTP status and OpenAI error details.
 type APIError struct {
-	Status  int
-	Type    string
-	Code    string
-	Message string
-	Param   *string
+	UpstreamHeaders http.Header `json:"-"`
+	Status          int
+	Type            string
+	Code            string
+	Message         string
+	Param           *string
 	// Metadata is written as error.metadata: the PaymentMeta of a payment
 	// or limit refusal (error-402-v1).
 	Metadata any

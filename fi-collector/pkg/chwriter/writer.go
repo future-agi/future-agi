@@ -19,11 +19,12 @@
 //     dead-letter file (one JSONEachRow line per row) so the operator can
 //     replay it later via `clickhouse-client --database <db>
 //     --input_format_skip_unknown_fields=1 --input_format_null_as_default=1
+//     --type_json_skip_duplicated_paths=1
 //     -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl`, with
 //     <db> the writer's Config.Database (the README's "Replaying the
 //     dead-letter file" section is the source of truth). Prefer the
 //     fi-dead-letter-replay command, which skips rows ClickHouse already
-//     has; by hand, pass both settings explicitly rather than relying on the
+//     has; by hand, pass the settings explicitly rather than relying on the
 //     server's or profile's defaults (see the next item for why).
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable), and
@@ -354,6 +355,10 @@ func New(cfg Config) (*Writer, error) {
 	} else {
 		q += "&async_insert=0"
 	}
+	// One insert holds rows of many organizations. Without this setting,
+	// ClickHouse refuses all of them when one row repeats a path in a JSON
+	// column (resource_attrs); with it, the first value is stored.
+	q += "&type_json_skip_duplicated_paths=1"
 
 	w := &Writer{
 		cfg:    cfg,

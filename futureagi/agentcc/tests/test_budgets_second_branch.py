@@ -1125,9 +1125,7 @@ class TestKeyBudgetFollowsTheKey:
         old_key.refresh_from_db()
         assert old_key.status == AgentccAPIKey.ACTIVE
         assert _active_budgets(org) == budgets
-        assert (
-            AgentccAPIKey.no_workspace_objects.filter(organization=org).count() == 1
-        )
+        assert AgentccAPIKey.no_workspace_objects.filter(organization=org).count() == 1
 
     def test_rotation_gives_the_new_key_its_budget_before_the_old_one_loses_it(
         self, auth_client, user, workspace

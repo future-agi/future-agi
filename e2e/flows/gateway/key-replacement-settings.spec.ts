@@ -17,32 +17,34 @@ type Key = {
 };
 type Created = Key & { key: string };
 
-test('GW-E2E-081: A replaced gateway key works like the old one, and a key that a policy names is not replaced', {
+test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a policy names keeps its policy', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'GW-E2E-081',
     area: 'gateway',
-    userGoal: 'A gateway admin replaces a key, does not have to set it up again and loses no limit',
+    userGoal: 'A gateway admin rotates a key, does not have to set it up again and loses no limit',
     steps: [
       'create a gateway key with a model list, an owner label, a request rate and allowed IP addresses, then change the addresses',
-      'open Gateway keys, choose Rotate in the key row menu and confirm',
-      'do the same with a key that a guardrail policy names',
-      'revoke the new key through the API',
+      'open Gateway keys, choose Rotate in the row menu of a key that a guardrail policy names and confirm',
+      'do the same with the key that has the settings',
+      'revoke the rotated key through the API',
     ],
     backendChecks: [
-      'the new key has the model list, the owner label, the request rate and the current allowed IP addresses of the old one',
-      'the gateway applies the allowed IP addresses to the new key',
-      'the old key is revoked',
-      'the key that the policy names stays active, and no new key is made',
+      'Rotate answers 201 with the same key ID and a new secret, the key stays active and no second key is made',
+      'the guardrail policy still names the rotated key',
+      'the gateway accepts the new secret and answers 401 to the old one',
+      'the rotated key has the model list, the owner label, the request rate and the current allowed IP addresses',
+      'the gateway applies the allowed IP addresses to the new secret',
     ],
     browserChecks: [
-      'the Rotate dialog says that a new key replaces the old one',
+      'the Rotate dialog says that the new key is shown once and the old one stops working',
       'the page shows the new key once and no warning about its expiry',
-      'for the key with a policy the dialog says why it is not replaced and offers Rotate secret',
+      'for the key with a policy the page shows the new key too and no refusal',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  test.setTimeout(240_000);
+  // 6 ASYNC_JOB polls (360 s) + 6 UI_READY steps (360 s) + headroom.
+  test.setTimeout(780_000);
   const name = `e2e-replace-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const old = (await actor.api.post<{ result: Created }>(KEYS, {
     name,
@@ -68,42 +70,64 @@ test('GW-E2E-081: A replaced gateway key works like the old one, and a key that 
     await page.getByRole('menuitem', { name: 'Rotate', exact: true }).click();
     const confirm = page.getByRole('dialog').filter({ hasText: `Rotate ${keyName}?` });
     await expect(confirm).toContainText('Rotation creates a new key');
-    const replaced = page.waitForResponse(res =>
+    const rotated = page.waitForResponse(res =>
       res.url().endsWith(KEYS) && res.request().method() === 'POST', { timeout: UI_READY });
     await confirm.getByRole('button', { name: 'Rotate key', exact: true }).click();
-    return replaced;
+    return rotated;
   };
 
   const gateway = await request.newContext({ baseURL: E2E.gatewayUrl, timeout: 30_000 });
-  try {
-    await page.goto(KEYS_ROUTE);
-    const refused = await rotate(guarded.name);
-    expect(refused.status()).toBe(409);
-    // Once, in the dialog, and not in a message that goes away as well.
-    await expect(page.getByText(/^This key cannot be replaced: .*a guardrail policy.* Use Rotate secret instead/))
-      .toBeVisible();
-    await expect(page.getByRole('button', { name: 'Rotate secret', exact: true })).toBeVisible();
-    expect((await actor.api.get<{ result: Key }>(`${KEYS}${guarded.id}/`)).result.status).toBe('active');
-    const named = (await actor.api.get<{ result: Key[] }>(KEYS)).result.filter(key => key.name === guarded.name);
-    expect(named.map(key => key.id)).toEqual([guarded.id]);
-
-    await page.reload();
-    const response = await rotate(name);
+  const keyStatus = async (secret: string) =>
+    (await gateway.get('/v1/key', { headers: { Authorization: `Bearer ${secret}` } })).status();
+  /** The key as the API has it, and the IDs of every key of its name. */
+  const stored = async (key: Created) => {
+    const detail = (await actor.api.get<{ result: Key }>(`${KEYS}${key.id}/`)).result;
+    const named = (await actor.api.get<{ result: Key[] }>(KEYS)).result.filter(one => one.name === key.name);
+    return { detail, ids: named.map(one => one.id) };
+  };
+  /** The rotation of `before` (AgentccAPIKeyViewSet._rotate_named_key): the same key with a new secret. */
+  const expectRotatedInPlace = async (response: Awaited<ReturnType<typeof rotate>>, before: Created) => {
     expect(response.status()).toBe(201);
-    const fresh = ((await response.json()) as { result: Created }).result;
-    expect(fresh.id).not.toBe(old.id);
+    const { result } = (await response.json()) as { result: Created };
+    expect(result.id).toBe(before.id);
+    expect(result.status).toBe('active');
+    // Compared here, not by the matcher: a failure would print the secrets.
+    expect(/^sk-agentcc-[0-9a-f]{48}$/.test(result.key), 'the answer holds a gateway key secret').toBe(true);
+    expect(result.key !== before.key, 'the rotated key has a new secret').toBe(true);
     await expect(page.getByText('Copy your new key')).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText("The old key's expiry could not be confirmed")).toHaveCount(0);
+    await expect(page.getByText(/^This key cannot be replaced/)).toHaveCount(0);
+    return result;
+  };
+  try {
+    // Both secrets reach the gateway first, so a 401 below means that the rotation ended them.
+    await expect.poll(() => keyStatus(guarded.key), POLL.ASYNC_JOB).toBe(200);
+    // The runner's address is not on the list, so the gateway refuses the key.
+    await expect.poll(() => keyStatus(old.key), POLL.ASYNC_JOB).toBe(403);
 
-    const detail = (await actor.api.get<{ result: Key }>(`${KEYS}${fresh.id}/`)).result;
+    await page.goto(KEYS_ROUTE);
+    const renewed = await expectRotatedInPlace(await rotate(guarded.name), guarded);
+    const kept = await stored(guarded);
+    expect(kept.detail.status).toBe('active');
+    expect(kept.ids).toEqual([guarded.id]);
+    expect((await actor.api.get<{ result: { applied_keys: string[] } }>(`${POLICIES}${policy.id}/`)).result.applied_keys)
+      .toEqual([guarded.id]);
+    await expect.poll(() => keyStatus(renewed.key), POLL.ASYNC_JOB).toBe(200);
+    await expect.poll(() => keyStatus(guarded.key), POLL.ASYNC_JOB).toBe(401);
+
+    await page.reload();
+    const fresh = await expectRotatedInPlace(await rotate(name), old);
+
+    const { detail, ids } = await stored(old);
+    expect(detail.status).toBe('active');
+    expect(ids).toEqual([old.id]);
     expect(detail.allowed_models).toEqual(['gpt-4o-mini']);
     expect(detail.allowed_ips).toEqual(['198.51.100.9']);
     expect(detail.owner).toBe('e2e-owner');
     expect(detail.metadata.rate_limit_rpm).toBe('7');
-    // The runner's address is not on the list, so the gateway refuses the key.
-    await expect.poll(async () =>
-      (await gateway.get('/v1/key', { headers: { Authorization: `Bearer ${fresh.key}` } })).status(), POLL.ASYNC_JOB).toBe(403);
-    expect((await actor.api.get<{ result: Key }>(`${KEYS}${old.id}/`)).result.status).toBe('revoked');
+    // The new secret is known and still held to the address list; the old one is not known any more.
+    await expect.poll(() => keyStatus(fresh.key), POLL.ASYNC_JOB).toBe(403);
+    await expect.poll(() => keyStatus(old.key), POLL.ASYNC_JOB).toBe(401);
 
     await actor.api.post(`${KEYS}${fresh.id}/revoke/`, {});
   } finally {

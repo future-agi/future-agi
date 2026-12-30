@@ -85,7 +85,8 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
 )
 _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: (
-    tuple[str, int, int, bool | None, tuple[str, ...], bool, bool, bool, bool] | None
+    tuple[str, int, int, bool | None, tuple[str, ...], bool, bool, bool, bool, bool]
+    | None
 ) = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
@@ -162,6 +163,7 @@ def _load_catalog_bundle() -> dict[str, Any]:
         mcp_features.app_registration_enabled(),
         mcp_features.dcr_one_click_enabled(),
         mcp_features.k2_apps_enabled(),
+        microsoft_connect_gate.connect_enabled(),
     )
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:

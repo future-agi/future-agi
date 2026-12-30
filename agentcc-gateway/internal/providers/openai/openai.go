@@ -692,6 +692,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
+		var end common.StreamEnd
 		var thinking *streamedThinking
 		if p.thinksOutsideOutput() {
 			thinking = newStreamedThinking(req)
@@ -744,6 +745,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				)
 				continue
 			}
+			end.Sees(&chunk)
 			if thinking != nil {
 				thinking.count(&chunk)
 			}
@@ -768,7 +770,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {
@@ -781,10 +783,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		// - Streams that closed before sending any model output are left to
 		//   waitForManagedStreamStart / awaitCanonicalStreamStart so pre-output
 		//   clean closes stay void (502) rather than network-drop (provider_0).
-		// - OpenAI-compatible upstreams that emitted finish_reason without a
-		//   trailing [DONE] sentinel still complete normally.
+		// - OpenAI-compatible upstreams that emitted the finish_reason of every
+		//   choice without a trailing [DONE] sentinel still complete normally.
 		// - So do those that close in good order after their output and send neither
 		//   mark: a caller gets the whole text. Only the log says that a mark is missing.
+		// - An upstream that sent the finish_reason of one choice and not of another
+		//   does send that mark, so the other choice is cut short: this fails.
+		if ctx.Err() == nil && sawFinishReason && !end.Complete() {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+			return
+		}
 		if ctx.Err() == nil && sawOutput && !sawFinishReason {
 			slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 		}

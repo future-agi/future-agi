@@ -24,8 +24,8 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
   useErrorFeedOverview: () => ({ data: h.overview, isLoading: false }),
 }));
 
-// The overview read as the server answers it (OverviewResponseSerializer).
-// Its days carry no user count: `users` is 0 on every one of them.
+// An overview read without user counts: `users` is 0 on every day and
+// `users_in_window` is absent. OverviewTab.eventsUsers covers reads with them.
 const day = (date, errors) => ({ date, errors, passing: 0, users: 0 });
 const issue = { cluster_id: "E-1", users_affected: 13, trace_count: 61 };
 

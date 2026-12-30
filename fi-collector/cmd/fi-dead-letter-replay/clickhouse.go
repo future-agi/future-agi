@@ -52,9 +52,12 @@ func newClickHouse(o options, remainderPath string, log *slog.Logger) (*clickHou
 		}}, nil
 }
 
-// insertSettings are the README's replay settings.
+// insertSettings are the README's replay settings. A path repeated in a JSON
+// column keeps its first value, as in the collector's inserts, instead of
+// failing the batch.
 func insertSettings() url.Values {
-	return url.Values{"input_format_skip_unknown_fields": {"1"}, "input_format_null_as_default": {"1"}}
+	return url.Values{"input_format_skip_unknown_fields": {"1"}, "input_format_null_as_default": {"1"},
+		"type_json_skip_duplicated_paths": {"1"}}
 }
 
 func (c *clickHouse) insert(ctx context.Context, table string, rows []map[string]any) error {

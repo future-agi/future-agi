@@ -3173,6 +3173,14 @@ export interface DerivePortsResponseApi {
   result: DerivePortsResultApi;
 }
 
+export type AccountPoolsListResponseApiOauthClientConfigsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AccountPoolItemApiQuota = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface AccountPoolItemApi {
   id?: string;
   provider?: string;
@@ -3194,6 +3202,15 @@ export interface AccountPoolItemApi {
   daily_token_cap?: number;
   monthly_usd_cap?: number;
   needs_reconnect?: boolean;
+  quota?: AccountPoolItemApiQuota;
+  status?: string;
+  reauth_required?: boolean;
+  key_fingerprint?: string;
+  plan_type?: string;
+  email?: string;
+  token_expires_at?: string;
+  last_models_sync_at?: string;
+  last_models_sync_error?: string;
   created_at?: string;
 }
 
@@ -3201,9 +3218,12 @@ export interface AccountPoolsListResponseApi {
   accounts?: AccountPoolItemApi[];
   rehydrated?: boolean;
   source?: string;
+  oauth_client_configs?: AccountPoolsListResponseApiOauthClientConfigsItem[];
 }
 
-export type AccountPoolCreateRequestApiCredentials = { [key: string]: string };
+export type AccountPoolCreateRequestApiCredentials = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface AccountPoolCreateRequestApi {
   id?: string;
@@ -3216,6 +3236,18 @@ export interface AccountPoolCreateRequestApi {
   models?: string[];
   user_models?: string[];
   oauth_provider?: string;
+  /** @minLength 1 */
+  oauth_access_token?: string;
+  /** @minLength 1 */
+  access_token?: string;
+  /** @minLength 1 */
+  oauth_refresh_token?: string;
+  /** @minLength 1 */
+  refresh_token?: string;
+  /** @minLength 1 */
+  oauth_expires_at?: string;
+  /** @minLength 1 */
+  token_expires_at?: string;
 }
 
 export interface AccountPoolMutationResponseApi {
@@ -3321,6 +3353,10 @@ export interface AccountPoolsHealthResponseApi {
   accounts?: AccountPoolItemApi[];
 }
 
+export type AccountPoolModelSummaryApiQuota = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface AccountPoolModelSummaryApi {
   id?: string;
   provider?: string;
@@ -3330,6 +3366,7 @@ export interface AccountPoolModelSummaryApi {
   headroom_pct?: number;
   scopes?: string[];
   auth_types?: string[];
+  quota?: AccountPoolModelSummaryApiQuota;
 }
 
 export interface AccountPoolsModelsResponseApi {
@@ -3417,6 +3454,7 @@ export interface AccountPoolOAuthExchangeRequestApi {
   label?: string;
   scope?: string;
   redirect_uri?: string;
+  callback_url?: string;
 }
 
 export interface AccountPoolOAuthStartRequestApi {
@@ -3424,15 +3462,29 @@ export interface AccountPoolOAuthStartRequestApi {
   label?: string;
   scope?: string;
   redirect_uri?: string;
+  callback_url?: string;
+  client_id?: string;
+  base_url?: string;
+  strategy?: string;
+  flow?: string;
   auth_url?: string;
   token_url?: string;
   scopes?: string[];
 }
 
 export interface AccountPoolOAuthStartResponseApi {
+  flow?: string;
+  verification_uri?: string;
+  verification_uri_complete?: string;
+  user_code?: string;
+  device_code?: string;
+  expires_in?: number;
+  interval?: number;
   authorization_url?: string;
   state?: string;
   provider?: string;
+  redirect_uri?: string;
+  needs_manual_callback?: boolean;
 }
 
 export interface AccountPoolPolicyResponseApi {
@@ -3443,6 +3495,17 @@ export interface AccountPoolPolicyResponseApi {
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
   allow_shared_codex_subscriptions?: boolean;
+  managed_prompt_caching?: boolean;
+  /**
+   * @minimum 10
+   * @maximum 100
+   */
+  soft_balance_cap_pct?: number;
+  /**
+   * @minimum 30
+   * @maximum 86400
+   */
+  sticky_affinity_ttl_sec?: number;
   source?: string;
 }
 
@@ -3454,6 +3517,17 @@ export interface AccountPoolPolicyRequestApi {
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
   allow_shared_codex_subscriptions?: boolean;
+  managed_prompt_caching?: boolean;
+  /**
+   * @minimum 10
+   * @maximum 100
+   */
+  soft_balance_cap_pct?: number;
+  /**
+   * @minimum 30
+   * @maximum 86400
+   */
+  sticky_affinity_ttl_sec?: number;
 }
 
 export interface AccountPoolTestRequestApi {
@@ -3513,6 +3587,26 @@ export interface AccountPoolUpdateRequestApi {
   /** @minimum 0 */
   monthly_usd_cap?: number;
   strategy?: string;
+}
+
+export type AccountPoolUsageSnapshotApiQuota = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AccountPoolUsageSnapshotApiUsage = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface AccountPoolUsageSnapshotApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  status?: string;
+  paused?: boolean;
+  quota?: AccountPoolUsageSnapshotApiQuota;
+  usage?: AccountPoolUsageSnapshotApiUsage;
+  updated_at?: string;
+  last_updated_at?: string;
 }
 
 export interface AdoptParentKeyRequestApi {
@@ -4078,6 +4172,37 @@ export interface AgentccAPIKeyWithWarningApi {
 export interface AgentccAPIKeyEndGracePeriodResponseApi {
   status: boolean;
   result: AgentccAPIKeyWithWarningApi;
+}
+
+export type AgentccAPIKeyLimitsResultApiRateLimits = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AgentccAPIKeyLimitsResultApiBudgetsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AgentccAPIKeyLimitsResultApiCredits = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AgentccAPIKeyLimitsResultApiAccountPoolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface AgentccAPIKeyLimitsResultApi {
+  object?: string;
+  key_id?: string;
+  rate_limits?: AgentccAPIKeyLimitsResultApiRateLimits;
+  budgets?: AgentccAPIKeyLimitsResultApiBudgetsItem[];
+  credits?: AgentccAPIKeyLimitsResultApiCredits;
+  account_pools?: AgentccAPIKeyLimitsResultApiAccountPoolsItem[];
+  resets_at?: string;
+}
+
+export interface AgentccAPIKeyLimitsResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyLimitsResultApi;
 }
 
 export type AgentccAPIKeyRotateSecretApiGracePeriod =
@@ -5582,6 +5707,8 @@ export interface GatewayStatusApi {
   mcp_enabled?: boolean;
   tools_enabled?: boolean;
   triggers_enabled?: boolean;
+  max_request_timeout_ms?: number;
+  default_request_timeout_ms?: number;
 }
 
 export type GatewayConfigResultApiGuardrails = { [key: string]: unknown };
@@ -5917,6 +6044,8 @@ export interface GatewayMCPStatusResultApi {
   reason?: string;
   deployment_profile?: GatewayMCPStatusResultApiDeploymentProfile;
   gateway_mcp_enabled?: boolean;
+  live_status_unavailable?: boolean;
+  access_default?: string;
   gateway_tools_enabled?: boolean;
   gateway_triggers_enabled?: boolean;
   features?: GatewayMCPFeaturesApi;
@@ -6332,8 +6461,13 @@ export type GatewayMCPGuardrailsUpdateRequestApiConfig = {
   [key: string]: { [key: string]: unknown };
 };
 
+export type GatewayMCPGuardrailsUpdateRequestApiBase = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface GatewayMCPGuardrailsUpdateRequestApi {
   config: GatewayMCPGuardrailsUpdateRequestApiConfig;
+  base?: GatewayMCPGuardrailsUpdateRequestApiBase;
 }
 
 export type GatewayMCPServerUpdateRequestApiConfig = {
@@ -6352,6 +6486,10 @@ export type GatewayMCPServerUpdateResultApiConnectionState =
   (typeof GatewayMCPServerUpdateResultApiConnectionState)[keyof typeof GatewayMCPServerUpdateResultApiConnectionState];
 
 export const GatewayMCPServerUpdateResultApiConnectionState = {
+  configured: "configured",
+  connecting: "connecting",
+  connected: "connected",
+  error: "error",
   not_attempted: "not_attempted",
 } as const;
 
@@ -6381,6 +6519,8 @@ export interface GatewayMCPServerUpdateResultApi {
   enabled?: boolean;
   config_saved: boolean;
   connection_state: GatewayMCPServerUpdateResultApiConnectionState;
+  mcp_enabled?: boolean;
+  mcp_turned_on?: boolean;
 }
 
 export interface GatewayMCPServerUpdateResponseApi {
@@ -7171,6 +7311,7 @@ export interface ManagedModelsStatusResultApi {
   /** This organization has enabled managed models on its usage balance. */
   enabled: boolean;
   balance_usd: number;
+  allow_data_collection?: boolean;
 }
 
 export interface ManagedModelsStatusResponseApi {

@@ -230,8 +230,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "xai",
       "kimi",
       "qwen",
-      "devin",
-      "meta",
       "azure",
       "custom",
     ]);
@@ -721,7 +719,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(
       screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret"),
     ).toBeNull();
-    expect(screen.getByText("No limit set")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting live usage")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
     expect(api.patch).toHaveBeenCalledWith(

@@ -79,6 +79,7 @@ GOOGLE_WORKSPACE_APPS = frozenset(
 MICROSOFT_365_APPS = frozenset(
     {
         "microsoft-entra",
+        "microsoft-entra-id",
         "microsoft-excel",
         "microsoft-onedrive",
         "microsoft-outlook",
@@ -344,8 +345,13 @@ def provider_platform_client_installed(
     from agentcc.services import connector_oauth_clients as oauth_clients
     from agentcc.services import microsoft_connect_gate as microsoft
 
-    if not microsoft.platform_allowed(
-        provider if isinstance(provider, Mapping) else None,
+    ms_provider = provider if isinstance(provider, Mapping) else None
+    if microsoft.blocked(
+        ms_provider,
+        app_id=norm_app or None,
+        client_group=groups[0],
+    ) or not microsoft.platform_allowed(
+        ms_provider,
         app_id=norm_app or None,
         client_group=groups[0],
     ):

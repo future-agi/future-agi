@@ -250,7 +250,12 @@ def test_graph_setup_returns_the_version_snapshot_without_its_endpoint_url(
     result = _run_attempt(
         activities.setup_graph_scenario_activity,
         SetupGraphScenarioInput(
-            scenario_id, {**data, "agent_definition_version_id": str(version.id)}
+            scenario_id,
+            {
+                **data,
+                "agent_definition_id": str(version.agent_definition_id),
+                "agent_definition_version_id": str(version.id),
+            },
         ),
         attempt=1,
     )

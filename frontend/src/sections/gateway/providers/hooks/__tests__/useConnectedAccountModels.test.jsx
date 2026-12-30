@@ -345,3 +345,64 @@ describe("testConnectedModel", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+describe("order, quota and refused runs", () => {
+  it("keeps the server's model order inside a provider", () => {
+    const ids = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.1-codex-mini"];
+    const models = normalizeConnectedModels({
+      models: [
+        { provider: "xai", id: "grok-4" },
+        ...ids.map((id) => ({
+          provider: "openai",
+          id,
+          models_verified: false,
+        })),
+      ],
+    });
+    expect(models.map((m) => m.modelId)).toEqual([...ids, "grok-4"]);
+    expect(models[0].modelsVerified).toBe(false);
+    expect(models[3].modelsVerified).toBeNull();
+  });
+
+  it("takes a model's quota from the account with the most headroom, else the first to recover", () => {
+    const account = (id, status, quota) => ({
+      id,
+      provider: "openai",
+      status,
+      models: ["gpt-5"],
+      quota,
+    });
+    const quotaOf = (...accounts) =>
+      normalizeConnectedModels(
+        null,
+        normalizeConnectedAccounts({ accounts }),
+      )[0].quota;
+    const low = account("a", "active", { headroom_pct: 10 });
+    const high = account("b", "active", { headroom_pct: 60 });
+    const late = account("c", "cooling", {
+      cooldown_until: "2030-01-02T00:00:00Z",
+    });
+    const soon = account("d", "cooling", {
+      cooldown_until: "2030-01-01T00:00:00Z",
+    });
+    expect(quotaOf(low, late, high)).toBe(high.quota);
+    expect(quotaOf(late, soon)).toBe(soon.quota);
+  });
+
+  it("says why a run was refused and when the limit resets", async () => {
+    api.post.mockRejectedValueOnce({
+      statusCode: 429,
+      provider_error_type: "usage_limit_reached",
+      retry_after_seconds: 90,
+      quota: { windows: [{ name: "5h", reset_at: "2030-01-01T00:00:00Z" }] },
+      error: { code: "upstream_error", message: "Limit reached" },
+    });
+    const result = await testConnectedModel({ modelId: "gpt-5", prompt: "hi" });
+    expect(result).toMatchObject({
+      status: "error",
+      errorType: "usage_limit_reached",
+      retryAfterSec: 90,
+      resetsAt: "2030-01-01T00:00:00Z",
+    });
+  });
+});

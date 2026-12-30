@@ -302,9 +302,7 @@ def test_only_a_replacement_of_an_organization_wide_key_is_organization_wide(
     assert old_key.project_id == orig_project_id
     # The gateway is told the same workspace as the row has.
     sent = gateway.imported[0]["metadata"]
-    assert sent.get("workspace_id") == (
-        str(active.id) if tagged == "the key" else None
-    )
+    assert sent.get("workspace_id") == (str(active.id) if tagged == "the key" else None)
 
 
 def test_an_organization_wide_key_is_replaced_without_a_workspace(

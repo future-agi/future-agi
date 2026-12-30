@@ -24,6 +24,7 @@ import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import WhyDisabled from "../components/WhyDisabled";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import KeyLiveLimitsSection from "./KeyLiveLimitsSection";
 import SecretRotationSection from "./SecretRotationSection";
 import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import MetricStrip from "src/components/metric-strip";
@@ -496,6 +497,10 @@ const KeyDetailDrawer = ({
                 ))}
               </Box>
             </DetailSection>
+          )}
+
+          {live && (
+            <KeyLiveLimitsSection gatewayId={gatewayId} keyId={keyData.id} />
           )}
 
           <Divider />

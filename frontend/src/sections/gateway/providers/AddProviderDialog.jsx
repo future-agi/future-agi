@@ -59,6 +59,7 @@ import {
   apiFormatDisplayName,
   getApiPathPrefix,
   isSystemOneFormat,
+  MAX_PROVIDER_TIMEOUT_SECONDS,
   normalizeApiFormat,
   parseTimeoutSeconds,
   PROVIDER_FIELD_DEFAULTS,
@@ -69,7 +70,9 @@ import {
   bedrockRegionFromConfig,
   PROVIDER_GROUPS,
   PROVIDER_PRESETS,
+  resolvePresetId,
 } from "./byok-presets";
+import { GATEWAY_CONFIG_QUERY_KEY } from "./hooks/gatewayConfigCache";
 import { serverModelIds, droppedModelCount } from "./modelIdSafety";
 import { GatewayContext } from "../context/GatewayContext";
 import { useManagedCatalog } from "../models/hooks/useManagedModels";
@@ -394,10 +397,14 @@ const AddProviderDialog = ({
   onClose,
   gatewayId,
   provider: editTarget,
-  initialPreset,
+  initialPreset: requestedPreset,
+  maxRequestTimeoutMs,
   existingNames = [],
   existingProviders = EMPTY_PROVIDERS,
 }) => {
+  const initialPreset = requestedPreset
+    ? resolvePresetId(requestedPreset)
+    : requestedPreset;
   // An Add opens on a provider that is not connected yet, never on one that
   // is (that would read as an edit). Every preset connected: Custom.
   const connectedForAdd = Array.from(
@@ -437,6 +444,10 @@ const AddProviderDialog = ({
     [editTarget, existingProviders, matchedExistingKey],
   );
   const isEditMode = Boolean(provider);
+  // Sent with every model lookup, also one with a typed key: the server knows
+  // a vendor's quirks by its name, and answers when it refuses the key.
+  const presetName = name && name !== "custom" ? name : undefined;
+  const lookupProviderName = isEditMode ? provider?.name : presetName;
   const connectedNames = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
@@ -958,7 +969,7 @@ const AddProviderDialog = ({
     const timer = setTimeout(() => {
       setFetchScheduled(false);
       doFetchModels({
-        providerName: isEditMode ? provider?.name : undefined,
+        providerName: lookupProviderName,
         url: baseUrl,
         key: apiKey.trim(),
         format: apiFormat,
@@ -1169,7 +1180,24 @@ const AddProviderDialog = ({
   // offers a model catalog. They are options to pick from, not a listing:
   // Select all, the counts and the typed-model checks still go by the
   // provider's own list.
-  const managedOffered = useContext(GatewayContext)?.managedOffered === true;
+  const gatewayContext = useContext(GatewayContext);
+  const managedOffered = gatewayContext?.managedOffered === true;
+  // The longest any request may run on this gateway, when it reports one.
+  const cachedConfig = gatewayId
+    ? queryClient.getQueryData([GATEWAY_CONFIG_QUERY_KEY, gatewayId])
+    : null;
+  const maxTimeoutMs = Number(
+    maxRequestTimeoutMs ??
+      cachedConfig?.gateway?.max_request_timeout_ms ??
+      gatewayContext?.gateway?.max_request_timeout_ms,
+  );
+  const maxTimeoutSeconds =
+    maxTimeoutMs > 0 ? Math.floor(maxTimeoutMs / 1000) : null;
+  const typedTimeout = parseTimeoutSeconds(timeoutVal);
+  const timeoutExceedsMax =
+    typedTimeout !== null &&
+    maxTimeoutSeconds !== null &&
+    typedTimeout > maxTimeoutSeconds;
   const catalogQuery = useManagedCatalog({ enabled: open && managedOffered });
   const knownModelIds = useMemo(
     () =>
@@ -1373,6 +1401,13 @@ const AddProviderDialog = ({
 
     if (timeoutVal.trim() && timeoutSeconds === null) {
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
+    } else if (timeoutExceedsMax) {
+      newErrors.timeout = `Timeout cannot exceed this gateway's maximum request timeout (${maxTimeoutSeconds}s); got ${timeoutSeconds}s`;
+    } else if (
+      timeoutSeconds !== null &&
+      timeoutSeconds > MAX_PROVIDER_TIMEOUT_SECONDS
+    ) {
+      newErrors.timeout = `Timeout must be ${MAX_PROVIDER_TIMEOUT_SECONDS}s or less`;
     }
 
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
@@ -2189,10 +2224,7 @@ const AddProviderDialog = ({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() =>
                         doFetchModels({
-                          providerName:
-                            isEditMode && !apiKey.trim()
-                              ? provider?.name
-                              : undefined,
+                          providerName: lookupProviderName,
                           url: baseUrl.trim(),
                           key: apiKey.trim() || undefined,
                           format: apiFormat,
@@ -2619,10 +2651,12 @@ const AddProviderDialog = ({
                         setErrors((prev) => ({ ...prev, timeout: undefined }));
                       }}
                       placeholder={`${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}
-                      error={!!errors.timeout}
+                      error={Boolean(errors.timeout) || timeoutExceedsMax}
                       helperText={
                         errors.timeout ||
-                        "Seconds; accepts 90 or 90s. An answer that takes longer is stopped. The shortest limit wins: an answer that is not streamed also stops at its model's timeout in Gateway settings > Org config > Routing, 60 s when none is set there, and at this gateway's maximum."
+                        (timeoutExceedsMax &&
+                          `Exceeds this gateway's maximum request timeout (${maxTimeoutSeconds}s)`) ||
+                        `Seconds; accepts 90 or 90s. An answer that takes longer is stopped. The shortest limit wins: an answer that is not streamed also stops at its model's timeout in Gateway settings > Org config > Routing, 60 s when none is set there, and at this gateway's maximum${maxTimeoutSeconds === null ? "" : ` (${maxTimeoutSeconds} s)`}.`
                       }
                       sx={{ flex: 1 }}
                     />
@@ -2797,6 +2831,7 @@ AddProviderDialog.propTypes = {
     config: PropTypes.object,
   }),
   initialPreset: PropTypes.string,
+  maxRequestTimeoutMs: PropTypes.number,
   existingNames: PropTypes.arrayOf(PropTypes.string),
   existingProviders: PropTypes.objectOf(PropTypes.object),
 };

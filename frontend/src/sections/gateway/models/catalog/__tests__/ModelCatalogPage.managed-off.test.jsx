@@ -41,6 +41,7 @@ vi.mock("../../../hooks/useGatewayAdmin", () => ({
 }));
 vi.mock("../../hooks/useManagedModels", () => ({
   useSetManagedModelsEnabled: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetManagedDataCollection: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("ag-grid-react", () => ({
   AgGridReact: () => <div data-testid="catalog-grid" />,

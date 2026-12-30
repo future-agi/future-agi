@@ -3714,7 +3714,7 @@ def _execute_evaluation(
             "log_id": api_call_log_row.log_id if api_call_log_row else None,
         }
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (
@@ -6251,7 +6251,7 @@ def _execute_evaluation_for_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": eval_type_id,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (
@@ -6544,7 +6544,7 @@ def _execute_evaluation_for_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": eval_type_id,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (

@@ -30,6 +30,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyDetailResponseSerializer,
     AgentccAPIKeyDetailSerializer,
     AgentccAPIKeyEndGracePeriodResponseSerializer,
+    AgentccAPIKeyLimitsResponseSerializer,
     AgentccAPIKeyListResponseSerializer,
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
@@ -49,7 +50,7 @@ from agentcc.services import (
 )
 from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.key_budget_follow import (
     follow_key_budget_after_rename,
     follow_key_budget_on_rotation,
@@ -139,6 +140,29 @@ class AgentccAPIKeyViewSet(
             # retire, move, create or load keys, only to match stored state.
             permissions.append(RefusesSupportSession())
         return permissions
+
+    @swagger_auto_schema(responses={200: AgentccAPIKeyLimitsResponseSerializer})
+    @action(detail=True, methods=["get"], url_path="limits")
+    def limits(self, request, pk=None):
+        try:
+            key = self.get_object()
+            payload = get_gateway_client().key_limits(
+                str(key.id), org_id=str(key.organization_id)
+            )
+            if not isinstance(payload, dict):
+                payload = {}
+            payload = {**payload, "object": "gateway.limits"}
+            payload.setdefault("rate_limits", {})
+            payload.setdefault("budgets", [])
+            payload.setdefault("credits", {})
+            payload.setdefault("account_pools", [])
+            return self._gm.success_response(payload)
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except GatewayClientError as e:
+            return self._gm.custom_error_response(
+                e.status_code or 503, e.public_message, code=e.code
+            )
 
     def get_queryset(self):
         """The organization's API keys visible to this request's workspace.

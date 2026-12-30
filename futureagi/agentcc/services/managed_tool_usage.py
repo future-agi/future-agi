@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import importlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from agentcc.services.config_push import (
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
 from agentcc.services.org_config_writer import lock_org
+from tfc.ee_gating import is_oss
 from tfc.utils.audit import log_audit
 
 if TYPE_CHECKING:
@@ -128,9 +130,26 @@ class GatewayPushError(RuntimeError):
 
 
 def is_booked(idempotency_keys: Iterable[str]) -> set[str]:
-    """Return the subset of ``idempotency_keys`` already booked in the ledger."""
-    del idempotency_keys
-    return set()
+    """Return idempotency keys durably booked by the settlement ledger."""
+    keys = [str(key) for key in idempotency_keys if key]
+    if not keys:
+        return set()
+    lookup = None
+    if not is_oss():
+        try:
+            module = importlib.import_module("ee.usage.services.tool_credit_settlement")
+            lookup = getattr(module, "booked_tool_settlement_keys", None)
+        except ImportError:
+            lookup = None
+    if callable(lookup):
+        return set(lookup(keys))
+    return set(
+        AgentccToolCall.objects.filter(
+            event_id__in=keys,
+            billing_mode=AgentccToolCall.BillingMode.MANAGED,
+            evidence__settlement_booked=True,
+        ).values_list("event_id", flat=True)
+    )
 
 
 @dataclass(frozen=True)

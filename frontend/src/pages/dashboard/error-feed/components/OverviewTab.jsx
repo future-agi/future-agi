@@ -339,10 +339,13 @@ SparkRow.propTypes = {
 
 // ── Events over time chart ────────────────────────────────────────────────────
 // Show the Users bar series only when daily user counts are present (> 0).
+// The header's Users total is the API's distinct count for the window, shown
+// whenever it is known (0 included): daily users can't be summed, as one person
+// may return on several days.
 function EventsChart({
   flat = false,
   data = null,
-  usersTotal = 0,
+  usersTotal = null,
   deployMarkers: deployMarkersProp = null,
   loading = false,
 }) {
@@ -527,7 +530,7 @@ function EventsChart({
       >
         {[
           { label: "Events", total: totalEvents, color: evtColor },
-          ...(hasDailyUsers
+          ...(usersTotal != null
             ? [{ label: "Users", total: usersTotal, color: usrColor }]
             : []),
         ].map((item) => (
@@ -2899,6 +2902,7 @@ export default function OverviewTab({
               <EventsChart
                 flat
                 data={eventsOverTime}
+                usersTotal={overview?.users_in_window}
                 loading={isOverviewLoading && !overview}
               />
             ) : (

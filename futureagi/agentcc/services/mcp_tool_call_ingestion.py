@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DataError, IntegrityError, transaction
+from django.db import DatabaseError, DataError, IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -22,6 +22,7 @@ from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.models.mcp_tool_call import GUARDRAIL_BLOCK_CODES, URL_MAX_LENGTH
 from agentcc.services.mcp_refused_arguments import is_refused, withheld_marker
 from agentcc.services.request_log_facts import entry_facts, with_facts
+from tfc.ee_gating import is_oss
 
 logger = structlog.get_logger(__name__)
 
@@ -416,8 +417,11 @@ def _settle_managed_tool_calls(organization, calls):
     if not managed_calls:
         return
 
+    if is_oss():
+        return
     try:
-        from ee.usage.services.tool_credit_settlement import settle_managed_tool_call
+        settlement = importlib.import_module("ee.usage.services.tool_credit_settlement")
+        settle_managed_tool_call = settlement.settle_managed_tool_call
     except ImportError:
         return
 
@@ -444,12 +448,14 @@ def _settle_managed_tool_calls(organization, calls):
                     units=units,
                     reported_upstream_micros=(
                         call.upstream_cost_micros
-                        if call.cost_source == "price_table"
+                        if call.cost_source
+                        in ("price_table", "provider_reported", "org_custom")
                         else None
                     ),
                     reported_billed_micros=(
                         call.billed_cost_micros
-                        if call.cost_source == "price_table"
+                        if call.cost_source
+                        in ("price_table", "provider_reported", "org_custom")
                         else None
                     ),
                     cost_source=call.cost_source,
@@ -459,6 +465,9 @@ def _settle_managed_tool_calls(organization, calls):
                     agent_id=call.agent_id,
                     agent_run_id=call.agent_run_id,
                 )
+                evidence = dict(call.evidence or {})
+                evidence["settlement_booked"] = True
+                evidence["settlement_retry_pending"] = False
                 if res.cost_source == "price_table" and (
                     call.billed_cost_micros != res.billed_cost_micros
                     or call.upstream_cost_micros != res.upstream_cost_micros
@@ -470,13 +479,25 @@ def _settle_managed_tool_calls(organization, calls):
                     call.markup_bps = res.markup_bps
                     call.cost_source = res.cost_source
                     AgentccToolCall.objects.filter(pk=call.pk).update(
+                        evidence=evidence,
                         upstream_cost_micros=res.upstream_cost_micros,
                         billed_cost_micros=res.billed_cost_micros,
                         markup_micros=res.markup_micros,
                         markup_bps=res.markup_bps,
                         cost_source=res.cost_source,
                     )
+                else:
+                    AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
         except Exception as exc:  # noqa: BLE001 - boundary exception handling
+            evidence = dict(call.evidence or {})
+            evidence["settlement_retry_pending"] = True
+            try:
+                with transaction.atomic():
+                    AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
+            except DatabaseError:
+                logger.warning(
+                    "mcp_managed_tool_retry_flag_persist_failed", event_id=call.event_id
+                )
             logger.warning(
                 "mcp_managed_tool_settlement_failed",
                 organization_id=str(organization.pk),

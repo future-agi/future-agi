@@ -33,6 +33,7 @@ import (
 // Passes through to the OpenAI Responses API via the provider.
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
+	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
 	defer h.releaseAccountPoolReservation(rc)
 	w = saysCharge(w, rc)
@@ -1486,6 +1487,7 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 // means the answer may be stored and served.
 func (h *Handlers) checkRefreshedAnswer(r *http.Request, orgID string, body []byte) *models.APIError {
 	rc := models.AcquireRequestContext()
+	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.EndpointType = "responses"

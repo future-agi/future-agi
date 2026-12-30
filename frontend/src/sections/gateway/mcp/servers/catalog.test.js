@@ -270,9 +270,7 @@ describe("the connect flow", () => {
       }),
     ).toEqual({
       enabled: true,
-      timeout_ms: 10000,
       era: "auto",
-      forward_headers: ["x-tenant"],
       labels: ["private_data"],
       tools_cache_ttl: "5m",
     });

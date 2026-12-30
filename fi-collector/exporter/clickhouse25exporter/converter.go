@@ -23,6 +23,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/adapter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
@@ -967,12 +968,33 @@ func isTruthyAttr(v pcommon.Value) bool {
 	}
 }
 
+// jsonKey returns k as encoding/json writes it: every invalid UTF-8 byte
+// becomes U+FFFD, one for one (strings.ToValidUTF8 would write one for a whole
+// run). A valid key is returned as it is.
+func jsonKey(k string) string {
+	if utf8.ValidString(k) {
+		return k
+	}
+	return string([]rune(k))
+}
+
 // flattenAttrs converts a pcommon.Map into a plain map[string]any. Resource
 // attribute values are simple — strings, ints, bools — so this isn't the
 // hot path that adapter.Split is.
+//
+// The map is written to a ClickHouse JSON column, which refuses the whole
+// insert when an object repeats a key, so keys that JSON would write alike are
+// one key here. Of those, a key sent as valid UTF-8 wins, else the first one
+// sent. Maps and lists are stored as text, so their keys are not JSON paths.
 func flattenAttrs(m pcommon.Map) map[string]any {
 	out := make(map[string]any, m.Len())
 	m.Range(func(k string, v pcommon.Value) bool {
+		if key := jsonKey(k); key != k {
+			if _, taken := out[key]; taken {
+				return true
+			}
+			k = key
+		}
 		if adapter.IsFileReadKey(k) {
 			return true
 		}

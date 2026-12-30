@@ -409,7 +409,9 @@ def test_oauth_cancellation_fences_in_flight_start(
     assert mcp_oauth_cancellation.current(organization.pk, user.pk, SERVER_ID) == 1
 
 
-def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(organization):
+def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(
+    organization, monkeypatch
+):
     mcp = {
         "virtual_servers": {
             "vs1": {
@@ -455,11 +457,16 @@ def test_key_rotation_mcp_and_key_permissions_and_microsoft_gate(organization):
         is False
     )
 
-    # Microsoft gate blocks Microsoft URL hosts by default and denies unproven grants.
+    # Microsoft gate stays fail-closed by default (MICROSOFT_CONNECT_ENABLED off),
+    # allows platform clients once opted in (MICROSOFT_PLATFORM_CLIENT_LIFTED=True),
+    # and still denies unproven grants when platform lift is explicitly disabled.
     ms_entry = {
         "url": "https://graph.microsoft.com/mcp",
         "credential": {"mode": "per_user"},
     }
+    monkeypatch.delenv(ms_gate.MICROSOFT_CONNECT_ENABLED, raising=False)
     assert ms_gate.blocked(ms_entry, server_id="custom") is True
+    assert ms_gate.platform_allowed(ms_entry, server_id="custom") is True
+    monkeypatch.setattr(ms_gate, "MICROSOFT_PLATFORM_CLIENT_LIFTED", False)
     with pytest.raises(OrgClientRequired):
         ms_identity.deny_if_excluded("", origins=("https://login.microsoftonline.com",))

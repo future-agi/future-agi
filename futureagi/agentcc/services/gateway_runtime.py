@@ -34,6 +34,12 @@ def extract_gateway_surface_capabilities(gw_cfg: Any) -> dict[str, Any]:
     profile = gw_cfg.get("deployment_profile")
     if isinstance(profile, str) and profile in _VALID_PROFILES:
         caps["deployment_profile"] = profile
+    server = gw_cfg.get("server")
+    if isinstance(server, dict):
+        for field in ("max_request_timeout_ms", "default_request_timeout_ms"):
+            value = server.get(field)
+            if type(value) is int and value > 0:
+                caps[field] = value
     for block_key, field_key in (
         ("mcp", "mcp_enabled"),
         ("tools", "tools_enabled"),

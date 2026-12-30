@@ -249,7 +249,12 @@ describe("ConnectedAccountsPage", () => {
       const { container } = renderPage();
       expect(await screen.findByText("Ann Admin")).toBeTruthy();
       expect(container.textContent).not.toContain(uuid);
-      expect(screen.getByText("5,000 tokens/day · $20/month")).toBeTruthy();
+      expect(
+        screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/),
+      ).toBeTruthy();
       expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
@@ -482,7 +487,7 @@ describe("ConnectedAccountsPage", () => {
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
       expect(
-        await screen.findByText("5,000 tokens/day · $20/month"),
+        await screen.findByText(/^0 \/ 5\.0K tokens\/day · Reset/),
       ).toBeTruthy();
       fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
       fireEvent.change(await screen.findByLabelText("Daily token limit"), {

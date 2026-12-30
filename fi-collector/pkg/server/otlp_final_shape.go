@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -140,6 +141,11 @@ func (s *otlpShape) pdataAttributes(attrs pcommon.Map, ctx kvContext, rs *rsAccu
 			return false
 		}
 		s.addKV(ctx, kv, rs, sp)
+		if ctx == kvResource && !utf8.ValidString(key) {
+			// The row's map holds a new string for this key, with every
+			// invalid byte as U+FFFD (3 bytes).
+			s.hotCopyBytes += sizeClassBound(3*int64(len(key)), 1)
+		}
 		return true
 	})
 	return err

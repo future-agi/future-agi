@@ -700,9 +700,7 @@ def test_a_webhook_run_answers_how_many_failed_and_how_many_wait():
     matches = [str(uuid.uuid4()) for _ in range(5)]
 
     def run():
-        selection = automation_destinations.RuleBatch(
-            ids=matches, matched=5, sampled=5
-        )
+        selection = automation_destinations.RuleBatch(ids=matches, matched=5, sampled=5)
         with (
             patch.object(
                 automation_destinations, "select_unreceipted", return_value=selection
