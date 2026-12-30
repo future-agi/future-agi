@@ -24,6 +24,7 @@ from typing import Any
 import jsonschema
 from django.core.exceptions import ValidationError
 
+from agent_playground.utils.jsonschema import validate as validate_jsonschema
 from agent_playground.utils.placeholders import (
     is_single_placeholder,
     iter_placeholders,
@@ -103,7 +104,7 @@ def validate_http_request_config(config: Any, *, complete: bool) -> None:
     if not complete:
         schema = _draft_schema(schema)
     try:
-        jsonschema.validate(instance=config, schema=schema)
+        validate_jsonschema(config, schema)
     except jsonschema.ValidationError as e:
         location = ".".join(str(part) for part in e.absolute_path)
         prefix = f"Invalid config at '{location}'" if location else "Invalid config"
