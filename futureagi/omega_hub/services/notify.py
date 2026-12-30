@@ -5,17 +5,21 @@ Every moderation email names the appeal route (SPEC §3.4).
 
 from __future__ import annotations
 
+from functools import partial
 from typing import cast
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
+from django.db import transaction
 from django.template import Context
 from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
+from django.utils import timezone
 
 from omega_hub import conf, rules
+from omega_hub.models import EmailOutbox, EmailOutboxStatus
 from omega_hub.services import outbox
 
 logger = structlog.get_logger(__name__)
@@ -203,10 +207,29 @@ def waiting(lines: list[str]) -> bool:
 
 
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
+UNROUTED_ALERT_TEMPLATE = "ops_alert"
 
 
 def alert_subject(alert_id: str) -> str:
     return f"Omega Hub alert: {alert_id}"
+
+
+def _alert_body(alert: dict) -> str:
+    return f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
+
+
+def _unrouted_alert(alert_id: str) -> EmailOutbox | None:
+    return (
+        EmailOutbox.objects.select_for_update()
+        .filter(
+            template=UNROUTED_ALERT_TEMPLATE,
+            subject=alert_subject(alert_id),
+            status=EmailOutboxStatus.DEAD,
+            recipients=[],
+        )
+        .order_by("created_at")
+        .first()
+    )
 
 
 def ops_alert(alert: dict) -> bool:
@@ -225,12 +248,162 @@ def ops_alert(alert: dict) -> bool:
                 alert=alert.get("id"),
                 reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
             )
+        try:
+            _retain_unrouted_alert(alert)
+        except Exception as exc:  # noqa: BLE001
+            # A failed retention write must not stop the page loop.
+            logger.error(
+                "omega_hub_ops_alert_retention_failed",
+                alert=alert_id,
+                error=str(exc)[:300] or exc.__class__.__name__,
+            )
         return False
-    subject = alert_subject(alert.get("id", "operations"))
-    body = f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
-    return (
-        outbox.enqueue(
-            template="ops_alert", recipients=recipients, subject=subject, body=body
+
+    alert_id = alert.get("id") or "operations"
+    subject = alert_subject(alert_id)
+    body = _alert_body(alert)
+    with transaction.atomic():
+        reusable = EmailOutbox.objects.select_for_update().filter(
+            template=UNROUTED_ALERT_TEMPLATE,
+            subject=subject,
+            status__in=[
+                EmailOutboxStatus.DEAD,
+                EmailOutboxStatus.PENDING,
+                EmailOutboxStatus.SENDING,
+            ],
         )
-        is not None
+        # A retained unrouted row is the durable intent for this page. Prefer it over
+        # an older routed dead row so the current check queues only one email.
+        row = (
+            reusable.filter(recipients=[]).order_by("created_at").first()
+            or reusable.exclude(recipients=[]).order_by("created_at").first()
+        )
+        if row is not None:
+            if row.status == EmailOutboxStatus.SENDING:
+                return True
+            was_pending = row.status == EmailOutboxStatus.PENDING
+            now = timezone.now()
+            row.recipients = recipients
+            row.subject = subject
+            row.body = body
+            row.status = EmailOutboxStatus.PENDING
+            row.attempts = 0
+            row.dead_at = None
+            row.next_attempt_at = now
+            row.created_at = now
+            row.last_error = ""
+            row.save(
+                update_fields=[
+                    "recipients",
+                    "subject",
+                    "body",
+                    "status",
+                    "attempts",
+                    "dead_at",
+                    "next_attempt_at",
+                    "created_at",
+                    "last_error",
+                    "updated_at",
+                ]
+            )
+            if not was_pending:
+                row_id = str(row.pk)
+                transaction.on_commit(partial(outbox.dispatch, row_id))
+            return True
+
+        row = outbox.enqueue(
+            template=UNROUTED_ALERT_TEMPLATE,
+            recipients=recipients,
+            subject=subject,
+            body=body,
+        )
+    return row is not None
+
+
+def _retain_unrouted_alert(alert: dict) -> None:
+    alert_id = alert.get("id") or "operations"
+    subject = alert_subject(alert_id)
+    body = _alert_body(alert)
+    with transaction.atomic():
+        retained = _unrouted_alert(alert_id)
+        now = timezone.now()
+        if retained is None:
+            EmailOutbox.objects.create(
+                template=UNROUTED_ALERT_TEMPLATE,
+                recipients=[],
+                subject=subject,
+                body=body,
+                status=EmailOutboxStatus.DEAD,
+                dead_at=now,
+                last_error="No operations alert recipients configured",
+            )
+            return
+        retained.body = body
+        retained.created_at = now
+        retained.dead_at = now
+        retained.last_error = "No operations alert recipients configured"
+        retained.save(
+            update_fields=["body", "created_at", "dead_at", "last_error", "updated_at"]
+        )
+
+
+def replay_unrouted_ops_alerts() -> int:
+    """Move retained unrouted pages into the normal durable delivery queue."""
+    recipients = ops_recipients()
+    if not recipients:
+        return 0
+    row_ids = list(
+        EmailOutbox.objects.filter(
+            template=UNROUTED_ALERT_TEMPLATE,
+            status=EmailOutboxStatus.DEAD,
+            recipients=[],
+        )
+        .order_by("created_at")
+        .values_list("pk", flat=True)
     )
+    replayed = 0
+    for row_id in row_ids:
+        try:
+            with transaction.atomic():
+                retained = (
+                    EmailOutbox.objects.select_for_update()
+                    .filter(
+                        pk=row_id,
+                        template=UNROUTED_ALERT_TEMPLATE,
+                        status=EmailOutboxStatus.DEAD,
+                        recipients=[],
+                    )
+                    .first()
+                )
+                if retained is None:
+                    continue
+                now = timezone.now()
+                retained.recipients = recipients
+                retained.status = EmailOutboxStatus.PENDING
+                retained.attempts = 0
+                retained.dead_at = None
+                retained.next_attempt_at = now
+                retained.created_at = now
+                retained.last_error = ""
+                retained.save(
+                    update_fields=[
+                        "recipients",
+                        "status",
+                        "attempts",
+                        "dead_at",
+                        "next_attempt_at",
+                        "created_at",
+                        "last_error",
+                        "updated_at",
+                    ]
+                )
+                committed_row_id = str(retained.pk)
+                transaction.on_commit(partial(outbox.dispatch, committed_row_id))
+                replayed += 1
+        except Exception as exc:  # noqa: BLE001 - one bad row must not block replay
+            logger.error(
+                "omega_hub_ops_alert_replay_failed",
+                outbox_id=str(row_id),
+                error=str(exc)[:300] or exc.__class__.__name__,
+            )
+    return replayed
