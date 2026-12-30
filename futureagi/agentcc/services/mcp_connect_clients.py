@@ -353,9 +353,9 @@ def issuing(
             if parts.scheme and parts.netloc
             else None
         )
-    issuer_matches_entry = (
-        not issuer_origin or not entry_origin or issuer_origin == entry_origin
-    )
+    # The authorization server may legitimately live on a separate host from
+    # the MCP resource; the catalog entry itself remains the trust anchor.
+    issuer_matches_entry = entry is not None
     if entry is not None and issuer_matches_entry:
         try:
             ref = resolve(

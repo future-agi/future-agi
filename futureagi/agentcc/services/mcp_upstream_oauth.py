@@ -959,13 +959,15 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
         servers: list[Any] = [meta.get("issuer") or origin]
         resource_scopes: tuple[str, ...] = ()
     else:
-        resource = prm.get("resource") if isinstance(prm.get("resource"), str) else None
+        raw_resource = prm.get("resource")
+        resource: str | None = raw_resource if isinstance(raw_resource, str) else None
         if not isinstance(resource, str) or not _resource_covers(
             resource, server_url, from_root
         ):
             raise _discovery("the server's resource metadata names another resource")
         resource_scopes = _scope_list(prm.get("scopes_supported"))
-        servers = prm.get("authorization_servers")
+        raw_servers = prm.get("authorization_servers")
+        servers: list[Any] = raw_servers if isinstance(raw_servers, list) else []
         if (
             not isinstance(servers, list)
             or not servers
