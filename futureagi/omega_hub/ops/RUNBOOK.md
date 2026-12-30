@@ -123,7 +123,8 @@ activity emails the Hub maintainers (through the outbox, at most once an hour pe
 Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 (`omega_hub_ops_alert_recipients`). An expired RUNNING lease is reaped by the same activity even
 with no checker alive. A page with nobody to receive it is retained as a dead-letter outbox row and
-logged as `omega_hub_ops_alert_unrouted` with an hourly cooldown. The next operations check pages
+logged as `omega_hub_ops_alert_unrouted` with an hourly cooldown. No row is added while a page for
+the same alert is still queued or was sent within the last hour. The next operations check pages
 current alerts first, refreshing any still-firing payloads, then replays remaining cleared retained rows.
 
 The security clock starts again when a maintainer asks the publisher about the report; the report

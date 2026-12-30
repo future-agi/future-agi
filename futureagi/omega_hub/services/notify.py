@@ -5,6 +5,7 @@ Every moderation email names the appeal route (SPEC §3.4).
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from functools import partial
 from typing import cast
 
@@ -13,6 +14,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
 from django.db import connection, transaction
+from django.db.models import Q
 from django.template import Context
 from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
@@ -207,6 +209,8 @@ def waiting(lines: list[str]) -> bool:
 
 
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
+# One alert pages at most once in this time (services/ops.page).
+PAGE_COOLDOWN_SECONDS = 3600
 UNROUTED_ALERT_TEMPLATE = "ops_alert"
 
 
@@ -241,6 +245,22 @@ def _unrouted_alert(alert_id: str) -> EmailOutbox | None:
         )
         .order_by("created_at")
         .first()
+    )
+
+
+def _already_paged(subject: str, now: datetime) -> bool:
+    """Whether a page for the alert is on its way, or went out within the page cooldown.
+
+    A dead page reached nobody, and one sent before the cooldown was about an earlier
+    time: neither stands for the alert that fires now."""
+    cooldown_start = now - timedelta(seconds=PAGE_COOLDOWN_SECONDS)
+    return (
+        EmailOutbox.objects.filter(template=UNROUTED_ALERT_TEMPLATE, subject=subject)
+        .filter(
+            Q(status__in=[EmailOutboxStatus.PENDING, EmailOutboxStatus.SENDING])
+            | Q(status=EmailOutboxStatus.SENT, created_at__gt=cooldown_start)
+        )
+        .exists()
     )
 
 
@@ -342,6 +362,10 @@ def _retain_unrouted_alert(alert: dict) -> None:
         retained = _unrouted_alert(alert_id)
         now = timezone.now()
         if retained is None:
+            # Only after the locked lookup: a replay does not take the alert's lock, so
+            # the row it has just routed is seen here and not by an earlier query.
+            if _already_paged(subject, now):
+                return
             EmailOutbox.objects.create(
                 template=UNROUTED_ALERT_TEMPLATE,
                 recipients=[],
