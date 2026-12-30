@@ -730,6 +730,7 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
+    from simulate.services.agent_definition import takes_stored_key
     from simulate.services.voice_binding import MARKER
 
     cred_row = None
@@ -767,7 +768,7 @@ def _chat_target_credentials(agent_definition, agent_version=None):
         ).strip()
     cred_id = getattr(cred_row, "id", None) if cred_row else None
     api_key = raw_key if cred_id is not None else ""
-    https_required = bool(api_key) and not endpoint_url.lower().startswith("https://")
+    https_required = bool(api_key) and not takes_stored_key(endpoint_url)
     if https_required:
         # Neither the key nor the URL is logged.
         logger.warning(

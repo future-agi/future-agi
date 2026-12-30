@@ -5285,11 +5285,11 @@ def _refuse_misdirected_endpoint_key(
     version_id: Any,
     from_environment: AbstractSet[str],
 ) -> None:
-    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    """Refuse a chat target's stored endpoint key unless it goes over https or wss
     to the agent's own endpoint.
 
-    The job's own ``config.url`` names where the key would go. It must be https,
-    and it must be every endpoint (scheme, host and port) the key is bound to in
+    The job's own ``config.url`` names where the key would go. It must be https
+    or wss, and it must be every endpoint (scheme, host and port) the key is bound to in
     the agent version it was read from: the definition's endpoint URL, only for a
     non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
     or a set a move doesn't clear, changes freely), and the version's own
@@ -5300,7 +5300,7 @@ def _refuse_misdirected_endpoint_key(
     The version is the pending child or the pin (``version_id``). A job pinned to
     none takes its environment's version, as ``environment_credential_values``
     does, but only for a value read from that version (``from_environment``); a
-    job's own vault ref is its author's secret and has the https check alone, as
+    job's own vault ref is its author's secret and has the scheme check alone, as
     does any value when there is no version. The error is static: it names
     neither the key nor a URL.
     """
@@ -5312,6 +5312,7 @@ def _refuse_misdirected_endpoint_key(
         pinned_endpoint,
         same_endpoint,
         serves_endpoint_key,
+        takes_stored_key,
     )
     from simulate.services.voice_binding import STORAGE, logical
 
@@ -5369,11 +5370,11 @@ def _refuse_misdirected_endpoint_key(
         misdirected = not expected or any(
             not same_endpoint(url, one) for one in expected
         )
-    if not url.startswith("https://") or misdirected:
+    if misdirected or not takes_stored_key(url):
         raise HostedHarnessError(
             "endpoint_key_refused",
-            "A stored endpoint key is sent only over https to the agent's own "
-            "endpoint.",
+            "A stored endpoint key is sent only over https or wss to the agent's "
+            "own endpoint.",
             status_code=409,
         )
 

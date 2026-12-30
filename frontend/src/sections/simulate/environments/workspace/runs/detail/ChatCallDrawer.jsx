@@ -200,6 +200,10 @@ export default function ChatCallDrawer({
     ? chosen.visualEvidence ?? chosen.visual_evidence ?? null
     : callDetail?.visualEvidence ?? null;
   const hasVisualReplay = Boolean(visualEvidence);
+  const provider =
+    callDetail && "provider" in callDetail
+      ? callDetail.providerLabel || callDetail.provider
+      : task.provider;
   // Auto-open Replay & Actions on browser/desktop trials unless the user picked another tab.
   // When moving to a call without visual evidence, coerce back to transcript so Tabs stays valid.
   const effectiveChosen =
@@ -628,14 +632,7 @@ export default function ChatCallDrawer({
               ) : (
                 <Meta label="Turns" value={turnCount ?? "-"} />
               )}
-              <Meta
-                label="Provider"
-                value={
-                  (callDetail && "provider" in callDetail
-                    ? callDetail.provider
-                    : task.provider) || "-"
-                }
-              />
+              <Meta label="Provider" value={provider || "-"} />
             </Stack>
           </Box>
 

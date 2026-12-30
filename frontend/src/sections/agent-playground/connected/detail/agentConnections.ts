@@ -61,6 +61,7 @@ export interface ConnectionVersion {
   id?: string;
   label?: string;
   apiKey?: string | null;
+  chatTransport?: string | null;
   source?: {
     kind?: string;
     repository?: string;

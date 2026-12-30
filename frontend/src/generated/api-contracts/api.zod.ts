@@ -89871,6 +89871,16 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       }),
     )
     .optional(),
+  chat_transport: zod
+    .union([
+      zod
+        .enum(["http", "sse", "websocket", "process"])
+        .describe(
+          "How a chat endpoint is talked to; null for any other agent.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -145745,6 +145755,11 @@ export const SimulateCallExecutionsReadResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateCallExecutionsReadResponsePhoneNumberMax)
@@ -152498,6 +152513,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateV3CallExecutionDetailResponsePhoneNumberMax)
