@@ -13,6 +13,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
+  ButtonBase,
+  Collapse,
   Link,
   Stack,
   Table,
@@ -24,6 +26,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import axios from "src/utils/axios";
 import { RouterLink } from "src/routes/components";
@@ -83,7 +86,12 @@ function logModeLabel(mode, modeOptions) {
 }
 
 /** The status of a row. ``canChange``: its dialog can end the storage. */
-function formatRowStatus(row, modeOptions, canChange) {
+function formatRowStatus(
+  row,
+  modeOptions,
+  canChange,
+  { grandfatheredDays = null } = {},
+) {
   const days = finiteNumber(row.days);
   const included = finiteNumber(row.included_days);
   const rate = row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? null;
@@ -156,6 +164,9 @@ function formatRowStatus(row, modeOptions, canChange) {
     if (modeText) return modeText;
   }
 
+  if (grandfatheredDays != null && days != null && days <= grandfatheredDays) {
+    return "Included (earlier plan)";
+  }
   if (days != null && included != null && days > included) {
     return rate != null && finiteNumber(rate) != null
       ? `Extended · ${usd(rate)}/GB-mo`
@@ -303,8 +314,13 @@ function computeCostBreakdown(retentionData) {
   };
 }
 
-export default function DataRetentionSection({ plan }) {
+export default function DataRetentionSection({
+  plan,
+  defaultCollapsed = false,
+}) {
   const headingId = useId();
+  const contentId = useId();
+  const [expanded, setExpanded] = useState(!defaultCollapsed);
   const { orgLevel } = useOrganization();
   const canEdit = isOrgAdminLevel(orgLevel);
   const [editingRow, setEditingRow] = useState(null);
@@ -372,10 +388,9 @@ export default function DataRetentionSection({ plan }) {
   const normalizedPlan = PLAN_ALIAS_MAP[rawPlan] || "developer";
   const isDeveloper = normalizedPlan === "developer";
   const isV2Subscription = retentionData?.is_v2_subscription !== false;
+  const planDefaultDays = PLAN_INCLUDED_DAYS[normalizedPlan] ?? 14;
   const includedDays =
-    finiteNumber(retentionData?.included_days) ??
-    PLAN_INCLUDED_DAYS[normalizedPlan] ??
-    14;
+    finiteNumber(retentionData?.included_days) ?? planDefaultDays;
   const gatewayLogModeOptions = resolveGatewayLogStorageOptions(
     retentionData?.gateway_log_storage_modes,
   );
@@ -402,6 +417,32 @@ export default function DataRetentionSection({ plan }) {
       ? " · counts toward your monthly usage minimum"
       : "";
 
+  const hasExtendedCharge =
+    retentionAmount != null && moneySign(retentionAmount) > 0;
+  const grandfatheredDays = (() => {
+    if (normalizedPlan === "enterprise") return null;
+    if (includedDays > planDefaultDays) return includedDays;
+    const rowDays = rows
+      .map((r) => finiteNumber(r.days))
+      .filter((d) => d != null);
+    if (
+      (isDeveloper || !isV2Subscription) &&
+      !hasExtendedCharge &&
+      rowDays.length > 0 &&
+      rowDays.every((d) => d === rowDays[0] && d > planDefaultDays)
+    ) {
+      return rowDays[0];
+    }
+    return null;
+  })();
+
+  const includedSummary =
+    normalizedPlan === "enterprise"
+      ? `Included on ${PLAN_LABELS[normalizedPlan]}: 1 year+`
+      : grandfatheredDays != null
+        ? `Included on ${PLAN_LABELS[normalizedPlan]}: ${planDefaultDays} days · You keep ${grandfatheredDays} days from your earlier plan`
+        : `Included on ${PLAN_LABELS[normalizedPlan]}: ${includedDays} days`;
+
   const renderRetentionCostValue = () => {
     if (retentionUnmeasured) {
       if (retentionAmount != null && moneySign(retentionAmount) > 0) {
@@ -418,27 +459,81 @@ export default function DataRetentionSection({ plan }) {
       aria-labelledby={headingId}
       data-testid="data-retention-section"
     >
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        alignItems={{ xs: "flex-start", sm: "baseline" }}
-        justifyContent="space-between"
-        spacing={0.5}
-        mb={1.5}
-      >
-        <Typography
-          id={headingId}
-          component="h2"
-          typography="m1"
-          fontWeight={600}
+      {defaultCollapsed ? (
+        <ButtonBase
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          sx={{
+            width: "100%",
+            textAlign: "left",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            px: 2,
+            py: 1.5,
+            mb: expanded ? 1.5 : 0,
+            borderRadius: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            "&:hover": { bgcolor: "action.hover" },
+          }}
         >
-          Data retention &amp; log storage
-        </Typography>
-        <Typography typography="s3" color="text.secondary" sx={TABULAR}>
-          Included on {PLAN_LABELS[normalizedPlan]}:{" "}
-          {normalizedPlan === "enterprise" ? "1 year+" : `${includedDays} days`}
-        </Typography>
-      </Stack>
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "flex-start", sm: "baseline" }}
+            justifyContent="space-between"
+            spacing={0.5}
+            sx={{ flex: 1, minWidth: 0, pr: 1 }}
+          >
+            <Typography
+              id={headingId}
+              component="h2"
+              typography="m1"
+              fontWeight={600}
+            >
+              Data retention &amp; log storage
+            </Typography>
+            <Typography typography="s3" color="text.secondary" sx={TABULAR}>
+              {includedSummary}
+            </Typography>
+          </Stack>
+          <Iconify
+            icon={
+              expanded
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={18}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+        </ButtonBase>
+      ) : (
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          alignItems={{ xs: "flex-start", sm: "baseline" }}
+          justifyContent="space-between"
+          spacing={0.5}
+          mb={1.5}
+        >
+          <Typography
+            id={headingId}
+            component="h2"
+            typography="m1"
+            fontWeight={600}
+          >
+            Data retention &amp; log storage
+          </Typography>
+          <Typography typography="s3" color="text.secondary" sx={TABULAR}>
+            {includedSummary}
+          </Typography>
+        </Stack>
+      )}
 
+      <Collapse in={!defaultCollapsed || expanded}>
+        <Box id={contentId}>
       {isLoading ? (
         <ContentSkeleton
           variant="rows"
@@ -529,6 +624,7 @@ export default function DataRetentionSection({ plan }) {
                           row,
                           gatewayLogModeOptions,
                           canChangeRow,
+                          { grandfatheredDays },
                         )}
                       </Typography>
                     </TableCell>
@@ -607,6 +703,9 @@ export default function DataRetentionSection({ plan }) {
         </Stack>
       )}
 
+        </Box>
+      </Collapse>
+
       <RetentionChangeDialog
         open={Boolean(editingRow)}
         row={editingRow}
@@ -620,4 +719,5 @@ export default function DataRetentionSection({ plan }) {
 
 DataRetentionSection.propTypes = {
   plan: PropTypes.string,
+  defaultCollapsed: PropTypes.bool,
 };

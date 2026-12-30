@@ -532,7 +532,8 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(team).toHaveTextContent("Default spend cap $87.00/mo, editable.");
 
     const business = screen.getByTestId("v2-plan-card-business");
-    expect(business).toHaveTextContent("The minimum applies 100% to eligible usage.");
+    expect(business).toHaveTextContent("10 workspaces, 1,000 concurrent sandboxes, 90-day retention.");
+    expect(business).toHaveTextContent("Your $150.00/mo minimum counts 100% toward eligible usage.");
     expect(business).toHaveTextContent("Default spend cap $450.00/mo, editable.");
     expect(within(business).getByRole("button", { name: "Upgrade to Business" })).toBeEnabled();
 
@@ -857,7 +858,12 @@ describe("PricingPage with the Pricing V2 reply", () => {
     // Legacy rows keyed on legacy entitlements are gone for V2 plans.
     expect(screen.queryByText("Trace Retention")).not.toBeInTheDocument();
     expect(screen.queryByText("Max Concurrency")).not.toBeInTheDocument();
-    expect(matrixRow("Voice Simulation")).toBeTruthy();
+    expect(
+      screen.getByTestId("v2-included-all-plans-summary"),
+    ).toHaveTextContent(
+      "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.",
+    );
+    expect(matrixRow("Voice Simulation")).toBeUndefined();
   });
 
   it("moves the Team price on the plan card and the Compare plans header together when the catalog price changes", async () => {
@@ -888,15 +894,15 @@ describe("PricingPage with the Pricing V2 reply", () => {
     const planCells = (label) =>
       within(matrixRow(label)).getAllByRole("cell").slice(1);
 
-    // On every plan (billing.yaml turns them on for all plans): a check in
-    // each of the four plan columns.
+    // Universal capabilities are summarized in one line above the matrix
+    // instead of repeating identical all-check rows across every column.
+    expect(
+      screen.getByTestId("v2-included-all-plans-summary"),
+    ).toHaveTextContent(
+      "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.",
+    );
     ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
-      const cells = planCells(label);
-      expect(cells).toHaveLength(4);
-      cells.forEach((cell) => {
-        expect(cell.querySelector(".component-iconify")).not.toBeNull();
-        expect(cell.textContent).toBe("");
-      });
+      expect(matrixRow(label)).toBeUndefined();
     });
     // Security Pack features: an add-on on Business, included on Enterprise.
     ["SAML SSO", "Audit Logs"].forEach((label) => {

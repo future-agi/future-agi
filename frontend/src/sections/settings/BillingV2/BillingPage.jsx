@@ -927,7 +927,6 @@ export default function BillingPageV2() {
         <>
           <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
           <CurrentPeriodSummary data={billingData} />
-          {billingData.plan !== "free" && <WorkspaceCostSection />}
         </>
       ) : (
         <LoadFailedState
@@ -970,7 +969,7 @@ export default function BillingPageV2() {
         </Box>
       )}
 
-      {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
+      {/* Monthly spend limit (reads ?suggested_hard_cap=) */}
       <Box mt={4}>
         <SpendLimitCard />
       </Box>
@@ -980,9 +979,14 @@ export default function BillingPageV2() {
         <BudgetManager />
       </Box>
 
-      {/* Data retention & log storage */}
+      {/* Payment methods */}
+      <Box id="billing-payment-methods" mt={4}>
+        <PaymentMethods />
+      </Box>
+
+      {/* Billing details */}
       <Box mt={4}>
-        <DataRetentionSection plan={billingData?.plan} />
+        <BillingDetails />
       </Box>
 
       {/* Invoice history */}
@@ -997,14 +1001,16 @@ export default function BillingPageV2() {
       </Typography>
       <InvoiceHistory />
 
-      {/* Payment methods */}
-      <Box id="billing-payment-methods" mt={4}>
-        <PaymentMethods />
-      </Box>
+      {/* Cost by workspace (collapsed by default on Billing) */}
+      {billingData &&
+        billingData.amounts_unavailable !== true &&
+        billingData.plan !== "free" && (
+          <WorkspaceCostSection defaultCollapsed />
+        )}
 
-      {/* Billing details */}
+      {/* Data retention & log storage (collapsed by default on Billing) */}
       <Box mt={4}>
-        <BillingDetails />
+        <DataRetentionSection plan={billingData?.plan} defaultCollapsed />
       </Box>
     </Box>
   );

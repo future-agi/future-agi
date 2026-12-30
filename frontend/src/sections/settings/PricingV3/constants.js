@@ -287,23 +287,11 @@ const formatV2Days = (days) =>
     ? `${days / 365} year${days >= 730 ? "s" : ""}`
     : `${days} days`;
 
+export const V2_INCLUDED_ALL_PLANS_SUMMARY =
+  "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.";
+
 export function getV2FeatureGroups() {
   return [
-    {
-      name: "Included on every plan",
-      features: [
-        { label: "Traces & dashboards", allPlans: true },
-        { label: "Evaluations & Agentic Evaluation", allPlans: true },
-        { label: "Voice Simulation", allPlans: true },
-        { label: "Synthetic Data Generation", allPlans: true },
-        { label: "Knowledge Bases", allPlans: true },
-        { label: "Review Workflow", allPlans: true },
-        { label: "Optimization", allPlans: true },
-        { label: "Monitors & alerts", allPlans: true },
-        { label: "Project RBAC", allPlans: true },
-        { label: "OAuth SSO", allPlans: true },
-      ],
-    },
     {
       name: "Plan limits",
       features: [

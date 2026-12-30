@@ -113,6 +113,7 @@ import {
   PLATFORM_RATE_CARD_ROWS,
   getFeatureGroups,
   getV2FeatureGroups,
+  V2_INCLUDED_ALL_PLANS_SUMMARY,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
   ADDON_UNAVAILABLE_REASON,
@@ -144,7 +145,7 @@ import {
   CREDIT_BILLED_DIMENSIONS,
   buildUsageRateTable,
 } from "./usageRates";
-import { billingUnit } from "../billingUnits";
+import { billingUnit, scaledUnitPriceHint } from "../billingUnits";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
 
@@ -469,18 +470,37 @@ function V2PlanCard({
   if (isDeveloper) {
     body = freeTierCopy(signupCreditEligible, pricingV2);
   } else {
+    const values = v2PlanValues({ ...(tier || {}), ...(plan || {}) });
+    const highlights = [];
+    if (typeof values.workspaces === "number") {
+      highlights.push(
+        values.workspaces === -1
+          ? "Unlimited workspaces"
+          : `${values.workspaces.toLocaleString("en-US")} workspace${values.workspaces === 1 ? "" : "s"}`,
+      );
+    }
+    if (typeof values.sandbox_concurrency === "number") {
+      highlights.push(
+        values.sandbox_concurrency === -1
+          ? "Unlimited concurrent sandboxes"
+          : `${values.sandbox_concurrency.toLocaleString("en-US")} concurrent sandboxes`,
+      );
+    }
+    if (typeof values.retention_included_days === "number") {
+      highlights.push(`${values.retention_included_days}-day retention`);
+    }
+    const highlightsSentence =
+      highlights.length > 0 ? `${highlights.join(", ")}. ` : "";
     const minimumSummary = quote.isAnnual
-      ? `The ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo annual minimum (${fCurrency(quote.annualTotalUsd)}/yr) applies 100% to eligible usage.`
-      : "The minimum applies 100% to eligible usage.";
-    const capBasisNote =
-      quote.capMultiplier != null
-        ? ` Based on ${quote.capMultiplier}× the ${fCurrency(quote.monthlyMinUsd)}/mo monthly minimum.`
-        : "";
+      ? `Your ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo annual minimum (${fCurrency(quote.annualTotalUsd)}/yr) counts 100% toward eligible usage.`
+      : quote.effectiveMonthlyMinUsd > 0
+        ? `Your ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo minimum counts 100% toward eligible usage.`
+        : "The minimum counts 100% toward eligible usage.";
     const capText =
       quote.defaultHardCapUsd > 0
-        ? ` Default spend cap ${fCurrency(quote.defaultHardCapUsd)}/mo, editable.${capBasisNote}`
+        ? ` Default spend cap ${fCurrency(quote.defaultHardCapUsd)}/mo, editable.`
         : "";
-    body = `${minimumSummary}${capText}`;
+    body = `${highlightsSentence}${minimumSummary}${capText}`;
   }
 
   let action;
@@ -1167,17 +1187,14 @@ export function buildCatalogUsageRateRows(
     const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
     const freeAllowance = Number(dim?.free_allowance || 0);
     const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
-    // Per-token and per-request rates also read per million, as the public
-    // pricing page quotes them ($0.00000025 / request = $0.25 per 1M).
+    // Tiny per-unit rates also show their public-docs scale (per 1K / 100K / 1M).
     const unitPrice = Number(firstPaid.price_per_unit);
-    const perMillionHint =
-      unitPrice < 0.0001
-        ? ` (${formatCatalogUnitPrice(unitPrice * 1_000_000)} per 1M)`
-        : "";
+    const scaled = scaledUnitPriceHint(unitPrice);
+    const scaledHint = scaled ? ` (${scaled})` : "";
     const rateLabel =
       paidTiers.length === 1
-        ? `${formattedUnitPrice} / ${billingUnit(unit, 1)}${perMillionHint}`
-        : `From ${formattedUnitPrice} / ${billingUnit(unit, 1)}${perMillionHint}`;
+        ? `${formattedUnitPrice} / ${billingUnit(unit, 1)}${scaledHint}`
+        : `From ${formattedUnitPrice} / ${billingUnit(unit, 1)}${scaledHint}`;
     let allowanceLabel = "Metered per unit";
     if (freeTier?.up_to) {
       allowanceLabel = `First ${Number(freeTier.up_to).toLocaleString("en-US")} ${billingUnit(unit)} free`;
@@ -2904,9 +2921,23 @@ export default function PricingPage() {
       {!isCustomPricing && !planChangeLocked && (
         <>
           <Divider sx={{ my: 3 }} />
-          <Typography variant="subtitle1" fontWeight={600} mb={2}>
+          <Typography
+            variant="subtitle1"
+            fontWeight={600}
+            mb={hasV2MatrixPlans(plansData) ? 0.5 : 2}
+          >
             Feature comparison
           </Typography>
+          {hasV2MatrixPlans(plansData) && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              mb={2}
+              data-testid="v2-included-all-plans-summary"
+            >
+              {V2_INCLUDED_ALL_PLANS_SUMMARY}
+            </Typography>
+          )}
           <FeatureMatrix
             plansData={plansData}
             pricingV2={isOlderPlan ? null : data?.pricing_v2}
@@ -3004,7 +3035,7 @@ export default function PricingPage() {
             </TableContainer>
           )}
 
-          {data?.pricing && (
+          {data?.pricing && platformRows.length === 0 && (
             <TableContainer
               component={Paper}
               variant="outlined"

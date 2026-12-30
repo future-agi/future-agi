@@ -22,10 +22,13 @@ describe("units on the billing pages", () => {
     expect(billingUnit(unit)).toBe(many);
   });
 
-  it("reads a tiny price per million", () => {
+  it("reads tiny prices per 1M, 100K, or 1K to match public docs", () => {
     expect(unitPriceText(0.0000004, "request")).toBe("$0.40 per 1M requests");
     expect(unitPriceText(0.000003, "token")).toBe("$3.00 per 1M tokens");
-    expect(unitPriceText(0.00024, "call")).toBe("$0.00024 per call");
+    expect(unitPriceText(0.00001, "hit")).toBe("$1.00 per 100K hits");
+    expect(unitPriceText(0.00024, "call")).toBe("$0.24 per 1K calls");
+    expect(unitPriceText(0.0005, "run")).toBe("$0.50 per 1K runs");
+    expect(unitPriceText(0.008, "gib_hour")).toBe("$0.008 per GiB-hour");
     expect(unitPriceText(0.048, "vcpu_hour")).toBe("$0.048 per vCPU-hour");
   });
 

@@ -100,7 +100,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     expect(ramRow.allowance).toContain("First 20 GiB-hours free");
 
     const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
-    expect(mcpRow.rate).toBe("$0.00024 / call");
+    expect(mcpRow.rate).toBe("$0.00024 / call ($0.24 per 1K)");
     expect(mcpRow.allowance).toContain("First 20,000 calls free");
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
@@ -174,8 +174,8 @@ describe("Billing & Pricing customer-facing safety", () => {
     expect(rate("memory_extraction_tokens")).toBe(
       "$0.0000015 / token ($1.50 per 1M)",
     );
-    // Rates of $0.0001 and up keep the plain per-unit label.
-    expect(rate("mcp_byo_calls")).toBe("$0.00024 / call");
+    // Sub-mill rates also carry the per-1K scale matching public docs.
+    expect(rate("mcp_byo_calls")).toBe("$0.00024 / call ($0.24 per 1K)");
   });
 
   it("derives the annual saving from the catalog's own monthly and annual plan prices", () => {

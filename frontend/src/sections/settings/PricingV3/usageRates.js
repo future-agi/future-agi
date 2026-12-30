@@ -9,6 +9,7 @@ import {
   billingUnit,
   dollarMeterText,
   formatCatalogUnitPrice,
+  scaledUnitPriceHint,
   unitPriceText,
 } from "../billingUnits";
 
@@ -176,13 +177,10 @@ export function buildUsageRateTable(pricing, { plan } = {}) {
 }
 
 const perUnit = (price, unit) => {
-  // Per-token and per-request rates also read per million, as the public
-  // pricing page quotes them ($0.0000004 / request = $0.40 per 1M).
-  const perMillion =
-    price < 0.0001
-      ? ` (${formatCatalogUnitPrice(price * 1_000_000)} per 1M)`
-      : "";
-  return `${formatCatalogUnitPrice(price)} / ${billingUnit(unit, 1)}${perMillion}`;
+  // Tiny per-unit rates also show their public-docs scale (per 1K / 100K / 1M).
+  const scaled = scaledUnitPriceHint(price);
+  const hint = scaled ? ` (${scaled})` : "";
+  return `${formatCatalogUnitPrice(price)} / ${billingUnit(unit, 1)}${hint}`;
 };
 
 /** One line for the list of all rates, or null for what is not priced. */

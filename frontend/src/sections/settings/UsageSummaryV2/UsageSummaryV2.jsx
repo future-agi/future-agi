@@ -439,6 +439,10 @@ function getUsedParts(dim) {
 function UsageGauge({ current, projected, freeAllowance, color }) {
   const theme = useTheme();
 
+  if (!(freeAllowance > 0)) {
+    return null;
+  }
+
   // Calculate segments as percentages of total capacity
   const maxVal = Math.max(current, projected, freeAllowance) * 1.3 || 1;
   const currentPct = (current / maxVal) * 100;
@@ -448,7 +452,10 @@ function UsageGauge({ current, projected, freeAllowance, color }) {
   const barColor = isOverFree ? theme.palette.error.main : color;
 
   return (
-    <Box sx={{ position: "relative", width: "100%", mt: 1.5, mb: 0.5 }}>
+    <Box
+      data-testid="usage-gauge"
+      sx={{ position: "relative", width: "100%", mt: 1.5, mb: 0.5 }}
+    >
       {/* Background track */}
       <Box
         sx={{
@@ -640,13 +647,15 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
           </Stack>
         </Stack>
 
-        {/* Usage gauge */}
-        <UsageGauge
-          current={loading ? 0 : currentUsage}
-          projected={loading ? 0 : projectedUsage}
-          freeAllowance={loading ? 0 : freeAllowance}
-          color={color}
-        />
+        {/* Usage gauge (only when the meter has a free allowance limit) */}
+        {!dim.is_included && freeAllowance > 0 && (
+          <UsageGauge
+            current={loading ? 0 : currentUsage}
+            projected={loading ? 0 : projectedUsage}
+            freeAllowance={loading ? 0 : freeAllowance}
+            color={color}
+          />
+        )}
 
         {/* Row 2: Usage numbers */}
         <Stack
@@ -713,6 +722,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     billed)
                   </>
                 )}
+                {(dim.is_included || !(freeAllowance > 0)) && " · No limit"}
               </LoadingValue>
             </Typography>
           )}
@@ -875,6 +885,7 @@ const dimensionPropType = PropTypes.shape({
   current_usage_raw: PropTypes.number,
   projected_usage: PropTypes.number,
   free_allowance: PropTypes.number,
+  is_included: PropTypes.bool,
   estimated_cost: PropTypes.number,
   display_unit: PropTypes.string,
   tier_breakdown: PropTypes.arrayOf(
@@ -1194,7 +1205,8 @@ export default function UsageSummaryV2({ credits = null }) {
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshedAt, setRefreshedAt] = useState(null);
+  const [manualRefreshedAt, setManualRefreshedAt] = useState(null);
+  const [announcedAt, setAnnouncedAt] = useState(null);
   const [rangeChanged, setRangeChanged] = useState(false);
   const [showUnused, setShowUnused] = useState(false);
 
@@ -1222,7 +1234,9 @@ export default function UsageSummaryV2({ credits = null }) {
       });
       return;
     }
-    setRefreshedAt(Date.now());
+    const ts = Date.now();
+    setManualRefreshedAt(ts);
+    setAnnouncedAt(ts);
   }, [queryClient]);
 
   const {
@@ -1248,8 +1262,18 @@ export default function UsageSummaryV2({ credits = null }) {
   useEffect(() => {
     if (!rangeChanged || isFetching) return;
     setRangeChanged(false);
-    if (!isError) setRefreshedAt(dataUpdatedAt);
+    if (!isError && dataUpdatedAt) setAnnouncedAt(dataUpdatedAt);
   }, [rangeChanged, isFetching, isError, dataUpdatedAt]);
+
+  // Automatic 60s background refetches advance dataUpdatedAt directly;
+  // only user-initiated refresh / range switches announce to screen readers.
+  const refreshedAt =
+    !loading && !rangeChanged && !isError
+      ? Math.max(dataUpdatedAt || 0, manualRefreshedAt || 0) || null
+      : null;
+  const announceRefresh = Boolean(
+    refreshedAt && announcedAt && Math.abs(refreshedAt - announcedAt) < 1000,
+  );
 
   const { data: banners } = useQuery({
     queryKey: ["v2-notifications"],
@@ -1713,7 +1737,8 @@ export default function UsageSummaryV2({ credits = null }) {
           onChange={(_, val) => {
             if (!val) return;
             setTimeRange(val);
-            setRefreshedAt(null);
+            setManualRefreshedAt(null);
+            setAnnouncedAt(null);
             setRangeChanged(true);
           }}
           size="small"
@@ -1725,8 +1750,10 @@ export default function UsageSummaryV2({ credits = null }) {
           ))}
         </ToggleButtonGroup>
         <Stack direction="row" spacing={0.5} alignItems="center">
-          <Box role="status">
-            {refreshedAt && <UpdatedAgo key={refreshedAt} at={refreshedAt} />}
+          <Box>
+            {refreshedAt && (
+              <UpdatedAgo at={refreshedAt} announce={announceRefresh} />
+            )}
           </Box>
           <Tooltip title="Refresh usage data" arrow>
             <IconButton
@@ -1808,20 +1835,6 @@ export default function UsageSummaryV2({ credits = null }) {
               : `of ${displayDimensions.length} available`,
             tooltip: `Products with usage ${getPeriodCaption(timeRange)}`,
           },
-          ...(isRange
-            ? []
-            : [
-                {
-                  label: "Days remaining",
-                  value: (
-                    <LoadingValue loading={loading}>
-                      {daysRemaining !== null ? `${daysRemaining}` : "—"}
-                    </LoadingValue>
-                  ),
-                  hint: "in billing period",
-                  tooltip: "Days left in the current billing cycle",
-                },
-              ]),
         ]}
       />
 
