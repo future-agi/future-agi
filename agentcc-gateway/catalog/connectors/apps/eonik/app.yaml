@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eonik
+version: 1.0.0
+name: eonik
+description: Set up eonik, watch competitors, read your own ads and make every size of an ad, from any assistant.
+vendor:
+  name: eonik
+  domains:
+  - eonik.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.eonik.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.eonik.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

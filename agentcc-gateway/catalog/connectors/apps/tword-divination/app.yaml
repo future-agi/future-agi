@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: tword-divination
+version: 1.0.0
+name: 衍象坊 · 奇门遁甲 & 大六壬
+description: 'Qimen Dunjia & Da Liu Ren divination: complete nine-palace charts and four-lesson analysis.'
+vendor:
+  name: 衍象坊 · 奇门遁甲 & 大六壬
+  domains:
+  - fate-craft.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://github.com/139user/twords
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/139user/twords
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

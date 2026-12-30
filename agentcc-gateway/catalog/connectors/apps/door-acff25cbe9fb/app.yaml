@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: door-acff25cbe9fb
+version: 1.0.0
+name: Door Acff25Cbe9Fb
+description: Stylica — Generate images with AI (agent door via Bubblio)
+vendor:
+  name: Door Acff25Cbe9Fb
+  domains:
+  - bubblio.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://api.bubblio.dev/agent/door_acff25cbe9fb
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://api.bubblio.dev/agent/door_acff25cbe9fb
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

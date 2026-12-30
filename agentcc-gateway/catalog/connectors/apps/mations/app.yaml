@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mations
+version: 1.0.0
+name: Mations
+description: Connect AI assistants to your PCs, browsers, and paired devices via one secure personal hub.
+vendor:
+  name: Mations
+  domains:
+  - mations.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mations.ai/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mations.ai/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

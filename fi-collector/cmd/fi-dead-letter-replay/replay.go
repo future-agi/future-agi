@@ -426,8 +426,9 @@ func dedupe(ids []string) []string {
 	return out
 }
 
-// insert sends one group (spans, spans_pointer or a curated table). In a
-// preview it only counts.
+// insert sends one group (spans, spans_pointer or a curated table), as several
+// inserts when its rows touch more partitions than one may hold (more than 100
+// start_time days for spans). In a preview it only counts.
 func (r *replayer) insert(ctx context.Context, name string, items []item) error {
 	if !r.opts.apply {
 		r.sum.Inserted[name] += int64(len(items))
@@ -438,6 +439,26 @@ func (r *replayer) insert(ctx context.Context, name string, items []item) error 
 	for i, it := range items {
 		rows[i] = it.row
 	}
+	blocks := chwriter.InsertBlocks(table, rows)
+	if blocks == nil {
+		return r.insertBlock(ctx, name, table, strict, items, rows)
+	}
+	for _, block := range blocks {
+		blockItems := make([]item, len(block))
+		blockRows := make([]map[string]any, len(block))
+		for i, at := range block {
+			blockItems[i], blockRows[i] = items[at], rows[at]
+		}
+		if err := r.insertBlock(ctx, name, table, strict, blockItems, blockRows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertBlock sends rows, those of items, as one insert. If it fails, the
+// lines of items go to the remainder.
+func (r *replayer) insertBlock(ctx context.Context, name, table string, strict bool, items []item, rows []map[string]any) error {
 	err := r.ch.insert(ctx, table, rows, strict)
 	if err == nil {
 		r.sum.Inserted[name] += int64(len(items))

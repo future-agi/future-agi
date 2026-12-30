@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: finops
+version: 1.0.0
+name: Costory FinOps MCP
+description: 'FinOps MCP: cloud and LLM cost context for platform teams. Read-only on your cloud.'
+vendor:
+  name: Costory FinOps MCP
+  domains:
+  - costory.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.costory.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.costory.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

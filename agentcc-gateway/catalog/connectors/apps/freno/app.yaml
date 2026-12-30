@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: freno
+version: 1.0.0
+name: Freno
+description: One digital card per purchase for AI agents. Uses test cards. No real money moves. Invite required.
+vendor:
+  name: Freno
+  domains:
+  - berma.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://freno.berma.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://freno.berma.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

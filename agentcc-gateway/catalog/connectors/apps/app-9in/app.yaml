@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-9in
+version: 1.0.0
+name: 9in
+description: 'Hosted login for apps and MCP servers: create 9in tenants, set up sign-in and propose changes.'
+vendor:
+  name: 9in
+  domains:
+  - 9in.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://9in.io/docs/build-with-ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://9in.io/docs/build-with-ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

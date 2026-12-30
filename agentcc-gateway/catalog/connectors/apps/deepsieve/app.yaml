@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deepsieve
+version: 1.0.0
+name: DeepSieve
+description: Deep research that returns a sourced, structured dataset and re-verifies it on your schedule.
+vendor:
+  name: DeepSieve
+  domains:
+  - deepsieve.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://deepsieve.ai/developers/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deepsieve.ai/developers/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

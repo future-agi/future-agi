@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: allscale
+version: 1.0.0
+name: AllScale
+description: 'Let AI assistants work in an AllScale business account: balances, invoices, checkout links, payouts.'
+vendor:
+  name: AllScale
+  domains:
+  - allscale.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.allscale.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.allscale.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

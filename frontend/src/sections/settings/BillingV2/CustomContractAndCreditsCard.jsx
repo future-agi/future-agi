@@ -62,6 +62,18 @@ function isBankTransferRail(rail) {
   return BANK_TRANSFER_RAILS.has(String(rail || "").toLowerCase());
 }
 
+// Contract invoices whose payment has not come in yet.
+const AWAITS_TRANSFER = new Set([
+  "pending_transfer",
+  "pending",
+  "open",
+  "sent",
+  "overdue",
+]);
+
+const transferReference = (inv) =>
+  inv?.bank_transfer_reference || inv?.mercury_transfer_reference || "";
+
 const PAYMENT_RAIL_LABELS = {
   comped: "Startup Program",
   stripe_card: "Stripe Card",
@@ -444,10 +456,23 @@ export default function CustomContractAndCreditsCard({
   const recentInvoices = Array.isArray(customContract?.recent_invoices)
     ? customContract.recent_invoices
     : [];
+  // The transfer that is still to be made, the earliest first.
+  const openTransfer = recentInvoices
+    .filter(
+      (inv) =>
+        AWAITS_TRANSFER.has(inv.status) &&
+        (inv.due_date || transferReference(inv)),
+    )
+    .sort((a, b) =>
+      String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")),
+    )[0];
   const showWireSection =
     !compact &&
-    (isBankTransferRail(customContract?.payment_rail) ||
-      Boolean(wireInstructions));
+    (Boolean(wireInstructions) ||
+      (isBankTransferRail(customContract?.payment_rail) &&
+        Boolean(openTransfer)));
+  const showDueDates = recentInvoices.some((inv) => inv.due_date);
+  const showReferences = recentInvoices.some(transferReference);
   const showInvoicesTable = !compact && recentInvoices.length > 0;
   const limitEntries = formatLimitEntries(customContract?.custom_limits);
 
@@ -631,6 +656,47 @@ export default function CustomContractAndCreditsCard({
                   : "Wire / ACH Transfer Instructions"}
               </Typography>
 
+              {openTransfer && (
+                <Stack
+                  direction="row"
+                  spacing={3}
+                  flexWrap="wrap"
+                  useFlexGap
+                  data-testid="open-transfer"
+                >
+                  {[
+                    ["Invoice", openTransfer.invoice_number],
+                    [
+                      "Amount",
+                      usd(openTransfer.amount_usd ?? openTransfer.amount),
+                    ],
+                    ["Due", formatUtcDate(openTransfer.due_date)],
+                    ["Payment reference", transferReference(openTransfer)],
+                  ]
+                    .filter(([, value]) => value)
+                    .map(([label, value]) => (
+                      <Box key={label}>
+                        <Typography typography="s3" color="text.secondary">
+                          {label}
+                        </Typography>
+                        <Typography
+                          typography="s1"
+                          fontWeight={500}
+                          sx={TABULAR}
+                        >
+                          {value}
+                        </Typography>
+                      </Box>
+                    ))}
+                </Stack>
+              )}
+
+              {!wireInstructions && (
+                <Typography typography="s2" color="text.secondary">
+                  Contact your account team for the bank details.
+                </Typography>
+              )}
+
               {wireInstructions && (
                 <Box
                   data-testid="wire-instructions-block"
@@ -781,6 +847,8 @@ export default function CustomContractAndCreditsCard({
                   <TableCell>Invoice</TableCell>
                   <TableCell>PO #</TableCell>
                   <TableCell>Period</TableCell>
+                  {showDueDates && <TableCell>Due</TableCell>}
+                  {showReferences && <TableCell>Payment reference</TableCell>}
                   <TableCell align="right">Amount</TableCell>
                   <TableCell align="right">Status</TableCell>
                 </TableRow>
@@ -814,6 +882,20 @@ export default function CustomContractAndCreditsCard({
                           {period}
                         </Typography>
                       </TableCell>
+                      {showDueDates && (
+                        <TableCell>
+                          <Typography typography="s1" color="text.secondary">
+                            {formatUtcDate(inv.due_date) || "—"}
+                          </Typography>
+                        </TableCell>
+                      )}
+                      {showReferences && (
+                        <TableCell>
+                          <Typography typography="s1" color="text.secondary">
+                            {transferReference(inv) || "—"}
+                          </Typography>
+                        </TableCell>
+                      )}
                       <TableCell align="right">
                         <Typography typography="s1" sx={TABULAR}>
                           {usd(inv.amount_usd ?? inv.amount)}

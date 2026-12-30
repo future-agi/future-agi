@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gaffa
+version: 1.0.0
+name: Gaffa
+description: Web automation with the Gaffa API, plus the Gaffa docs.
+vendor:
+  name: Gaffa
+  domains:
+  - gaffa.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://gaffa.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gaffa.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

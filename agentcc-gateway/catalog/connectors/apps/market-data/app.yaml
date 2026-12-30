@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: market-data
+version: 1.0.0
+name: Sellopia
+description: 'Dated, sourced market prices for procurement: metals, steel, timber, plastics, energy and FX.'
+vendor:
+  name: Sellopia
+  domains:
+  - sellopia.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://sellopia.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sellopia.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

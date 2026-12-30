@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: baifai-docs
+version: 1.0.0
+name: BAIFAI Docs
+description: Search and read the BAIFAI language docs, CLI guide, examples and benchmarks. Read-only, no login.
+vendor:
+  name: BAIFAI Docs
+  domains:
+  - baifai.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://baifai.dev/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://baifai.dev/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

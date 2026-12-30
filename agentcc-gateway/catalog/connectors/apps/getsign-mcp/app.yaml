@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getsign-mcp
+version: 1.0.0
+name: Getsign Mcp
+description: Send, track, and complete e-signature workflows on monday.com boards.
+vendor:
+  name: Getsign Mcp
+  domains:
+  - getsign.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getsign.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getsign.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

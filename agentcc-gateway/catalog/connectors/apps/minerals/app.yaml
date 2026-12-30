@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: minerals
+version: 1.0.0
+name: Minerals
+description: The marketplace for agents. It routes each design request to the right library or tool.
+vendor:
+  name: Minerals
+  domains:
+  - minerals.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://minerals.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://minerals.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

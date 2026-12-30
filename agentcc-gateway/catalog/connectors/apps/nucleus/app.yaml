@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nucleus
+version: 1.0.0
+name: Nucleus
+description: 'Your business facts for AI. 19 tools: 15 read, 4 only queue suggestions for the owner to review.'
+vendor:
+  name: Nucleus
+  domains:
+  - thesecondteam.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://github.com/adrianchinghc/nucleus
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/adrianchinghc/nucleus
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

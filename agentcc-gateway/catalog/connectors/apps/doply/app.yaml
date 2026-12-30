@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: doply
+version: 1.0.0
+name: Doply
+description: 'Check your Google Play closed test on Doply: progress, devices, crashes, screenshots.'
+vendor:
+  name: Doply
+  domains:
+  - doply.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.doply.io/en/dashboard/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.doply.io/en/dashboard/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

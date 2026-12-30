@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: scriptgrain
+version: 1.0.0
+name: ScriptGrain
+description: Your writing voice measured across 45 attributes; drafts in that voice, scored against it.
+vendor:
+  name: ScriptGrain
+  domains:
+  - scriptgrain.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://scriptgrain.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://scriptgrain.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

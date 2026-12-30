@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mindlang-mind
+version: 1.0.0
+name: MIND Language
+description: Search and read MIND language docs, std library signatures and compiler error codes.
+vendor:
+  name: MIND Language
+  domains:
+  - mindlang.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mindlang.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mindlang.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

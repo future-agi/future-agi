@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sealgate-gateway
+version: 1.0.0
+name: Sealgate Gateway
+description: MCP gateway with runtime security policy, tool-call-level control, and audit of agent actions.
+vendor:
+  name: Sealgate Gateway
+  domains:
+  - sealgate.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://sealgate.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sealgate.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

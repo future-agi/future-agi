@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bugtape
+version: 1.0.0
+name: BugTape
+description: Production bugs with replay, network, console and stack, ranked for your coding agent to fix.
+vendor:
+  name: BugTape
+  domains:
+  - bugtape.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bugtape.ai/docs/mcp-install/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bugtape.ai/docs/mcp-install/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

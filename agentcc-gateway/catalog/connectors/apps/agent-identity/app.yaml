@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agent-identity
+version: 1.0.0
+name: Agent Identity
+description: Give your AI agent its own email inbox, phone number and agent-to-agent tasks.
+vendor:
+  name: Agent Identity
+  domains:
+  - agent-identity.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.agent-identity.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.agent-identity.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

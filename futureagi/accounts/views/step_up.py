@@ -42,6 +42,7 @@ from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from accounts.webauthn_input import WebAuthnCredentialField
 from saml2_auth.oauth_state import cookie_secure
 from tfc.utils.api_contracts import validated_request
 
@@ -71,7 +72,7 @@ class StepUpPasskeyOptionsRequestSerializer(_ReasonSerializer):
 
 
 class StepUpPasskeyVerifyRequestSerializer(_ReasonSerializer):
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField()
     session_id = serializers.CharField(max_length=64)
 
 

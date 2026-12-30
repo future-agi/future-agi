@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: auto
+version: 1.0.0
+name: Auto.dev
+description: 'Automotive data for AI agents: VIN decode, listings, specs, build data, recalls, payments, taxes.'
+vendor:
+  name: Auto.dev
+  domains:
+  - auto.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.auto.dev/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.auto.dev/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

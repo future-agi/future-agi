@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: us-weather-forecast-alerts
+version: 1.0.0
+name: Weather & Geo Intel MCP
+description: 'US weather & geo for AI agents: forecasts, alerts, earthquakes, elevation, geocoding. No keys.'
+vendor:
+  name: Weather & Geo Intel MCP
+  domains:
+  - datakoot.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://datakoot.com/weather-geo
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://datakoot.com/weather-geo
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

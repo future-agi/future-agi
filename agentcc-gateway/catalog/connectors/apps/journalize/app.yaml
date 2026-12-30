@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: journalize
+version: 1.0.0
+name: Journalize
+description: Agent-native double-entry accounting ledger with x402 micropayments
+vendor:
+  name: Journalize
+  domains:
+  - journalize.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://journalize.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://journalize.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1949,7 +1949,9 @@ class EvaluationRunner:
             self.usage_scope,
             "cell_eval",
             self.user_eval_metric_id,
-            self.replace_column_id or "",
+            # A first run makes the column, and its second try finds it.
+            self.replace_column_id
+            or (self.usage_column_id if self.is_only_eval else ""),
             self.usage_column_id,
             row.id,
         )

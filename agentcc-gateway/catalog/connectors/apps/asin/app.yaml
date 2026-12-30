@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: asin
+version: 1.0.0
+name: Asin
+description: Track Amazon prices and products with a scheduled watchlist, price history, offers and alerts.
+vendor:
+  name: Asin
+  domains:
+  - asin.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.asin.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.asin.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

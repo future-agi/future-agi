@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: asotool
+version: 1.0.0
+name: ASOTool
+description: App Store and Google Play keyword popularity, difficulty and live ranks for ASO. No key.
+vendor:
+  name: ASOTool
+  domains:
+  - asotool.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://asotool.dev/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://asotool.dev/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

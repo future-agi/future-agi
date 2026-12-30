@@ -800,12 +800,13 @@ export default function RetentionChangeDialog({
             <Stack spacing={1.5}>
               <Alert severity="warning" data-testid="retention-shorten-warning">
                 <Typography typography="s1" fontWeight={600}>
-                  7-day grace window before deletion
+                  7-day grace window
                 </Typography>
                 <Typography typography="s2" mt={0.25}>
-                  {row?.label || "Data"} older than {selectedDays} days will be
-                  deleted on {deletionDate}. You can cancel during the 7-day
-                  grace window; after that, deletion cannot be undone.
+                  {row?.label || "Data"} older than {selectedDays} days will no
+                  longer be available after {deletionDate}. You can cancel
+                  during the 7-day grace window; after that, this cannot be
+                  undone.
                 </Typography>
               </Alert>
               <TextField
@@ -815,7 +816,7 @@ export default function RetentionChangeDialog({
                 onChange={(e) => setConfirmText(e.target.value)}
                 disabled={busy}
                 placeholder="CONFIRM"
-                helperText="Shortening a retention window schedules permanent deletion after 7 days."
+                helperText="After 7 days, data older than the new window is no longer available."
                 inputProps={{ "data-testid": "retention-confirm-input" }}
                 fullWidth
               />

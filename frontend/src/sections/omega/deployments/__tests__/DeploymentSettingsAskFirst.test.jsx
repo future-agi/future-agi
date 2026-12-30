@@ -458,8 +458,7 @@ describe("what the settings take away", () => {
     expect(screen.queryByText("Rotate webhook secret")).toBeNull();
   });
 
-  // The server leaves these previews up, so the question does not promise it.
-  it("says nothing about previews for a repository connected through the GitHub App", async () => {
+  it("says what happens to the previews of a repository connected through the GitHub App", async () => {
     openSection("general", {
       getGithubSource: async () => ({
         connected: true,
@@ -471,8 +470,7 @@ describe("what the settings take away", () => {
     await userEvent.click(await screen.findByTestId("github-disconnect-btn"));
     const question = await screen.findByRole("dialog");
     expect(question).toHaveTextContent(
-      "A push no longer deploys. What runs now stays.",
+      "A push no longer deploys, and the open previews are taken down. What runs now stays.",
     );
-    expect(question).not.toHaveTextContent(/preview/);
   });
 });

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adlio-meta-ads
+version: 1.0.0
+name: 'Adlio: Meta Ads Launcher'
+description: Stage Meta ads from your AI assistant, launched paused with every Advantage+ enhancement off.
+vendor:
+  name: 'Adlio: Meta Ads Launcher'
+  domains:
+  - adlio.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adlio.ai/meta-ads-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adlio.ai/meta-ads-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

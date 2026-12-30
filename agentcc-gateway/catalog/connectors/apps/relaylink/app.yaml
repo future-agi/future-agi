@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: relaylink
+version: 1.0.0
+name: RelayLink
+description: 'Your AI talks to theirs: send approved briefings to another person''s assistant or plain email.'
+vendor:
+  name: RelayLink
+  domains:
+  - relaylink.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://relaylink.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://relaylink.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

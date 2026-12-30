@@ -8,6 +8,7 @@ transactions (no charges, writes or database).
 
 import asyncio
 import contextlib
+import importlib
 import inspect
 import os
 import sys
@@ -109,6 +110,18 @@ def _cloud_invoice_loop(monkeypatch, do_work):
         lambda *args, **kwargs: None,
         raising=False,
     )
+    # None of them is one of our own, and none has used a product that its plan does not
+    # price. An older service has neither module.
+    for name, asked, answer in (
+        ("company_switches", "companies_with", frozenset()),
+        ("new_products", "lines_at_the_close", None),
+    ):
+        with contextlib.suppress(ImportError):
+            monkeypatch.setattr(
+                importlib.import_module(f"ee.cloud.billing.{name}"),
+                asked,
+                Mock(return_value=answer),
+            )
     invoices = Mock()
     invoices.values_list.return_value = []
     monkeypatch.setattr(Invoice.objects, "filter", Mock(return_value=invoices))

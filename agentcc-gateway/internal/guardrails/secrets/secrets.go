@@ -108,6 +108,9 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *SecretsGuardrail) Name() string            { return "secret-detection" }
 func (g *SecretsGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *SecretsGuardrail) ChecksMessageTexts() {}
+
 // MutatesInput tells the dynamic scheduler to run remediation before parallel
 // readers and publish only a completed check's private copy.
 func (g *SecretsGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }

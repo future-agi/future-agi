@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dragonboat
+version: 1.0.0
+name: Dragonboat
+description: Agentic PDLC platform. Lets AI agents read and update product portfolio data, roadmaps and reports.
+vendor:
+  name: Dragonboat
+  domains:
+  - dragonboat.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://dragonboat.io/integrations/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dragonboat.io/integrations/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

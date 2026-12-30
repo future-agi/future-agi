@@ -178,32 +178,17 @@ def compute_performance_delta(
                 version_b, workspace=workspace, user=user
             )
 
-            map_a = {
-                item.get("template_id"): item
-                for item in summary_a
-                if item.get("template_id")
-            }
-            map_b = {
-                item.get("template_id"): item
-                for item in summary_b
-                if item.get("template_id")
-            }
+            map_a = {item["id"]: item for item in summary_a if item.get("id")}
+            map_b = {item["id"]: item for item in summary_b if item.get("id")}
 
-            all_template_ids = set(map_a.keys()) | set(map_b.keys())
-            for t_id in all_template_ids:
+            # Base order first, then the templates only the target has.
+            for t_id in dict.fromkeys([*map_a, *map_b]):
                 item_a = map_a.get(t_id, {})
                 item_b = map_b.get(t_id, {})
-                name = (
-                    item_b.get("template_name")
-                    or item_a.get("template_name")
-                    or str(t_id)
-                )
+                name = item_b.get("name") or item_a.get("name") or str(t_id)
 
-                val_a = item_a.get("average_score")
-                val_b = item_b.get("average_score")
-
-                val_a_float = float(val_a) if val_a is not None else None
-                val_b_float = float(val_b) if val_b is not None else None
+                val_a_float = _template_average_score(item_a)
+                val_b_float = _template_average_score(item_b)
                 delta_val = (
                     round(val_b_float - val_a_float, 2)
                     if val_a_float is not None and val_b_float is not None
@@ -246,6 +231,23 @@ def compute_performance_delta(
         },
         "template_deltas": template_deltas,
     }
+
+
+def _template_average_score(summary: dict[str, Any]) -> float | None:
+    """A template summary's overall figure, from 0 to 100.
+
+    The pass rate of a Pass/Fail template and the average of a score one. None
+    when nothing is graded, and for a choices template, whose summary holds a
+    share per label and no single average.
+    """
+    output_type = summary.get("output_type")
+    if output_type == "Pass/Fail":
+        value = summary.get("total_pass_rate")
+    elif output_type == "score":
+        value = summary.get("total_avg")
+    else:
+        value = None
+    return float(value) if value is not None else None
 
 
 def _get_version_eval_summary(

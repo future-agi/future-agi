@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: serpmantics
+version: 1.0.0
+name: Serpmantics
+description: 'French-first SEO: semantic content guides, scoring, E-E-A-T audits for Google, ChatGPT & Claude.'
+vendor:
+  name: Serpmantics
+  domains:
+  - serpmantics.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://app.serpmantics.com/landing/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.serpmantics.com/landing/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

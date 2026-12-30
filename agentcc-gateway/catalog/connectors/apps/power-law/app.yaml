@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: power-law
+version: 1.0.0
+name: Bitcoin Power Law (btclaw.io)
+description: 'Live Bitcoin power-law data: price vs trend, and bands on any date, when BTC reaches a price.'
+vendor:
+  name: Bitcoin Power Law (btclaw.io)
+  domains:
+  - btclaw.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://btclaw.io/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://btclaw.io/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

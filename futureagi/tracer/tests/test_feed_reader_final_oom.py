@@ -251,24 +251,32 @@ def test_list_by_session_prunes_by_project_when_supplied():
 
 
 def test_totals_by_trace_ids_prunes_by_project():
-    # totals_by_trace_ids is NON-FINAL (analytics convention) so it keeps
-    # is_deleted = 0 and gets no skip-index setting; the only lever here is
-    # project-prefix pruning (Lever B) for the Traces-tab per-trace totals.
+    # totals_by_trace_ids is NON-FINAL (analytics convention) so it gets no
+    # skip-index setting; the only lever here is project-prefix pruning
+    # (Lever B) for the Traces-tab per-trace totals.
     client = _RecordingClient()
     _reader_with(client).totals_by_trace_ids(["t1"], ["p1"])
     assert "FINAL" not in client.sql
     # Enforce the exception, don't just comment it: this reader is NON-FINAL so
-    # the engine won't drop deleted rows for it — the is_deleted=0 predicate MUST
-    # stay and the skip-index setting MUST NOT be added. A "drop is_deleted
-    # everywhere" cleanup would otherwise leak deleted spans into the per-trace
-    # totals with every other test still green.
-    assert "is_deleted = 0" in client.sql
+    # the engine won't drop deleted rows for it. Both halves take each span's
+    # newest version first and drop deleted ones after it; filtering in the
+    # scan would bring a deleted span's older version back.
+    assert (
+        "argMax(tuple(prompt_tokens, completion_tokens, is_deleted), _version) "
+        "AS newest" in client.sql
+    )
+    assert client.sql.count("GROUP BY project_id, trace_id, id") == 2
+    assert "WHERE newest.3 = 0 GROUP BY trace_id" in client.sql
+    assert "HAVING latest_is_deleted = 0" in client.sql
+    assert "AND is_deleted = 0" not in client.sql
     assert "sum(latency_ms)" not in client.sql
     assert "argMax(parent_span_id, _version)" in client.sql
     assert "_peerdb_version" not in client.sql
     assert "AND parent_span_id = ''" in client.sql
     assert client.settings.get("use_skip_indexes_if_final") is None
-    assert "project_id IN %(project_ids)s" in client.sql
+    # The token scan and both root-latency scans are each bounded on their own.
+    assert client.sql.count("trace_id IN %(trace_ids)s") == 3
+    assert client.sql.count("project_id IN %(project_ids)s") == 3
     assert client.params.get("project_ids") == ("p1",)
     # unscoped call stays cross-project (backwards compatible)
     client2 = _RecordingClient()
@@ -280,8 +288,19 @@ def test_cost_by_trace_ids_prunes_by_project():
     client = _RecordingClient()
     _reader_with(client).cost_by_trace_ids(["t1"], ["p1"])
     assert "FINAL" not in client.sql
-    assert "is_deleted = 0" in client.sql
-    assert "project_id IN %(project_ids)s" in client.sql
+    # Newest version of each span first, deleted ones dropped after it.
+    assert (
+        "FROM spans WHERE trace_id IN %(trace_ids)s "
+        "AND project_id IN %(project_ids)s "
+        "GROUP BY project_id, trace_id, id" in client.sql
+    )
+    assert "argMax(tuple(cost, (" in client.sql
+    assert "is_deleted), _version) AS newest" in client.sql
+    # A NULL cost is unknown, not a zero, and is judged on the newest version.
+    assert "= 'unknown' OR cost IS NULL) AND " in client.sql
+    assert "if(countIf(newest.2) > 0, NULL, sum(newest.1))" in client.sql
+    assert "WHERE newest.3 = 0 GROUP BY trace_id" in client.sql
+    assert "is_deleted = 0" not in client.sql
     assert "countIf(" in client.sql
     assert client.params.get("project_ids") == ("p1",)
     client2 = _RecordingClient()
@@ -299,7 +318,7 @@ def test_totals_by_trace_ids_batches_large_id_lists():
             tids = parameters["trace_ids"]
             assert len(tids) <= _FEED_TRACE_BATCH_SIZE
             assert parameters["project_ids"] == ("p1",)
-            assert "is_deleted = 0" in sql
+            assert "newest.3 = 0" in sql
             self.batches.append(tids)
             self.sqls.append(sql)
             idx = len(self.batches)

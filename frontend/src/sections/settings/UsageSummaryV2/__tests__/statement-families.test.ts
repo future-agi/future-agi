@@ -81,7 +81,8 @@ describe("which meters are listed by default", () => {
     const { families, hiddenMeters } = buildStatement(
       catalogIds.map((id) => catalogMeter(id, { free_allowance: 10 })),
     );
-    expect(hiddenMeters).toBe(51);
+    // All but the prepaid one, which is no row of the statement.
+    expect(hiddenMeters).toBe(50);
     expect(families.flatMap((f) => f.listed)).toEqual([]);
   });
 

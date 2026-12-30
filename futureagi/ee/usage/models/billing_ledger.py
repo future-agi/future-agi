@@ -7,7 +7,8 @@
 - ``UsageEventRefusal``: every refused ingest item, never dropped (OR:161.1).
 - ``LedgerServiceCredential`` and ``LedgerCredentialBinding``: the service
   credential of the out-of-process ingest, bound to systems, products, orgs
-  and (for ``ee_daemon``) workspaces. Only the token's SHA-256 is stored.
+  and (for ``ee_daemon``) one workspace or all of an org. Only the token's
+  SHA-256 is stored.
 - ``StripeEventLog``: one row per Stripe ``event.id`` (BL-STRIPE writes it).
 - ``BillingInvoiceMirror``: Stripe invoices keyed (mode, invoice id) (G4).
 - ``ReconciliationRun``: one row per invariant check run.
@@ -139,7 +140,7 @@ class LedgerCredentialBinding(models.Model):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="+"
     )
-    # Null: every workspace of the org (not allowed for ee_daemon events).
+    # Null: every workspace of the org, also those made later.
     workspace_id = models.UUIDField(null=True, blank=True)
 
     class Meta:

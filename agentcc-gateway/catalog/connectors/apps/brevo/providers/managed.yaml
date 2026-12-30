@@ -1,0 +1,41 @@
+schema: connector-manifest/v1#provider
+app: brevo
+id: managed
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.brevo.com/v1/brevo/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click Brevo connection managed by Future AGI. No API key required.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://developers.brevo.com/docs/integration-guide
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

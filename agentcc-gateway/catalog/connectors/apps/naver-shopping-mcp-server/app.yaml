@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: naver-shopping-mcp-server
+version: 1.0.0
+name: KorDataFeed Naver Shopping MCP Server
+description: 'Live Naver Shopping & SmartStore MCP: ranks, Coupang parity, option stock, NPay & hidden coupons.'
+vendor:
+  name: KorDataFeed Naver Shopping MCP Server
+  domains:
+  - kordatafeed.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://kordatafeed.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kordatafeed.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

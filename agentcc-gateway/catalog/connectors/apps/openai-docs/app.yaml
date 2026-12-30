@@ -1,0 +1,29 @@
+schema: connector-manifest/v1#app
+id: openai-docs
+version: 1.0.0
+name: OpenAI Developer Docs
+description: Search and read official OpenAI API documentation, guides, and model references.
+vendor:
+  name: OpenAI
+  domains:
+  - openai.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- knowledge-base
+tags:
+- docs
+- openai
+- ai
+docsUrl: https://developers.openai.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.openai.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

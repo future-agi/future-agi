@@ -503,11 +503,14 @@ def test_completeness_keeps_per_project_label_sets_and_known_empty_policy(
     for candidate in candidates:
         insert_span(**candidate, parent_span_id=None)
     insert_score(trace_id=TRACE, tracer_project_id=OTHER_PROJECT)
-    expected_project = OTHER_PROJECT if complete else PROJECT
+    if other_labels:
+        expected_projects = (OTHER_PROJECT,) if complete else (PROJECT,)
+    else:
+        expected_projects = () if complete else (PROJECT, OTHER_PROJECT)
     assert_org_membership(
         execute,
         candidates,
-        {(expected_project, "span", "service-a")},
+        {(project, "span", "service-a") for project in expected_projects},
         route="builder",
         filters=[meta_filter("has_annotation", complete)],
         label_ids=[LABEL, SECOND_LABEL],

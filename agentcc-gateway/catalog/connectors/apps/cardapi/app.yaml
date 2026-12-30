@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cardapi
+version: 1.0.0
+name: CardAPI
+description: 'Live US, Canadian and UK credit card data: fees, rates, offers, transfer partners.'
+vendor:
+  name: CardAPI
+  domains:
+  - cardapi.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cardapi.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cardapi.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

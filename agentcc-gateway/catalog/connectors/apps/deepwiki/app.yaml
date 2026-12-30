@@ -1,0 +1,29 @@
+schema: connector-manifest/v1#app
+id: deepwiki
+version: 1.0.0
+name: DeepWiki
+description: Explore open-source repository wikis, architecture docs, and Q&A without authentication.
+vendor:
+  name: Devin
+  domains:
+  - deepwiki.com
+eeCategory: research
+group: other
+categories:
+- developer
+- knowledge-base
+tags:
+- docs
+- wiki
+- github
+docsUrl: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

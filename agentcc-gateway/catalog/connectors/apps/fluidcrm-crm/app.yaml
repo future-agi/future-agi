@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fluidcrm-crm
+version: 1.0.0
+name: Fluid CRM
+description: 'Simple sales CRM you update by telling your AI what happened: deals, contacts, follow-ups.'
+vendor:
+  name: Fluid CRM
+  domains:
+  - fluidcrm.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://fluidcrm.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fluidcrm.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

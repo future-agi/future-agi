@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: productloop
+version: 1.0.0
+name: Productloop
+description: 'Approved product context for AI agents: needs, PRDs, specs, decisions, and delivery reports.'
+vendor:
+  name: Productloop
+  domains:
+  - productloop.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://productloop.ai/en/integrations
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://productloop.ai/en/integrations
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

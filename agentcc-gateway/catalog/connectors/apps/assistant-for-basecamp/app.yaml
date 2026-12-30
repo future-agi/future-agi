@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: assistant-for-basecamp
+version: 1.0.0
+name: Assistant for Basecamp
+description: Custom fields, statuses, tags, saved Kanban views, automations and WIP limits for Basecamp.
+vendor:
+  name: Assistant for Basecamp
+  domains:
+  - getassistant.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getassistant.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getassistant.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

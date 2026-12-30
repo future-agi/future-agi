@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: infracircle
+version: 1.0.0
+name: 'infracircle: bare metal server prices'
+description: 'Find bare metal servers: prices, specs, locations and provider ratings of dedicated servers.'
+vendor:
+  name: 'infracircle: bare metal server prices'
+  domains:
+  - infracircle.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://infracircle.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://infracircle.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
