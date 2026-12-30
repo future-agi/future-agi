@@ -140,8 +140,11 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
+	if refusal := h.keepOptions(ctx, r, body, provider, models.PictureCall, &req.Options, &req.LeftOut); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
-	req.Options = optionsFor(provider, models.PictureCall, req.Options, &req.LeftOut)
 	var left []string // of what the caller asked for
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {

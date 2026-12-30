@@ -25,12 +25,23 @@ Proof: `TestANativeStreamKeepsItsLastCounts`, `TestANativeStreamAddsTheTextAfter
 - The names in such an option now go out in the order in which the caller sent them. Before,
   it was the alphabetical order. When an object has a name twice, the last value stays, as
   before.
+- When a guardrail reads the options, the gateway gets the memory for their texts before it
+  makes them ready, and waits for it if needed. A request with far more texts than that
+  gets `413 too_many_entries`, as a chat request does. The message names the number of texts
+  and how many are possible.
+- A key whose policy hides the text of errors now gets `413 too_many_entries` and
+  `503 server_overloaded` with their code and `Retry-After`, on every route.
+- When a guardrail rewrites a text in an option, the rest of the option goes out as the caller
+  sent it.
 
 **Who notices:** people who run the gateway, and a provider's log that shows the order of the
-names. **What to do:** nothing.
+names. **What to do:** after a `413 too_many_entries`, send fewer texts in the options.
 
 Proof: `TestAnOptionHasOneValueForEachName`, `TestAnOptionIsReadInPlace`,
-`TestWhatIsLeftOutIsNamed`.
+`TestWhatIsLeftOutIsNamed`, `TestOptionTextsWaitForRoom`, `TestTooManyOptionTextsAreRefused`,
+`TestTheTextsOfOptionsGetRoom`, `TestRefusalsForRoomAreTheGatewaysOwn`,
+`TestARewriteKeepsTheRestOfAnOption`, `TestTheViewOfASpeechRequestIsMadeForItsReader`,
+`TestALateReaderOfASpeechRequestGetsWhatTheCallerSent`.
 
 ### The thinking of a MiniMax model goes back with its own answer
 

@@ -1185,6 +1185,14 @@ func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, 
 	case rc.EmbeddingRequest != nil:
 		return estimateEmbeddingTokens(rc.EmbeddingRequest)
 	case rc.PassThrough != nil:
+		if texts, ok := rc.PassThrough.(interface {
+			EachText(func(role, text string)) bool
+		}); ok {
+			input := int64(tokenizer.EstimateTokens(nil))
+			if texts.EachText(func(role, text string) { input += int64(tokenizer.EstimateText(role, text)) }) {
+				return input + p.estimateOutputTokens(rc, nil, nil, orgRL)
+			}
+		}
 		chatReq, _ := rc.PassThrough.ChatRequest(ctx)
 		if chatReq != nil {
 			input := int64(tokenizer.EstimateTokens(chatReq.Messages))
