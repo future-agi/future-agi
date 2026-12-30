@@ -7704,6 +7704,7 @@ def _has_eval_changed(
     normalized_config=None,
     pin=PIN_UNSET,
     weights=WEIGHTS_UNSET,
+    template=None,
 ):
     """Check if any field on an eval metric has changed.
 
@@ -7742,7 +7743,19 @@ def _has_eval_changed(
         entry.get("config")
     ):
         return True
-    if (metric.model or "") != (entry.get("model") or ""):
+    old_template = getattr(metric, "template", None)
+    effective_template = template if template is not None else old_template
+    if old_template is not None and effective_template is not None:
+        old_pin = getattr(metric, "pinned_version", None)
+        effective_pin = old_pin if pin is PIN_UNSET else pin
+        old_model = binding_model(metric.model, old_template, old_pin)
+        new_model = binding_model(
+            entry.get("model"), effective_template, effective_pin
+        )
+    else:
+        old_model = metric.model or ""
+        new_model = entry.get("model") or ""
+    if old_model != new_model:
         return True
     if bool(metric.error_localizer) != bool(entry.get("error_localizer", False)):
         return True
@@ -7927,6 +7940,7 @@ def _diff_and_update_evals(
                 normalized_config=normalized_config,
                 pin=pin,
                 weights=weights,
+                template=template,
             ):
                 # A new name alone changes no score.
                 scores_change = _has_eval_changed(
@@ -7936,6 +7950,7 @@ def _diff_and_update_evals(
                     normalized_config=normalized_config,
                     pin=pin,
                     weights=weights,
+                    template=template,
                 )
                 # Update in-place — same metric ID → same column source_ids → no duplicates
                 new_config = pinned_config(normalized_config, pin)
@@ -7944,7 +7959,7 @@ def _diff_and_update_evals(
                     metric.pinned_version = None
                 metric.template_id = entry["template_id"]
                 metric.config = new_config
-                metric.model = entry.get("model", "")
+                metric.model = binding_model(entry.get("model"), template, pin)
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
                 metric.pinned_version = pin
