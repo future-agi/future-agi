@@ -255,6 +255,20 @@ const AgentPromptRenderer = ({
   // while switching prompt versions loads the newly picked version's model.
   const startedWithVersionRef = useRef(Boolean(selectedVersionId));
   const lastModelVersionIdRef = useRef(null);
+  const currentValidModels = (watchModels ?? []).filter((m) => m?.value);
+  const pendingModelSwitch = Boolean(
+    isPrompt &&
+      !copied &&
+      !readOnlyTarget &&
+      selected &&
+      versionModel &&
+      lastModelVersionIdRef.current !== selected.id &&
+      !(
+        lastModelVersionIdRef.current === null && startedWithVersionRef.current
+      ) &&
+      currentValidModels.length <= 1 &&
+      currentValidModels[0]?.value !== versionModel.value,
+  );
   useEffect(() => {
     if (!isPrompt || copied || readOnlyTarget || !selected) return;
     const versionId = selected.id;
@@ -569,8 +583,12 @@ const AgentPromptRenderer = ({
                   useWatch={watch}
                   modelParamsFieldName={`${fieldPrefix}.modelParams.${escapeModelKey(watchModels?.[modelIdx]?.value)}`}
                   modelType="llm"
-                  fallbackParams={versionConfiguration}
-                  fallbackVersionId={selectedVersionId}
+                  fallbackParams={
+                    pendingModelSwitch ? undefined : versionConfiguration
+                  }
+                  fallbackVersionId={
+                    pendingModelSwitch ? undefined : selectedVersionId
+                  }
                   fallbackParamsNote={`From ${selected?.name ?? "this version"}; change it in Prompts`}
                   voiceFieldName={`${fieldPrefix}.model.${modelIdx}.voices`}
                   fieldPrefix={fieldPrefix}
