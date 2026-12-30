@@ -10,6 +10,11 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.leaderboards import Leaderboard
+from model_hub.tests.recorded_experiments import (
+    make_code_eval,
+    make_dataset,
+    make_experiment,
+)
 
 pytestmark = [
     pytest.mark.django_db,
@@ -323,9 +328,7 @@ def test_deleted_source_can_be_renamed_and_removed(auth_client, source):
             detail(board), {"dataset_ids": [str(replacement.id)]}, format="json"
         )
     assert removed.status_code == 200, removed.data
-    assert removed.data["result"]["definition"]["dataset_ids"] == [
-        str(replacement.id)
-    ]
+    assert removed.data["result"]["definition"]["dataset_ids"] == [str(replacement.id)]
     assert removed.data["result"]["unavailable_dataset_count"] == 0
 
 
@@ -898,3 +901,48 @@ def test_tied_runs_use_competition_ranking_1_1_3_desc_and_asc(auth_client, sourc
         ("#2", 3),
         ("#10", 3),
     ]
+
+
+def test_a_column_mapped_eval_of_two_experiments_is_one_board_column(
+    auth_client, organization, workspace, user, prompt_version
+):
+    """Each experiment maps ``expected`` to its own copy of the dataset's column."""
+    dataset = make_dataset(organization, workspace, user)
+    template = make_code_eval(organization, workspace)
+    runs = []
+    for name, scores in (("first", [0.2, 0.4]), ("second", [0.8, 1.0])):
+        world = make_experiment(dataset, user, prompt_version, name=name)
+        metric = world.attach_eval(template)
+        runs.append(world.record_run([f"{name} 1", f"{name} 2"], scores=scores))
+        assert metric.config["mapping"]["expected"] == str(world.columns["expected"].id)
+    assert runs[0].dataset_version_id != runs[1].dataset_version_id
+
+    catalog = auth_client.get(f"/model-hub/datasets/{dataset.id}/runs/?include=metrics")
+    assert catalog.status_code == 200, catalog.data
+    catalog = catalog.data["result"]
+    (column,) = catalog["metric_defs"]
+    assert sorted(column["runs"]) == sorted(str(run.id) for run in runs)
+    # Compare offers the two runs as one comparable pair, on the same evaluator.
+    assert len({run["comparison_group"] for run in catalog["results"]}) == 1
+
+    board = auth_client.post(
+        URL,
+        {
+            "name": "Expected match",
+            "dataset_ids": [str(dataset.id)],
+            "columns": [{"key": column["key"]}],
+            "sort": {"column": column["key"], "dir": "desc"},
+        },
+        format="json",
+    )
+    assert board.status_code == 200, board.data
+    board = board.data["result"]
+    assert [
+        (row["run_id"], row["rank"], row["values"][column["key"]])
+        for row in board["rows"]
+    ] == [
+        (str(runs[1].id), 1, pytest.approx(0.9)),
+        (str(runs[0].id), 2, pytest.approx(0.3)),
+    ]
+    assert board["unranked"] == []
+    assert board["left_out"] == {"no_value": 0, "not_finished": 0}

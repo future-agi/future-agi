@@ -21,6 +21,11 @@ from model_hub.services.external_metrics import (
     create_or_reuse_external_metric,
 )
 from model_hub.services.results_analysis import AnalysisUnavailable, build_analysis
+from model_hub.tests.recorded_experiments import (
+    make_code_eval,
+    make_dataset,
+    make_experiment,
+)
 
 
 @pytest.fixture
@@ -1243,3 +1248,103 @@ def test_incomplete_run_evidence_is_not_a_refusal(
     assert response.status_code == 409, response.content
     assert not is_refusal_body(response.json())
     assert isinstance(response.json()["error"], str)
+
+
+@pytest.fixture
+def two_experiment_runs(organization, workspace, user, prompt_version):
+    dataset = make_dataset(organization, workspace, user)
+    template = make_code_eval(organization, workspace)
+    worlds = [
+        make_experiment(dataset, user, prompt_version, name=name)
+        for name in ("first", "second")
+    ]
+    metrics = [world.attach_eval(template) for world in worlds]
+    runs = [
+        worlds[0].record_run(["a1", "x"], scores=[1.0, 0.0]),
+        worlds[1].record_run(["a1", "a2"], scores=[1.0, 1.0]),
+    ]
+    return dataset, runs, metrics
+
+
+@pytest.mark.django_db
+def test_runs_of_two_experiments_on_one_dataset_are_analysed(
+    auth_client, two_experiment_runs
+):
+    dataset, runs, metrics = two_experiment_runs
+    assert runs[0].dataset_version_id != runs[1].dataset_version_id
+    selected = ",".join(str(run.id) for run in runs)
+
+    response = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/results/analysis/?runs={selected}"
+    )
+
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    (metric,) = result["metrics"]
+    # The first experiment's own copy names the evaluator both runs share.
+    assert metric["key"] == str(metrics[0].id)
+    assert metric["name"] == "Expected match"
+    assert [value["value"] for value in metric["per_run"]] == [0.5, 1.0]
+    (pair,) = metric["vs_baseline"]
+    assert pair["availability"]["state"] == "available", pair
+    assert (pair["delta"], pair["n"]) == (0.5, 2)
+    assert result["unshared_evaluators"] == []
+
+    # The second experiment's own copy names the same evaluator.
+    response = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/results/analysis/"
+        f"?runs={selected}&bmetric={metrics[1].id}"
+    )
+    assert response.status_code == 200, response.data
+
+
+@pytest.mark.django_db
+def test_the_grid_of_two_experiments_reads_rows_by_column_name(
+    auth_client, two_experiment_runs
+):
+    dataset, runs, metrics = two_experiment_runs
+    selected = ",".join(str(run.id) for run in runs)
+
+    response = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/results/?runs={selected}"
+    )
+
+    assert response.status_code == 200, response.data
+    rows = response.data["result"]["rows"]
+    assert [row["inputs"]["input"] for row in rows].count("q1") == 1
+    assert {
+        row["inputs"]["input"]: [
+            row["results"][str(run.id)]["scores"][str(metrics[0].id)]["value"]
+            for run in runs
+        ]
+        for row in rows
+    } == {"q1": [1.0, 1.0], "q2": [0.0, 1.0]}
+
+
+@pytest.mark.django_db
+def test_different_columns_are_still_not_compared(
+    auth_client, organization, workspace, user, prompt_version
+):
+    dataset = make_dataset(organization, workspace, user)
+    template = make_code_eval(organization, workspace)
+    first = make_experiment(dataset, user, prompt_version, name="first")
+    second = make_experiment(dataset, user, prompt_version, name="second")
+    first.attach_eval(template)
+    second.attach_eval(
+        template,
+        config={
+            "mapping": {
+                "output": "output",
+                "expected": str(second.columns["input"].id),
+            },
+            "reason_column": True,
+        },
+    )
+    runs = [world.record_run(["a1", "a2"], scores=[1, 1]) for world in (first, second)]
+    selected = ",".join(str(run.id) for run in runs)
+
+    response = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/results/analysis/?runs={selected}"
+    )
+
+    assert response.status_code == 409, response.data
