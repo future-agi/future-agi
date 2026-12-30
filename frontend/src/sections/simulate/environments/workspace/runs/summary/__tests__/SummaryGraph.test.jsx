@@ -58,6 +58,32 @@ describe("SummaryGraph", () => {
     expect(props.options.colors).toEqual(["#16A34A", "#7857FC"]);
   });
 
+  it.each([
+    ["line", ["Run <1>", "Run 2"]],
+    ["bar", ["Run <1>"]],
+  ])("escapes names in the %s chart's tooltip only", (type, categories) => {
+    const name = `<b title="x">Tone & 'style'</b>`;
+    const data = categories.map(() => 80);
+    render(
+      <SummaryGraph
+        categories={categories}
+        series={[{ id: "tone", name, colorIndex: 0, data }]}
+      />,
+    );
+    const { type: drawn, series, options } = lastProps();
+    const { x, y } = options.tooltip;
+    expect(drawn).toBe(type);
+    expect(y.title.formatter(name)).toBe(
+      "&lt;b title=&quot;x&quot;&gt;Tone &amp; &#039;style&#039;&lt;/b&gt;: ",
+    );
+    expect(x.formatter(1, { dataPointIndex: 0 })).toBe("Run &lt;1&gt;");
+    expect(y.formatter(80)).toBe("80%");
+    expect(y.formatter(null)).toBe("-");
+    // The chart's own names and SVG axis labels are not escaped twice.
+    expect(series).toEqual([{ name, data }]);
+    expect(options.xaxis.categories).toEqual(categories);
+  });
+
   it("ticks the score axis every 25", () => {
     render(<SummaryGraph categories={["Run 1", "Run 2"]} series={SERIES} />);
     expect(lastProps().options.yaxis.tickAmount).toBe(4);
