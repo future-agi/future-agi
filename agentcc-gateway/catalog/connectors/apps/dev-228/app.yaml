@@ -1,5 +1,5 @@
 schema: connector-manifest/v1#app
-id: app-228
+id: dev-228
 version: 1.0.0
 name: 228.dev
 description: Connect 228.dev to Claude Code, Codex or Grok Build and bring any design straight into your app.
