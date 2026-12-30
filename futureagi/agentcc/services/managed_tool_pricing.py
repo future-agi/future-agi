@@ -687,3 +687,57 @@ def get_managed_pricing_summary(app_id: str) -> dict[str, Any] | None:
         "last_verified_at": rate.last_verified_at,
         "vendor_pricing_url": rate.source_url,
     }
+
+
+def get_all_managed_pricing_summaries(
+    *, now: datetime | None = None
+) -> dict[str, dict[str, Any]]:
+    """Return DB-aware ``managed_pricing`` summaries for all priced apps in one query.
+
+    Active, non-expired ``ManagedToolPriceRate`` rows with ``tool_name=""``
+    override the verified static cards in ``_CARD_INDEX``.
+    Falls back cleanly to static defaults if the database is unavailable (for
+    example in no-DB unit tests).
+    """
+    summaries: dict[str, dict[str, Any]] = {}
+    for app_id, card in _CARD_INDEX.items():
+        billed_usd = Decimal(card.billed_micros_per_unit) / Decimal("1000000")
+        summaries[app_id] = {
+            "upstream_usd_per_unit": str(card.upstream_usd_per_unit),
+            "billed_usd_per_unit": f"{billed_usd:.6f}",
+            "unit": card.unit,
+            "markup_bps": int(card.markup_bps),
+            "free_on_failure": bool(card.free_on_failure),
+            "last_verified_at": card.last_verified_at,
+            "vendor_pricing_url": card.source_url,
+        }
+
+    cutoff = now or timezone.now()
+    try:
+        rows = ManagedToolPriceRate.objects.filter(
+            tool_name="", is_active=True
+        ).order_by("app_id")
+        for row in rows:
+            if is_rate_row_expired(row, cutoff):
+                continue
+            billed_micros, _ = apply_markup_micros(
+                int(
+                    (
+                        Decimal(str(row.upstream_usd_per_unit)) * Decimal("1000000")
+                    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                ),
+                int(row.markup_bps),
+            )
+            billed_usd = Decimal(billed_micros) / Decimal("1000000")
+            summaries[row.app_id] = {
+                "upstream_usd_per_unit": str(row.upstream_usd_per_unit),
+                "billed_usd_per_unit": f"{billed_usd:.6f}",
+                "unit": row.unit,
+                "markup_bps": int(row.markup_bps),
+                "free_on_failure": bool(row.free_on_failure),
+                "last_verified_at": row.last_verified_at.isoformat(),
+                "vendor_pricing_url": row.vendor_pricing_url,
+            }
+    except Exception:  # noqa: BLE001 - degrade gracefully when DB is unavailable in unit tests
+        pass
+    return summaries

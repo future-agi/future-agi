@@ -142,25 +142,41 @@ def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _safe_managed_pricing_summary(app_id: str) -> dict[str, Any] | None:
-    """Return in-memory verified managed pricing summary for ``app_id``."""
-    if not app_id:
-        return None
-    card = managed_tool_pricing.get_managed_tool_price_card(app_id)
-    if card is None:
-        return None
-    from decimal import Decimal
-
-    billed_usd = Decimal(card.billed_micros_per_unit) / Decimal("1000000")
-    return {
-        "upstream_usd_per_unit": str(card.upstream_usd_per_unit),
-        "billed_usd_per_unit": f"{billed_usd:.6f}",
-        "unit": card.unit,
-        "markup_bps": int(card.markup_bps),
-        "free_on_failure": bool(card.free_on_failure),
-        "last_verified_at": card.last_verified_at,
-        "vendor_pricing_url": card.source_url,
-    }
+def _overlay_managed_pricing(
+    app: Mapping[str, Any],
+    summaries: Mapping[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Overlay live DB-aware ``managed_pricing`` onto a shallow copy of ``app``
+    without mutating cached bundle dicts."""
+    app_id = str(app.get("id") or "")
+    summary = summaries.get(app_id)
+    if summary is None:
+        return dict(app)
+    providers = app.get("providers")
+    if not isinstance(providers, list):
+        return dict(app)
+    has_managed = any(
+        isinstance(p, Mapping) and managed_catalog.is_managed_vendor_provider(p)
+        for p in providers
+    )
+    if not has_managed:
+        return dict(app)
+    out = dict(app)
+    new_providers: list[Any] = []
+    any_ready = False
+    for p in providers:
+        if isinstance(p, Mapping) and managed_catalog.is_managed_vendor_provider(p):
+            p_copy = dict(p)
+            p_copy["managed_pricing"] = dict(summary)
+            if p_copy.get("managed_ready") is True:
+                any_ready = True
+            new_providers.append(p_copy)
+        else:
+            new_providers.append(p)
+    out["providers"] = new_providers
+    if any_ready:
+        out["managed_pricing"] = dict(summary)
+    return out
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
@@ -577,7 +593,9 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
-                **(app if has_pre_enriched else _apply_effective_managed_readiness(app)),
+                **(
+                    app if has_pre_enriched else _apply_effective_managed_readiness(app)
+                ),
                 "connected": app["id"] in connected_ids,
                 **(
                     {"servers": servers_by_app[app["id"]]}
@@ -648,6 +666,12 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             pre_enriched=has_pre_enriched,
         )
 
+        pricing_summaries = managed_tool_pricing.get_all_managed_pricing_summaries()
+        page_results = [
+            _overlay_managed_pricing(item, pricing_summaries)
+            for item in paged["results"]
+        ]
+
         return Response(
             {
                 "count": paged["count"],
@@ -657,7 +681,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 ),
                 "total_pages": paged["total_pages"],
                 "current_page": paged["page"],
-                "results": paged["results"],
+                "results": page_results,
                 "catalog": {
                     "version": bundle["version"],
                     "sha256": bundle["sha256"],
@@ -686,11 +710,21 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         runtime_flag = _rest_runtime_configured()
-        effective_app = enrich_app_one_click(
-            _apply_effective_managed_readiness(
-                app, rest_runtime_configured=runtime_flag
-            ),
-            rest_runtime_configured=runtime_flag,
+        enriched_by_id = bundle.get("enriched_by_id")
+        if isinstance(enriched_by_id, Mapping) and app["id"] in enriched_by_id:
+            base_app = enriched_by_id[app["id"]]
+        else:
+            base_app = enrich_app_one_click(
+                _apply_effective_managed_readiness(
+                    app, rest_runtime_configured=runtime_flag
+                ),
+                rest_runtime_configured=runtime_flag,
+            )
+        detail_pricing = managed_tool_pricing.get_managed_pricing_summary(app["id"])
+        effective_app = (
+            _overlay_managed_pricing(base_app, {app["id"]: detail_pricing})
+            if detail_pricing is not None
+            else dict(base_app)
         )
         result = {
             **effective_app,
@@ -1042,16 +1076,12 @@ def _annotate_managed_provider_readiness(
         if problem is not None:
             connect["reason"] = problem[0]
 
-    pricing_summary = _safe_managed_pricing_summary(app_id)
-    out: dict[str, Any] = {
+    return {
         **provider,
         "managed_ready": is_ready,
         "credential": cred,
         "connect": connect,
     }
-    if pricing_summary is not None:
-        out["managed_pricing"] = pricing_summary
-    return out
 
 
 def _apply_effective_managed_readiness(
@@ -1128,19 +1158,6 @@ def _apply_effective_managed_readiness(
         managed_ready=managed_ready,
     )
     effective.update(caps)
-    if managed_ready:
-        managed_prov_pricing = next(
-            (
-                p.get("managed_pricing")
-                for p in eff_providers
-                if managed_catalog.is_managed_vendor_provider(p)
-                and p.get("managed_ready") is True
-                and isinstance(p.get("managed_pricing"), Mapping)
-            ),
-            None,
-        )
-        if managed_prov_pricing is not None:
-            effective["managed_pricing"] = dict(managed_prov_pricing)
     return effective
 
 

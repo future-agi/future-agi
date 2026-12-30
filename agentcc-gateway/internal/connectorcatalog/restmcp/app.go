@@ -130,8 +130,11 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				// keep sending the provider's declared API-key header/query.
 				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
+						if rs := app.setManagedScope(other); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						app.cred.managedBearerFallback = true
-						app.setManagedScope(other)
 						for i := range apps {
 							if apps[i] == other {
 								apps[i] = app
@@ -140,8 +143,11 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 						}
 						paths[app.Path] = app
 					} else {
+						if rs := other.setManagedScope(app); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						other.cred.managedBearerFallback = true
-						other.setManagedScope(app)
 					}
 					continue
 				}
@@ -159,13 +165,60 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 	return apps, nil
 }
 
-func (a *App) setManagedScope(managed *App) {
+func sameToolSet(a, b *App) bool {
+	if a == nil || b == nil || len(a.byName) != len(b.byName) {
+		return false
+	}
+	for name := range a.byName {
+		if b.byName[name] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *credentialSpec) usesAuthorizationHeader() bool {
+	if s == nil {
+		return false
+	}
+	if s.bearer {
+		return true
+	}
+	for _, p := range s.parts {
+		if p.in == "header" && strings.EqualFold(p.name, "Authorization") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setManagedScope(managed *App) []Refusal {
 	if managed == nil {
-		return
+		return nil
+	}
+	if a.cred.usesAuthorizationHeader() && !sameToolSet(a, managed) {
+		return []Refusal{{
+			App:      managed.ID,
+			Provider: managed.Provider,
+			Reason:   "managed provider tool subset cannot be isolated from api_key provider sharing the Authorization header",
+		}}
+	}
+	var refused []Refusal
+	credNames := a.cred.names()
+	for _, t := range managed.tools {
+		if clash := a.cred.queryClash(t); clash != "" {
+			refused = append(refused, Refusal{App: managed.ID, Provider: managed.Provider, Tool: t.Name, Reason: clash})
+			continue
+		}
+		t.schema.reserveCredentialNames(credNames)
+	}
+	if len(refused) > 0 {
+		return refused
 	}
 	a.managedByName = managed.byName
 	a.managedListed = managed.listed
 	a.managedHash = managed.hash
+	return nil
 }
 
 func (a *App) toolFor(name string, cred *credential) *Tool {

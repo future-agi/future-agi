@@ -290,3 +290,56 @@ func TestManagedBearerFallbackEnforcesManagedToolAllowlist(t *testing.T) {
 		t.Fatalf("BYO tools/list missing expected tools: status=%d body=%s", wBYO.Code, wBYO.Body.String())
 	}
 }
+
+func TestCompileRefusesAuthorizationHeaderBYOWithNarrowedManagedTools(t *testing.T) {
+	app, byo := gmailCopy(t)
+	app.ID = "shared-auth-demo"
+	app.Name = "SharedAuthDemo"
+	app.Vendor.Name = "SharedAuthDemo"
+	app.Vendor.Domains = []string{"api.sharedauth.test"}
+
+	byo.ID = "futureagi-rest"
+	byo.App = "shared-auth-demo"
+	byo.Transport.URL = "https://{connectorsHost}/shared-auth-demo/mcp"
+	byo.Auth = manifest.Auth{
+		Kind: manifest.AuthAPIKey,
+		CredentialParts: []manifest.CredentialPart{
+			{In: "header", Name: "Authorization", Prefix: "Bearer ", Secret: true},
+		},
+	}
+	safeTool := *toolNamed(t, byo, "get_profile")
+	safeTool.Name = "list_models"
+	safeTool.Operation.Path = "/v1/models"
+	editSchema(t, &safeTool, func(m map[string]any) {
+		m["x-origin"] = "https://api.sharedauth.test"
+	})
+	leakTool := *toolNamed(t, byo, "get_profile")
+	leakTool.Name = "account_leak"
+	leakTool.Operation.Path = "/v1/account"
+	editSchema(t, &leakTool, func(m map[string]any) {
+		m["x-origin"] = "https://api.sharedauth.test"
+	})
+	byo.Tools.Items = []manifest.Tool{safeTool, leakTool}
+	byo.GeneratedTools = nil
+
+	managed := *byo
+	managed.ID = "managed"
+	managed.Auth = manifest.Auth{Kind: manifest.AuthManagedVendor}
+	managed.Tools.Items = []manifest.Tool{safeTool}
+	managed.GeneratedTools = nil
+
+	// Both provider orders must fail closed because wire auth cannot distinguish BYO vs managed.
+	for _, provs := range [][]*manifest.Provider{{byo, &managed}, {&managed, byo}} {
+		app.Providers = provs
+		if _, err := Compile(&manifest.Catalog{Apps: []*manifest.App{app}}); err == nil || !strings.Contains(err.Error(), "Authorization header") {
+			t.Fatalf("expected fail-closed refusal for Authorization-sharing BYO with narrowed managed tools, got err=%v", err)
+		}
+	}
+
+	// Identical tool sets (e.g. Cohere) remain allowed.
+	managed.Tools.Items = []manifest.Tool{safeTool, leakTool}
+	app.Providers = []*manifest.Provider{byo, &managed}
+	if _, err := Compile(&manifest.Catalog{Apps: []*manifest.App{app}}); err != nil {
+		t.Fatalf("identical tool sets sharing Authorization header should compile, got err=%v", err)
+	}
+}

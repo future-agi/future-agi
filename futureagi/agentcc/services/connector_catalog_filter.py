@@ -930,6 +930,15 @@ def classify_one_click_mode(
 
         if microsoft.blocked(provider, app_id=app_id):
             return None
+        raw_auth = provider.get("auth")
+        approval = (
+            raw_auth.get("clientApproval") if isinstance(raw_auth, Mapping) else None
+        )
+        pending_client_approval = (
+            isinstance(approval, Mapping)
+            and approval.get("required") is True
+            and not approval.get("approvedAt")
+        )
         upstream_on = (
             upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
         )
@@ -963,7 +972,7 @@ def classify_one_click_mode(
         if has_platform and (requires_preregistered_client(provider) or not is_dcr):
             return "oauth_platform"
         if is_dcr:
-            if dcr_on:
+            if dcr_on and not pending_client_approval:
                 return "oauth_dcr"
             if has_platform:
                 return "oauth_platform"
@@ -1075,7 +1084,6 @@ def enrich_app_one_click(
                 if mode in ("instant", "no_auth"):
                     has_instant = True
                 if mode in ("oauth_dcr", "oauth_platform"):
-                    has_one_click_oauth = True
                     existing_connect = prov_out.get("connect")
                     connect: dict[str, Any] = (
                         dict(existing_connect)
@@ -1084,10 +1092,15 @@ def enrich_app_one_click(
                     )
                     own_app = connect.get("own_app")
                     own_app_required = (
-                        isinstance(own_app, Mapping)
-                        and own_app.get("required") is True
+                        isinstance(own_app, Mapping) and own_app.get("required") is True
                     )
-                    if connect.get("served") is not False and not own_app_required:
+                    existing_state = str(connect.get("state") or "").strip().lower()
+                    if (
+                        connect.get("served") is not False
+                        and not own_app_required
+                        and existing_state != "registration_required"
+                    ):
+                        has_one_click_oauth = True
                         connect["served"] = True
                         connect["state"] = "ready"
                         connect["one_click_ready"] = True
