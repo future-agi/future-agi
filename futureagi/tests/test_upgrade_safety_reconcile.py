@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import types
@@ -16,6 +17,7 @@ import pytest
 from cryptography.fernet import Fernet
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import connections
 from django.db.migrations.loader import MigrationLoader
 from django.utils import timezone
 
@@ -80,7 +82,27 @@ def test_migration_leaves_single_and_clean_for_upgrade_safety():
         if on_disk and leaves:
             assert len(leaves) == 1, f"{app_label} has multiple leaves: {leaves}"
             assert leaves[0][1] in on_disk
-    call_command("makemigrations", "--check", "--dry-run")
+    # Check the applied history here, on both aliases that accept migrations:
+    # the subprocess below may connect to a different database.
+    for alias in ("default", "default_direct"):
+        loader.check_consistent_history(connections[alias])
+    # Look for model drift in a fresh interpreter. Other tests on this worker
+    # may have registered models that the application itself never loads.
+    script = """
+import django
+django.setup()
+from django.core.management import call_command
+call_command("makemigrations", "--check", "--dry-run", verbosity=1)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT / "futureagi",
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.test"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 @pytest.mark.django_db
