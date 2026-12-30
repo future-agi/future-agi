@@ -7,12 +7,13 @@ from typing import cast
 from django.conf import settings
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from simulate.models import TestExecution
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.live_events import (
@@ -347,6 +348,15 @@ class RunShareView(APIView):
     """GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # The link makes the report public, so a session started by support can
+        # read it but never create, replace or revoke it.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         responses={200: RunShareResponseSerializer, **_LIVE_VIEW_ERROR_RESPONSES},
