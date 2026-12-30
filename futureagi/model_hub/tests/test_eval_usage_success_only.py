@@ -602,7 +602,7 @@ def test_clickhouse_pass_rate_of_a_score_evaluator_uses_its_threshold(
     noon = (datetime.now(UTC) - timedelta(days=1)).replace(
         hour=12, minute=0, second=0, microsecond=0
     )
-    rows = []
+    rows: list[tuple] = []
     for template in (scored, verdicts):
         # A verdict that a run did return is counted once, as itself.
         for output in [*SCORE_OUTPUTS, "Passed"]:

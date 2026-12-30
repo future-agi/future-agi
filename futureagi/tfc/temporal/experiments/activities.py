@@ -1952,6 +1952,7 @@ def _run_base_evaluation_sync(
         composite_runner = _composite_eval_runner(
             user_eval_metric, source_configs=source_configs
         )
+        runner: Any
         if composite_runner is not None:
             runner = composite_runner
         else:
@@ -1964,7 +1965,7 @@ def _run_base_evaluation_sync(
             runner.load_user_eval_metric()
         # A base evaluation call already sent when the experiment is stopped
         # finishes, and its result is kept: it has been paid for.
-        runner.keep_results_after_stop = True  # type: ignore[attr-defined]
+        runner.keep_results_after_stop = True
         # Override dataset to use experiment's dataset for base evaluations.
         # This is critical because user_eval_metric.dataset may differ from
         # experiment.dataset, and we need to process rows from the experiment's dataset.
@@ -3062,7 +3063,7 @@ def _process_batch_template_eval_sync(
             if http_context is None
             else None
         )
-        runner = composite_runner or EvaluationRunner(
+        runner: Any = composite_runner or EvaluationRunner(
             user_eval_metric_id=eval_template.id,
             experiment_dataset=experiment_dataset,
             is_only_eval=False,
@@ -3085,7 +3086,7 @@ def _process_batch_template_eval_sync(
 
             # A call already sent when the experiment is stopped finishes,
             # and its result is kept: it has been paid for.
-            runner.keep_results_after_stop = True  # type: ignore[attr-defined]
+            runner.keep_results_after_stop = True
             for start in range(0, len(row_ids), rows_per_batch):
                 # The experiment's Stop cancels the experiment: send no new
                 # batch; rows never sent are marked stopped, in this

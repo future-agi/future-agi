@@ -10,6 +10,7 @@ import json
 import uuid
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -129,7 +130,7 @@ def runner(links, boundaries):
             },
             composite_weight_overrides=weights,
         )
-        native = eval_runner.NativeEvaluationRunner.__new__(
+        native: Any = eval_runner.NativeEvaluationRunner.__new__(
             eval_runner.NativeEvaluationRunner
         )
         native.user_eval_metric = metric

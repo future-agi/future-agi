@@ -162,6 +162,7 @@ def _entry(composite, *, config=None, **fields):
 def _created(response):
     assert response.status_code in (200, 201), response.data
     found = re.search(r"experiment_id=([0-9a-f-]+)", str(response.data))
+    assert found is not None
     experiment = ExperimentsTable.objects.get(id=found.group(1))
     return experiment, experiment.user_eval_template_ids.get()
 

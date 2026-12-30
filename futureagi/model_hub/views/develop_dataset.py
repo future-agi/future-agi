@@ -2808,6 +2808,7 @@ class GetDatasetTableView(APIView):
             if not column_id or not sort_type:
                 continue
 
+            sort_value: F | Subquery
             if column_id == ROW_ORDER_SORT:
                 sort_value = F("order")
             else:

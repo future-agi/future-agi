@@ -19,7 +19,7 @@ EXAMPLE_ORDER = ("legacy_row__order", "created_at", "id")
 
 
 def run_items_in_dataset_order(
-    items: QuerySet, dataset_version_id: UUID | str
+    items: QuerySet, dataset_version_id: UUID | None
 ) -> QuerySet:
     """Sort run items by their example's place in the version, then by trial.
 
@@ -36,9 +36,10 @@ def run_items_in_dataset_order(
         f"_example_place_{n}": Subquery(example.values(field)[:1])
         for n, field in enumerate(EXAMPLE_ORDER)
     }
-    return items.annotate(**places).order_by(
+    ordered: QuerySet = items.annotate(**places).order_by(
         *(F(place).asc(nulls_last=True) for place in places),
         "example_id",
         "trial_number",
         "id",
     )
+    return ordered

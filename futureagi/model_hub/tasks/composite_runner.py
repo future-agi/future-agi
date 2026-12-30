@@ -100,7 +100,7 @@ class CompositeEvaluationRunner:
         self.dataset: Dataset | None = None
         self.children: list[CompositeEvalChild] = []
         self.organization = None
-        self.workspace = None
+        self.workspace: Any = None
         self.jury_version: Any = None
         self.jury_run: Any = None
         try:
