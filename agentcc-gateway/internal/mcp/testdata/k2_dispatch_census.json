@@ -807,6 +807,14 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/alert_counts.go|*AlertCounts.Release|Do": {
+    "count": 1,
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: Release runs one script on the gateway's own Redis that takes back the last firing of one alert rule; it sends no caller credential to any host. Exact function/count only."
+  },
+  "internal/redisstate/alert_counts.go|*AlertCounts.Report|Do": {
+    "count": 1,
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: Report runs one script on the gateway's own Redis that adds one gateway's request counts for an alert rule and records its firing; it sends no caller credential to any host. Exact function/count only."
+  },
   "internal/redisstate/batch_store.go|*BatchStore.Create|Do": {
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: Create runs one MULTI on the gateway's own Redis writing a batch's credential-free record, its owner's lease and its listing entries; it sends no caller credential to any host. Exact function/count only."

@@ -47,6 +47,8 @@ class TraceDetail(TypedDict):
     summary: dict[str, Any]
     graph: dict[str, Any]
     capture_coverage: NotRequired[CaptureCoverage]
+    spans_truncated: NotRequired[bool]
+    trace_span_count: NotRequired[int]
     issues: NotRequired[list[dict[str, Any]]]
     active_cluster_id: NotRequired[str | None]
 

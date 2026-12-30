@@ -790,10 +790,9 @@ routing:
 # A config-file key's own rate_limit_tpm stays replica-local even with Redis:
 # N replicas can admit up to N times that limit. The org's per_key_tpm is a
 # separate, shared counter (see README, Governance & access control).
-# Alert windows are per replica either way; IP ACLs and tool policies keep no state.
-# So a rule for too little traffic (<, <= or ==) is checked every 10 s only without
-# redis. With redis it is checked when a request ends, like the other rules, and
-# when one begins after a pause.
+# IP ACLs and tool policies keep no state. Alert windows are per replica either way,
+# except for a rule for too little traffic (<, <= or ==): with redis all replicas
+# count for it together, and one of them sends its alert.
 
 # The response cache boundary is the execution path, not the provider's API
 # format. It covers non-streaming requests executed through the canonical/chat
@@ -1366,7 +1365,8 @@ guardrails:
 #   k2_apps_enabled: false
 #   endpoint: "/mcp"
 #   max_agent_depth: 5
-#   tool_call_timeout: 30s
+#   tool_call_timeout: 60s             # a call of a server without timeout_ms. Unset: 30s, and up to
+#                                      # 290s while few enough calls take so long (docs/gateway/mcp.md)
 #   session_ttl: 30m
 #   separator: "__"                    # server-name__tool-name
 #   servers:

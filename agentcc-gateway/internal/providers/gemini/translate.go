@@ -561,7 +561,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	var systemParts []geminiPart
 	leadingSystem := true
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)
 				if text != "" {
@@ -1092,6 +1092,7 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
+// Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
 // Gemini: [{text:"..."}, {inlineData:{mimeType:"image/png",data:"..."}}]
 func translateVisionContent(content json.RawMessage) []geminiPart {
 	if len(content) == 0 {
@@ -1112,6 +1113,7 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
+			FileURL  string `json:"file_url"`
 			Filename string `json:"filename"`
 			Format   string `json:"format"`
 		} `json:"file"`
@@ -1167,13 +1169,23 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 			// used for uploaded PDFs and documents that the caller has
 			// already base64-encoded. ``file_id`` carries a fetchable URL
 			// (Gemini will fetch it via fileUri). Either is acceptable.
+			// ``file_url`` is the link of a Responses ``input_file``.
 			if p.File.FileData != "" {
 				if part := parseImageURLToPart(p.File.FileData); part != nil {
 					geminiParts = append(geminiParts, *part)
+					continue
 				}
+			}
+			if link := models.FileLink(p.File.FileURL); link != "" {
+				geminiParts = append(geminiParts, geminiPart{
+					FileData: &geminiFileData{
+						MimeType: models.FileLinkMediaType(p.File.Format, p.File.Filename, link),
+						FileURI:  link,
+					},
+				})
 				continue
 			}
-			if p.File.FileID == "" {
+			if p.File.FileData != "" || p.File.FileID == "" {
 				continue
 			}
 			// ``format`` carries the MIME type (e.g. "video/mp4"); fall
@@ -1551,11 +1563,38 @@ const (
 	geminiFinishReasonImageSafety            = "IMAGE_SAFETY"
 	geminiFinishReasonImageProhibitedContent = "IMAGE_PROHIBITED_CONTENT"
 	geminiFinishReasonImageRecitation        = "IMAGE_RECITATION"
+
+	// Vertex and the Gemini API name different ones of these.
+	geminiFinishReasonLanguage         = "LANGUAGE"
+	geminiFinishReasonModelArmor       = "MODEL_ARMOR"
+	geminiFinishReasonEscalation       = "ESCALATION"
+	geminiFinishReasonAccountLimited   = "PUP_LIMITED_DISABLED"
+	geminiFinishReasonMalformedCall    = "MALFORMED_FUNCTION_CALL"
+	geminiFinishReasonUnexpectedCall   = "UNEXPECTED_TOOL_CALL"
+	geminiFinishReasonTooManyCalls     = "TOO_MANY_TOOL_CALLS"
+	geminiFinishReasonMalformedAnswer  = "MALFORMED_RESPONSE"
+	geminiFinishReasonContinuation     = "CONTINUATION"
+	geminiFinishReasonMissingSignature = "MISSING_THOUGHT_SIGNATURE"
+	geminiFinishReasonNoImage          = "NO_IMAGE"
+	geminiFinishReasonImageOther       = "IMAGE_OTHER"
+	geminiFinishReasonOther            = "OTHER"
 )
 
 func mapGeminiFinishReason(reason string) string {
 	switch reason {
 	case geminiFinishReasonMaxTokens:
+		return finishReasonLength
+	case geminiFinishReasonMalformedCall,
+		geminiFinishReasonUnexpectedCall,
+		geminiFinishReasonTooManyCalls,
+		geminiFinishReasonMalformedAnswer,
+		geminiFinishReasonContinuation,
+		geminiFinishReasonMissingSignature,
+		geminiFinishReasonNoImage,
+		geminiFinishReasonImageOther,
+		geminiFinishReasonOther:
+		// The answer is not whole, and OpenAI has no finish reason that says why.
+		// native_finish_reason does.
 		return finishReasonLength
 	case geminiFinishReasonSafety,
 		geminiFinishReasonRecitation,
@@ -1564,7 +1603,11 @@ func mapGeminiFinishReason(reason string) string {
 		geminiFinishReasonSPII,
 		geminiFinishReasonImageSafety,
 		geminiFinishReasonImageProhibitedContent,
-		geminiFinishReasonImageRecitation:
+		geminiFinishReasonImageRecitation,
+		geminiFinishReasonLanguage,
+		geminiFinishReasonModelArmor,
+		geminiFinishReasonEscalation,
+		geminiFinishReasonAccountLimited:
 		return finishReasonContentFilter
 	default:
 		// Keep provider-specific reasons in native_finish_reason for strict OpenAI clients.
@@ -1573,11 +1616,12 @@ func mapGeminiFinishReason(reason string) string {
 }
 
 func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string {
-	// An answer that the token limit cut can lack a further call.
-	if hasToolCalls && reason != geminiFinishReasonMaxTokens {
+	mapped := mapGeminiFinishReason(reason)
+	// An answer that is not whole can lack a further call.
+	if hasToolCalls && mapped != finishReasonLength {
 		return finishReasonToolCalls
 	}
-	return mapGeminiFinishReason(reason)
+	return mapped
 }
 
 func hasZeroOutputTokens(usage *models.Usage) bool {
@@ -1589,7 +1633,8 @@ func logCandidateFinish(model, rawReason, mappedReason string, emptyCandidate, s
 	switch {
 	case emptyCandidate:
 		level, message = slog.LevelWarn, "gemini: candidate returned empty content"
-	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop:
+	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop,
+		mappedReason == finishReasonLength && rawReason != geminiFinishReasonMaxTokens:
 		level, message = slog.LevelWarn, "gemini: candidate finished with unmapped or error reason"
 	case rawReason == geminiFinishReasonStop || rawReason == "":
 		level, message = slog.LevelDebug, "gemini: candidate finished"

@@ -76,7 +76,7 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
       'open Plans & Pricing: Developer is the current plan and the Security Pack cannot be added on it',
       'upgrade to Team: read the charge and renewal in the preview, confirm, pay on the test checkout page and come back to Plans & Pricing with Team current',
       'add the Security Pack: read its charge, renewal and contents, confirm, and see it Active',
-      'open Billing: the current period lists the Team minimum, the Security Pack, the sign-up credit and the total, and the checkout card is the default payment method',
+      'open Billing: the current period lists the Team minimum, the Security Pack, the sign-up credit and the total, the workspace costs have no usage to split yet, and the checkout card is the default payment method',
       'open Usage & Billing: the plan reads Team with the platform and add-on fees included',
     ],
     backendChecks: [
@@ -89,6 +89,7 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
       'the upgrade preview reads Charged today $40 and Next renewal on the 1st of next month at $40/mo; the checkout page names Team at $40 per month',
       'after checkout the Team card is the current plan and the Security Pack card offers Add Security Pack; after the purchase it is Active with Remove add-on',
       'Billing lists Team plan minimum $40, Security Pack $50, Sign-up credit -$10 and Total $80, and visa •••• 4242 as the Default card',
+      'Billing shows the owner a Cost by workspace section, which reads "No workspace spend yet" before any billed usage',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -205,6 +206,9 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(rows.filter({ hasText: 'Security Pack' })).toHaveText(`Security Pack${PACK_MONTHLY}.00`);
     await expect(rows.filter({ hasText: 'Sign-up credit' })).toHaveText(`Sign-up credit${SIGNUP_CREDIT}.00`);
     await expect(rows.filter({ hasText: 'Total' })).toHaveText(`Total${PERIOD_TOTAL}.00`);
+    // The fixture bills no metered usage, so the split itself is covered by WorkspaceCostSection.test.jsx.
+    await expect(main.getByRole('heading', { name: 'Cost by workspace' })).toBeVisible({ timeout: UI_READY });
+    await expect(main.getByText('No workspace spend yet')).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText(`visa •••• ${TEST_CARD.last4}`)).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText('Default', { exact: true })).toBeVisible();
   });

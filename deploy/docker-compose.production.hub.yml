@@ -12,11 +12,17 @@ services:
     profiles: !reset []
     build: !reset null
     environment:
+      # The checker sends its token here, so it refuses http to another host. It drops a path, so
+      # /omega-hub/internal has to reach the backend at the root of this address.
+      OMEGA_HUB_URL: ${OMEGA_HUB_URL:?set to an HTTPS address of the API without a path, e.g. https://api.example.com}
       OMEGA_HUB_CHECKER_TOKEN: ${OMEGA_HUB_CHECKER_TOKEN:?must be set for production}
       OMEGA_HUB_RUNNER_IMAGE: ${OMEGA_HUB_RUNNER_IMAGE:?set the reviewed runner image, pinned by digest (futureagi/omega-hub-runner@sha256:...)}
       # A checker that cannot sandbox exits, so `up --wait` fails loudly.
       OMEGA_HUB_RUNNER_WAIT: "0"
       DOCKER_HOST: ${OMEGA_HUB_RUNNER_DOCKER_HOST:?set to the dedicated runner host, tcp://<host>:2376 (deploy/hub-runner)}
+      # The runner host answers only a client that shows the certificate below.
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
     volumes:
       !override # ca.pem, cert.pem and key.pem: the runner host's client certificate.
       - ${OMEGA_HUB_RUNNER_TLS_DIR:?set to the directory holding the runner host's client certificate}:/certs/client:ro

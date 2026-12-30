@@ -49,6 +49,7 @@ import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { agoText } from "./relativeTime";
 import LeaderboardEditor from "./LeaderboardEditor";
+import { useBoardReadOnly } from "./useBoardReadOnly";
 import { boardToast, useDismissToastsOnLeave } from "./boardToast";
 import LeaderboardsEmpty from "./LeaderboardsEmpty";
 import LeaderboardLeader, { useRowLeader } from "./LeaderboardLeader";
@@ -215,6 +216,7 @@ function EditSources({ board, onEditSources }) {
 }
 
 function DatasetChips({ board, onEditSources, compact = false }) {
+  const readOnly = useBoardReadOnly();
   const n = board.unavailable_dataset_count ?? 0;
   // A dataset this reader once saw on the board is named, not just counted.
   const hiddenNames = useHiddenDatasetNames(board.id, board.datasets, n);
@@ -247,7 +249,9 @@ function DatasetChips({ board, onEditSources, compact = false }) {
                 }}
               />
             </Tooltip>
-            <EditSources board={board} onEditSources={onEditSources} />
+            {!readOnly && (
+              <EditSources board={board} onEditSources={onEditSources} />
+            )}
           </Stack>
           {/* The table keeps its rows short: the reason is in the tooltip. */}
           {!compact && (
@@ -283,6 +287,7 @@ function Updated({ board }) {
  * Edit opens here once the board's rule is read; Delete asks first.
  */
 function BoardRowMenu({ board, onEdit, onDelete }) {
+  const readOnly = useBoardReadOnly();
   const [anchor, setAnchor] = useState(null);
   const { read } = useRowLeader(board);
   const definition = listEditDefinition(board, read);
@@ -321,7 +326,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           </ListItemIcon>
           <ListItemText>Open</ListItemText>
         </MenuItem>
-        {definition?.id && onEdit && (
+        {!readOnly && definition?.id && onEdit && (
           <MenuItem
             onClick={() => {
               close();
@@ -354,21 +359,23 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           </ListItemIcon>
           <ListItemText>Copy link</ListItemText>
         </MenuItem>
-        <Divider />
-        <MenuItem
-          data-testid="leaderboards-list-delete"
-          onClick={() => {
-            close();
-            onDelete(board);
-          }}
-        >
-          <ListItemIcon sx={{ color: "error.main" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ color: "error.main" }}>
-            Delete
-          </ListItemText>
-        </MenuItem>
+        {!readOnly && <Divider />}
+        {!readOnly && (
+          <MenuItem
+            data-testid="leaderboards-list-delete"
+            onClick={() => {
+              close();
+              onDelete(board);
+            }}
+          >
+            <ListItemIcon sx={{ color: "error.main" }}>
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText primaryTypographyProps={{ color: "error.main" }}>
+              Delete
+            </ListItemText>
+          </MenuItem>
+        )}
       </Menu>
     </>
   );
@@ -697,7 +704,8 @@ export default function LeaderboardsList() {
   // Hidden during the first load (the empty state brings its own button, so
   // showing this one first made the primary action jump); a slow load shows it
   // beside the retry error.
-  const showNew = !empty && !(isLoading && !slow);
+  const readOnly = useBoardReadOnly();
+  const showNew = !readOnly && !empty && !(isLoading && !slow);
   const newButton = (
     <Button
       variant="contained"
@@ -793,6 +801,7 @@ export default function LeaderboardsList() {
         </Box>
       ) : !isLoading && !boards.length ? (
         <LeaderboardsEmpty
+          readOnly={readOnly}
           onNew={() => openEditor(null)}
           onTemplate={openEditor}
         />

@@ -888,25 +888,53 @@ def serialize_benchmark_import(
     parity_job = benchmark_import.parity_job if benchmark_import.parity_job_id else None
     lock_job = benchmark_import.lock_job if benchmark_import.lock_job_id else None
     job_failure = benchmark_import.job_failure
-    if job_failure is None:
-        for linked_job in (lock_job, parity_job):
-            if (
-                linked_job is not None
-                and linked_job.state
-                in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
-                and isinstance(linked_job.failure, Mapping)
-            ):
-                job_failure = {
-                    "code": str(
-                        linked_job.failure.get("code") or "benchmark_job_failed"
+    linked_failure = next(
+        (
+            linked_job.failure
+            for linked_job in (lock_job, parity_job)
+            if linked_job is not None
+            and linked_job.state
+            in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+            and isinstance(linked_job.failure, Mapping)
+        ),
+        None,
+    )
+    if job_failure is None and linked_failure is not None:
+        job_failure = {
+            "code": str(linked_failure.get("code") or "benchmark_job_failed"),
+            "message": str(
+                linked_failure.get("message") or "Benchmark worker job failed."
+            ),
+            "stage": str(linked_failure.get("stage") or "running"),
+        }
+    if isinstance(job_failure, Mapping) and job_failure.get("message"):
+        from simulate.services.hosted_harness_read_scrub import (
+            ReadScrubContext,
+            resolve_latest_attempt_read_scrub_context,
+            scrub_text_for_read,
+        )
+
+        # A recorded failure does not say which of the jobs it came from. All values at
+        # once: a second pass would no longer match a value that the first one cut.
+        contexts = [
+            resolve_latest_attempt_read_scrub_context(linked_job)
+            for linked_job in (lock_job, parity_job)
+            if linked_job is not None
+        ]
+        job_failure = {
+            **job_failure,
+            "message": scrub_text_for_read(
+                str(job_failure["message"]),
+                ReadScrubContext(
+                    secret_values=tuple(
+                        value for ctx in contexts for value in ctx.secret_values
                     ),
-                    "message": str(
-                        linked_job.failure.get("message")
-                        or "Benchmark worker job failed."
+                    held_values_unavailable=any(
+                        ctx.held_values_unavailable for ctx in contexts
                     ),
-                    "stage": str(linked_job.failure.get("stage") or "running"),
-                }
-                break
+                ),
+            ),
+        }
     sanitized_parity: dict[str, Any] | None = None
     if isinstance(benchmark_import.parity_report, Mapping):
         sanitized_parity = dict(benchmark_import.parity_report)

@@ -2389,7 +2389,7 @@ def environment_detail(
         "evaluations": {
             "selected": selected,
             "suggested": _suggested_evals(job),
-            "results": _results(receipts),
+            "results": _results(job, receipts),
         },
         "settings": _settings(job),
         "actors_tab": _actors_tab(contract_section),
@@ -3111,16 +3111,24 @@ def _scenario_column_labels(run_test, configs) -> dict[str, str]:
     }
 
 
-def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
+def _results(
+    job: HostedHarnessJob, receipts: dict[str, HostedHarnessReceipt]
+) -> list[dict[str, Any]]:
     """Per-scenario verdicts from the accepted receipts, in the platform eval shape."""
     from simulate.services.hosted_harness_ingestion import (
         _receipt_evaluation_coverage,
         _receipt_evaluations,
         withheld_receipt,
     )
+    from simulate.services.hosted_harness_read_scrub import (
+        RESULT_SAFE_KEYS,
+        resolve_job_read_scrub_context,
+        scrub_value_for_read,
+    )
     from simulate.services.run_results_v3_scoring import HARNESS_PASSED
     from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 
+    scrub_ctx = resolve_job_read_scrub_context(job) if receipts else None
     results = []
     for receipt in receipts.values():
         body = receipt.body if isinstance(receipt.body, dict) else {}
@@ -3138,7 +3146,9 @@ def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
                 "scenario_key": receipt.scenario.scenario_key,
                 "status": status,
                 "attempt_number": receipt.attempt_number,
-                "evaluations": _receipt_evaluations(graded),
+                "evaluations": scrub_value_for_read(
+                    _receipt_evaluations(graded), scrub_ctx, safe_keys=RESULT_SAFE_KEYS
+                ),
                 "coverage": _receipt_evaluation_coverage(graded),
             }
         )

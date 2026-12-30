@@ -41,7 +41,7 @@ func LeaveOutServerTools(body []byte, req *models.ChatCompletionRequest) (drops 
 	var kept []models.Tool
 	for i, tool := range asked.Tools {
 		run := runByAnthropic(tool.Type)
-		if run == "" || called[tool.Name] {
+		if run == "" || called[req.Tools[i].Function.Name] {
 			kept = append(kept, req.Tools[i])
 			continue
 		}

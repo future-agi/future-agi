@@ -58,6 +58,7 @@ admin GET /-/orgs/{org_id}/config
 admin GET /-/orgs/{org_id}/credits
 admin GET /-/orgs/{org_id}/decisions/models
 admin GET /-/orgs/{org_id}/models
+admin GET /-/orgs/{org_id}/limits/usage
 admin GET /-/orgs/{org_id}/ratelimits/usage
 admin GET /-/orgs/{org_id}/runs/{run_id}/guard
 admin GET /-/shadow/stats
@@ -78,6 +79,7 @@ admin GET /-/metrics
 public GET /public/model-prices/v1.json
 public GET /readyz
 discovery GET /v1/.well-known/agent.json
+discovery GET /v1/limits
 discovery GET /v1/agents
 unsupported GET /v1/assistants
 unsupported GET /v1/assistants/{assistant_id}

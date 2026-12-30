@@ -128,4 +128,54 @@ describe("usage-pricing helpers", () => {
     expect(rows.map((r) => Math.round(r.share))).toEqual([58, 27, 15]);
     expect(rows[0].spend).toBeCloseTo(58, 2);
   });
+
+  it("keeps a cost that no workspace explains as the last row", () => {
+    const rows = buildWorkspaceAttribution(
+      [
+        { key: "observe_ingest_gb", estimated_cost: 10 },
+        { key: "memory_storage_gb_month", estimated_cost: 25 },
+        { key: "eval_judge_runs", estimated_cost: 5 },
+      ],
+      {
+        observe_ingest_gb: [
+          { workspace_id: "w1", workspace_name: "Production", usage: 4 },
+        ],
+        eval_judge_runs: [
+          { workspace_id: "w1", workspace_name: "Production", usage: 0 },
+        ],
+      },
+    );
+    expect(rows.map((r) => [r.name, r.spend, r.share])).toEqual([
+      ["Production", 10, 25],
+      ["Not linked to a workspace", 30, 75],
+    ]);
+  });
+
+  it.each([
+    ["null", null],
+    ["missing", undefined],
+    ["empty", ""],
+  ])("does not name a workspace when its id is %s", (_label, workspaceId) => {
+    const rows = buildWorkspaceAttribution(
+      [
+        { key: "observe_ingest_gb", estimated_cost: 40 },
+        { key: "memory_storage_gb_month", estimated_cost: 80 },
+      ],
+      {
+        observe_ingest_gb: [
+          { workspace_id: "w1", workspace_name: "Default", usage: 3 },
+          { workspace_id: workspaceId, workspace_name: "Default", usage: 1 },
+        ],
+      },
+    );
+    expect(rows).toEqual([
+      { id: "w1", name: "Default", spend: 30, share: 25 },
+      {
+        id: "unattributed",
+        name: "Not linked to a workspace",
+        spend: 90,
+        share: 75,
+      },
+    ]);
+  });
 });

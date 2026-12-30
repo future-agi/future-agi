@@ -158,6 +158,7 @@ func TestSettleMessagesThinking_IntentAndAliasReconciliation(t *testing.T) {
 			AskedLow:             true,
 			SentThinking:         true,
 			NonGemini3Level:      "",
+			SentEffort:           true,
 			FirstHadThinkingDrop: true,
 		}
 		if intent != want {

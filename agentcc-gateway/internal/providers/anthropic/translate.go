@@ -203,7 +203,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	hasSystemCacheControl := false
 	messages := models.MessagesFor(models.RouteMessages, req)
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
 				joined := joinTextParts(parts)
@@ -227,6 +227,20 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		am, err := translateMessage(msg)
 		if err != nil {
 			return nil, fmt.Errorf("translating message: %w", err)
+		}
+		// Anthropic represents OpenAI tool turns as user messages. Consecutive
+		// tool results must be one user turn, and a tool result immediately
+		// following a user turn belongs in that same turn. Keeping all blocks
+		// together preserves parallel tool calls and avoids adjacent user turns,
+		// which Anthropic rejects.
+		if am.Role == "user" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
+			previous := ar.Messages[len(ar.Messages)-1]
+			if canMergeAnthropicUserMessages(previous, am) {
+				if merged, ok := mergeAnthropicUserMessages(previous, am); ok {
+					ar.Messages[len(ar.Messages)-1] = merged
+					continue
+				}
+			}
 		}
 		ar.Messages = append(ar.Messages, am)
 	}
@@ -322,6 +336,76 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	return ar, nil
 }
 
+// mergeAnthropicUserMessages combines two translated user turns when their
+// content is a block array (the normal representation emitted by this file).
+// A quoted legacy string is promoted to a text block so a tool result can still
+// be coalesced without changing its visible content. Unknown content is left as
+// separate messages rather than being discarded.
+func canMergeAnthropicUserMessages(left, right anthropicMessage) bool {
+	// Preserve explicit prompt-cache boundaries between ordinary user turns.
+	// Tool results still merge across those boundaries, and ordinary adjacent
+	// turns without cache markers are coalesced for Anthropic's role contract.
+	if hasAnthropicCacheControl(left) || hasAnthropicCacheControl(right) {
+		return hasAnthropicToolResult(left) || hasAnthropicToolResult(right)
+	}
+	return true
+}
+
+func hasAnthropicCacheControl(msg anthropicMessage) bool {
+	blocks, ok := anthropicContentBlocks(msg.Content)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return len(block.CacheControl) > 0 })
+}
+
+func hasAnthropicToolResult(msg anthropicMessage) bool {
+	blocks, ok := anthropicContentBlocks(msg.Content)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return block.Type == "tool_result" })
+}
+
+func mergeAnthropicUserMessages(left, right anthropicMessage) (anthropicMessage, bool) {
+	leftBlocks, ok := anthropicContentBlocks(left.Content)
+	if !ok {
+		return anthropicMessage{}, false
+	}
+	rightBlocks, ok := anthropicContentBlocks(right.Content)
+	if !ok {
+		return anthropicMessage{}, false
+	}
+	blocks := make([]anthropicContentBlock, 0, len(leftBlocks)+len(rightBlocks))
+	blocks = append(blocks, leftBlocks...)
+	blocks = append(blocks, rightBlocks...)
+	content, err := json.Marshal(blocks)
+	if err != nil {
+		return anthropicMessage{}, false
+	}
+	left.Content = content
+	return left, true
+}
+
+func anthropicContentBlocks(raw json.RawMessage) ([]anthropicContentBlock, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return []anthropicContentBlock{}, true
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var blocks []anthropicContentBlock
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, false
+		}
+		return blocks, true
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return []anthropicContentBlock{{Type: "text", Text: text}}, true
+	}
+	return nil, false
+}
+
 func translateMessage(msg models.Message) (anthropicMessage, error) {
 	am := anthropicMessage{
 		Role: msg.Role,
@@ -332,7 +416,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		am.Role = "user"
 		block := anthropicContentBlock{
 			Type:         "tool_result",
-			ToolUseID:    msg.ToolCallID,
+			ToolUseID:    common.SanitizeToolID(msg.ToolCallID),
 			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
@@ -375,7 +459,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 
 			blocks = append(blocks, anthropicContentBlock{
 				Type:  "tool_use",
-				ID:    tc.ID,
+				ID:    common.SanitizeToolID(tc.ID),
 				Name:  tc.Function.Name,
 				Input: input,
 
@@ -413,13 +497,16 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
 // OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
+// Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
 // Anthropic: [{"type":"text","text":"..."}, {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}]
 //
 //	[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"..."}}]
+//	[{"type":"document","source":{"type":"url","url":"https://example.com/invoice.pdf"}}]
 //
 // A file part whose file_data is an inline data: URI for a PDF or an image maps
-// onto an Anthropic base64 document or image block (see inlineFileBlock). Any
-// other file part keeps the file_id handling.
+// onto an Anthropic base64 document or image block (see inlineFileBlock), and one
+// with an http(s) file_url onto a document block with that address. Any other
+// file part keeps the file_id handling.
 func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 	if len(content) == 0 {
 		return nil
@@ -440,6 +527,7 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
+			FileURL  string `json:"file_url"`
 			Format   string `json:"format"`
 		} `json:"file"`
 	}
@@ -491,6 +579,15 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			if block := inlineFileBlock(p.File.FileData, p.File.Format); block != nil {
 				block.CacheControl = cc
 				blocks = append(blocks, *block)
+				continue
+			}
+			// A link is a document: https://platform.claude.com/docs/en/build-with-claude/pdf-support
+			if link := models.FileLink(p.File.FileURL); link != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:         "document",
+					Source:       &imageSource{Type: "url", URL: link},
+					CacheControl: cc,
+				})
 				continue
 			}
 			if p.File.FileID == "" {

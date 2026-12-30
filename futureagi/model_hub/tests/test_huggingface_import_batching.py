@@ -7,8 +7,20 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from model_hub.models.choices import SourceChoices
 from model_hub.views.utils import hugginface as hf
+
+
+@pytest.fixture(autouse=True)
+def _first_run():
+    """No other run of the import stored a cell; these tests use no database."""
+    with (
+        patch.object(hf, "_stored_huggingface_cells", return_value={}),
+        patch.object(hf, "_cells_stored_as_errors", return_value=[]),
+    ):
+        yield
 
 
 def test_process_huggingface_dataset_hoists_lookups_and_bulk_creates_cells() -> None:
@@ -137,7 +149,7 @@ def test_process_huggingface_dataset_flushes_in_bounded_row_chunks() -> None:
 
     chunk_sizes: list[int] = []
 
-    def _record_bulk_create(cells, *, batch_size=None):
+    def _record_bulk_create(cells, *, batch_size=None, ignore_conflicts=False):
         chunk_sizes.append(len(cells))
         return cells
 
@@ -243,7 +255,7 @@ def test_process_huggingface_dataset_mid_stream_error_flushes_pending_and_marks_
 
     flushed_batches: list[list[Any]] = []
 
-    def _record_bulk_create(cells, *, batch_size=None):
+    def _record_bulk_create(cells, *, batch_size=None, ignore_conflicts=False):
         flushed_batches.append(list(cells))
         return cells
 

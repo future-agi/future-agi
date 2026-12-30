@@ -9,6 +9,7 @@ from django.db.models.functions import Round
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
 from model_hub.utils.not_measured import is_not_measured, merge_not_measured_rows
 from simulate.utils.llm import get_credentials_for_model
+from tfc.utils.optimiser_limits import count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
 from simulate.constants.agent_prompt_optimiser import (
@@ -325,10 +326,18 @@ def store_optimization_results(
 def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
     """
     Runs the agent prompt optimiser and stores the results.
+
+    Raises:
+        OptimiserSettingsError: the stored settings are outside the limits. The
+            Temporal task turns it into a non-retryable error.
     """
     from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
 
     prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
+    # Checked before any data is read.
+    count_optimiser_trials(
+        prompt_optimiser_run.optimiser_type, prompt_optimiser_run.configuration or {}
+    )
     try:
         from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
     except ImportError:

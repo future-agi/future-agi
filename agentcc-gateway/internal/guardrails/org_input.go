@@ -97,7 +97,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
 	owned.Action = input.Action
+	owned.RewriteResponse = input.RewriteResponse
 	owned.InspectionOnly = input.InspectionOnly
+	owned.StreamRedact = input.StreamRedact
 	owned.SentFields = input.SentFields // no check writes into it
 	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
@@ -107,6 +109,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 			owned.Response.Choices[i].MessageTexts = slices.Clone(input.Response.Choices[i].MessageTexts)
 		}
 	}
+	owned.responseProjection = input.responseProjection
 	return &owned, nil
 }
 
@@ -133,9 +136,19 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 		return &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}
 	}
 	owned.Action = action
+	owned.RewriteResponse = input != nil && input.RewriteResponse
+	owned.InspectionOnly = input != nil && input.InspectionOnly
+	owned.StreamRedact = input != nil && input.StreamRedact
+	if input != nil {
+		owned.responseProjection = input.responseProjection
+	}
 	var beforeRequest, beforeResponse []byte
 	var before definitions
 	mutates := willMutateInput(g, action)
+	if input != nil && input.InspectionOnly && action != ActionBlock && mutates &&
+		input.responseProjection != nil && *input.responseProjection != nil && owned.Response != nil {
+		owned.Response.Choices = (*input.responseProjection).Choices
+	}
 	if mutates {
 		before = definitionsOf(owned.Request)
 		if owned.Request != nil {
@@ -174,9 +187,13 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			after, _ := json.Marshal(owned.Response.Choices)
 			changed := !bytes.Equal(beforeResponse, after)
 			cr.InputRewritten = cr.InputRewritten || changed
-			if !input.InspectionOnly {
-				input.Response.Choices = owned.Response.Choices
-				if changed {
+			if changed {
+				if input.InspectionOnly && input.responseProjection != nil {
+					*input.responseProjection = mergeCheckResponseProjection(input.Response, *input.responseProjection, owned.Response)
+				} else {
+					input.Response.Choices = owned.Response.Choices
+				}
+				if !input.InspectionOnly {
 					rewroteWire = true
 				}
 			}

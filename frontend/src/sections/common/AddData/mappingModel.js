@@ -133,9 +133,10 @@ export function startStateSummary(state) {
   return keys.length ? keys.join(", ") : "empty";
 }
 
-/** `support-agent · 4 spans · 2.1 s · OK` from a trace read. */
+/** `support-agent · 4 spans · 2.1 s · OK` from a trace read; null where only
+ * the first spans came, whose figures are not those of the trace. */
 export function traceItemLabel(read) {
-  if (!read) return null;
+  if (!read || read.spans_truncated) return null;
   const name =
     read.trace?.name ??
     read.observation_spans?.[0]?.observation_span?.name ??

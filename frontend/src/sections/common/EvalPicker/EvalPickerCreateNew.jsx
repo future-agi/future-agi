@@ -198,6 +198,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   // W1-4: the judge may answer N/A (saved on the template as allow_na).
   const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [decisionMapping, setDecisionMapping] = useState({});
   const [agentMode, setAgentMode] = useState("agent");
   const [description, setDescription] = useState("");
@@ -925,6 +927,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     ? !!name.trim() && selectedChildren.length > 0
     : !!draftId &&
       !decision.blockedReason &&
+      !choiceError &&
       name.trim() &&
       (evalType === "code"
         ? code.trim()
@@ -935,6 +938,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     if (!isComposite && !draftId)
       return "Draft not ready yet, please try again";
     if (!isComposite && decision.blockedReason) return decision.blockedReason;
+    if (!isComposite && choiceError) return choiceError;
     if (!name.trim()) return "Name is required";
     if (isComposite) {
       if (selectedChildren.length === 0) {
@@ -1427,6 +1431,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                       onOutputTypeChange={handleOutputTypeChange}
                       choiceScores={choiceScores}
                       onChoiceScoresChange={handleChoiceScoresChange}
+                      onChoiceErrorChange={setChoiceError}
                       passThreshold={passThreshold}
                       onPassThresholdChange={handlePassThresholdChange}
                     />

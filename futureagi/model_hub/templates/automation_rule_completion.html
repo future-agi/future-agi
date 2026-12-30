@@ -21,6 +21,7 @@
       The rule run hit an error. The queue was not modified for the failing batch.
     {% else %}
       Triggered by {{ triggered_by_name }}. Items are in <strong style="color:#fafafa;">{{ queue_name }}</strong> and ready for annotators.
+      {% if more_waiting %}This run reached its limit and more items may be waiting. The next run continues with them.{% endif %}
     {% endif %}
   </p>
 

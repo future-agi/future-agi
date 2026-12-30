@@ -43,6 +43,7 @@ func (p *Plugin) priceModality(rc *models.RequestContext, a *models.Attempt) (us
 // On the organization's own key a call that reports its tokens is recorded at them, when
 // that is how the model is priced: the table has only some sizes and qualities, and "auto"
 // is none of them. Where somebody pays the cost to us (recordedOnly), the table alone says it.
+// An svg costs what its picture and the model that wrote it used (svgCost).
 func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float64, models.CostSource, bool) {
 	if vendor := p.reportedVendor(rc); vendor != "" && rc.ImageResponse != nil {
 		if extra := rc.ImageResponse.ReportedCostExtra(); len(extra) > 0 {
@@ -84,14 +85,25 @@ func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float6
 		if textIn, imageIn, textOut, imageOut, ok := rc.ImageResponse.Usage.Split(); ok {
 			used := modeldb.ImageTokens{TextIn: textIn, ImageIn: imageIn, TextOut: textOut, ImageOut: imageOut}
 			if usd, ok := db.ImageTokenCost(a.Model, used); ok {
-				return usd, models.CostSourceModelDB, true
+				return usd + p.svgCost(rc, a, db), models.CostSourceModelDB, true
 			}
 		}
 	}
 	if price, ok := db.ImagePrice(a.Model, size, quality); ok {
-		return float64(n) * price, models.CostSourceModelDB, true
+		return float64(n)*price + p.svgCost(rc, a, db), models.CostSourceModelDB, true
 	}
 	return 0, models.CostSourceUnpriced, false
+}
+
+// svgCost is the price of the tokens that the answer reports for the model that wrote its
+// svg, on the organization's own key. It is 0 without them, and for a model without a price.
+func (p *Plugin) svgCost(rc *models.RequestContext, a *models.Attempt, db *modeldb.ModelDB) float64 {
+	author, input, output, ok := rc.ImageResponse.SVGUsage()
+	if !ok || !recordedOnly(rc, a) {
+		return 0
+	}
+	usd, _ := db.CalculateProviderCostAt(author, a.Provider, p.priceTableName(rc, a.Provider), input, output, modeldb.CostOptions{}, billingTime(rc))
+	return usd
 }
 
 // rerankCost is the request's search units times the per-query price, or

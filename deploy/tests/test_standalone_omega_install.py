@@ -12,12 +12,16 @@ from __future__ import annotations
 import base64
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import unittest
 from pathlib import Path
 
@@ -51,6 +55,14 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_DOCKER_CALLS"], "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\\n")
 images = os.environ["FAKE_IMAGES"].split()
+if os.environ.get("FAKE_STOP") and os.environ["FAKE_STOP"] in " ".join(args):
+    # Ctrl-C reaches every process of the terminal.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    os.killpg(os.getpgrp(), signal.SIGINT)
+if "build" in args[:2]:
+    with open(".env", "a", encoding="utf-8") as env:
+        env.write(os.environ.get("FAKE_EDIT", ""))
+    sys.exit(0 if os.environ.get("FAKE_BUILDS") else 1)
 if args[:1] == ["info"]:
     print("{}" if "--format" in args and "json" in " ".join(args) else "17179869184")
 elif args[:2] == ["compose", "version"]:
@@ -105,10 +117,6 @@ elif args[:2] == ["compose", "config"]:
         if name := re.search(r"env_file: (\\S+)", text):
             if not os.path.exists(name[1]):
                 refuse(f"env file {os.path.abspath(name[1])} not found: stat")
-    if os.environ.get("FAKE_STOP") and "--quiet" in args:
-        # Ctrl-C reaches every process of the terminal.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        os.killpg(os.getpgrp(), signal.SIGINT)
     if omega and not all(map(setting, needed)):
         refuse("required variable of the overlay is missing a value")
     services = {"app": {"image": "futureagi/standalone:local"}}
@@ -120,6 +128,10 @@ elif args[:2] == ["compose", "config"]:
     project = setting("COMPOSE_PROJECT_NAME", "futureagi")
     if os.environ.get("FAKE_ODD_CONFIG"):
         print("name:", project)
+    elif args[2:] == []:
+        print("services:")
+        for name, service in services.items():
+            print(f"  {name}:\\n    image: {service['image']}")
     elif args[2:] == ["--format", "json"]:
         print(json.dumps({"name": project, "services": services}, indent=2))
 elif args[:1] == ["ps"] or args[:2] == ["volume", "ls"] or "down" in args:
@@ -477,21 +489,167 @@ class WithOmegaTests(unittest.TestCase):
                         )
                         self.assertNotIn("cannot read the stack", self.output)
                         self.assertNotIn("Before you start the stack", self.output)
-                        self.assertIn("docker-compose.omega.", self.settings()["COMPOSE_FILE"])
-                        # The stand-in builds nothing, so the build is the next stop.
-                        self.assertEqual(
-                            result.returncode == 0, flags == ("--no-up",), self.output
-                        )
+                        if flags == ("--no-up",):
+                            self.assertEqual(result.returncode, 0, self.output)
+                            self.assertIn(
+                                "docker-compose.omega.", self.settings()["COMPOSE_FILE"]
+                            )
+                        else:
+                            # The stand-in builds nothing, so the build is the next stop.
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn("Building futureagi/", self.output)
 
     def test_a_run_that_is_stopped_while_compose_reads_goes_back(self) -> None:
         text = "# mine\nFRONTEND_PORT=3100\n"
         self.env_file.write_text(text)
         result = self.install(
-            "--no-up", images=(EE_IMAGE, CONSOLE_IMAGE), shell={"FAKE_STOP": "1"}
+            "--no-up", images=(EE_IMAGE, CONSOLE_IMAGE), shell={"FAKE_STOP": "config --quiet"}
         )
         self.assertEqual(result.returncode, -signal.SIGINT, self.output)
         self.assertEqual(self.env_file.read_text(), text)
         self.assertFalse((self.checkout / ".futureagi-omega").exists())
+
+    def reads_the_stack(self) -> bool:
+        """Whether a later `docker compose` command of the customer works."""
+        return self.run_script("-c", "docker compose config").returncode == 0
+
+    def test_a_run_that_ends_before_the_start_goes_back(self) -> None:
+        # Compose reads this file only with a version, which a source build writes last.
+        (self.checkout / "docker-compose.override.yml").write_text(
+            "# image: a:${FUTURE_AGI_VERSION:?which version}\n"
+        )
+        executor = self.checkout / "futureagi/code-executor/Dockerfile"
+        executor.parent.mkdir(parents=True)
+        executor.write_text("ARG CODE_EXECUTOR_BASE=a:1\n")
+        app = "futureagi/standalone:local"
+        text = "# mine\nCODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n\n"
+        version = "FUTURE_AGI_VERSION=local\n"
+        source, distributed = "--from-source", "--distributed"
+        stop, builds = {"FAKE_STOP": "build"}, {"FAKE_BUILDS": "1"}
+        for flags, before, images, shell, code, said in (
+            ((source,), text, (), {}, 1, "Building futureagi/future-agi:local failed"),
+            ((source, distributed), text, (), {}, 1, "future-agi:local failed"),
+            ((source,), text, (), stop, -signal.SIGINT, "Building images"),
+            # The build is good, but a published image cannot be had.
+            ((source,), text, (), builds, 1, "is not built yet"),
+            ((), text + version, (), {}, 1, "is not built yet"),
+            ((), text + version, (app,), {}, 1, "build omega-gateway failed"),
+            ((), text + version, (app,), stop, -signal.SIGINT, "Starting the stack"),
+            ((distributed,), text + version, (app,), {}, 1, "compose build failed"),
+        ):
+            with self.subTest(flags=flags, images=images, shell=shell):
+                self.env_file.write_text(before)
+                result = self.install(
+                    "--skip-sandbox-profile",
+                    *flags,
+                    images=(EE_IMAGE, CONSOLE_IMAGE, *images),
+                    shell=shell,
+                )
+                self.assertEqual(result.returncode, code, self.output)
+                self.assertIn(said, self.output)
+                self.assertIn("Nothing was started, and .env is as it was", self.output)
+                self.assertNotIn("lists Omega", self.output)
+                self.assertFalse([c for c in self.docker_calls() if "up" in c])
+                self.assertEqual(self.env_file.read_text(), before)
+                self.assertFalse((self.checkout / ".futureagi-omega").exists())
+        self.assertTrue(self.reads_the_stack(), self.output)
+
+    def test_ctrl_c_at_the_account_question_goes_back(self) -> None:
+        text = "CODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n"
+        self.env_file.write_text(text)
+        for typed in (b"\x03", b"me@example.com\rMe\rsecret\x03"):
+            with self.subTest(typed=typed):
+                output, status, echo = self.type_at("Email", typed)
+                self.assertEqual(status, -signal.SIGINT, output)
+                self.assertIn("Nothing was started, and .env is as it was", output)
+                self.assertEqual(self.env_file.read_text(), text)
+                self.assertFalse((self.checkout / ".futureagi-omega").exists())
+                self.assertTrue(echo, "the terminal no longer shows what is typed")
+
+    def type_at(self, question: str, typed: bytes) -> tuple[str, int, bool]:
+        """Runs the installer on a terminal. Returns what it showed, how it ended
+        and whether the terminal still shows what is typed."""
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key != "CI" and not key.startswith(("OMEGA_", "COMPOSE_", "FAGI_", "FI_"))
+        }
+        env.update(
+            PATH=f"{self.shims}{os.pathsep}{os.environ['PATH']}",
+            FAKE_IMAGES=f"{EE_IMAGE} {CONSOLE_IMAGE}",
+            FAKE_DOCKER_CALLS=str(self.calls_file),
+        )
+        command = ["./bin/install", "--with-omega", "--skip-sandbox-profile"]
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(self.checkout)
+            os.execve("/bin/bash", ["/bin/bash", *command], env)
+        self.addCleanup(os.close, terminal)
+        shown, keys, deadline = b"", [bytes([key]) for key in typed], time.time() + 120
+        asked = False
+        while time.time() < deadline:
+            ready, _, _ = select.select([terminal], [], [], 0.2)
+            if ready:
+                try:
+                    shown += os.read(terminal, 65536)
+                except OSError:  # Linux says so when the other side is closed.
+                    break
+                asked = asked or question.encode() in shown
+            elif asked and keys:
+                # One at a time, as somebody types: each question takes its own.
+                os.write(terminal, keys.pop(0))
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                break
+        else:
+            os.kill(pid, signal.SIGKILL)
+        if not done:
+            _, status = os.waitpid(pid, 0)
+        echo = bool(termios.tcgetattr(terminal)[3] & termios.ECHO)
+        return shown.decode(errors="replace"), os.waitstatus_to_exitcode(status), echo
+
+    def test_what_somebody_else_wrote_during_the_build_stays(self) -> None:
+        executor = self.checkout / "futureagi/code-executor/Dockerfile"
+        executor.parent.mkdir(parents=True)
+        executor.write_text("ARG CODE_EXECUTOR_BASE=a:1\n")
+        self.env_file.write_text("CODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n")
+        # The second one ends after the installer wrote its tags to .env.
+        for shell in ({}, {"FAKE_BUILDS": "1"}):
+            with self.subTest(shell=shell):
+                result = self.install(
+                    "--from-source",
+                    "--skip-sandbox-profile",
+                    images=(EE_IMAGE, CONSOLE_IMAGE),
+                    shell={"FAKE_EDIT": "MINE=1\n", **shell},
+                )
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn("stays as it is now and lists Omega", self.output)
+                self.assertEqual(self.settings()["MINE"], "1")
+                self.assertIn("docker-compose.omega.", self.settings()["COMPOSE_FILE"])
+                for name in KEY_SETTINGS:
+                    self.assertTrue(Path(self.settings()[name]).is_file(), name)
+
+    def test_once_the_stack_starts_the_settings_stay(self) -> None:
+        # Its volumes are made with the passwords in .env.
+        for flags in ((), ("--distributed",)):
+            with self.subTest(flags=flags):
+                self.env_file.write_text(
+                    "CODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n"
+                    "FUTURE_AGI_VERSION=local\n"
+                )
+                apps = ("futureagi/standalone:local", "futureagi/future-agi:local")
+                result = self.install(
+                    "--skip-sandbox-profile",
+                    *flags,
+                    images=(EE_IMAGE, CONSOLE_IMAGE, *apps),
+                    shell={"FAKE_BUILDS": "1"},
+                )
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertTrue([c for c in self.docker_calls() if "up" in c])
+                self.assertIn(".env lists Omega from here on", self.output)
+                self.assertNotIn("Nothing was started", self.output)
+                self.assertIn("docker-compose.omega.", self.settings()["COMPOSE_FILE"])
+                self.assertTrue(self.reads_the_stack(), self.output)
 
     def test_a_variable_in_the_list_of_files_is_read_as_compose_does(self) -> None:
         images = (EE_IMAGE, CONSOLE_IMAGE)

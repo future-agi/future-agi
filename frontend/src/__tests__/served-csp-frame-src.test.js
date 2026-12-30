@@ -66,6 +66,25 @@ describe("served CSP frame-src", () => {
   });
 });
 
+describe("served CSP connect-src", () => {
+  // A knowledge base file is downloaded with the person's sign-in and previewed
+  // from its blob: URL, which the preview reads with fetch (PdfPreviewDrawer).
+  // `http:`, `https:` and `'self'` do not cover blob:.
+  it("lets the file preview read a downloaded blob in every served policy", () => {
+    const policies = [...vercelPolicies(), nginxPolicy(), devPolicy()];
+    expect(policies.length).toBeGreaterThan(2);
+    policies.forEach((csp) =>
+      expect(sources(csp, "connect-src")).toContain("blob:"),
+    );
+  });
+
+  it("keeps the Helm chart's copy of the header file identical", () => {
+    expect(
+      read("../deploy/helm/futureagi/files/frontend/security-headers.conf"),
+    ).toBe(read("security-headers.conf"));
+  });
+});
+
 describe("served CSP img-src and media-src", () => {
   // A self-hosted install starts on http://localhost:3000 with its API on
   // http://localhost:8000, which serves the Hub's Readme and publisher

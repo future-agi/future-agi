@@ -658,6 +658,27 @@ def test_a_report_says_that_its_restore_left_the_entry_off(world):
     assert answer["publisherDeleted"] is False
 
 
+def test_a_second_report_does_not_make_an_unlisted_entry_public(world):
+    _unlisted_then_removed(world)
+    first, second = (
+        Report.objects.create(
+            entry=Entry.objects.get(), reason="other", details="It sends mail."
+        )
+        for _ in range(2)
+    )
+    reports = "/omega-hub/v1/review/reports"
+    _done(world.a, f"{reports}/{first.pk}/resolve", action="restore")
+    assert Entry.objects.get().status == "unlisted"
+    late = world.b.post(
+        f"{reports}/{second.pk}/resolve", {**WHY, "action": "restore"}, format="json"
+    )
+    assert late.status_code == 409, late.content
+    assert "publisher had unlisted it" in late.json()["error"]["message"]
+    assert Entry.objects.get().status == "unlisted"
+    second.refresh_from_db()
+    assert second.status == "open"
+
+
 def test_the_steps_for_a_version_and_an_upload(world):
     publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
     version = Version.objects.get()
