@@ -170,11 +170,8 @@ def _derive_posture(
     provider: Mapping[str, Any] | None,
 ) -> str:
     """Deterministically derive the connector trust posture."""
-    cred = (
-        server_entry.get("credential")
-        if isinstance(server_entry.get("credential"), Mapping)
-        else {}
-    )
+    raw_cred = server_entry.get("credential")
+    cred: Mapping[str, Any] = raw_cred if isinstance(raw_cred, Mapping) else {}
     cred_mode = str(cred.get("mode") or "").strip().lower()
     cred_kind = str(cred.get("kind") or "").strip().lower()
     cred_ref = str(cred.get("ref") or "").strip()
@@ -266,11 +263,8 @@ def _resolve_connection(
     gateway_synced: bool,
 ) -> dict[str, Any]:
     """Compute live secret-free connection state, scope, and permissions."""
-    cred = (
-        server_entry.get("credential")
-        if isinstance(server_entry.get("credential"), Mapping)
-        else {}
-    )
+    raw_cred = server_entry.get("credential")
+    cred: Mapping[str, Any] = raw_cred if isinstance(raw_cred, Mapping) else {}
     cred_mode = str(cred.get("mode") or "").strip().lower()
     scope = "personal" if cred_mode == "per_user" else "workspace"
     is_admin = may_change_gateway(user, org)
@@ -539,10 +533,9 @@ def _resolve_tools(
             if _matches_any(server_id, name, also_tools):
                 access = "ask"
             else:
-                annotations = (
-                    item.get("annotations")
-                    if isinstance(item.get("annotations"), Mapping)
-                    else {}
+                raw_annotations = item.get("annotations")
+                annotations: Mapping[str, Any] = (
+                    raw_annotations if isinstance(raw_annotations, Mapping) else {}
                 )
                 is_read_only = (
                     annotations.get("readOnlyHint") is True
@@ -556,10 +549,9 @@ def _resolve_tools(
             if _matches_any(server_id, name, also_tools):
                 access = "ask"
             else:
+                raw_annotations = item.get("annotations")
                 annotations = (
-                    item.get("annotations")
-                    if isinstance(item.get("annotations"), Mapping)
-                    else {}
+                    raw_annotations if isinstance(raw_annotations, Mapping) else {}
                 )
                 access = (
                     "allow" if annotations.get("destructiveHint") is False else "ask"

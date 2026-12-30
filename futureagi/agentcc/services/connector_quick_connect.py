@@ -332,7 +332,8 @@ def _missing_url_variable_fields(
     names = sorted(referenced | {k for k in raw_vars if k.lower() != "connectorshost"})
     missing: list[dict[str, Any]] = []
     for name in names:
-        spec = raw_vars.get(name) if isinstance(raw_vars.get(name), Mapping) else {}
+        raw_spec = raw_vars.get(name)
+        spec: Mapping[str, Any] = raw_spec if isinstance(raw_spec, Mapping) else {}
         default = spec.get("default")
         val = supplied.get(name)
         if isinstance(val, str) and val.strip():
@@ -355,13 +356,11 @@ def _missing_url_variable_fields(
 
 
 def _api_key_fields(provider: Mapping[str, Any]) -> list[dict[str, Any]]:
-    auth = provider.get("auth") if isinstance(provider.get("auth"), Mapping) else {}
-    cred = (
-        provider.get("credential")
-        if isinstance(provider.get("credential"), Mapping)
-        else {}
-    )
-    parts = auth.get("credentialParts") if isinstance(auth, Mapping) else None
+    raw_auth = provider.get("auth")
+    auth: Mapping[str, Any] = raw_auth if isinstance(raw_auth, Mapping) else {}
+    raw_cred = provider.get("credential")
+    cred: Mapping[str, Any] = raw_cred if isinstance(raw_cred, Mapping) else {}
+    parts = auth.get("credentialParts")
     fields: list[dict[str, Any]] = []
     if isinstance(parts, list):
         for idx, part in enumerate(parts):
@@ -909,8 +908,18 @@ def _quick_connect_dcr(
                 mcp["virtual_servers"] = virtual_dict
                 config.mcp = mcp
 
+        if found is None:
+            raise QuickConnectError(
+                "dcr_unavailable",
+                "OAuth discovery did not return a registration host.",
+                status=502,
+            )
+        discovered_host = found
+
         def push(config: AgentccOrgConfig) -> bool:
-            connect.confirm_registration_host(org, server_id, found, actor=user)
+            connect.confirm_registration_host(
+                org, server_id, discovered_host, actor=user
+            )
             return bool(config_push.push_org_config(str(org.pk), config))
 
         with connector_server_addition():
