@@ -7754,9 +7754,11 @@ class EvalUsageStatsView(APIView):
     are not usage but stay in the eval logs (task logs, template eval logs);
     an in-flight run counts once it succeeds. ``error_count`` is therefore 0
     for compatibility. ``pass_rate`` is calculated from the pass/fail verdicts
-    in the successful runs in the selected period. A score evaluator returns no
-    verdict of its own: its scores are judged by its current pass threshold.
+    in the successful runs in the selected period.
     """
+
+    # A score evaluator returns no verdict of its own: its scores are judged
+    # by its current pass threshold.
 
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
