@@ -330,7 +330,16 @@ func TestAStreamThatIsRedactedTakesTurns(t *testing.T) {
 	rt, client := flushRoutes()[0], &flushClient{}
 	turns := func() float64 { return turnsOf("ended", "overdue", "open", "held") }
 	plugin, before := &endWaits{client: client, last: words - 1}, turns()
-	flushGateway(t, rt, nil, client, func(func(string)) string { return rt.start + rt.texts(0, words) + rt.end }, []pipeline.Plugin{plugin},
+	flushGateway(t, rt, nil, client, func(write func(string)) string {
+		write(rt.texts(0, 1)) // the stream opens with text
+		for end := time.Now().Add(3 * time.Second); turns() == before && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		if turns() == before {
+			t.Error("no turn after the first chunk")
+		}
+		return rt.texts(1, words) + rt.end
+	}, []pipeline.Plugin{plugin},
 		func(c *config.Config, static map[string]guardrails.Guardrail) {
 			check := streamResponseRedactor{}
 			static[check.Name()] = check

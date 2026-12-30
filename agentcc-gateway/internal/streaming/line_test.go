@@ -62,7 +62,7 @@ func TestAStreamThatWithholdsItsTextGivesWay(t *testing.T) {
 		log := &flushLog{}
 		f := NewFlusher(log, Stream{})
 		f.line = lineWithoutUsher()
-		f.Withheld()
+		f.Withheld(1)
 		go f.Rest()
 		synctest.Wait()
 		x := f.line.take(time.Now())
@@ -147,10 +147,10 @@ func TestStreamsWhoseClientsLeftEndOneByOne(t *testing.T) {
 }
 
 // kindsOf relays events of these sizes, one a turn, and says what the stream was each time.
-func kindsOf(f *Flusher, sizes ...int) string {
+func kindsOf(f *Flusher, event func(int), sizes ...int) string {
 	var got []string
 	for _, size := range sizes {
-		f.Sent(size)
+		event(size)
 		go f.Rest()
 		synctest.Wait()
 		x := f.line.take(time.Now())
@@ -169,22 +169,25 @@ func flusherIn(l *line, held func() bool) *Flusher {
 }
 
 func TestWhatAStreamIsInTheLine(t *testing.T) {
-	yes := func() bool { return true }
+	yes, sent := func() bool { return true }, (*Flusher).Sent
 	for _, tc := range []struct {
 		name  string
 		held  func() bool
+		event func(*Flusher, int)
 		sizes []int
 		want  string
 	}{
-		{"never held", nil, []int{100, 70 << 10, 100}, "open open open"},
-		{"no longer held", func() bool { return false }, []int{100, 100}, "open open"},
-		{"held", yes, []int{100, 60 << 10, 5 << 10, 100}, "small small large large"},
+		{"never held", nil, sent, []int{100, 70 << 10, 100}, "open open open"},
+		{"no longer held", func() bool { return false }, sent, []int{100, 100}, "open open"},
+		{"held", yes, sent, []int{100, 60 << 10, 5 << 10, 100}, "small small large large"},
+		{"held, and withheld", yes, (*Flusher).Withheld, []int{100, 60 << 10, 5 << 10, 100}, "small small large large"},
 		// It has a part of the memory for answers until the small event after the large one.
-		{"held, with large events", yes, []int{100, 70 << 10, 100, 100, 70 << 10, 70 << 10, 100, 100}, "small open open large open open open large"},
+		{"held, with large events", yes, sent, []int{100, 70 << 10, 100, 100, 70 << 10, 70 << 10, 100, 100}, "small open open large open open open large"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				if got := kindsOf(flusherIn(lineWithoutUsher(), tc.held), tc.sizes...); got != tc.want {
+				f := flusherIn(lineWithoutUsher(), tc.held)
+				if got := kindsOf(f, func(size int) { tc.event(f, size) }, tc.sizes...); got != tc.want {
 					t.Errorf("got  %s\nwant %s", got, tc.want)
 				}
 			})
@@ -194,8 +197,8 @@ func TestWhatAStreamIsInTheLine(t *testing.T) {
 
 // round is one turn of f: an event, a wait in the line, and then one for the provider. It
 // says whether f was overdue when it went on.
-func round(f *Flusher, size int, inLine, provider time.Duration) (late bool) {
-	f.Sent(size)
+func round(f *Flusher, event func(int), size int, inLine, provider time.Duration) (late bool) {
+	event(size)
 	go f.Rest()
 	time.Sleep(inLine)
 	synctest.Wait()
@@ -215,7 +218,7 @@ func TestTheStreamOfASlowProviderIsNotOverdue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := flusherIn(lineWithoutUsher(), func() bool { return true })
 		for i := range 160 {
-			if round(f, 100, 300*time.Millisecond, time.Second) {
+			if round(f, f.Sent, 100, 300*time.Millisecond, time.Second) {
 				t.Fatalf("overdue at event %d", i)
 			}
 		}
@@ -225,25 +228,30 @@ func TestTheStreamOfASlowProviderIsNotOverdue(t *testing.T) {
 // Its provider is always ahead. When it has waited for 20 seconds it stays overdue until it
 // has had its 16 KiB, not only for one event.
 func TestAnOverdueStreamGetsOn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f, events := flusherIn(lineWithoutUsher(), func() bool { return true }), 0
-		for !round(f, 100, 500*time.Millisecond, time.Millisecond) {
-			if events++; events > 50 {
-				t.Fatal("it waited for 25 seconds and is not overdue")
-			}
-		}
-		if events < 38 {
-			t.Errorf("overdue after %d waits of half a second", events)
-		}
-		for events++; f.fed < enough-100; events++ {
-			if !round(f, 100, 20*time.Millisecond, time.Millisecond) {
-				t.Fatalf("no longer overdue after %d of %d bytes", f.fed, enough)
-			}
-		}
-		if round(f, 100, 20*time.Millisecond, 0) {
-			t.Error("still overdue when it has had enough")
-		}
-	})
+	for name, event := range map[string]func(*Flusher, int){"relayed": (*Flusher).Sent, "withheld": (*Flusher).Withheld} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, events := flusherIn(lineWithoutUsher(), func() bool { return true }), 1
+				next := func(size int) { event(f, size) }
+				for ; !round(f, next, 100, 500*time.Millisecond, time.Millisecond); events++ {
+					if events > 50 {
+						t.Fatal("it waited for 25 seconds and is not overdue")
+					}
+				}
+				if events < 39 {
+					t.Errorf("overdue after %d waits of half a second", events)
+				}
+				for ; events*100 < enough-100; events++ {
+					if !round(f, next, 100, 20*time.Millisecond, time.Millisecond) {
+						t.Fatalf("no longer overdue after %d of %d bytes", events*100, enough)
+					}
+				}
+				if round(f, next, 100, 20*time.Millisecond, 0) {
+					t.Error("still overdue when it has had enough")
+				}
+			})
+		})
+	}
 }
 
 func TestAStreamAloneNeverWaits(t *testing.T) {

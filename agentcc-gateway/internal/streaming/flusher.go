@@ -19,7 +19,7 @@ type Flusher struct {
 
 	line    *line
 	turn    turn
-	relayed int           // bytes, in all
+	relayed int           // bytes, in all, with those withheld
 	fed     int           // of relayed, since waited began again
 	waited  time.Duration // in the line, less the time out of it since then
 	left    time.Time     // the line, the last time
@@ -63,9 +63,13 @@ func (f *Flusher) Rest() {
 	f.giveWay()
 }
 
-// Withheld is called after work on an event that the client does not get, or not yet. There is
-// nothing to flush, and the stream still gives way with the next Rest.
-func (f *Flusher) Withheld() { f.busy = true }
+// Withheld is called after work on an event with size bytes of text that the client does not
+// get, or not yet. There is nothing to flush, and the stream still gives way with the next Rest.
+func (f *Flusher) Withheld(size int) {
+	f.relayed += size
+	f.fed += size
+	f.busy = true
+}
 
 // End sends what is written and not flushed, when the relay is over. It waits for no turn: the
 // client may leave during that. Safe on nil.

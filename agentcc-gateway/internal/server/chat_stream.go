@@ -436,7 +436,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil // metered, never forwarded (see the loop below)
 			}
-			streamed.observe(chunk)
+			size := streamed.observe(chunk)
 
 			if streamChecker != nil {
 				sseWriter.Rest()
@@ -450,7 +450,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
-						sseWriter.Withheld()
+						sseWriter.Withheld(size)
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
@@ -637,7 +637,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil
 			}
-			streamed.observe(chunk)
+			size := streamed.observe(chunk)
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
@@ -652,7 +652,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
-						sseWriter.Withheld()
+						sseWriter.Withheld(size)
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
@@ -884,7 +884,8 @@ func (o *streamedOutput) nameTier(u *models.Usage) {
 	}
 }
 
-func (o *streamedOutput) observe(chunk models.StreamChunk) {
+// observe says how much text chunk has.
+func (o *streamedOutput) observe(chunk models.StreamChunk) (size int) {
 	if tier := chunk.AnsweredTier(); tier != "" {
 		o.tier = tier
 	}
@@ -894,13 +895,15 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 	}
 	for _, c := range chunk.Choices {
 		if c.Delta.Content != nil {
-			o.chars += len(*c.Delta.Content)
+			size += len(*c.Delta.Content)
 		}
 		if c.Delta.ReasoningContent != nil {
-			o.chars += len(*c.Delta.ReasoningContent)
+			size += len(*c.Delta.ReasoningContent)
 		}
-		o.chars += c.Delta.CallBytes()
+		size += c.Delta.CallBytes()
 	}
+	o.chars += size
+	return size
 }
 
 // meteredStreamUsage is the usage a stream of chat chunks (chat,
