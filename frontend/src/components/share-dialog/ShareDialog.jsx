@@ -32,6 +32,7 @@ import useShareExpiry, {
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 import { ShareDialogFrame } from "./ShareDialogFrame";
+import { isHashedResourceType } from "./shareLinkHelpers";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -145,12 +146,13 @@ const TracerShareDialog = ({
   const [aclChanges, setAclChanges] = useState([]);
   const [linkConfirmation, setLinkConfirmation] = useState(null);
 
+  const isHashed = isHashedResourceType(resourceType);
   const generation = useDialogGeneration(
     open,
     createGuardKey(
       resourceType ?? "",
       resourceId ?? "",
-      resourceType === "trace" ? projectId : undefined,
+      isHashed ? projectId : undefined,
     ),
   );
   const link = useShareLink({
@@ -548,7 +550,7 @@ const TracerShareDialog = ({
             </Stack>
           )}
 
-          {resourceType !== "trace" && !shareLink && link.canCreateFresh && (
+          {!isHashed && !shareLink && link.canCreateFresh && (
             <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
               <Button
                 variant="outlined"
@@ -560,7 +562,7 @@ const TracerShareDialog = ({
               </Button>
             </Stack>
           )}
-          {resourceType === "trace" && (
+          {isHashed && (
             <Stack spacing={1} sx={{ mb: 2 }}>
               {shareLink && !shareUrl && (
                 <Typography variant="s1" color="text.secondary">

@@ -3903,6 +3903,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.views.shared_link": {
+        "_session_has_trace": filed(
+            PROJECT_SET,
+            why=(
+                "checks whether trace_id has a live span in session_group_ids "
+                "for the single visible project resolved through "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.views.trace": {
         "_bookmark_reused_id_probe.<locals>.probe": filed(
             PROJECT_SET,

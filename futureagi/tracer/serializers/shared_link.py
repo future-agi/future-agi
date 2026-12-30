@@ -3,6 +3,7 @@ from rest_framework import serializers
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.shared_link import (
+    HASHED_RESOURCE_TYPES,
     AccessType,
     ResourceType,
     SharedLink,
@@ -22,6 +23,7 @@ SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES = [
     (ResourceType.PROJECT.value, ResourceType.PROJECT.label),
     (ResourceType.CALL_EXECUTION.value, ResourceType.CALL_EXECUTION.label),
     (ResourceType.ERROR_FEED_ISSUE.value, ResourceType.ERROR_FEED_ISSUE.label),
+    (ResourceType.SESSION.value, ResourceType.SESSION.label),
 ]
 
 
@@ -103,10 +105,10 @@ class SharedLinkCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         if (
             attrs.get("project_id")
-            and attrs["resource_type"] != ResourceType.TRACE.value
+            and attrs["resource_type"] not in HASHED_RESOURCE_TYPES
         ):
             raise serializers.ValidationError(
-                {"project_id": "Only trace links take a project."}
+                {"project_id": "Only trace and session links take a project."}
             )
         return attrs
 

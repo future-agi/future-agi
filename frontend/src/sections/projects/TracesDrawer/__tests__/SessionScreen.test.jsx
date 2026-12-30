@@ -264,6 +264,10 @@ describe("The bar", () => {
     expect(screen.getByTestId("share-dialog")).toHaveTextContent(
       `session:${A}`,
     );
+    expect(screen.getByTestId("share-dialog")).toHaveAttribute(
+      "data-project-id",
+      PROJECT,
+    );
   });
 
   it("copies the link of the session, and of the turn one is on", async () => {

@@ -287,3 +287,54 @@ it("hides a possibly invalidated bearer after a lost rotation response", async (
   expect(screen.queryByText(/synthetic-private-error/)).not.toBeInTheDocument();
   expect(screen.getByText(/Couldn't confirm the change/)).toBeInTheDocument();
 });
+
+it("retains a newly created session token across redacted list refetch and offers rotate/revoke", async () => {
+  const sessionLink = {
+    ...link,
+    id: "session-link-1",
+    resource_type: "session",
+    resource_id: "session-1",
+    token: null,
+  };
+  query.data = [sessionLink];
+  create.data = {
+    data: {
+      result: { ...sessionLink, token: "synthetic-session-created" },
+    },
+  };
+
+  const view = render(
+    dialog({
+      resourceType: "session",
+      resourceId: "session-1",
+      projectId: "proj-1",
+    }),
+  );
+  query = {
+    ...query,
+    data: [{ ...sessionLink }],
+    dataUpdatedAt: Date.now() + 1000,
+  };
+  view.rerender(
+    dialog({
+      resourceType: "session",
+      resourceId: "session-1",
+      projectId: "proj-1",
+    }),
+  );
+
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled(),
+  );
+  expect(
+    screen.getByText(
+      `${window.location.origin}/shared/synthetic-session-created`,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Create new link" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Revoke link" }),
+  ).toBeInTheDocument();
+});

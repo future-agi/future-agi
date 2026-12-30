@@ -158,7 +158,13 @@ _SINGLE_PASS_TRACE_LIMIT = 64
 
 
 def build_session_detail_traces_query(
-    project_id, session_group_ids, *, limit, offset, total_traces=None
+    project_id,
+    session_group_ids,
+    *,
+    limit,
+    offset,
+    total_traces=None,
+    include_trace_name=False,
 ):
     """One page of a session's traces, with each trace's message pair.
 
@@ -232,6 +238,17 @@ def build_session_detail_traces_query(
         root_input_expr = "root_messages.1"
         root_output_expr = "root_messages.2"
     columns = _TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
+    trace_name_outer = "\n            trace_name," if include_trace_name else ""
+    trace_name_inner = (
+        """
+            argMin(
+                name,
+                tuple(if(parent_span_id IS NULL OR parent_span_id = '', 0, 1),
+                      start_time, id, observation_type, service_name)
+            ) AS trace_name,"""
+        if include_trace_name
+        else ""
+    )
     pagination = "LIMIT %(limit)s OFFSET %(offset)s"
     # The earlier aggregate is only a planning hint. Both plans apply LIMIT
     # and OFFSET in SQL even if membership changes after the aggregate.
@@ -261,7 +278,7 @@ def build_session_detail_traces_query(
         f"""
         {selector}
         SELECT
-            trace_id,
+            trace_id,{trace_name_outer}
             {select_messages},
             root_latency_ms,
             tool_count,
@@ -275,7 +292,7 @@ def build_session_detail_traces_query(
             usage_metrics.5 AS output_tokens
         FROM (
         SELECT
-            toString(trace_id) AS trace_id,
+            toString(trace_id) AS trace_id,{trace_name_inner}
             argMin(
                 {root_tuple},
                 tuple(if(parent_span_id IS NULL OR parent_span_id = '', 0, 1),

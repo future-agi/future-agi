@@ -455,6 +455,7 @@ export default function SessionBar({
           onClose={() => onShare(false)}
           resourceType="session"
           resourceId={sessionId}
+          projectId={projectId}
         />
       )}
     </header>

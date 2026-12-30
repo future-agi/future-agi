@@ -152311,8 +152311,8 @@
         "/tracer/shared/{token}/traces/{trace_id}/": {
             "get": {
                 "operationId": "tracer_shared_traces_read",
-                "summary": "One trace of a shared Error Feed issue, under the issue link's rules.",
-                "description": "Only traces linked to the shared issue are readable through its token.",
+                "summary": "One trace of a shared Error Feed issue or session, under the link's rules.",
+                "description": "Only traces linked to the shared issue or belonging to the shared session\nare readable through its token.",
                 "parameters": [
                     {
                         "name": "cluster_id",
@@ -396405,7 +396405,8 @@
                         "dashboard",
                         "project",
                         "call_execution",
-                        "error_feed_issue"
+                        "error_feed_issue",
+                        "session"
                     ]
                 },
                 "resource_id": {

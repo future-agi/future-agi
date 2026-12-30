@@ -1,3 +1,6 @@
+export const isHashedResourceType = (resourceType) =>
+  resourceType === "trace" || resourceType === "session";
+
 const errorStatus = (error) =>
   error?.statusCode ?? error?.response?.status ?? error?.status;
 
