@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: epcishook
+version: 1.0.0
+name: Epcishook
+description: Zero-retention GS1 EPCIS 2.0 / DSCSA event validator, aggregator, and webhook gateway.
+vendor:
+  name: Epcishook
+  domains:
+  - epcishook.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://epcishook.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://epcishook.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

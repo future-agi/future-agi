@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dowit
+version: 1.0.0
+name: Dowit
+description: 'Work with your AI, Dowit keeps track of the rest: tasks, hours and client invoicing for freelancers.'
+vendor:
+  name: Dowit
+  domains:
+  - dowit.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dowit.io/en/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dowit.io/en/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

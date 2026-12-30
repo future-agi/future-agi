@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clever-clock
+version: 1.0.0
+name: Clever Clock
+description: Local time anywhere, time zone conversions, clock changes, holidays, and sunrise and sunset.
+vendor:
+  name: Clever Clock
+  domains:
+  - cleverclock.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://cleverclock.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cleverclock.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

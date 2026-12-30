@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: melaya
+version: 1.0.0
+name: Melaya
+description: Create and run any AI agents systems from 6k+ tools. Give your AI hands access to your Android.
+vendor:
+  name: Melaya
+  domains:
+  - melaya.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://melaya.org/en/product/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://melaya.org/en/product/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

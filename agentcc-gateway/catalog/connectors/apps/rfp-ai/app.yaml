@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rfp-ai
+version: 1.0.0
+name: Rfp Ai
+description: Draft cited RFP and security questionnaire answers from your knowledge base, with human review
+vendor:
+  name: Rfp Ai
+  domains:
+  - rfp.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://rfp.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rfp.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

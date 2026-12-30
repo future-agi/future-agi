@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: opengen
+version: 1.0.0
+name: OpenGen (opengen.dev)
+description: Generate images, video and audio through one MCP server, with published prices compared by provider.
+vendor:
+  name: OpenGen (opengen.dev)
+  domains:
+  - opengen.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://opengen.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://opengen.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: replient
+version: 1.0.0
+name: replient.ai
+description: Social media comments, DMs, comment-to-DM automations and analytics for Instagram, TikTok and more
+vendor:
+  name: replient.ai
+  domains:
+  - replient.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://replient.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://replient.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

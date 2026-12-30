@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: limy
+version: 1.0.0
+name: Limy
+description: 'AI search visibility: brand mentions, citations, rankings, competitors and top cited sources.'
+vendor:
+  name: Limy
+  domains:
+  - limy.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://docs.getlimy.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.getlimy.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

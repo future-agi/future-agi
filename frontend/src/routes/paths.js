@@ -197,6 +197,7 @@ export const paths = {
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
       accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      connectorDetail: (appId) => `${ROOTS.DASHBOARD}/gateway/connectors/${encodeURIComponent(appId)}`,
       integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
       models: `${ROOTS.DASHBOARD}/gateway/models`,
       playground: `${ROOTS.DASHBOARD}/gateway/playground`,

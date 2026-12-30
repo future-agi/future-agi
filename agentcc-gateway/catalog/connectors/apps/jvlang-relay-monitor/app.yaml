@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: jvlang-relay-monitor
+version: 1.0.0
+name: Jvlang AI Relay Monitor
+description: Read-only availability & public pricing index for OpenAI, Claude, Gemini, and DeepSeek API relays.
+vendor:
+  name: Jvlang AI Relay Monitor
+  domains:
+  - jvlangai.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://jvlangai.com/alive?utm_campaign=g1030-04
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://jvlangai.com/alive?utm_campaign=g1030-04
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

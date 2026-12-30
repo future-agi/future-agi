@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bookstorez
+version: 1.0.0
+name: Bookstorez
+description: Make a designed ebook with a cover from your own notes, and list it in your Bookstorez shop.
+vendor:
+  name: Bookstorez
+  domains:
+  - bookstorez.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bookstorez.io/connect-ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bookstorez.io/connect-ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: jsonresume
+version: 1.0.0
+name: JSON Resume
+description: Read, write, validate and theme your resume.json; export PDF and Word; match it to HN jobs.
+vendor:
+  name: JSON Resume
+  domains:
+  - jsonresume.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://jsonresume.org/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://jsonresume.org/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: constellation-finance-mcp
+version: 1.0.0
+name: Constellation Credit
+description: 'Financial and covenant data for public and private credit: statements, cap stacks, covenants.'
+vendor:
+  name: Constellation Credit
+  domains:
+  - constellationfinance.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://constellationfinance.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://constellationfinance.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

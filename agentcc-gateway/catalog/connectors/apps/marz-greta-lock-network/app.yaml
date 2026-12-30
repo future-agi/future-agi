@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marz-greta-lock-network
+version: 1.0.0
+name: EQ Builder
+description: EQ scoring plus a read-only Storelayer matcher and guarded self-install; no website credentials
+vendor:
+  name: EQ Builder
+  domains:
+  - eqbuilder.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://eqbuilder.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eqbuilder.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

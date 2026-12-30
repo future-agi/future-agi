@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: circuittwin
+version: 1.0.0
+name: CircuitTwin
+description: Run unmodified embedded firmware on digital twins of MCU boards; read the console and verdict.
+vendor:
+  name: CircuitTwin
+  domains:
+  - circuittwin.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://circuittwin.ai/docs/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://circuittwin.ai/docs/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

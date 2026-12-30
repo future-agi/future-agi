@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: luw
+version: 1.0.0
+name: Luw.ai
+description: AI interior, exterior and landscape design, photoreal rendering, image editing, video and 3D.
+vendor:
+  name: Luw.ai
+  domains:
+  - luw.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://luw.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://luw.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

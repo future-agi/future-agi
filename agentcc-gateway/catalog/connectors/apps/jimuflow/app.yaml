@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: jimuflow
+version: 1.0.0
+name: JimuFlow
+description: Connect scales, measuring tools, sensors and office printers to your AI, with human confirmation.
+vendor:
+  name: JimuFlow
+  domains:
+  - harvest-office.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://harvest-office.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://harvest-office.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

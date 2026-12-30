@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: certifier
+version: 1.0.0
+name: Certifier MCP
+description: Official MCP server for Certifier to issue, manage, and track certificates and badges.
+vendor:
+  name: Certifier MCP
+  domains:
+  - certifier.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://certifier.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://certifier.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

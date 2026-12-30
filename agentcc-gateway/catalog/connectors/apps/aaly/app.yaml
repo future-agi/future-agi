@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aaly
+version: 1.0.0
+name: AALY
+description: Build and host full-stack apps with your coding agent. Backend, sign-in, hosting. No AI credits.
+vendor:
+  name: AALY
+  domains:
+  - aaly.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aaly.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aaly.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

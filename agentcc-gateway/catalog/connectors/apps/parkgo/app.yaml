@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: parkgo
+version: 1.0.0
+name: Macao ParkGo
+description: Macao bus arrivals, public car park availability, and light rail timetables.
+vendor:
+  name: Macao ParkGo
+  domains:
+  - macauparkgo.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://macauparkgo.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://macauparkgo.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

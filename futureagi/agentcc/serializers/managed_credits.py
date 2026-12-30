@@ -655,6 +655,15 @@ class ManagedCreditStatementSerializer(serializers.Serializer):
     opening_balance = UsdField(help_text="Sum of every entry before the month.")
     credits_by_kind = CreditsByKindSerializer()
     spend_by_model = SpendByModelSerializer(many=True)
+    platform_usage_usd = UsdField(
+        required=False,
+        help_text="Platform usage debited from the credit wallet during the month.",
+    )
+    platform_usage_count = serializers.IntegerField(required=False)
+    other_adjustments_usd = UsdField(
+        required=False,
+        help_text="Net amount of any other ledger entries (expiries, reversals, disputes).",
+    )
     closing_balance = UsdField(
         help_text="opening_balance plus every entry of the month."
     )

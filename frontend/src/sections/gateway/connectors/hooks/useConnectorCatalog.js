@@ -25,6 +25,7 @@ import {
 import { ACCOUNT_TOOLS_QUERY_KEY } from "./useAccountTools";
 import { isGatewayControlHidden } from "../../shell/page-status";
 import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
+import { MANAGED_MCP_QUERY_KEY } from "./useManagedMcp";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
@@ -245,7 +246,11 @@ export function useConnectorCatalogSearch({
 function useRefreshInventories({ awaitMCP = false } = {}) {
   const queryClient = useQueryClient();
   return useCallback(async () => {
-    const queryKeys = [CATALOG_QUERY_KEY, MY_CONNECTIONS_QUERY_KEY];
+    const queryKeys = [
+      CATALOG_QUERY_KEY,
+      MY_CONNECTIONS_QUERY_KEY,
+      MANAGED_MCP_QUERY_KEY,
+    ];
     // Invalidation alone reuses an in-flight first read with no cached data.
     // Cancel every key variant before starting fresh post-mutation reads.
     await Promise.all(
@@ -276,6 +281,7 @@ export function useRefreshRemovalState() {
       const keys = [
         CATALOG_QUERY_KEY,
         MY_CONNECTIONS_QUERY_KEY,
+        MANAGED_MCP_QUERY_KEY,
         ["gateway-mcp-oauth-app", orgId, appId],
         ["agentcc-mcp-status"],
       ];
@@ -636,6 +642,7 @@ export function useUpdateConnectionScope() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: MY_CONNECTIONS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: MANAGED_MCP_QUERY_KEY });
     },
   });
 }

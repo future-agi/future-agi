@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: trip-planner
+version: 1.0.0
+name: aitrips.io
+description: 'Plan trips on a map: routed transport, day-by-day itineraries, and a plan you can share.'
+vendor:
+  name: aitrips.io
+  domains:
+  - aitrips.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.aitrips.io/?utm_source=mcp-registry&utm_medium=mcp-directory
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.aitrips.io/?utm_source=mcp-registry&utm_medium=mcp-directory
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

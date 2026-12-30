@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: citeaura
+version: 1.0.0
+name: CiteAura GEO & AI Visibility MCP
+description: 'GEO MCP: AI visibility audits, tickets, local HTML/JSON-LD prechecks, live verify.'
+vendor:
+  name: CiteAura GEO & AI Visibility MCP
+  domains:
+  - citeaura.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://citeaura.com/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://citeaura.com/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

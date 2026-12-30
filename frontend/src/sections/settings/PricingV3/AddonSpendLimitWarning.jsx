@@ -11,6 +11,8 @@ export function computeAddonSpendLimitExcess({
   hardCapUsd,
   currentFixedFeesUsd = 0,
   addonMonthlyUsd = 0,
+  currentAddonFeesUsd = 0,
+  planDefaultCapUsd = 0,
 }) {
   const cap = Number(hardCapUsd);
   const current = Number(currentFixedFeesUsd) || 0;
@@ -22,7 +24,19 @@ export function computeAddonSpendLimitExcess({
   if (projectedFixedUsd <= cap) {
     return { exceeds: false, projectedFixedUsd, suggestedLimitUsd: null };
   }
-  const suggestedLimitUsd = Math.ceil(projectedFixedUsd);
+  const planDefault = Number(planDefaultCapUsd) || 0;
+  const addonFees = Number(currentAddonFeesUsd) || 0;
+  // The server raises a limit that nobody changed by the add-on's price itself.
+  if (
+    planDefault > 0 &&
+    Math.round(cap * 100) === Math.round((planDefault + addonFees) * 100)
+  ) {
+    return { exceeds: false, projectedFixedUsd, suggestedLimitUsd: null };
+  }
+  // A limit that only just holds the fixed fees leaves nothing for usage.
+  const suggestedLimitUsd = Math.ceil(
+    Math.max(projectedFixedUsd, planDefault + addonFees + addon),
+  );
   return { exceeds: true, projectedFixedUsd, suggestedLimitUsd };
 }
 
@@ -30,6 +44,8 @@ export default function AddonSpendLimitWarning({
   hardCapUsd,
   currentFixedFeesUsd = 0,
   addonMonthlyUsd = 0,
+  currentAddonFeesUsd = 0,
+  planDefaultCapUsd = 0,
   onRaiseLimit,
 }) {
   const { exceeds, projectedFixedUsd, suggestedLimitUsd } =
@@ -37,6 +53,8 @@ export default function AddonSpendLimitWarning({
       hardCapUsd,
       currentFixedFeesUsd,
       addonMonthlyUsd,
+      currentAddonFeesUsd,
+      planDefaultCapUsd,
     });
 
   if (!exceeds) {
@@ -80,5 +98,7 @@ AddonSpendLimitWarning.propTypes = {
   hardCapUsd: PropTypes.number,
   currentFixedFeesUsd: PropTypes.number,
   addonMonthlyUsd: PropTypes.number,
+  currentAddonFeesUsd: PropTypes.number,
+  planDefaultCapUsd: PropTypes.number,
   onRaiseLimit: PropTypes.func,
 };

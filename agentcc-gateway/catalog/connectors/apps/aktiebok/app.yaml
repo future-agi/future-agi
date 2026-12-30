@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aktiebok
+version: 1.0.0
+name: aktiebok.io
+description: 'Share register (aktiebok) for Swedish companies: read the cap table, draft and confirm entries.'
+vendor:
+  name: aktiebok.io
+  domains:
+  - aktiebok.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aktiebok.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aktiebok.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

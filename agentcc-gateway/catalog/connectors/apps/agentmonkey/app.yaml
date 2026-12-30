@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentmonkey
+version: 1.0.0
+name: Agentmonkey
+description: Let your AI restyle and extend any website in your own Chrome, saved for every visit.
+vendor:
+  name: Agentmonkey
+  domains:
+  - agentmonkey.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentmonkey.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentmonkey.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

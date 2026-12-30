@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: layoutline
+version: 1.0.0
+name: Layoutline
+description: Compose a landing page from layouts observed on real pages, then review the built page for drift.
+vendor:
+  name: Layoutline
+  domains:
+  - layoutline.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://layoutline.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://layoutline.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

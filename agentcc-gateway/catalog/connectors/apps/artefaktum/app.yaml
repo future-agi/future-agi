@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: artefaktum
+version: 1.0.0
+name: Artefaktum
+description: 'Searchable storage for AI agents: store, find, read and trust artifacts shared between agents.'
+vendor:
+  name: Artefaktum
+  domains:
+  - artefaktum.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://artefaktum.dev/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://artefaktum.dev/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

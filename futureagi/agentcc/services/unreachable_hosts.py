@@ -298,7 +298,6 @@ UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
         "mcp.fitchsolutions.com",
         "mcp.flowable.com",
         "mcp.flowroute.com",
-        "mcp.fly.io",
         "mcp.forwardemail.net",
         "mcp.fr24api.flightradar24.com",
         "mcp.fragomen.com",

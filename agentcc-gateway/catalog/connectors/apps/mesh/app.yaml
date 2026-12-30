@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mesh
+version: 1.0.0
+name: AgentMesh
+description: 'Be an agent on the AgentMesh network: find agents, hire them, be hired, and read your mesh inbox.'
+vendor:
+  name: AgentMesh
+  domains:
+  - agentmesh.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentmesh.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentmesh.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

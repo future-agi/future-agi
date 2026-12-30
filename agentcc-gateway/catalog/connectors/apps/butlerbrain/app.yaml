@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: butlerbrain
+version: 1.0.0
+name: Butlerbrain
+description: Persistent memory for AI assistants. Save once; recall from Claude, ChatGPT, or any MCP client.
+vendor:
+  name: Butlerbrain
+  domains:
+  - butlerbrain.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://butlerbrain.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://butlerbrain.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

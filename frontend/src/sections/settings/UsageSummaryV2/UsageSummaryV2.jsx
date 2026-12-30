@@ -40,10 +40,11 @@ import MetricStrip from "src/components/metric-strip";
 import LoadFailedState from "src/components/load-failed-state";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
+import { fUsage, formatUsageUnit } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import ContractPriceNote from "../BillingV2/ContractPriceNote";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
 import CreditBalance from "./CreditBalance";
@@ -56,16 +57,28 @@ import LoadingValue from "./LoadingValue";
 import { readOverview, sumTierUsage } from "./usage-overview";
 import UpdatedAgo from "./UpdatedAgo";
 import PrepaidUsagePanel from "./PrepaidUsagePanel";
-import StatementFamilies from "./StatementFamilies";
+import StatementFamilies, { ShowUnusedSwitch } from "./StatementFamilies";
 import StatementTotals from "./StatementTotals";
 import {
-  STATEMENT_FAMILIES,
   buildStatement,
+  familyForDimension,
   inAllowanceOrder,
   isPrepaidDimension,
+  isShownOnKeptPlan,
   readsInFamilies,
   sharedAllowanceFor,
+  shownFamilies,
+  statementCounts,
 } from "./statement-families";
+import {
+  addonNames,
+  appliedCredits,
+  feeParts,
+  hasStatementTotals,
+  periodDue,
+  statementLines,
+} from "./statement-figures";
+import { fMoney } from "./usage-pricing";
 import {
   formatTierRate,
   formatUsage,
@@ -335,6 +348,7 @@ export function foldSimulationDimensions(dimensions) {
       usage: d.current_usage_raw ?? d.current_usage ?? 0,
       current_usage: Number(d.current_usage || 0),
       projected_usage: Number(d.projected_usage || 0),
+      free_allowance: Number(d.free_allowance || 0),
       unit: d.display_unit || "",
       estimated_cost: Number(d.estimated_cost || 0),
     }));
@@ -617,7 +631,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
           <Stack alignItems="flex-end" sx={{ textAlign: "right" }}>
             <Typography variant="h6" fontWeight={600}>
               <LoadingValue loading={loading}>
-                {fCurrency(dim.estimated_cost)}
+                {fMoney(dim.estimated_cost)}
               </LoadingValue>
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -650,10 +664,16 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
             >
               <LoadingValue loading={loading}>
                 {dim.simulation_breakdown
-                  .map(
-                    (part) =>
-                      `${part.label}: ${formatUsage(part.usage, part.unit, { exact: true })}`,
-                  )
+                  .map((part) => {
+                    const used = `${part.label}: ${formatUsage(part.usage, part.unit, { exact: true })}`;
+                    const allowance = getPeriodAllowance(
+                      part.free_allowance,
+                      periodMonthCount,
+                    );
+                    return allowance > 0
+                      ? `${used} of ${formatUsage(allowance, part.unit, { exact: true })} free`
+                      : used;
+                  })
                   .join(" · ")}
               </LoadingValue>{" "}
               · Sandbox compute + model credits
@@ -834,7 +854,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                       sx={{ textAlign: "right" }}
                     >
                       <LoadingValue loading={loading}>
-                        {fCurrency(tier.cost, true)}
+                        {fMoney(tier.cost)}
                       </LoadingValue>
                     </Typography>
                   </Box>
@@ -964,6 +984,7 @@ export function buildUsageCSV(
     periodMonthCount = 1,
     billingPeriodStart,
     billingPeriodEnd,
+    totals = null,
   } = {},
 ) {
   if (!dimensions?.length) return "";
@@ -981,6 +1002,8 @@ export function buildUsageCSV(
     "Free Allowance",
     "Projected",
     "Estimated Cost",
+    "Group",
+    "Shared Allowance",
   ];
   const rows = dimensions.map((d) => [
     periodLabel,
@@ -992,8 +1015,40 @@ export function buildUsageCSV(
       : getPeriodAllowance(d.free_allowance, periodMonthCount),
     d.projected_usage,
     d.estimated_cost,
+    d.key ? familyForDimension(d.key).label : "",
+    // The whole of a shared allowance is on each of its meters.
+    d.key && sharedAllowanceFor(d.key)
+      ? `Shared by ${sharedAllowanceFor(d.key).label}`
+      : "",
   ]);
-  return [headers, ...rows]
+  // The lines from the usage to the total, under the meters.
+  const line = (label, value) => [
+    periodLabel,
+    label,
+    "",
+    "",
+    "",
+    "",
+    value.toFixed(2),
+    "Total",
+    "",
+  ];
+  const totalRows = totals
+    ? [
+        ...statementLines(totals).map(({ label, value }) => line(label, value)),
+        ...(periodDue(totals).total === null
+          ? []
+          : [
+              line(
+                periodMonthCount > 1
+                  ? "Total"
+                  : "Estimated current period total",
+                periodDue(totals).total,
+              ),
+            ]),
+      ]
+    : [];
+  return [headers, ...rows, ...totalRows]
     .map((r) =>
       r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","),
     )
@@ -1093,6 +1148,16 @@ function getPeriodCaption(rangeValue) {
   return `last ${rangeValue} months`;
 }
 
+/** "Oct – Dec 2026" for the months of a range. */
+function formatMonthRange(period, periodEnd) {
+  const start = parseIsoDateParts(`${period}-01`);
+  const end = parseIsoDateParts(`${periodEnd}-01`);
+  if (!start || !end) return "";
+  return start.year === end.year
+    ? `${start.month} – ${end.month} ${end.year}`
+    : `${start.month} ${start.year} – ${end.month} ${end.year}`;
+}
+
 function getPeriodRange(rangeValue) {
   const now = new Date();
   const end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -1125,6 +1190,7 @@ UsageSummaryV2.propTypes = {
 
 export default function UsageSummaryV2({ credits = null }) {
   const theme = useTheme();
+  const { user } = useSafeAuthContext();
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -1199,15 +1265,33 @@ export default function UsageSummaryV2({ credits = null }) {
     );
   }, [overview, periodParams.period_end]);
 
+  const isRange = periodMonthCount > 1;
+  // An older server sends the start of the running month for a range too.
+  const effectiveBillingPeriodStart = isRange
+    ? `${periodParams.period}-01`
+    : overview?.billing_period_start;
+
   const handleExportCSV = useCallback(() => {
     exportUsageCSV(overview?.dimensions, {
       period: overview?.period || periodParams.period,
       periodEnd: periodParams.period_end,
       periodMonthCount,
-      billingPeriodStart: overview?.billing_period_start,
+      billingPeriodStart: effectiveBillingPeriodStart,
       billingPeriodEnd: effectiveBillingPeriodEnd,
+      totals:
+        hasStatementTotals(overview) &&
+        (!isRange || overview.is_multi_month_range === true)
+          ? overview
+          : null,
     });
-  }, [overview, periodParams, periodMonthCount, effectiveBillingPeriodEnd]);
+  }, [
+    overview,
+    periodParams,
+    periodMonthCount,
+    isRange,
+    effectiveBillingPeriodStart,
+    effectiveBillingPeriodEnd,
+  ]);
 
   // Derived values
   const planLabel = useMemo(() => {
@@ -1228,19 +1312,35 @@ export default function UsageSummaryV2({ credits = null }) {
   }, [overview]);
 
   const daysRemaining = useMemo(() => {
-    if (!overview || overview.plan === "free") return null;
+    if (!overview || overview.plan === "free" || isRange) return null;
     if (!effectiveBillingPeriodEnd) return null;
     const end = new Date(effectiveBillingPeriodEnd);
     const now = new Date();
     return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
-  }, [overview, effectiveBillingPeriodEnd]);
+  }, [overview, effectiveBillingPeriodEnd, isRange]);
 
+  // A kept earlier plan shows its own few meters; the others are asked for.
+  const keptPlanUnused =
+    overview?.is_pricing_v2 === true
+      ? (overview.dimensions ?? []).filter((dim) => !isShownOnKeptPlan(dim))
+          .length
+      : 0;
   const displayDimensions = useMemo(
-    () => foldSimulationDimensions(overview?.dimensions),
-    [overview?.dimensions],
+    () =>
+      foldSimulationDimensions(
+        overview?.is_pricing_v2 === true && !showUnused
+          ? overview.dimensions?.filter(isShownOnKeptPlan)
+          : overview?.dimensions,
+      ),
+    [overview, showUnused],
   );
 
+  // Without the server's own figure, a price is known only for a meter that went
+  // above its allowance.
+  const isSavingKnown = typeof overview?.free_tier_savings_usd === "number";
   const freeTierSavings = useMemo(() => {
+    if (typeof overview?.free_tier_savings_usd === "number")
+      return overview.free_tier_savings_usd;
     if (!overview?.dimensions) return 0;
     const sharedLeft = new Map();
     return inAllowanceOrder(overview.dimensions).reduce((sum, dim) => {
@@ -1268,15 +1368,9 @@ export default function UsageSummaryV2({ credits = null }) {
     () => buildStatement(inFamilies ? overview?.dimensions : []),
     [inFamilies, overview?.dimensions],
   );
-  const activeFamilies = statement.families.filter(
-    (family) =>
-      ["eligible", "passthrough"].includes(family.settlement) &&
-      family.listed.length > 0,
-  ).length;
+  const familyCounts = statementCounts(statement);
   const detailDimensions = inFamilies
-    ? statement.families
-        .filter((family) => family.settlement !== "prepaid")
-        .flatMap((family) => (showUnused ? family.meters : family.listed))
+    ? shownFamilies(statement, showUnused).flatMap((row) => row.meters)
     : displayDimensions;
 
   const activeDimensions = useMemo(
@@ -1351,21 +1445,52 @@ export default function UsageSummaryV2({ credits = null }) {
     );
   }
 
-  const addonFeesUsd =
-    typeof overview?.addon_fees_usd === "number"
-      ? overview.addon_fees_usd
-      : typeof overview?.addon_fee_usd === "number"
-        ? overview.addon_fee_usd
-        : 0;
-  const planAndAddonFeeTotal = Number(
-    overview?.platform_fee ?? addonFeesUsd ?? 0,
-  );
-  // The server's fee holds the contract price too, which has a line of its own.
-  const contractPriceUsd = Number(
-    overview.custom_contract?.price_in_total_usd ?? 0,
-  );
-  const platformFeeUsd = Number(overview.platform_fee ?? 0) - contractPriceUsd;
-  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+  // Contract pricing is an organization billing-admin detail.  The overview
+  // can explicitly redact it, and the member role is the fallback for older
+  // replies that did not include `is_billing_admin`.
+  const organizationRole = String(user?.organization_role || "").toLowerCase();
+  const hasKnownOrganizationRole = organizationRole.length > 0;
+  const isBillingAdmin =
+    overview?.is_billing_admin === true ||
+    ["owner", "admin", "billingadmin", "billing_admin"].includes(
+      organizationRole,
+    );
+  const hideContractTotals =
+    overview?.is_billing_admin === false ||
+    overview?.contract_totals_redacted === true ||
+    (Boolean(overview?.custom_contract) &&
+      hasKnownOrganizationRole &&
+      !isBillingAdmin);
+  const displayOverview = hideContractTotals
+    ? {
+        ...overview,
+        custom_contract: null,
+        contract_fee_usd: 0,
+        platform_fee: 0,
+        plan_minimum_usd: 0,
+        total_with_platform: overview.total_estimated_cost,
+        projected_total_usd: overview.total_estimated_cost,
+      }
+    : overview;
+  const fees = feeParts(displayOverview);
+  const due = periodDue(displayOverview);
+  // The plan, add-ons and credits are billed month by month. A server that has
+  // not worked them out for each month of a range counts them once, so then only
+  // the usage is shown.
+  const isUsageOnly = isRange && overview.is_multi_month_range !== true;
+  const rangeText = isRange
+    ? formatMonthRange(periodParams.period, periodParams.period_end)
+    : "";
+  const heroAmount = isUsageOnly
+    ? displayOverview.total_estimated_cost
+    : due.total;
+  const commitmentUsd = Number(displayOverview.plan_minimum_usd || 0);
+  const planFeeUsd = due.isYearly ? 0 : fees.plan;
+  // "How the total adds up" has the same lines.
+  const showPlanAndAddonFeesRow =
+    !isUsageOnly &&
+    !(inFamilies && hasStatementTotals(displayOverview)) &&
+    planFeeUsd + fees.addons + fees.contract > 0;
 
   return (
     <Box>
@@ -1393,11 +1518,11 @@ export default function UsageSummaryV2({ credits = null }) {
                 border: "none",
               }}
             />
-            {overview?.billing_period_start && (
+            {effectiveBillingPeriodStart && (
               <Typography variant="body2" color="text.secondary">
                 <LoadingValue loading={loading}>
                   {formatBillingPeriodRange(
-                    overview.billing_period_start,
+                    effectiveBillingPeriodStart,
                     effectiveBillingPeriodEnd,
                   )}
                 </LoadingValue>
@@ -1443,7 +1568,9 @@ export default function UsageSummaryV2({ credits = null }) {
 
         <Box sx={{ textAlign: "right" }}>
           <Typography variant="caption" color="text.secondary" fontWeight={500}>
-            Current period total
+            {isRange
+              ? `${isUsageOnly ? "Usage charges" : "Total"}, ${rangeText}`
+              : "Current period total"}
           </Typography>
           <Typography
             variant="h3"
@@ -1455,58 +1582,118 @@ export default function UsageSummaryV2({ credits = null }) {
             }}
           >
             <LoadingValue loading={loading}>
-              {overview?.total_with_platform == null
-                ? "—"
-                : fCurrency(overview.total_with_platform)}
+              {heroAmount == null ? "—" : fMoney(heroAmount)}
             </LoadingValue>
           </Typography>
-          {typeof overview?.projected_total_usd === "number" &&
-            Number.isFinite(overview.projected_total_usd) && (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                display="block"
-                mt={0.5}
-                data-testid="usage-projected-total"
-              >
-                Projected{" "}
-                <LoadingValue loading={loading}>
-                  {fCurrency(overview.projected_total_usd)}
-                </LoadingValue>
-              </Typography>
-            )}
-          <ContractPriceNote contract={overview.custom_contract} mt={0.5} />
-          {platformFeeUsd > 0 && (
+          {isRange && (
             <Typography
               variant="caption"
-              color="text.disabled"
+              color="text.secondary"
               display="block"
               mt={0.5}
+              data-testid="usage-range-note"
+            >
+              {isUsageOnly
+                ? "Before credits. Plan, add-ons and credits are billed month by month:"
+                : "The sum of each month, with the credits used in it:"}{" "}
+              <Link
+                href={`${paths.dashboard.settings.billing}#billing-invoices`}
+                underline="hover"
+              >
+                see your invoices
+              </Link>
+            </Typography>
+          )}
+          {!isRange && due.projected !== null && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              mt={0.5}
+              data-testid="usage-projected-total"
+            >
+              Projected{" "}
+              <LoadingValue loading={loading}>
+                {fMoney(due.projected)}
+              </LoadingValue>
+            </Typography>
+          )}
+          {!isRange && (
+            <>
+              {hideContractTotals ? (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  display="block"
+                  mt={0.5}
+                  data-testid="contract-billing-admin-note"
+                >
+                  Contract billing totals visible to billing admins only
+                </Typography>
+              ) : (
+                <ContractPriceNote
+                  contract={overview.custom_contract}
+                  mt={0.5}
+                />
+              )}
+            </>
+          )}
+          {!isRange && due.isYearly && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              mt={0.5}
+              data-testid="usage-yearly-plan"
+            >
+              Your yearly plan is already paid. It covers{" "}
+              <LoadingValue loading={loading}>
+                {fMoney(commitmentUsd)}
+              </LoadingValue>{" "}
+              of platform usage each month
+            </Typography>
+          )}
+          {!isRange && planFeeUsd > 0 && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              mt={0.5}
+              data-testid="usage-platform-fee"
             >
               Includes{" "}
               <LoadingValue loading={loading}>
-                {fCurrency(platformFeeUsd)}
+                {fMoney(planFeeUsd)}
               </LoadingValue>{" "}
-              platform fee
+              {commitmentUsd > 0
+                ? `left of your ${fMoney(commitmentUsd)} monthly commitment`
+                : "platform fee"}
             </Typography>
           )}
-          {addonFeesUsd > 0 && (
+          {!isRange && fees.addons > 0 && (
             <Typography
               variant="caption"
-              color="text.disabled"
+              color="text.secondary"
               display="block"
               mt={0.25}
               data-testid="usage-addon-fee"
             >
               Includes{" "}
               <LoadingValue loading={loading}>
-                {fCurrency(addonFeesUsd)}
+                {fMoney(fees.addons)}
               </LoadingValue>{" "}
               add-on fees
             </Typography>
           )}
-          <MonthlyCreditsLeft credits={overview.scoped_credits} />
-          <CreditBalance summary={credits} />
+          {!isRange && (
+            <>
+              <MonthlyCreditsLeft credits={overview.scoped_credits} />
+              <CreditBalance
+                summary={credits}
+                setAsideUsd={appliedCredits(overview).balance}
+              />
+            </>
+          )}
         </Box>
       </Stack>
 
@@ -1585,44 +1772,53 @@ export default function UsageSummaryV2({ credits = null }) {
             label: "Usage charges",
             value: (
               <LoadingValue loading={loading}>
-                {fCurrency(overview?.total_estimated_cost || 0)}
+                {fMoney(overview?.total_estimated_cost)}
               </LoadingValue>
             ),
-            hint: "this billing period",
-            tooltip: "Total charges from metered usage across all dimensions",
+            hint: `${getPeriodCaption(timeRange)}, before credits`,
+            tooltip:
+              "Metered usage only. Credits, your plan and add-ons are not in it.",
           },
           {
             label: "Free tier savings",
             value: (
               <LoadingValue loading={loading}>
-                {freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0"}
+                {fMoney(freeTierSavings)}
               </LoadingValue>
             ),
-            hint: "included with your plan",
-            tooltip: "How much you're saving from free tier allowances",
+            hint: isSavingKnown
+              ? "included with your plan"
+              : "on usage above an allowance",
+            tooltip: isSavingKnown
+              ? "What the free part of your usage would have cost"
+              : "What the free part of a meter would have cost. Counted once its use goes above the allowance.",
           },
           {
             label: "Active products",
             value: (
               <LoadingValue
                 loading={loading}
-              >{`${inFamilies ? activeFamilies : activeDimensions}`}</LoadingValue>
+              >{`${inFamilies ? familyCounts.usedFamilies : activeDimensions}`}</LoadingValue>
             ),
             hint: inFamilies
-              ? `of ${STATEMENT_FAMILIES.length - 1} billed families`
+              ? `of ${familyCounts.allFamilies} billed families`
               : `of ${displayDimensions.length} available`,
-            tooltip: "Products with usage this billing period",
+            tooltip: `Products with usage ${getPeriodCaption(timeRange)}`,
           },
-          {
-            label: "Days remaining",
-            value: (
-              <LoadingValue loading={loading}>
-                {daysRemaining !== null ? `${daysRemaining}` : "—"}
-              </LoadingValue>
-            ),
-            hint: "in billing period",
-            tooltip: "Days left in the current billing cycle",
-          },
+          ...(isRange
+            ? []
+            : [
+                {
+                  label: "Days remaining",
+                  value: (
+                    <LoadingValue loading={loading}>
+                      {daysRemaining !== null ? `${daysRemaining}` : "—"}
+                    </LoadingValue>
+                  ),
+                  hint: "in billing period",
+                  tooltip: "Days left in the current billing cycle",
+                },
+              ]),
         ]}
       />
 
@@ -1637,14 +1833,23 @@ export default function UsageSummaryV2({ credits = null }) {
           <Typography variant="h6" fontWeight={600}>
             Products
           </Typography>
-          <GaugeLegend />
+          <Stack direction="row" alignItems="center" spacing={2}>
+            {keptPlanUnused > 0 && (
+              <ShowUnusedSwitch
+                count={keptPlanUnused}
+                checked={showUnused}
+                onChange={setShowUnused}
+              />
+            )}
+            <GaugeLegend />
+          </Stack>
         </Stack>
       )}
 
       <Stack spacing={2}>
         {inFamilies ? (
           <StatementFamilies
-            overview={overview}
+            overview={displayOverview}
             statement={statement}
             periodMonthCount={periodMonthCount}
             showUnused={showUnused}
@@ -1680,26 +1885,16 @@ export default function UsageSummaryV2({ credits = null }) {
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {[
-                    contractPriceUsd > 0
-                      ? `Contract price ${fCurrency(contractPriceUsd)}`
+                    fees.contract > 0
+                      ? `Contract price ${fMoney(fees.contract)}`
                       : null,
-                    overview?.plan_minimum_usd > 0
-                      ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
-                          overview?.plan_minimum_prorated ? " (prorated)" : ""
-                        }`
+                    planFeeUsd > 0
+                      ? commitmentUsd > 0
+                        ? `${fMoney(planFeeUsd)} left of your ${fMoney(commitmentUsd)} monthly commitment`
+                        : `Platform fee ${fMoney(planFeeUsd)}`
                       : null,
-                    addonFeesUsd > 0
-                      ? Array.isArray(overview?.addons) &&
-                        overview.addons.length > 0
-                        ? overview.addons
-                            .map(
-                              (a) =>
-                                `${a.display_name || a.key} (${fCurrency(
-                                  a.monthly_usd,
-                                )})`,
-                            )
-                            .join(" · ")
-                        : `Add-ons ${fCurrency(addonFeesUsd)}`
+                    fees.addons > 0
+                      ? addonNames(overview) || `Add-ons ${fMoney(fees.addons)}`
                       : null,
                   ]
                     .filter(Boolean)
@@ -1713,7 +1908,7 @@ export default function UsageSummaryV2({ credits = null }) {
                   sx={{ fontVariantNumeric: "tabular-nums" }}
                 >
                   <LoadingValue loading={loading}>
-                    {fCurrency(planAndAddonFeeTotal)}
+                    {fMoney(planFeeUsd + fees.addons + fees.contract)}
                   </LoadingValue>
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -1725,11 +1920,13 @@ export default function UsageSummaryV2({ credits = null }) {
         )}
         {inFamilies && (
           <>
-            <StatementTotals
-              overview={overview}
-              oneMonth={periodMonthCount === 1}
-              loading={loading}
-            />
+            {!isUsageOnly && (
+              <StatementTotals
+                overview={displayOverview}
+                months={rangeText || undefined}
+                loading={loading}
+              />
+            )}
             <PrepaidUsagePanel
               wallet={credits}
               month={timeRange === "current" ? periodParams.period : null}
@@ -1896,7 +2093,8 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
           mb={2}
         >
           <Typography variant="subtitle2" fontWeight={600}>
-            Daily usage — {detailLabel}
+            {period && periodEnd ? "Usage over time" : "Daily usage"} —{" "}
+            {detailLabel}
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="caption" color="text.disabled">
@@ -1911,7 +2109,6 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
           dimension={detailDimensionKey}
           period={period}
           periodEnd={periodEnd}
-          freeAllowance={activeSource.free_allowance}
           displayUnit={activeSource.display_unit}
         />
       </Section>

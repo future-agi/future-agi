@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: midtask
+version: 1.0.0
+name: Midtask
+description: 'Help for AI agents mid-task: multi-model second opinions, dilemma judges, context cleanup, lessons.'
+vendor:
+  name: Midtask
+  domains:
+  - midtask.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://midtask.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://midtask.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

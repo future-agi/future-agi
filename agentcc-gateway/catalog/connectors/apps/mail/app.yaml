@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mail
+version: 1.0.0
+name: Duobox
+description: 'Business email on your domain for AI agents: read, draft and send with the permissions you choose.'
+vendor:
+  name: Duobox
+  domains:
+  - duobox.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://duobox.io/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://duobox.io/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

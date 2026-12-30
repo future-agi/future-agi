@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: oryn
+version: 1.0.0
+name: Oryn
+description: Plan, build and change browser games by describing them, and play them from a link.
+vendor:
+  name: Oryn
+  domains:
+  - oryn.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://oryn.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://oryn.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

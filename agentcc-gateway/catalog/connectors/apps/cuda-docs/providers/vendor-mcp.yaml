@@ -1,0 +1,41 @@
+schema: connector-manifest/v1#provider
+app: cuda-docs
+id: vendor-mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://api.copilot.nsight.ngc.nvidia.com/mcp/cuda-docs
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your NVIDIA CUDA Docs account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://developer.nvidia.com/nsight-ai
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://api.copilot.nsight.ngc.nvidia.com/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

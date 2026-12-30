@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nodary
+version: 1.0.0
+name: Nodary
+description: 'Linked team workspace: AI agents read and write docs, wikis, sheets, diagrams, boards and reviews.'
+vendor:
+  name: Nodary
+  domains:
+  - nodary.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://nodary.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nodary.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: loadout
+version: 1.0.0
+name: Aident Loadout
+description: Connect any AI agent to 1,000+ apps and 27,000+ actions through one remote MCP server (OAuth).
+vendor:
+  name: Aident Loadout
+  domains:
+  - aident.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aident.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aident.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

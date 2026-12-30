@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: altius-zonas
+version: 1.0.0
+name: ALTIUS · Drone zones in Spain (ENAIRE)
+description: 'Drone (UAS) geographic zones in Spain from ENAIRE: what applies at a place or point, official text.'
+vendor:
+  name: ALTIUS · Drone zones in Spain (ENAIRE)
+  domains:
+  - dronemur.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://github.com/ASamper97/zonas-uas-espana
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/ASamper97/zonas-uas-espana
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

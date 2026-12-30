@@ -109,9 +109,9 @@ func TestStreamChatCompletion_ChunkEventData(t *testing.T) {
 
 func TestStreamChatCompletion_EventDataLimit(t *testing.T) {
 	// Both fields fit individually. Their joining newline exceeds the limit.
-	field := "data:" + strings.Repeat("x", 1<<19) + "\n"
+	field := "data:" + strings.Repeat("x", maxStreamData/2) + "\n"
 	chunks, err := readChatStream(t, field+field+"\n")
-	if err == nil || !strings.Contains(err.Error(), "exceeds 1 MiB") || len(chunks) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "exceeds 32 MiB") || len(chunks) != 0 {
 		t.Fatalf("expected a size error and no chunks, got %v and %d chunks", err, len(chunks))
 	}
 }
