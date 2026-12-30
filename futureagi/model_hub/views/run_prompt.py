@@ -42,6 +42,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
@@ -368,7 +369,7 @@ class _DisallowedProviderKeyFields(Exception):
 # Re-export for backward compatibility - prefer importing from column_utils directly
 
 
-class ApiKeyViewSet(viewsets.ModelViewSet):
+class ApiKeyViewSet(RefusesSupportWritesMixin, viewsets.ModelViewSet):
     serializer_class = ApiKeySerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()

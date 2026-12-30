@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
@@ -444,7 +445,7 @@ def soft_delete_agent_definition_and_versions(agent):
     agent.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
 
-class AgentDefinitionView(APIView):
+class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to list agent definitions for an organization with pagination and search,
     and to bulk-delete agent definitions.
@@ -605,7 +606,7 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(APIView):
+class CreateAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to create a new agent definition.
     """
@@ -1108,7 +1109,9 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentDefinitionOperationsViewSet(
+    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -1363,7 +1366,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(APIView):
+class EditAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to edit an existing agent definition.
     """
@@ -1548,7 +1551,7 @@ class EditAgentDefinitionView(APIView):
             )
 
 
-class DeleteAgentDefinitionView(APIView):
+class DeleteAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to delete an agent definition (soft delete).
     """

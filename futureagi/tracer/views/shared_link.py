@@ -22,6 +22,7 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.services import dataset_public_links, dataset_share
 from tfc.constants.roles import RolePermissions
 from tfc.middleware.workspace_context import (
@@ -116,7 +117,7 @@ def _can_manage_link(user, link):
 # Reissue and rotate stay out of the public schema until the link shapes are
 # contracted; the frontend calls them directly.
 @hide_swagger_schema_for_actions("reissue", "rotate")
-class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
+class SharedLinkViewSet(RefusesSupportWritesMixin, BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
     _gm = GeneralMethods()

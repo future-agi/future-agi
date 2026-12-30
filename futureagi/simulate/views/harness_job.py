@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.constants.hosted_harness import EGRESS_BLOCKED
 from simulate.credential_validation import validate_google_service_account
 from simulate.selectors.held_back import (
@@ -86,7 +87,7 @@ from tfc.utils.api_serializers import (
 )
 
 
-class HarnessJobViewSet(viewsets.ViewSet):
+class HarnessJobViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     """Provider-neutral control plane for hosted ALK harness jobs.
 
     Validates the v1.6 request contract and delegates execution to the public backend selected by
