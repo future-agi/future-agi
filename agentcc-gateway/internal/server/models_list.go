@@ -330,13 +330,14 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
 				}
-				// Vercel states the kind of a model that has no price here too.
-				if em.Mode == "" && vercel != nil {
+				// Vercel states the kind of each of its models. On its own rows that
+				// wins over the price table, which can file the model as another kind.
+				if vercel != nil && (owner == providerID || em.Mode == "") {
 					listed := vercel.Models[m]
 					if listed == nil {
 						listed = vercel.Models[strings.TrimPrefix(m, providerID+"/")]
 					}
-					if listed != nil {
+					if listed != nil && listed.Mode != "" {
 						em.Mode = string(listed.Mode)
 					}
 				}

@@ -2,11 +2,14 @@ package server
 
 import (
 	"maps"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -90,6 +93,38 @@ func TestOrgModelsStateTheKindOfVercelModels(t *testing.T) {
 			g.srv.handlers.catalog.Put(&catalog.Snapshot{ProviderID: "vercel", CatalogSource: catalog.SourceVercel, Source: catalog.OriginLive, FetchedAt: time.Now(), Models: list})
 			got := map[string]string{}
 			for _, m := range g.srv.handlers.orgModelObjectsForID("org-m", nil, org) {
+				if _, ok := want[m.ID]; ok {
+					got[m.ID] = m.Mode
+				}
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("modes = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Where the price table files a Vercel model as another kind than Vercel does, Vercel's kind
+// is listed. A model whose kind Vercel does not state keeps the table's.
+func TestOrgModelsPreferVercelsKindToThePriceTables(t *testing.T) {
+	list, err := sources.ParseVercel([]byte(`{"data":[
+		{"id":"perplexity/pplx-decider-v1.2","type":"evaluation"},
+		{"id":"google/gemini-3-pro-image","type":"language"},
+		{"id":"google/gemini-2.5-flash-image"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"perplexity/pplx-decider-v1.2": "evaluation", "google/gemini-3-pro-image": "chat", "google/gemini-2.5-flash-image": "image_generation"}
+	for name, chosen := range map[string][]string{"its whole catalog": nil, "models of its own": slices.Collect(maps.Keys(want))} {
+		t.Run(name, func(t *testing.T) {
+			org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{"vercel": {APIKey: "vercel-byok-key", Enabled: true, Models: chosen}}}
+			g := newManagedTestGateway(t, org)
+			h := g.srv.handlers
+			h.modelDB = &atomic.Pointer[modeldb.ModelDB]{}
+			h.modelDB.Store(modeldb.New(modeldb.BundledModels, nil))
+			h.catalog.Put(&catalog.Snapshot{ProviderID: "vercel", CatalogSource: catalog.SourceVercel, Source: catalog.OriginLive, FetchedAt: time.Now(), Models: list})
+			got := map[string]string{}
+			for _, m := range h.orgModelObjectsForID("org-m", nil, org) {
 				if _, ok := want[m.ID]; ok {
 					got[m.ID] = m.Mode
 				}
