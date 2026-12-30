@@ -3694,9 +3694,25 @@ class DatasetAddColumnRequestSerializer(serializers.Serializer):
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
-    new_columns_data = serializers.ListField(
-        child=DatasetAddColumnRequestSerializer(), allow_empty=False
-    )
+    new_columns_data = serializers.ListField(child=serializers.JSONField())
+
+    def validate_new_columns_data(self, value):
+        if not value:
+            raise serializers.ValidationError("This list may not be empty.")
+        validated = []
+        errors = {}
+        for index, item in enumerate(value):
+            if not isinstance(item, dict):
+                errors[index] = ["Expected a JSON object."]
+                continue
+            item_serializer = DatasetAddColumnRequestSerializer(data=item)
+            if not item_serializer.is_valid():
+                errors[index] = item_serializer.errors
+                continue
+            validated.append(item_serializer.validated_data)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return validated
 
 
 class DatasetAddEmptyColumnsRequestSerializer(serializers.Serializer):

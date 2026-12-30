@@ -241814,29 +241814,6 @@
                 }
             }
         },
-        "DatasetAddColumnRequest": {
-            "required": [
-                "name",
-                "data_type"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "data_type": {
-                    "title": "Data type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "source": {
-                    "title": "Source",
-                    "type": "string"
-                }
-            }
-        },
         "DatasetAddColumnsRequest": {
             "required": [
                 "new_columns_data"
@@ -241846,7 +241823,7 @@
                 "new_columns_data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/DatasetAddColumnRequest"
+                        "type": "object"
                     }
                 }
             }
