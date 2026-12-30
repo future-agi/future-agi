@@ -54,7 +54,8 @@ def _org_for_limit_check(
         return None
     fields_cache = getattr(getattr(config, "_state", None), "fields_cache", None)
     if isinstance(fields_cache, dict) and "organization" in fields_cache:
-        return fields_cache["organization"]
+        cached_org: object = fields_cache["organization"]
+        return cached_org
     org_id = getattr(config, "organization_id", None)
     if org_id is not None:
         return SimpleNamespace(id=org_id, pk=org_id)
