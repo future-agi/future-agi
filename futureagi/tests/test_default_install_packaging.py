@@ -967,6 +967,14 @@ STANDALONE_OWN_BACKEND_ENV = {
 
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
+    "AGENTCC_BILLING_REDIS_REQUIRED": (
+        "Distributed-only dedicated billing Redis enforcement; Standalone runs a single "
+        "co-located gateway against the bundled Redis"
+    ),
+    "AGENTCC_BILLING_REDIS_URL": (
+        "Distributed-only billing/gateway Redis URL for settlement drain and revocation "
+        "checks; Standalone runs a single co-located gateway on the bundled Redis"
+    ),
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
     "FI_TRAJECTORY_SEEN_REDIS_URL": (
         "the seen store's own Redis; Standalone's one collector keeps its seen store "
