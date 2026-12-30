@@ -195,7 +195,7 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
 	if info.RateLimits.RPM > 0 || info.RateLimits.TPM > 0 {
-		reset := time.Now().UTC().Add(time.Minute)
+		reset := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 		info.RateLimits.ResetAt = &reset
 		info.RateLimits.ResetsAt = &reset
 	}
@@ -270,8 +270,8 @@ type canonicalBudget struct {
 	ID              string     `json:"id"`
 	Period          string     `json:"period"`
 	LimitUSD        float64    `json:"limit_usd"`
-	SpentUSD        float64    `json:"spent_usd"`
-	RemainingUSD    float64    `json:"remaining_usd"`
+	SpentUSD        *float64   `json:"spent_usd,omitempty"`
+	RemainingUSD    *float64   `json:"remaining_usd,omitempty"`
 	InFlightHoldUSD float64    `json:"in_flight_hold_usd"`
 	ResetsAt        *time.Time `json:"resets_at,omitempty"`
 }
@@ -289,7 +289,7 @@ type canonicalLimitsResponse struct {
 	AsOf         time.Time           `json:"as_of"`
 	RateLimits   canonicalRateLimits `json:"rate_limits"`
 	Budgets      []canonicalBudget   `json:"budgets"`
-	Credits      canonicalCredits    `json:"credits"`
+	Credits      *canonicalCredits   `json:"credits,omitempty"`
 	AccountPools []any               `json:"account_pools"`
 }
 
@@ -360,19 +360,31 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 	}
 	cfg := orgCfg.Budgets
 	rows := make([]canonicalBudget, 0, 1+len(cfg.Keys))
-	add := func(scope, id, period string, limit float64, spendScope, spendID string) {
+	add := func(scope, id, period string, limit float64, spendScope, spendID, model string) {
 		if limit < 0 {
 			limit = 0
 		}
-		spent := 0.0
-		if s.budgetLevelSpend != nil {
-			if value, known := s.budgetLevelSpend(orgID, spendScope, spendID, period); known {
-				spent = value
+		var spent, remaining *float64
+		if model != "" {
+			if s.budgetLevelModelSpend != nil {
+				if value, known := s.budgetLevelModelSpend(orgID, spendScope, spendID, period, model); known {
+					v := value
+					left := limit - value
+					if left < 0 {
+						left = 0
+					}
+					spent, remaining = &v, &left
+				}
 			}
-		}
-		remaining := limit - spent
-		if remaining < 0 {
-			remaining = 0
+		} else if s.budgetLevelSpend != nil {
+			if value, known := s.budgetLevelSpend(orgID, spendScope, spendID, period); known {
+				v := value
+				left := limit - value
+				if left < 0 {
+					left = 0
+				}
+				spent, remaining = &v, &left
+			}
 		}
 		rows = append(rows, canonicalBudget{Scope: scope, ID: id, Period: period, LimitUSD: limit, SpentUSD: spent, RemainingUSD: remaining, ResetsAt: canonicalBudgetReset(period, now)})
 	}
@@ -384,14 +396,16 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 		if period == "" {
 			period = "monthly"
 		}
-		add("org", orgID, period, cfg.OrgLimit, "org", orgID)
+		// Org spend is stored under the empty level key. orgID identifies the
+		// organization namespace, but is not the ledger's spend ID.
+		add("org", orgID, period, cfg.OrgLimit, "org", "", "")
 	}
 	if key != nil {
 		budgetKey, level := lookupOrgKeyBudget(cfg, key)
 		if level != nil {
 			period := canonicalBudgetPeriod(cfg, level)
 			if level.Limit > 0 {
-				add("key", budgetKey, period, level.Limit, "key", budgetKey)
+				add("key", budgetKey, period, level.Limit, "key", budgetKey, "")
 			}
 			models := make([]string, 0, len(level.PerModel))
 			for model := range level.PerModel {
@@ -400,9 +414,8 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 			sort.Strings(models)
 			for _, model := range models {
 				// Model caps are nested under the caller's key budget. Query the
-				// key ledger rather than the org-wide model counter; the latter
-				// can include another key's spend.
-				add("model", model, period, level.PerModel[model], "key", budgetKey)
+				// model-specific key ledger, never the cumulative key total.
+				add("model", model, period, level.PerModel[model], "key", budgetKey, model)
 			}
 		}
 	}
@@ -455,22 +468,24 @@ func (s *Server) canonicalLimits(ctx context.Context, orgID string, key *auth.AP
 	} else {
 		result.RateLimits = canonicalBucketLimits(orgBucket, orgUsage)
 	}
-	managed := key != nil && key.IsManaged()
-	if !managed && s.TenantStore != nil && orgID != "" {
-		if orgCfg := s.TenantStore.Get(orgID); orgCfg != nil {
-			managed = orgCfg.ManagedModelsEnabled()
-		}
-	}
-	if managed {
-		balance := int64(0)
-		if s.managed.Ledger != nil && orgID != "" {
-			if account, err := s.managed.Ledger.Account(ctx, orgID); err == nil {
-				balance = account.AvailableMicros()
+	if key != nil && key.IsManaged() {
+		// Legacy managed keys carry their own prepaid balance. This must take
+		// precedence over an organization ledger configured on the server.
+		balance := key.BalanceMicros()
+		result.Credits = &canonicalCredits{Enabled: true, BalanceUSD: auth.MicrosToUSD(balance), Available: balance > 0}
+	} else {
+		orgManaged := false
+		if s.TenantStore != nil && orgID != "" {
+			if orgCfg := s.TenantStore.Get(orgID); orgCfg != nil {
+				orgManaged = orgCfg.ManagedModelsEnabled()
 			}
-		} else if key != nil {
-			balance = key.BalanceMicros()
 		}
-		result.Credits = canonicalCredits{Enabled: true, BalanceUSD: auth.MicrosToUSD(balance), Available: balance > 0}
+		if orgManaged && s.managed.Ledger != nil {
+			if account, err := s.managed.Ledger.Account(ctx, orgID); err == nil {
+				balance := account.AvailableMicros()
+				result.Credits = &canonicalCredits{Enabled: true, BalanceUSD: auth.MicrosToUSD(balance), Available: balance > 0}
+			}
+		}
 	}
 	result.Budgets = s.canonicalBudgetRows(orgID, key, now)
 	result.AccountPools = s.canonicalAccountPools(orgID, key)
@@ -484,13 +499,9 @@ func (s *Server) canonicalAccountPools(orgID string, key *auth.APIKey) []any {
 	caller := accountpool.Caller{WorkspaceID: orgID, KeyID: ""}
 	if key != nil {
 		caller.KeyID = key.ID
-		caller.UserID = key.Owner
-		if caller.UserID == "" {
-			caller.UserID = key.ID
-		}
-	}
-	if caller.UserID == "" {
-		caller.UserID = "limits"
+		// Owner is an operator label, not an authenticated user principal.
+		// Only the trusted user_id metadata may select a personal pool.
+		caller.UserID = strings.TrimSpace(key.Metadata["user_id"])
 	}
 	health, err := s.accountPoolMgr.HealthSummary(caller)
 	if err != nil {
@@ -506,9 +517,10 @@ func (s *Server) getCallerLimitsHandler(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	payload := s.canonicalLimits(r.Context(), id.OrgID, key)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(s.canonicalLimits(r.Context(), id.OrgID, key))
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 func (s *Server) adminCanonicalLimitsUsage(w http.ResponseWriter, r *http.Request) {
@@ -527,13 +539,14 @@ func (s *Server) adminCanonicalLimitsUsage(w http.ResponseWriter, r *http.Reques
 			models.WriteError(w, models.ErrNotFound("key_not_found", "key_id was not found"))
 			return
 		}
-		if key.Metadata["org_id"] != "" && key.Metadata["org_id"] != orgID {
+		if strings.TrimSpace(key.Metadata["org_id"]) != orgID {
 			models.WriteError(w, models.ErrForbidden("key_id does not belong to org_id"))
 			return
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	payload := s.canonicalLimits(r.Context(), orgID, key)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(s.canonicalLimits(r.Context(), orgID, key))
+	_ = json.NewEncoder(w).Encode(payload)
 }

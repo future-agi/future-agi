@@ -328,7 +328,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// model's maximum, when the limit is that maximum.
 	if slices.ContainsFunc(rc.Response.Choices, func(c models.Choice) bool { return c.FinishReason == "length" }) {
 		// An organization model override can add max_tokens only for the upstream attempt.
-		if rc.Billing.OutputLimit > 0 || rc.Metadata["org_model_output_limit"] == "true" {
+		if rc.Billing.OutputLimit > 0 {
 			return pipeline.ResultContinue()
 		}
 	}
