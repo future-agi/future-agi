@@ -57,6 +57,11 @@ func estimateMessages(messages []models.Message, stringTokens func(string) int) 
 	return total
 }
 
+// EstimateText is what EstimateTokens adds for a message of role that is only text.
+func EstimateText(role, text string) int {
+	return 3 + estimateStringTokens(role) + estimateStringTokens(text)
+}
+
 // MediaPartTokens is what an image, audio or file part counts as: OpenAI's
 // count for a 1024x1024 image at high detail. Its inline bytes, often base64,
 // say nothing about its tokens, and counting them as text overstates a prompt

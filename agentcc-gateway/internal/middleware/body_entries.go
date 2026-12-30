@@ -64,6 +64,12 @@ var (
 	embedded = [3]int64{525, 1095, 1575}
 	// readTexts are the same on a route whose body a limit of tokens per minute reads.
 	readTexts = [3]int64{720, 720, 1575}
+	// optionTexts are the texts in the options of a picture or speech request, and
+	// emptyOptionTexts those of them that are empty. A check that rewrites them copies
+	// their bytes too: optionBytes is all that a byte of a text costs then.
+	optionTexts      = [3]int64{0, 1100, 1450}
+	emptyOptionTexts = [3]int64{0, 300, 300}
+	optionBytes      = [3]int64{0, 0, 10}
 	// partTexts are the texts in a content part of a type that the gateway does not know.
 	partTexts = entryList{name: "text", object: always(470), str: always(470)}
 
