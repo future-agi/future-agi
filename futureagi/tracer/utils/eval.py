@@ -61,6 +61,7 @@ from tfc.utils.evaluation_denials import (
     DENIAL_CODE_KEY,
     EvaluationDenied,
     api_call_refusal_status,
+    record_usage_limit_denial,
 )
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.eval_task import EvalTask
@@ -2562,6 +2563,7 @@ def _enforce_tracer_routed_usage_limit(
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             if hasattr(api_call_log_row, "save"):
                 api_call_log_row.save(update_fields=["status"])
+        record_usage_limit_denial(organization.id, usage_check)
         try:
             from ee.usage.exceptions import UsageLimitExceeded
         except ImportError:

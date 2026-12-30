@@ -134,6 +134,7 @@ from tfc.utils.error_codes import (
     get_error_message,
     get_usage_error_code,
 )
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 from tfc.utils.functions import get_eval_stats
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.safe_traceback import sanitized_exception_traceback
@@ -2654,6 +2655,7 @@ class EvaluationRunner:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 if hasattr(api_call_log_row, "save"):
                     api_call_log_row.save(update_fields=["status"])
+            record_usage_limit_denial(target_org.id, usage_check)
             raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
     def _http_row_recorded(self, row):
@@ -5017,6 +5019,7 @@ class EvaluationRunner:
                     )
 
                     _mark_cells_usage_limit_error(self.user_eval_metric, usage_check)
+                    record_usage_limit_denial(org_id, usage_check)
                     raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
             all_rows_declined = self.update_cell(row_ids=row_ids) is True
@@ -5845,6 +5848,7 @@ class NativeEvaluationRunner(EvaluationRunner):
                     ),
                 )
                 if not usage.allowed:
+                    record_usage_limit_denial(self.organization_id, usage)
                     raise ValueError("Usage limit exceeded")
             metric = self.user_eval_metric
             response, status, value = self._process_eval_result(

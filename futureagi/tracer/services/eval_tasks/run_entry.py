@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from django.utils import timezone
 
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -285,6 +286,7 @@ def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
     check = check_usage(str(task_project.organization_id), api_call_type)
     if check.allowed:
         return None
+    record_usage_limit_denial(task_project.organization_id, check)
     code = getattr(check, "error_code", None) or "USAGE_LIMIT"
     reason = getattr(check, "reason", None) or "Usage limit exceeded"
     return f"{USAGE_LIMIT_SKIP}: {code}: {reason}"
