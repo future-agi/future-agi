@@ -23,17 +23,24 @@ const reseedOrg = "5b0f3a52-0c1e-4b7a-9d57-3f1f0a6d2c11"
 
 // reseedPlane is a control plane whose spend summary says reseedOrg has spent
 // 7 USD in every period. before runs first for each request, and answers it
-// itself when it returns true.
+// itself when it returns true. A request without token is not from the test's own
+// gateway, such as one of a client left over from another test that had the same
+// port: it gets a 404 and is not in queries.
 type reseedPlane struct {
 	*httptest.Server
+	token   string
 	mu      sync.Mutex
 	queries []url.Values
 }
 
 func newReseedPlane(t *testing.T, before func(w http.ResponseWriter, q url.Values) bool) *reseedPlane {
 	t.Helper()
-	p := &reseedPlane{}
+	p := &reseedPlane{token: fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano())}
 	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+p.token {
+			http.NotFound(w, r)
+			return
+		}
 		q := r.URL.Query()
 		p.mu.Lock()
 		p.queries = append(p.queries, q)
@@ -78,12 +85,13 @@ func newReseedGateway(t *testing.T, plane *reseedPlane) *reseedGateway {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.ControlPlane.URL = plane.URL
+	cfg.ControlPlane.AdminToken = plane.token
 	cfg.Budgets = config.BudgetsConfig{Enabled: false, DefaultPeriod: "monthly"}
 	tenants := tenant.NewStore()
 	plugin, _ := buildBudgetPlugin(cfg, tenants, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return &reseedGateway{t: t, tenants: tenants, plugin: plugin, reseeder: newOrgReseeder(ctx, plane.URL, "", plugin)}
+	return &reseedGateway{t: t, tenants: tenants, plugin: plugin, reseeder: newOrgReseeder(ctx, plane.URL, plane.token, plugin)}
 }
 
 // setBudget gives the org a 5 USD hard budget over period, as a config push
