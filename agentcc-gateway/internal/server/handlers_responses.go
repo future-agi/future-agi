@@ -1119,6 +1119,15 @@ relay:
 			break relay
 		}
 		if len(ev.Raw) > 0 {
+			if !sawTerminal {
+				// Such an event is not relayed: the error event takes its
+				// place, and what it says of usage and output is priced.
+				if streamErr = responsesFatalEvent(ev); streamErr != nil {
+					usage.Write(ev.Raw)
+					output.Write(ev.Raw)
+					break relay
+				}
+			}
 			isTerminal, isFailure := responsesStreamEvent(ev)
 			// Relayed, held and read as the upstream sent it, with the
 			// credentials in its failure text removed, the request's own
@@ -1275,7 +1284,7 @@ relay:
 	// upstream's store echo, as for non-streamed responses) and keeps the same
 	// tenant and upstream binding as non-streamed responses. The answer is whole
 	// with that event: a client that leaves then can still read it.
-	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
+	if usage.completed && !usage.finalSkipped && streamErr == nil && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
 	errs.settled(rc)
