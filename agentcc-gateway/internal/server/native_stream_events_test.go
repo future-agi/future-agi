@@ -257,7 +257,7 @@ func TestNativeStreamsSayThatTheyMakeCalls(t *testing.T) {
 		a := newSSEAnswer(true, tc.reader)
 		readStream(a, tc.stream)
 		rc := &models.RequestContext{Metadata: map[string]string{}}
-		a.giveTo(rc)
+		a.giveTo(t.Context(), rc)
 		choice := rc.Response.Choices[0]
 		arguments := ""
 		if calls := choice.Message.ToolCalls; len(calls) == 1 {
@@ -301,7 +301,7 @@ func TestClosedJSONKeepsWhatCame(t *testing.T) {
 func TestManyCallsOfAHeldAnswerAreRead(t *testing.T) {
 	for calls, whole := range map[int]bool{maxHeldStreamTools: true, maxHeldStreamTools + 1: false} {
 		a := newSSEAnswer(true, newAnthropicEvents)
-		a.holdAll()
+		a.holdAll(new(models.RequestContext), new(heldMemory))
 		start := time.Now()
 		for i := range calls {
 			a.events.read([]byte(messagesStart(i, "f", "{}")))

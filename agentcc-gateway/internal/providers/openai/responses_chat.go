@@ -189,7 +189,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 	// response.completed carries the whole response, so an event can be as
 	// large as the output.
 	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 32<<20)
 	waiting := false // for the usage, after an item that chat cannot carry
 	for scanner.Scan() {
 		data, ok := strings.CutPrefix(scanner.Text(), "data: ")

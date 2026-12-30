@@ -140,6 +140,12 @@ func copySelectedProjection(rc *models.RequestContext, stage Stage) {
 
 type selectedTextCheck struct{ Guardrail }
 
+// ComputesOnly is true when the check inside only computes: the view is computed too.
+func (g selectedTextCheck) ComputesOnly() bool {
+	c, ok := g.Guardrail.(ComputingChecker)
+	return ok && c.ComputesOnly()
+}
+
 func (g selectedTextCheck) Check(ctx context.Context, input *CheckInput) *CheckResult {
 	view, err := selectedTextView(input, g.Stage(), selectedTextJoinFor(g.Guardrail))
 	if err != nil {

@@ -31,7 +31,7 @@ func newFlushRecorder() *flushRecorder {
 
 func TestNewSSEWriter_WithFlusher(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	if writer == nil {
 		t.Fatal("expected non-nil SSEWriter")
 	}
@@ -45,7 +45,7 @@ func TestNewSSEWriter_WithoutFlusher(t *testing.T) {
 		http.ResponseWriter
 	}
 	nf := nonFlusher{w}
-	writer := NewSSEWriter(nf)
+	writer := NewSSEWriter(nf, Stream{})
 	if writer != nil {
 		t.Fatal("expected nil SSEWriter for non-flusher")
 	}
@@ -53,7 +53,7 @@ func TestNewSSEWriter_WithoutFlusher(t *testing.T) {
 
 func TestSSEWriter_WriteHeaders(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
@@ -72,7 +72,7 @@ func TestSSEWriter_WriteHeaders(t *testing.T) {
 
 func TestSSEWriter_WriteChunk(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	chunk := models.StreamChunk{
@@ -109,7 +109,7 @@ func TestSSEWriter_WriteChunk(t *testing.T) {
 
 func TestSSEWriter_WriteChunkWithAgentccMetadata(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	chunk := models.StreamChunk{
@@ -151,7 +151,7 @@ func TestSSEWriter_WriteChunkWithAgentccMetadata(t *testing.T) {
 
 func TestSSEWriter_WriteDone(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	err := writer.WriteDone()
@@ -167,7 +167,7 @@ func TestSSEWriter_WriteDone(t *testing.T) {
 
 func TestSSEWriter_WriteError(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	apiErr := &models.APIError{
@@ -209,7 +209,7 @@ func TestSSEWriter_WriteError(t *testing.T) {
 
 func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	w := newFlushRecorder()
-	writer := NewSSEWriter(w)
+	writer := NewSSEWriter(w, Stream{})
 	writer.WriteHeaders()
 
 	for i := 0; i < 3; i++ {
