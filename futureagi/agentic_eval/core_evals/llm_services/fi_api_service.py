@@ -1,5 +1,6 @@
 import requests
 from retrying import retry
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 import structlog
 
@@ -23,6 +24,23 @@ SDK_VERSION = "1.1.1"
 DEFAULT_CONNECT_TIMEOUT = 10
 DEFAULT_READ_TIMEOUT = 30
 DEFAULT_TIMEOUT = (DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)
+
+
+def _is_retryable_post_exception(exc: Exception) -> bool:
+    """Return True only when no connection was made, so nothing was submitted.
+
+    After a read timeout, a dropped connection or an error response, the API may
+    already have stored the request. Sending it again could store it twice.
+    """
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    if not isinstance(exc, requests.ConnectionError):
+        return False
+    # requests reports a refused connection or a failed DNS lookup this way.
+    cause = exc.args[0] if exc.args else None
+    return isinstance(cause, MaxRetryError) and isinstance(
+        cause.reason, NewConnectionError
+    )
 
 
 class FiApiService:
@@ -104,12 +122,18 @@ class FiApiService:
             logger.warning("Fi usage logging failed: %s", type(e).__name__)
 
     @staticmethod
-    @retry(wait_fixed=500, stop_max_attempt_number=3)
+    @retry(
+        wait_fixed=500,
+        stop_max_attempt_number=3,
+        retry_on_exception=_is_retryable_post_exception,
+    )
     def log_eval_results(
         Fi_eval_result_create_many_request: list[FiEvalResultCreateRequest],
     ):
         """
         Logs eval results to Fi
+
+        Only a failure to connect is retried, up to three attempts in total.
         """
         try:
             # Construct eval update requests

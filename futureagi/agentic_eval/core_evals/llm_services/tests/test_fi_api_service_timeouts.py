@@ -5,6 +5,12 @@ import pytest
 import requests
 import structlog
 from structlog.testing import LogCapture
+from urllib3.exceptions import (
+    MaxRetryError,
+    NewConnectionError,
+    ProtocolError,
+    ReadTimeoutError,
+)
 
 from agentic_eval.core_evals.fi_loaders.loader import Loader
 from agentic_eval.core_evals.fi_utils.exceptions import CustomException
@@ -241,15 +247,57 @@ def test_log_usage_sends_nothing_without_an_api_key(post, monkeypatch):
     post.assert_not_called()
 
 
-def test_log_eval_results_stops_after_three_bounded_attempts(post, log_capture):
-    post.side_effect = requests.ReadTimeout("read timed out")
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectTimeout("connect timed out"),
+        requests.ConnectionError(
+            MaxRetryError(None, "", NewConnectionError(None, "connection refused"))
+        ),
+    ],
+    ids=["connect_timeout", "connection_refused"],
+)
+def test_log_eval_results_retries_a_failed_connection(post, log_capture, error):
+    post.side_effect = error
 
-    with pytest.raises(requests.ReadTimeout):
+    with pytest.raises(type(error)) as exc_info:
         FiApiService.log_eval_results([{"eval_request_id": "request-1"}])
 
+    assert exc_info.value is error
     assert [c.kwargs["timeout"] for c in post.call_args_list] == [DEFAULT_TIMEOUT] * 3
-    message = "An error occurred while posting eval results: read timed out"
+    message = f"An error occurred while posting eval results: {error}"
     assert _events(log_capture, "error") == [message] * 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ReadTimeout("read timed out"),
+        requests.ConnectionError(ReadTimeoutError(None, "", "read timed out")),
+        requests.ConnectionError(ProtocolError("Connection aborted.")),
+        requests.ConnectionError(),
+    ],
+    ids=["read_timeout", "body_read_timeout", "connection_aborted", "unknown_cause"],
+)
+def test_log_eval_results_is_sent_once_when_it_may_be_stored(post, log_capture, error):
+    post.side_effect = error
+
+    with pytest.raises(type(error)) as exc_info:
+        FiApiService.log_eval_results([{"eval_request_id": "request-1"}])
+
+    assert exc_info.value is error
+    post.assert_called_once()
+    assert len(_events(log_capture, "error")) == 1
+
+
+@pytest.mark.parametrize("status_code", [401, 422, 500, 503])
+def test_log_eval_results_is_sent_once_on_an_error_status(post, status_code):
+    post.return_value = _response(status_code, ERROR_BODY)
+
+    with pytest.raises(CustomException):
+        FiApiService.log_eval_results([])
+
+    post.assert_called_once()
 
 
 def test_log_eval_results_returns_the_response_of_a_successful_retry(post):
