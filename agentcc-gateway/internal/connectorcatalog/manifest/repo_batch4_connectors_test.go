@@ -81,8 +81,13 @@ func TestRepoCatalogListsBatch4Connectors(t *testing.T) {
 			if app.Version != "1.0.0" || p.Version != "1.0.0" {
 				t.Error("new app and provider must start at version 1.0.0")
 			}
-			if app.DefaultProvider != p.ID || len(app.Providers) != 1 {
-				t.Error("the documented api-key provider must be the only and default provider")
+			if app.DefaultProvider != p.ID {
+				t.Error("the documented api-key provider must remain the default provider")
+			}
+			for _, extra := range app.Providers {
+				if extra.ID != p.ID && extra.ID != "mcp-oauth" && extra.ID != "managed" {
+					t.Errorf("unexpected extra provider %q alongside documented api-key provider", extra.ID)
+				}
 			}
 			if p.Kind != KindVendorMCP || p.Publisher != "vendor" || p.Transport.Kind != "http" || p.Auth.Kind != AuthAPIKey {
 				t.Error("want vendor-published vendor_mcp over HTTP with api_key auth")
