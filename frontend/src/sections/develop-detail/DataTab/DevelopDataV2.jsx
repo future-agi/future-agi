@@ -295,7 +295,11 @@ export const SelectionHeader = (props) => {
             ? "Deselect all rows"
             : "Select all rows",
         }}
-        sx={{ p: 0.5 }}
+        sx={{
+          p: 0.5,
+          "& svg": { pointerEvents: "none" },
+          "& input": { zIndex: 2 },
+        }}
       />
     </Box>
   );
