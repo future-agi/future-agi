@@ -26,24 +26,25 @@ func discoveryManager(t *testing.T, handler http.HandlerFunc) *Manager {
 	}
 	t.Cleanup(mgr.Stop)
 	mgr.refreshClient = srv.Client()
-	mgr.providerBaseOverrides = map[string]string{"openai-codex": srv.URL, "codex-usage": srv.URL, "openrouter": srv.URL}
+	mgr.providerBaseOverrides = map[string]string{"openai-codex": srv.URL, "codex-usage": srv.URL, "openrouter": srv.URL, "anthropic": srv.URL, "anthropic-usage": srv.URL, "google": srv.URL, "xai": srv.URL}
 	return mgr
 }
 
-// Codex's list holds the models a client may offer and internal ones it must not. A list
-// with nothing to offer gives the static models, never the internal ones.
+// Codex's list holds the models a client may offer and internal ones it must not. What
+// supported_in_api says is about API keys, and a list with nothing to offer is an error.
 func TestCodexDiscoveryLeavesOutHiddenModels(t *testing.T) {
 	const hidden = `{"slug":"codex-auto-review","visibility":"hide","supported_in_api":true}`
 	for name, tc := range map[string]struct {
 		list     string
 		want     []string
-		fallback bool
+		filtered int
+		err      string
 	}{
-		"hidden and unsupported ones": {
-			list: `{"models":[` + hidden + `,{"slug":"gpt-5.3-codex","visibility":"list","supported_in_api":true},{"slug":"gpt-5.4"},{"slug":"gpt-web-only","visibility":"list","supported_in_api":false},{"slug":"gpt-internal","visibility":"HIDE"}]}`,
-			want: []string{"gpt-5.3-codex", "gpt-5.4"},
+		"hidden ones": {
+			list: `{"models":[` + hidden + `,{"slug":"gpt-5.3-codex","visibility":"list","supported_in_api":true},{"slug":"gpt-5.4"},{"slug":"gpt-web-only","visibility":"list","supported_in_api":false},{"slug":"gpt-internal","visibility":"HIDE"},{"slug":"gpt-none","visibility":"none"}]}`,
+			want: []string{"gpt-5.3-codex", "gpt-5.4", "gpt-web-only"}, filtered: 3,
 		},
-		"only a hidden one": {list: `{"models":[` + hidden + `]}`, want: codexFallbackModels(), fallback: true},
+		"only a hidden one": {list: `{"models":[` + hidden + `]}`, err: "codex models returned no valid model IDs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked atomic.Value
@@ -52,15 +53,22 @@ func TestCodexDiscoveryLeavesOutHiddenModels(t *testing.T) {
 				fmt.Fprint(w, tc.list)
 			})
 			acct := &Account{ID: "codex", Provider: "openai", OAuthProvider: "openai-codex", AuthType: AuthTypeOAuth2}
-			got, fallback, _ := mgr.fetchLiveProviderModelsWithCreds(context.Background(), acct, CredentialMaterial{AccessToken: "tok"})
-			if !slices.Equal(got, tc.want) || fallback != tc.fallback {
-				t.Errorf("models = %v (static %v), want %v (static %v)", got, fallback, tc.want, tc.fallback)
+			got, err := mgr.discoverModels(context.Background(), acct, CredentialMaterial{AccessToken: "tok"})
+			if !slices.Equal(got.Models, tc.want) || got.Static || got.Filtered != tc.filtered || errText(err) != tc.err {
+				t.Errorf("discoverModels = %+v, %v; want %v, %d filtered, error %q", got, err, tc.want, tc.filtered, tc.err)
 			}
 			if want := "0.180.0 codex_cli_rs/0.180.0"; asked.Load() != want {
 				t.Errorf("asked as %q, want %q", asked.Load(), want)
 			}
 		})
 	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func TestCodexClientVersionOverride(t *testing.T) {
@@ -90,9 +98,9 @@ func TestDiscoveryReadsALargeModelList(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, list("vendor/model")) })
-			got, fallback, err := mgr.fetchLiveProviderModelsWithCreds(context.Background(), acct, CredentialMaterial{AccessToken: "tok"})
-			if want := []string{"vendor/model-1", "vendor/model-2", "vendor/model-3"}; err != nil || fallback || !slices.Equal(got, want) {
-				t.Errorf("models = %v (static %v), %v; want %v", got, fallback, err, want)
+			got, err := mgr.discoverModels(context.Background(), acct, CredentialMaterial{AccessToken: "tok"})
+			if want := []string{"vendor/model-1", "vendor/model-2", "vendor/model-3"}; err != nil || !slices.Equal(got.Models, want) {
+				t.Errorf("models = %+v, %v; want %v", got, err, want)
 			}
 		})
 	}
@@ -144,5 +152,110 @@ func TestConnectingAnAccountReadsItsUsage(t *testing.T) {
 	}
 	if n := probes.Load(); n != 1 {
 		t.Errorf("%d usage probes for one connection, want 1", n)
+	}
+}
+
+func discover(t *testing.T, mgr *Manager, provider string) discoveryResult {
+	t.Helper()
+	res, err := mgr.discoverModels(context.Background(), &Account{ID: provider, Provider: provider, AuthType: AuthTypeOAuth2}, CredentialMaterial{AccessToken: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// OpenRouter lists models that no chat can use. They are left out before the list is cut.
+func TestOpenRouterKeepsOnlyChatModels(t *testing.T) {
+	const chat = `"endpoints":["/api/v1/chat/completions","/api/v1/messages"]`
+	mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[
+			{"id":"a/batch:batch","endpoints":["/api/v1/batches"],"architecture":{"output_modalities":["text"]}},
+			{"id":"a/old:batch"},
+			{"id":"a/speaks",`+chat+`,"architecture":{"output_modalities":["text","audio"]}},
+			{"id":"a/films",`+chat+`,"architecture":{"output_modalities":["text","video"]}},
+			{"id":"a/draws","endpoints":["/api/v1/chat/completions","/api/v1/images"],"architecture":{"output_modalities":["text","image"]}},
+			{"id":"~a/latest",`+chat+`},
+			{"id":"a/chat",`+chat+`,"architecture":{"output_modalities":["text"]}},
+			{"id":"openrouter/auto",`+chat+`,"architecture":{"output_modalities":["text","image"]}},
+			{"id":"a/plain"}]}`)
+	})
+	got := discover(t, mgr, "openrouter")
+	if want := []string{"a/chat", "openrouter/auto", "a/plain"}; !slices.Equal(got.Models, want) || got.Filtered != 6 || got.Truncated {
+		t.Errorf("discoverModels = %+v, want %v and 6 filtered", got, want)
+	}
+}
+
+// openrouter/auto stays however far down the list it is, and an account serves it.
+func TestOpenRouterAutoIsNeverCut(t *testing.T) {
+	for _, before := range []int{0, 127, 128, 300, 511, 512, 700} {
+		var list []string
+		for i := range 800 {
+			if i == before {
+				list = append(list, `{"id":"openrouter/auto"}`)
+			}
+			list = append(list, fmt.Sprintf(`{"id":"vendor/model-%d"},{"id":"vendor/model-%d:batch"}`, i, i))
+		}
+		mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"data":[`+strings.Join(list, ",")+`]}`)
+		})
+		admin := Caller{WorkspaceID: "ws", UserID: "alice", IsAdmin: true}
+		view, err := mgr.CreateAccount(admin, CreateAccountRequest{Provider: "openrouter", AuthType: AuthTypeOAuth2, OAuthAccessToken: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.RefreshModels(context.Background(), admin); err != nil {
+			t.Fatal(err)
+		}
+		view, _ = mgr.GetAccount(admin, view.ID)
+		if len(view.Models) != maxDiscoveredModels || !view.ModelsTruncated || view.ModelsFiltered != 800 {
+			t.Errorf("auto after %d: %d models, truncated %v, %d filtered", before, len(view.Models), view.ModelsTruncated, view.ModelsFiltered)
+		}
+		sel, err := mgr.Select(context.Background(), admin, SelectRequest{Model: "openrouter/auto"})
+		if err != nil || sel.Account.ID != view.ID {
+			t.Errorf("auto after %d models: Select = %v, %v", before, sel, err)
+		}
+	}
+}
+
+// Anthropic and Gemini give their lists in pages. All of them are read, or none.
+func TestDiscoveryReadsEveryPage(t *testing.T) {
+	var asked []string
+	fail := false
+	mgr := discoveryManager(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RawQuery)
+		switch q := r.URL.Query(); {
+		case fail && len(asked) > 1:
+			w.WriteHeader(http.StatusInternalServerError)
+		case q.Get("limit") != "" && q.Get("after_id") == "":
+			fmt.Fprint(w, `{"data":[{"id":"claude-a"},{"id":"claude-b"}],"has_more":true,"last_id":"claude-b"}`)
+		case q.Get("limit") != "":
+			fmt.Fprint(w, `{"data":[{"id":"claude-c"}],"has_more":false,"last_id":"claude-c"}`)
+		case q.Get("pageToken") == "":
+			fmt.Fprint(w, `{"models":[{"name":"models/gemini-a","supportedGenerationMethods":["generateContent"]},{"name":"models/embed-a","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"p2"}`)
+		default:
+			fmt.Fprint(w, `{"models":[{"name":"models/gemini-b","supportedGenerationMethods":["countTokens","generateContent"]}]}`)
+		}
+	})
+	if got := discover(t, mgr, "anthropic"); !slices.Equal(got.Models, []string{"claude-a", "claude-b", "claude-c"}) ||
+		!slices.Equal(asked, []string{"limit=1000", "after_id=claude-b&limit=1000"}) {
+		t.Errorf("anthropic = %+v, asked %q", got, asked)
+	}
+	asked = nil
+	if got := discover(t, mgr, "google"); !slices.Equal(got.Models, []string{"gemini-a", "gemini-b"}) || got.Filtered != 1 ||
+		!slices.Equal(asked, []string{"pageSize=1000", "pageSize=1000&pageToken=p2"}) {
+		t.Errorf("google = %+v, asked %q", got, asked)
+	}
+	asked, fail = nil, true
+	if got, err := mgr.discoverModels(context.Background(), &Account{ID: "a", Provider: "anthropic", AuthType: AuthTypeOAuth2}, CredentialMaterial{AccessToken: "tok"}); err == nil || len(got.Models) != 0 {
+		t.Errorf("a failed second page gives %+v, %v; want only an error", got, err)
+	}
+}
+
+func TestDiscoveryLeavesOutKnownModelsOfOtherKinds(t *testing.T) {
+	mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"grok-4.7"},{"id":"text-embedding-3-small"},{"id":"brand-new-model"}]}`)
+	})
+	if got := discover(t, mgr, "xai"); !slices.Equal(got.Models, []string{"grok-4.7", "brand-new-model"}) || got.Filtered != 1 {
+		t.Errorf("discoverModels = %+v", got)
 	}
 }

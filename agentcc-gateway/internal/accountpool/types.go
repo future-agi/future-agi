@@ -151,6 +151,14 @@ type Account struct {
 	ModelsVerified      bool       `json:"models_verified"`
 	LastModelsSyncAt    *time.Time `json:"last_models_sync_at,omitempty"`
 	LastModelsSyncError string     `json:"last_models_sync_error,omitempty"`
+	ModelsFiltered      int        `json:"models_filtered,omitempty"`  // listed by the provider, but not for chat
+	ModelsTruncated     bool       `json:"models_truncated,omitempty"` // the provider lists more than are kept
+	LastModelsAttemptAt *time.Time `json:"last_models_attempt_at,omitempty"`
+	ModelsSyncFailures  int        `json:"models_sync_failures,omitempty"`   // in a row
+	NextModelsAttemptAt *time.Time `json:"next_models_attempt_at,omitempty"` // set when it is not the usual interval
+	ModelsDropSeen      bool       `json:"models_drop_seen,omitempty"`       // the last read had less than half of the models
+	ModelsMirrorPending bool       `json:"models_mirror_pending,omitempty"`  // the control plane has not confirmed DiscoveredModels
+	UserModelsChecked   bool       `json:"user_models_checked,omitempty"`    // UserModels are a person's choice (dropSavedDefaults)
 	Ciphertext          string     `json:"ciphertext"`
 	CreatedAt           time.Time  `json:"created_at"`
 	UpdatedAt           time.Time  `json:"updated_at"`
@@ -167,6 +175,9 @@ type QuotaWindow struct {
 	WindowSeconds int64      `json:"window_seconds,omitempty"`
 	ResetAfterSec int64      `json:"reset_after_seconds,omitempty"`
 	LimitName     string     `json:"limit_name,omitempty"`
+	// UsageUnknown is set when the provider names the window without its usage.
+	// UsedPct and RemainingPct say nothing then.
+	UsageUnknown bool `json:"usage_unknown,omitempty"`
 }
 type QuotaSnapshot struct {
 	Windows                  []QuotaWindow `json:"windows,omitempty"`
@@ -204,6 +215,9 @@ type QuotaSnapshot struct {
 	TotalFailovers           int64         `json:"total_failovers"`
 	LastStatusCode           int           `json:"last_status_code,omitempty"`
 	LastUpdatedAt            *time.Time    `json:"last_updated_at,omitempty"`
+
+	// LimitReset says whether a person can reset the account's limits now.
+	LimitReset *LimitResetStatus `json:"limit_reset,omitempty"`
 }
 
 // CacheUsage captures token and prompt-cache telemetry for a single upstream completion.
@@ -312,6 +326,11 @@ type AccountView struct {
 	ModelsVerified      bool          `json:"models_verified"`
 	LastModelsSyncAt    *time.Time    `json:"last_models_sync_at,omitempty"`
 	LastModelsSyncError string        `json:"last_models_sync_error,omitempty"`
+	LastModelsAttemptAt *time.Time    `json:"last_models_attempt_at,omitempty"`
+	ModelsSyncFailures  int           `json:"models_sync_failures,omitempty"`
+	ModelsSync          string        `json:"models_sync,omitempty"` // ok, pending, failed or static
+	ModelsFiltered      int           `json:"models_filtered,omitempty"`
+	ModelsTruncated     bool          `json:"models_truncated,omitempty"`
 	Quota               QuotaSnapshot `json:"quota"`
 	CreatedAt           time.Time     `json:"created_at"`
 	UpdatedAt           time.Time     `json:"updated_at"`
@@ -600,8 +619,8 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 	}
 }
 
-// codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
-// when live provider model discovery is unavailable.
+// codexFallbackModels returns the models that an OpenAI Codex OAuth subscription is
+// given until its own list has been read.
 func codexFallbackModels() []string {
 	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"}
 }
@@ -615,7 +634,7 @@ func DefaultModelsForProvider(provider string) []string {
 	case "openai", "openai-oidc":
 		return []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":
-		return []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-4-5"}
+		return []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"}
 	case "google", "gemini", "google-oauth", "vertex":
 		return []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-flash"}
 	case "xai", "grok":

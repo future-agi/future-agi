@@ -166,3 +166,7 @@ no-model-call POST /agentcc/account-pools/{id}/usage/refresh
 no-model-call PUT /v1/account-pools/policy
 no-model-call GET /v1/account-pools/{id}/usage
 no-model-call POST /v1/account-pools/{id}/usage/refresh
+no-model-call GET /agentcc/account-pools/{id}/limit-reset
+no-model-call POST /agentcc/account-pools/{id}/refresh
+no-model-call GET /v1/account-pools/{id}/limit-reset
+no-model-call POST /v1/account-pools/{id}/refresh

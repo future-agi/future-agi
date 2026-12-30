@@ -417,6 +417,8 @@ type OAuthCallbackResult struct {
 	Provider    string              `json:"provider"`
 	State       string              `json:"state"`
 	Credentials *CredentialMaterial `json:"credentials,omitempty"`
+	// ModelsSync is "pending" when the account's models are still being read.
+	ModelsSync string `json:"models_sync,omitempty"`
 }
 
 type oauthPendingState struct {

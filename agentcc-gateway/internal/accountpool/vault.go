@@ -391,6 +391,8 @@ type FileStore struct {
 	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
 	pendingOAuth       map[string]StoredPendingOAuth
 	quotaUsage         map[string]StoredQuotaUsage
+	shared             map[string]sharedEntry // SharedState
+	locks              map[string]sharedEntry // SharedState; not written to disk
 }
 
 type persistedState struct {
@@ -400,6 +402,7 @@ type persistedState struct {
 	OAuthClientConfigs map[string]map[string]StoredOAuthClientConfig `json:"oauth_client_configs,omitempty"`
 	PendingOAuth       map[string]StoredPendingOAuth                 `json:"pending_oauth,omitempty"`
 	QuotaUsage         map[string]StoredQuotaUsage                   `json:"quota_usage,omitempty"`
+	Shared             map[string]sharedEntry                        `json:"shared,omitempty"`
 }
 
 // NewFileStore opens or initializes an atomic JSON store at path.
@@ -413,6 +416,8 @@ func NewFileStore(path string) (*FileStore, error) {
 		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
 		pendingOAuth:       make(map[string]StoredPendingOAuth),
 		quotaUsage:         make(map[string]StoredQuotaUsage),
+		shared:             make(map[string]sharedEntry),
+		locks:              make(map[string]sharedEntry),
 	}
 	if fs.path != "" {
 		if err := fs.load(); err != nil {
@@ -479,6 +484,11 @@ func (s *FileStore) load() error {
 			s.quotaUsage[aid] = qu
 		}
 	}
+	for name, entry := range st.Shared {
+		if now.Before(entry.ExpiresAt) {
+			s.shared[name] = entry
+		}
+	}
 	return nil
 }
 
@@ -542,6 +552,7 @@ func (s *FileStore) persistLocked() error {
 		OAuthClientConfigs: oauthCfgs,
 		PendingOAuth:       pending,
 		QuotaUsage:         quotaUsageCopy,
+		Shared:             s.shared,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding account pool store: %w", err)
@@ -994,6 +1005,14 @@ func cloneAccount(a *Account) *Account {
 	if a.LastModelsSyncAt != nil {
 		t := *a.LastModelsSyncAt
 		cp.LastModelsSyncAt = &t
+	}
+	if a.LastModelsAttemptAt != nil {
+		t := *a.LastModelsAttemptAt
+		cp.LastModelsAttemptAt = &t
+	}
+	if a.NextModelsAttemptAt != nil {
+		t := *a.NextModelsAttemptAt
+		cp.NextModelsAttemptAt = &t
 	}
 	return &cp
 }
