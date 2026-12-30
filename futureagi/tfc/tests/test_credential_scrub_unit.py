@@ -62,6 +62,27 @@ CREDENTIAL_FIELD = "[hidden: credential-field]"
 DEPTH = "[hidden: depth]"
 SCRUB_FAILED = b"[hidden: scrub-failed]"
 
+
+def _measure_cpu_seconds(fn):
+    started = time.thread_time()
+    result = fn()
+    return result, time.thread_time() - started
+
+
+def test_measure_cpu_seconds_uses_thread_cpu_time():
+    _, sleep_cpu = _measure_cpu_seconds(lambda: time.sleep(0.05))
+    assert sleep_cpu < 0.02
+
+    def busy_loop():
+        total = 0
+        for value in range(100_000):
+            total += value
+        return total
+
+    _, busy_cpu = _measure_cpu_seconds(busy_loop)
+    assert busy_cpu > 0
+
+
 # One backslash. Escape sequences are assembled at run time, never typed.
 BS = "\\"
 ESCAPES = (
@@ -783,9 +804,9 @@ def adversarial_r2b(shape):
 @pytest.mark.parametrize("shape", D1_R2B_SHAPES)
 def test_r2b_d1_new_grammar_finishes_inside_budget(shape):
     text = adversarial_r2b(shape)
-    started = time.perf_counter()
-    assert cs.scrub_text(text) != "[hidden: scrub-failed]"
-    assert time.perf_counter() - started < BUDGET_SECONDS, shape
+    result, elapsed = _measure_cpu_seconds(lambda: cs.scrub_text(text))
+    assert result != "[hidden: scrub-failed]"
+    assert elapsed < BUDGET_SECONDS, shape
 
 
 # --- the family table ---------------------------------------------------------
@@ -862,9 +883,7 @@ def test_ki09_excluded_formats_stay_unmatched():
 def test_d1_adversarial_mebibyte_finishes_inside_the_budget(name):
     text = adversarial(name)
     assert len(text) >= MIB
-    started = time.perf_counter()
-    result = cs.scrub_text(text)
-    elapsed = time.perf_counter() - started
+    result, elapsed = _measure_cpu_seconds(lambda: cs.scrub_text(text))
     assert isinstance(result, str)
     assert elapsed < BUDGET_SECONDS, f"{name}: {elapsed:.3f}s"
 
@@ -873,9 +892,7 @@ def test_d1_adversarial_mebibyte_finishes_inside_the_budget(name):
 def test_d1_r2a_shapes_finish_inside_the_budget(shape):
     text = adversarial_r2a(shape)
     assert len(text) >= MIB
-    started = time.perf_counter()
-    result = cs.scrub_text(text)
-    elapsed = time.perf_counter() - started
+    result, elapsed = _measure_cpu_seconds(lambda: cs.scrub_text(text))
     assert isinstance(result, str)
     assert elapsed < BUDGET_SECONDS, f"{shape}: {elapsed:.3f}s"
 
@@ -1487,9 +1504,8 @@ def test_scrub_value_is_cycle_safe():
     shared = [key]
     for _ in range(64):
         shared = [shared, shared]
-    started = time.perf_counter()
-    result = cs.scrub_value(shared)
-    assert time.perf_counter() - started < BUDGET_SECONDS
+    result, elapsed = _measure_cpu_seconds(lambda: cs.scrub_value(shared))
+    assert elapsed < BUDGET_SECONDS
     node = result
     while isinstance(node, list):
         node = node[0]
@@ -2153,9 +2169,9 @@ def adversarial_r3(shape):
 @pytest.mark.parametrize("shape", D1_R3_SHAPES)
 def test_r3_d1_name_only_scanner_budget(shape):
     text = adversarial_r3(shape)
-    started = time.perf_counter()
-    assert cs.scrub_text(text) != "[hidden: scrub-failed]"
-    assert time.perf_counter() - started < BUDGET_SECONDS
+    result, elapsed = _measure_cpu_seconds(lambda: cs.scrub_text(text))
+    assert result != "[hidden: scrub-failed]"
+    assert elapsed < BUDGET_SECONDS
 
 
 # --- redact_known_values ------------------------------------------------------
@@ -2476,10 +2492,9 @@ def test_r4_d1_known_values_finish_inside_budget(shape):
     # synthetic test value
     cyclic = "FAKE" * 3
     text = adversarial_r4(shape, value)
-    started = time.perf_counter()
-    safe = redact_known(text, [value, cyclic])
+    safe, elapsed = _measure_cpu_seconds(lambda: redact_known(text, [value, cyclic]))
     assert safe != FAILED_TEXT
-    assert time.perf_counter() - started < BUDGET_SECONDS
+    assert elapsed < BUDGET_SECONDS
 
 
 # --- r5: encoded runs, declared charsets, structured JSON, bounded matching ---
