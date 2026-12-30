@@ -998,6 +998,41 @@ def test_the_default_websocket_frame_is_the_one_alk_sends(loopback):
     assert first["scenario_name"] is None and first["persona"] is None
 
 
+def test_a_websocket_is_closed_only_after_its_reader_let_go():
+    """A descriptor freed under a blocked reader goes to the next connection, and over TLS the
+    old reader then takes that connection's bytes: every second turn on wss:// failed."""
+    from simulate.services.chat_endpoint_check import _capped_session_class
+
+    class Stream:
+        def __init__(self):
+            self.woken = threading.Event()
+            self.reading = threading.Event()
+            self.read_at_close = None
+
+        def read(self, _max_bytes, _timeout=None):
+            self.reading.set()
+            self.woken.wait(5)
+            time.sleep(0.05)
+            self.reading.clear()
+            return b""
+
+        def write(self, _buffer, _timeout=None):
+            pass
+
+        def get_extra_info(self, _name):
+            return SimpleNamespace(shutdown=lambda _how: self.woken.set())
+
+        def close(self):
+            if self.read_at_close is None:
+                self.read_at_close = self.reading.is_set()
+            self.woken.set()
+
+    stream = Stream()
+    with _capped_session_class()(stream):
+        assert stream.reading.wait(5)
+    assert stream.read_at_close is False
+
+
 def test_a_websocket_frame_over_the_cap_fails_the_turn(loopback):
     """httpx-ws is told the check's cap, not its own 64 KiB default: a 100 KiB frame is
     read, and one over 1 MiB is refused."""
