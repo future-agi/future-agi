@@ -199,6 +199,7 @@ func TestTheLastEventTellsTheMessagesOfAHeldStreamApart(t *testing.T) {
 			"another first letter": {[]string{"W" + first[1:], second}, nil},
 			"a shorter text":       {[]string{first, second[1:]}, nil},
 			"a longer text":        {[]string{first, second + "more"}, nil},
+			"only its beginning":   {[]string{first, second[:len(second)-1]}, nil},
 		} {
 			all, resp := &heldMemory{packOver: packOver}, new(models.ChatCompletionResponse)
 			e := newResponsesEvents(textCapture(t, all, first+second, 1000)).(*responsesEvents)
