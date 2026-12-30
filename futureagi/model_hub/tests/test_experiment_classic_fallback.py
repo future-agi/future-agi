@@ -51,6 +51,7 @@ CREATE = "/model-hub/experiments/v2/"
 RERUN = "/model-hub/experiments/v2/re-run/"
 START = "tfc.temporal.experiments.start_experiment_v2_workflow"
 START_CELLS = "tfc.temporal.experiments.start_rerun_cells_v2_workflow"
+START_WAITING = "tfc.temporal.experiments.start_wait_then_rerun_workflow"
 PROVIDER = "tfc.temporal.experiments.provider_policy.prompt_response"
 
 
@@ -692,30 +693,64 @@ def test_a_score_calculated_again_after_feedback_is_recorded(
     assert detail["runs_total"] == 2
 
 
-def test_adding_while_a_run_is_going_is_refused_before_anything_is_saved(
+@pytest.fixture
+def add_during_a_run(
     auth_client, dataset, prompt_version, built_in_evaluator, saved_evaluator
 ):
+    """Add and score an evaluation while a recorded rerun is going."""
     experiment = _create(
         auth_client, _payload(dataset, prompt_version, saved_evaluator)
     )
     with patch(START, return_value="wf-again"):
-        auth_client.post(RERUN, {"experiment_ids": [str(experiment.id)]}, format="json")
-
-    with patch(START_CELLS) as start:
         response = auth_client.post(
-            f"/model-hub/experiments/{experiment.id}/add-eval/",
-            {
-                "template_id": str(built_in_evaluator.id),
-                "name": "Too early",
-                "config": {"mapping": {"text": "output"}},
-                "run": True,
-            },
-            format="json",
+            RERUN, {"experiment_ids": [str(experiment.id)]}, format="json"
         )
+    assert response.status_code == 200, response.data
+
+    def add(**headers):
+        with (
+            patch(START_CELLS) as start,
+            patch(START_WAITING, return_value="wf-waiting") as queued,
+        ):
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                {
+                    "template_id": str(built_in_evaluator.id),
+                    "name": "Added early",
+                    "config": {"mapping": {"text": "output"}},
+                    "run": True,
+                },
+                format="json",
+                **headers,
+            )
+        # The run that is going keeps its settings: nothing starts beside it.
+        start.assert_not_called()
+        return response, queued
+
+    return add
+
+
+def test_adding_while_a_run_is_going_is_saved_and_scored_afterwards(add_during_a_run):
+    response, queued = add_during_a_run()
+
+    assert response.status_code == 200, response.data
+    metric = UserEvalMetric.objects.get(name="Added early")
+    assert response.data["result"]["eval_id"] == str(metric.id)
+    queued.assert_called_once()
+    assert queued.call_args.kwargs["request"] == {
+        "user_eval_metric_ids": [str(metric.id)]
+    }
+    assert queued.call_args.kwargs["new_metric_ids"] == [str(metric.id)]
+
+
+def test_a_keyed_add_while_a_run_is_going_is_refused_before_anything_is_saved(
+    add_during_a_run,
+):
+    response, queued = add_during_a_run(HTTP_IDEMPOTENCY_KEY="add-1")
 
     assert response.status_code == 400, response.data
-    start.assert_not_called()
-    assert not UserEvalMetric.objects.filter(name="Too early").exists()
+    queued.assert_not_called()
+    assert not UserEvalMetric.objects.filter(name="Added early").exists()
 
 
 # ── The worker, with only the provider call replaced ──────────────────────────

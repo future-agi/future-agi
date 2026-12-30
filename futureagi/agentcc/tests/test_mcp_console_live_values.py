@@ -52,6 +52,7 @@ def _status(*servers, **totals):
     body = {
         "enabled": True,
         "org_enabled": True,
+        "access_default": "deny",
         "servers": list(servers),
         "sessions": 0,
         "tools": sum(s["tool_count"] for s in servers),

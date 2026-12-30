@@ -53,22 +53,32 @@ def _start(version, payload):
 
 
 @pytest.mark.parametrize(
-    "payload,problem",
+    "tone_type,payload,problem",
     [
         # An empty dataset cell arrives as None.
-        ({"question": None, "tone": "calm"}, "Missing required input: 'question'"),
         (
+            "string",
+            {"question": None, "tone": "calm"},
+            "Missing required input: 'question'",
+        ),
+        (
+            "string",
             {"question": None, "tone": None},
             "Missing required inputs: 'question', 'tone'",
         ),
+        # A text input takes any value as its JSON text, so only another type refuses.
         (
-            {"question": "Why?", "tone": 5},
+            "integer",
+            {"question": "Why?", "tone": "calm"},
             "Invalid value for input: 'tone' "
             "(the value does not match the type the node expects)",
         ),
     ],
 )
-def test_empty_or_wrong_value_is_named_at_once(version, payload, problem):
+def test_empty_or_wrong_value_is_named_at_once(version, tone_type, payload, problem):
+    Port.no_workspace_objects.filter(
+        node__graph_version=version, display_name="tone"
+    ).update(data_schema={"type": tone_type})
     run, topology, injected = _start(version, payload)
     assert injected["status"] == "SUCCESS"
 

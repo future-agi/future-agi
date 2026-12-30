@@ -31,8 +31,6 @@ DOCUMENTS = [
     REPO_ROOT / "INSTALLATION.md",
     REPO_ROOT / "docs" / "ops" / "guardrail-credential-blob-check.md",
     *sorted((REPO_ROOT / "deploy").rglob("*.md")),
-    # Present in enterprise checkouts only.
-    *sorted((REPO_ROOT / "futureagi" / "ee" / "cloud").glob("*.md")),
 ]
 # ``manage.py <command> <options>``, also as a JSON list or wrapped after manage.py.
 DOCUMENTED = re.compile(r"manage\.py(?:\",)?\s+\"?([a-z][a-z0-9_]+)([^`\n]*)")

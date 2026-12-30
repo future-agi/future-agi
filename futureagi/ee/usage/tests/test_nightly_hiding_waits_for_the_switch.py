@@ -35,6 +35,8 @@ def test_old_logs_and_calls_are_hidden_only_with_the_switch_on(
 ):
     settings.RETENTION_DELETES_DATA = switch
     settings.RETENTION_DRY_RUN_ENABLED = False
+    # Outside Cloud the days of a plan that nobody chose hide nothing.
+    monkeypatch.setattr("tfc.retention_switch.runs_cloud", lambda: True)
     monkeypatch.setattr(
         importlib.import_module("ee.cloud.billing.entitlements_v2"),
         "effective_cloud_retention_days",

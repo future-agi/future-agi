@@ -55,13 +55,13 @@ def _status(kb_id):
     return KnowledgeBaseFile.no_workspace_objects.get(id=kb_id).status
 
 
-def test_knowledge_base_without_files_is_ready_at_once(auth_client):
+def test_knowledge_base_without_files_is_not_started(auth_client):
     response = auth_client.post(URL, {"name": "empty"}, format="multipart")
 
     assert response.status_code == 200, response.content
     result = response.json()["result"]
     assert result["file_ids"] == []
-    assert _status(result["kb_id"]) == StatusType.COMPLETED.value
+    assert _status(result["kb_id"]) == StatusType.NOT_STARTED.value
 
 
 def test_knowledge_base_with_files_waits_for_indexing(auth_client):

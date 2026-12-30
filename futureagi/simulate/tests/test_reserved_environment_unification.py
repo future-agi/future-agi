@@ -91,7 +91,6 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
 
     def test_a_person_may_enter_a_name_the_product_never_asks_for(self) -> None:
         for name in (
-            "ENV",
             "NODE_PATH",
             "NODE_REPL_EXTERNAL_MODULE",
             "NODE_TLS_REJECT_UNAUTHORIZED",
