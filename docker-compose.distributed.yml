@@ -242,6 +242,11 @@ x-backend-env: &backend-env
   REDIS_HOST: redis
   REDIS_PORT: 6379
   REDIS_URL: redis://redis:6379/0
+  # Dedicated billing/gateway Redis URL (e.g. redis://redis:6379/6 when
+  # agentcc-gateway runs with AGENTCC_REDIS_DB=6) so Temporal settlement drain
+  # and revocation checks read the gateway's Redis DB rather than DB 0.
+  AGENTCC_BILLING_REDIS_URL: ${AGENTCC_BILLING_REDIS_URL:-}
+  AGENTCC_BILLING_REDIS_REQUIRED: ${AGENTCC_BILLING_REDIS_REQUIRED:-false}
   REDIS_CACHE_URL: redis://redis:6379/1
   REDIS_LOCK_URL: redis://redis:6379/2
   REDIS_STATE_URL: redis://redis:6379/2

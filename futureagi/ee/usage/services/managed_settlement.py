@@ -63,12 +63,13 @@ the booked spend by that record, so the org's cap is never passed. Retry
 ones that cannot, to release their amount.
 """
 
+import os
 import random
 import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import redis
 import structlog
@@ -300,6 +301,27 @@ def _normalized_redis_target(url: str) -> tuple[str, str, int, str]:
     return (scheme, host, port, db)
 
 
+def _redis_url_with_db(url: str, db: int) -> str:
+    """Return ``url`` targeting Redis database ``db`` when scheme is redis(s)."""
+    parsed = urlsplit(url.strip())
+    if parsed.scheme.lower() not in ("redis", "rediss"):
+        return url
+    query_pairs = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+        if k.lower() != "db"
+    ]
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            f"/{db}",
+            urlencode(query_pairs),
+            parsed.fragment,
+        )
+    )
+
+
 def billing_redis_url() -> str:
     """Return the dedicated billing Redis URL, or fall back during rollout."""
     url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
@@ -312,6 +334,14 @@ def billing_redis_url() -> str:
                 "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
             )
         logger.error("managed_settlement_billing_redis_unconfigured_fallback")
+        raw_gw_db = (os.getenv("AGENTCC_REDIS_DB") or "").strip()
+        if raw_gw_db:
+            try:
+                gw_db = int(raw_gw_db)
+            except ValueError:
+                gw_db = -1
+            if gw_db >= 0:
+                return _redis_url_with_db(shared, gw_db)
         return shared
     allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
     if (

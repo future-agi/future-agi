@@ -256,7 +256,10 @@ def test_check_i11_allows_small_fresh_in_flight_outbox_without_false_alarm() -> 
     REDIS_URL="redis://localhost:6379/0",
 )
 def test_billing_redis_url_falls_back_with_error_log_during_rollout() -> None:
-    with capture_logs() as logs:
+    with (
+        patch.dict("os.environ", {"AGENTCC_REDIS_DB": ""}, clear=False),
+        capture_logs() as logs,
+    ):
         url = ms.billing_redis_url()
 
     assert url == "redis://localhost:6379/0"
@@ -318,3 +321,36 @@ def test_check_i11_alarms_when_outbox_pending_exceeds_backlog_limit() -> None:
         r["event"] == "reconcile_outbox_stuck" and r["log_level"] == "error"
         for r in logs
     )
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+    REDIS_URL="redis://redis:6379/0?db=0&ssl=true",
+)
+def test_billing_redis_url_fallback_honors_agentcc_redis_db() -> None:
+    with (
+        patch.dict("os.environ", {"AGENTCC_REDIS_DB": "6"}, clear=False),
+        capture_logs() as logs,
+    ):
+        url = ms.billing_redis_url()
+
+    assert url == "redis://redis:6379/6?ssl=true"
+    assert any(
+        r["event"] == "managed_settlement_billing_redis_unconfigured_fallback"
+        and r["log_level"] == "error"
+        for r in logs
+    )
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+    REDIS_URL="redis://redis:6379/0",
+)
+def test_billing_redis_url_fallback_ignores_invalid_agentcc_redis_db() -> None:
+    for bad in ("-1", "not-a-number"):
+        with patch.dict("os.environ", {"AGENTCC_REDIS_DB": bad}, clear=False):
+            assert ms.billing_redis_url() == "redis://redis:6379/0"
