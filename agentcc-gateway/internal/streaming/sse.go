@@ -288,8 +288,8 @@ func (l *longLine) join(raw, end []byte) []byte {
 	return append(raw, end...)
 }
 
-// cutKeeps is what stays of each end of a line that is cut short. It is more than the usage
-// readers keep of the end of a stream.
+// cutKeeps is what stays of each end of a line that is cut short. It is enough for what a
+// relay reads at the start and at the end of an event.
 const cutKeeps = 32 << 10
 
 // cut is join without the middle of the line, see CutShort. The start of a line can be in raw
