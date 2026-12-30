@@ -170,11 +170,8 @@ def _derive_posture(
     provider: Mapping[str, Any] | None,
 ) -> str:
     """Deterministically derive the connector trust posture."""
-    cred: Mapping[str, Any] = (
-        server_entry.get("credential")
-        if isinstance(server_entry.get("credential"), Mapping)
-        else {}
-    )
+    raw_credential = server_entry.get("credential")
+    cred: Mapping[str, Any] = raw_credential if isinstance(raw_credential, Mapping) else {}
     cred_mode = str(cred.get("mode") or "").strip().lower()
     cred_kind = str(cred.get("kind") or "").strip().lower()
     cred_ref = str(cred.get("ref") or "").strip()
@@ -266,11 +263,8 @@ def _resolve_connection(
     gateway_synced: bool,
 ) -> dict[str, Any]:
     """Compute live secret-free connection state, scope, and permissions."""
-    cred: Mapping[str, Any] = (
-        server_entry.get("credential")
-        if isinstance(server_entry.get("credential"), Mapping)
-        else {}
-    )
+    raw_credential = server_entry.get("credential")
+    cred: Mapping[str, Any] = raw_credential if isinstance(raw_credential, Mapping) else {}
     cred_mode = str(cred.get("mode") or "").strip().lower()
     scope = "personal" if cred_mode == "per_user" else "workspace"
     is_admin = may_change_gateway(user, org)

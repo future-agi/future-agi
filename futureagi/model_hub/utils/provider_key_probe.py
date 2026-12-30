@@ -24,7 +24,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 import requests
 import structlog
@@ -102,14 +102,17 @@ def answer_within(
 ) -> requests.Response:
     """Run one provider probe with a hard wall-clock deadline."""
     try:
-        response = run_before_deadline(
-            partial(get, url, **kwargs),
+        response = cast(
+            requests.Response,
+            run_before_deadline(
+                partial(get, url, **kwargs),
             (),
             time.monotonic() + seconds,
             pool=_KEY_CHECKS,
             slots=_KEY_CHECK_SLOTS,
+            ),
         )
-        return cast(requests.Response, response)
+        return response
     except TimeoutError:
         raise requests.exceptions.Timeout(
             f"no answer about the key within {seconds} seconds"

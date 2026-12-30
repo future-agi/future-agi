@@ -27,7 +27,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import structlog
@@ -329,10 +329,11 @@ def _missing_url_variable_fields(
         if isinstance(rev, Mapping) and isinstance(rev.get("url"), str):
             referenced.update(_TEMPLATE_VAR_RE.findall(rev["url"]))
 
-    names = sorted(referenced | {k for k in raw_vars if k.lower() != "connectorshost"})
+    raw_vars_map: Mapping[str, Any] = raw_vars if isinstance(raw_vars, Mapping) else {}
+    names = sorted(referenced | {k for k in raw_vars_map if k.lower() != "connectorshost"})
     missing: list[dict[str, Any]] = []
     for name in names:
-        spec = raw_vars.get(name) if isinstance(raw_vars.get(name), Mapping) else {}
+        spec = raw_vars_map.get(name) if isinstance(raw_vars_map.get(name), Mapping) else {}
         default = spec.get("default")
         val = supplied.get(name)
         if isinstance(val, str) and val.strip():
@@ -911,7 +912,7 @@ def _quick_connect_dcr(
 
         def push(config: AgentccOrgConfig) -> bool:
             if found is None:
-                raise ConnectRefused("dcr_discovery_missing", "OAuth discovery is unavailable")
+                raise connect.ConnectRefused("dcr_discovery_missing", "OAuth discovery is unavailable")
             connect.confirm_registration_host(org, server_id, found, actor=user)
             return bool(config_push.push_org_config(str(org.pk), config))
 

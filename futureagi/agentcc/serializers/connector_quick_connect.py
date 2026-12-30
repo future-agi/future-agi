@@ -82,7 +82,7 @@ class ConnectorQuickConnectResultSerializer(serializers.Serializer):
     # Path 4: structured fallback
     reason = serializers.CharField(required=False, allow_blank=True)
     message = serializers.CharField(required=False, allow_blank=True)
-    fields = ConnectorQuickConnectFieldSerializer(many=True, required=False)  # type: ignore[assignment]
+    fields = ConnectorQuickConnectFieldSerializer(many=True, required=False)
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
     client_group = serializers.CharField(required=False, allow_blank=True)
 
