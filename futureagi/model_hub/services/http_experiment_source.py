@@ -12,10 +12,15 @@ bound to that execution's organization/workspace, never an ambient lookup.
 
 import json
 import re
+from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from time import monotonic
-from urllib.parse import quote
+from urllib.parse import quote, unquote_plus
 
+from agentcc.services.credential_headers import (
+    is_credential_header,
+    looks_like_credential,
+)
 from tfc.utils import outbound_destination
 
 VARIABLE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
@@ -25,6 +30,29 @@ PATH_PART = re.compile(
 MISSING = object()
 MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
 MAX_RENDERED_URL_BYTES = 8192
+
+# Reads show this in place of a stored literal credential. An edit that sends it
+# back keeps the stored value; no other write accepts it.
+REDACTED_CREDENTIAL = "[redacted]"
+# Query parameter names that hold a credential and that looks_like_credential,
+# which reads header names, leaves out. Compared without case or separators.
+CREDENTIAL_QUERY_NAMES = frozenset(
+    {
+        "accesskey",
+        "appkey",
+        "authkey",
+        "jwt",
+        "key",
+        "oauth",
+        "pass",
+        "privatekey",
+        "pwd",
+        "sig",
+        "subscriptionkey",
+    }
+)
+# One name=value of a query. A ";" belongs to the value unless a name follows it.
+QUERY_PAIR = re.compile(r"([^&;=]+)=([^&;]*(?:;(?![^&;=]*=)[^&;]*)*)")
 
 # An A2A agent is saved as an HTTP source with http.protocol = "a2a". Each row
 # sends one JSON-RPC message/send (A2A spec 0.3: Message with kind "message",
@@ -747,6 +775,113 @@ def redact_secrets(value, secrets, *, redact_json_scalars=False):
     return value
 
 
+def is_credential_query_name(name):
+    """Whether a query parameter, named as the URL spells it, holds a credential."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", unquote_plus(name))
+    words = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")
+    compact = words.replace("-", "")
+    return compact in CREDENTIAL_QUERY_NAMES or looks_like_credential(words)
+
+
+def _map_credentials(config, replace):
+    """Copy a source config, passing each literal credential through ``replace``.
+
+    A literal credential is the value of a credential-named query parameter or
+    header, or the text constant mapped to a variable of such a parameter.
+    Secret references and ``{{variable}}`` templates are names and stay as they
+    are, as does every other byte of the URL. ``replace(slot, value)`` returns
+    the value to keep.
+    """
+    copied = deepcopy(config)
+    http = copied.get("http") or {}
+    variables: set[str] = set()
+
+    def replace_pair(match):
+        name, value = match.groups()
+        if not is_credential_query_name(name):
+            return match.group(0)
+        variables.update(VARIABLE.findall(value))
+        if not VARIABLE.sub("", value):
+            return match.group(0)
+        return f"{name}=" + replace(("query", name), value)
+
+    if http.get("url"):
+        address, mark, query = http["url"].partition("?")
+        http["url"] = address + mark + QUERY_PAIR.sub(replace_pair, query)
+    for header in http.get("headers") or []:
+        if header.get("value") and is_credential_header(header["name"]):
+            slot = ("header", header["name"].lower())
+            header["value"] = replace(slot, header["value"])
+    mapping = copied.get("variable_mapping") or {}
+    for name in variables.intersection(mapping):
+        binding = mapping[name]
+        if (
+            isinstance(binding, dict)
+            and binding.get("kind") == "constant"
+            and binding.get("value")
+        ):
+            binding["value"] = replace(("variable", name), binding["value"])
+    return copied
+
+
+def _credential_values(config):
+    found: list[tuple[tuple[str, str], str]] = []
+
+    def collect(slot, value):
+        found.append((slot, value))
+        return value
+
+    _map_credentials(config, collect)
+    return found
+
+
+def redact_credentials(config):
+    """Copy a source config with its literal credentials hidden."""
+    return _map_credentials(config, lambda slot, value: REDACTED_CREDENTIAL)
+
+
+def holds_literal_credential(config):
+    """Whether a config spells out a credential instead of referencing a secret."""
+    return any(value != REDACTED_CREDENTIAL for _, value in _credential_values(config))
+
+
+def _refuse_redacted_credentials(config):
+    if any(value == REDACTED_CREDENTIAL for _, value in _credential_values(config)):
+        raise ValueError(
+            "A hidden credential is kept only when its own source is edited at the "
+            "same URL. Send it in a header that uses a workspace secret."
+        )
+
+
+def _restore_credentials(data, stored):
+    """Keep the stored credentials an edit sends back as reads show them.
+
+    Only while the URL is the one shown: a stored credential never follows an
+    edit to another address. Credentials that share a slot pair up in order,
+    and only while the edit sends as many as are stored.
+    """
+    shown = redact_credentials(stored).get("http") or {}
+    if data["http"].get("url") == shown.get("url"):
+        data = deepcopy(data)
+        if "url" in shown:
+            data["http"]["url"] = stored["http"]["url"]
+        saved: defaultdict[tuple[str, str], deque[str]] = defaultdict(deque)
+        for slot, value in _credential_values(stored):
+            saved[slot].append(value)
+        sent = Counter(slot for slot, _ in _credential_values(data))
+        paired = {slot for slot, values in saved.items() if len(values) == sent[slot]}
+
+        def restore(slot, value):
+            if slot not in paired:
+                return value
+            kept = saved[slot].popleft()
+            return kept if value == REDACTED_CREDENTIAL else value
+
+        data = _map_credentials(data, restore)
+    _refuse_redacted_credentials(data)
+    return data
+
+
 def persist_http_source(experiment, entry, *, order=0):
     """Persist an HTTP variant in the existing EDT JSON, never an EPC/EAC.
 
@@ -790,6 +925,7 @@ def _persist_validated_http_source(experiment, data, *, order=0):
 
     from model_hub.models.experiments import ExperimentDatasetTable
 
+    _refuse_redacted_credentials(data)
     stored = {
         key: deepcopy(data[key])
         for key in ("target_type", "http", "variable_mapping")
@@ -810,13 +946,15 @@ def _persist_validated_http_source(experiment, data, *, order=0):
 
 
 def public_http_source(source):
+    """What reads return. The stored config, which runs send, is left as it is."""
     config = source.legacy_prompt_config or {}
+    public = redact_credentials(_http_public_config(config))
     return {
         "id": str(source.pk),
         "name": source.name,
         "target_type": "http",
-        "http": deepcopy(config["http"]),
-        "variable_mapping": deepcopy(config.get("variable_mapping", {})),
+        "http": public["http"],
+        "variable_mapping": public.get("variable_mapping", {}),
         "order": config.get("order", 0),
     }
 
@@ -1898,7 +2036,11 @@ def update_http_sources(experiment, entries):
                 "Edit requires a unique existing HTTP source ID in this experiment."
             )
         seen.add(source_id)
-        prepared.append((sources[source_id], data))
+        source = sources[source_id]
+        data = _restore_credentials(
+            data, _http_public_config(source.legacy_prompt_config)
+        )
+        prepared.append((source, data))
     for source, data in prepared:
         config = deepcopy(source.legacy_prompt_config)
         public = _http_public_config(data)
