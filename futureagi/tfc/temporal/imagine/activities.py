@@ -6,6 +6,7 @@ These run on the tasks_xl worker (LLM-heavy).
 
 import asyncio
 import uuid
+from typing import Any
 
 import structlog
 from temporalio import activity
@@ -286,11 +287,10 @@ def _emit_imagine_analysis_usage(
             if actual_cost_usd > 0
             else 0.0
         )
-        event_id = _imagine_analysis_event_id(analysis_id, attempt)
-        event_kwargs = {"event_id": event_id} if event_id else {}
         emit(
             UsageEvent(
-                **event_kwargs,
+                event_id=_imagine_analysis_event_id(analysis_id, attempt)
+                or str(uuid.uuid4()),
                 org_id=str(org_id),
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
@@ -328,16 +328,20 @@ async def run_llm_analysis(input: RunAnalysisInput) -> str:
 
     check_ee_feature(EEFeature.FALCON_AI, org_id=input.org_id, activity=True)
 
+    check_usage_fn: Any = None
+    billing_event_type_cls: Any = None
     try:
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.services.metering import check_usage
-    except ImportError:
-        check_usage = None
-        BillingEventType = None
 
-    if check_usage is not None and BillingEventType is not None:
-        usage_check = await database_sync_to_async(check_usage)(
-            input.org_id, BillingEventType.FALCON_AI_CHAT
+        check_usage_fn = check_usage
+        billing_event_type_cls = BillingEventType
+    except ImportError:
+        pass
+
+    if check_usage_fn is not None and billing_event_type_cls is not None:
+        usage_check = await database_sync_to_async(check_usage_fn)(
+            input.org_id, billing_event_type_cls.FALCON_AI_CHAT
         )
         if not usage_check.allowed:
             from temporalio.exceptions import ApplicationError
