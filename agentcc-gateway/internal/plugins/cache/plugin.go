@@ -362,7 +362,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get()), servedModelFor(rc, rc.Response), rc.Provider)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get(), rc.TranslationDrops), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic,
@@ -452,22 +452,9 @@ func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 		if msg.Role != "user" {
 			continue
 		}
-		// Content is json.RawMessage — try string first.
-		var s string
-		if err := json.Unmarshal(msg.Content, &s); err == nil {
-			return s
-		}
-		// Try array of content parts.
-		var parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(msg.Content, &parts); err == nil {
-			for _, part := range parts {
-				if part.Type == "text" && part.Text != "" {
-					return part.Text
-				}
-			}
+		// Extract concatenated text across plain strings and multipart content arrays.
+		if text := models.ExtractContentParts(msg.Content).Text; text != "" {
+			return text
 		}
 		// Fallback: use raw string representation.
 		return string(msg.Content)
@@ -693,18 +680,30 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 	}
 	var parts []json.RawMessage
 	if json.Unmarshal(content, &typed) == nil && json.Unmarshal(content, &parts) == nil {
+		changed := false
 		for i, tp := range typed {
-			if tp.Type != "text" || tp.Text == "" {
+			// ExtractContentParts concatenates bare string items and all three
+			// visible text shapes; replace every one in lockstep.
+			if tp.Type == "" {
+				var bare string
+				if json.Unmarshal(parts[i], &bare) == nil && bare != "" {
+					parts[i] = json.RawMessage(`true`)
+					changed = true
+				}
+				continue
+			}
+			if (tp.Type != "text" && tp.Type != "input_text" && tp.Type != "output_text") || tp.Text == "" {
 				continue
 			}
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(parts[i], &fields) != nil {
-				break
+				continue
 			}
-			// Parts that parse have string text, so the placeholder cannot
-			// match a part of another request, an empty text part included.
 			fields["text"] = json.RawMessage(`true`)
 			parts[i], _ = json.Marshal(fields)
+			changed = true
+		}
+		if changed {
 			b, _ := json.Marshal(parts)
 			return b
 		}

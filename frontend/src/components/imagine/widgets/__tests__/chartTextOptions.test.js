@@ -8,19 +8,21 @@ import {
 } from "../chartTextOptions";
 
 const HTML_TEXT = `<b data-x="1">label & 'view'</b>`;
-const ESCAPED_HTML_TEXT =
-  "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#039;view&#039;&lt;/b&gt;";
 
 describe("chartTextOptions", () => {
   it("formats strings, arrays, and numbers as escaped plain text", () => {
-    expect(chartText(HTML_TEXT)).toBe(ESCAPED_HTML_TEXT);
+    expect(chartText(HTML_TEXT)).toBe(
+      "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#039;view&#039;&lt;/b&gt;",
+    );
     expect(chartText(["<b>", "x"])).toBe("&lt;b&gt; x");
     expect(chartText(3)).toBe("3");
     expect(chartText(null)).toBe("");
     expect(escapedLegendFormatter("<span>item</span>")).toBe(
       "&lt;span&gt;item&lt;/span&gt;",
     );
-    expect(escapedTooltip.y.formatter(HTML_TEXT)).toBe(ESCAPED_HTML_TEXT);
+    expect(escapedTooltip.y.formatter(HTML_TEXT)).toBe(
+      "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#039;view&#039;&lt;/b&gt;",
+    );
     expect(escapedTooltip.y.title.formatter("<b>series</b>")).toBe(
       "&lt;b&gt;series&lt;/b&gt;: ",
     );

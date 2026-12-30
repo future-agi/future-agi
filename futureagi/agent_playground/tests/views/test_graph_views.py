@@ -1873,6 +1873,9 @@ class TestGraphRetrieveVersion:
         self, authenticated_client, graph, active_graph_version, derived_graph_version
     ):
         """Soft-deleting the base version hides it as None in retrieve_version."""
+        # The version that runs cannot be deleted.
+        active_graph_version.status = GraphVersionStatus.INACTIVE
+        active_graph_version.save()
         delete_url = reverse(
             "graph-version-detail",
             kwargs={
@@ -2923,20 +2926,21 @@ class TestGraphDeleteVersion:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_can_delete_active_version(
+    def test_cannot_delete_active_version(
         self, authenticated_client, graph, graph_version, active_graph_version
     ):
-        """Test that deleting the active version is allowed (leaves graph with no active)."""
+        """Test that the version that runs cannot be deleted."""
         url = reverse(
             "graph-version-detail",
             kwargs={"pk": str(graph.id), "version_id": str(active_graph_version.id)},
         )
         response = authenticated_client.delete(url)
 
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "active version" in response.data["result"]
 
         active_graph_version.refresh_from_db()
-        assert active_graph_version.deleted is True
+        assert active_graph_version.deleted is False
 
     def test_delete_cascades_to_nodes(
         self,
@@ -3032,13 +3036,20 @@ class TestGraphActivateVersion:
     """Tests for POST /agent-playground/graphs/{id}/versions/{version_id}/activate/"""
 
     def test_activate_inactive_version_success(
-        self, authenticated_client, graph, graph_version
+        self, authenticated_client, graph, graph_version, dynamic_node_template
     ):
         """Test that an inactive version can be activated."""
         inactive_version = GraphVersion.no_workspace_objects.create(
             graph=graph,
             version_number=2,
             status=GraphVersionStatus.INACTIVE,
+        )
+        Node.no_workspace_objects.create(
+            graph_version=inactive_version,
+            node_template=dynamic_node_template,
+            type=NodeType.ATOMIC,
+            name="Step",
+            config={},
         )
 
         url = reverse(
@@ -3056,13 +3067,20 @@ class TestGraphActivateVersion:
         assert inactive_version.status == GraphVersionStatus.ACTIVE
 
     def test_activate_demotes_current_active_version(
-        self, authenticated_client, graph, active_graph_version
+        self, authenticated_client, graph, active_graph_version, dynamic_node_template
     ):
         """Test that activating a version demotes the currently active version to inactive."""
         inactive_version = GraphVersion.no_workspace_objects.create(
             graph=graph,
             version_number=3,
             status=GraphVersionStatus.INACTIVE,
+        )
+        Node.no_workspace_objects.create(
+            graph_version=inactive_version,
+            node_template=dynamic_node_template,
+            type=NodeType.ATOMIC,
+            name="Step",
+            config={},
         )
 
         url = reverse(

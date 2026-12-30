@@ -574,18 +574,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
-		answer.giveTo(rc)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
@@ -632,7 +633,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(streamCallCtx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -727,7 +728,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flushes.Sent()
+				flushes.Sent(len(out))
 			}
 		}
 		if readErr == io.EOF {
@@ -872,6 +873,18 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	h.setAgentccHeaders(w, rc)
+	if rc.IsStream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(out)
+		_, _ = w.Write([]byte("\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(out)
@@ -1187,22 +1200,23 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
 	var failure *models.APIError   // the provider's, which can tell what the call used
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
 		}
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]
@@ -1239,7 +1253,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1283,7 +1297,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flushes.Sent()
+		flushes.Sent(len(event))
 		return nil
 	}
 	for {

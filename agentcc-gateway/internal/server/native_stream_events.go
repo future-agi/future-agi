@@ -604,7 +604,10 @@ func (e *responsesEvents) wholeMessages(texts []string) {
 		return
 	}
 	cc := e.out.choice(0)
-	if cc.content.String() != strings.Join(texts, "") {
+	if len(texts) == 1 && len(cc.pieces) < 2 {
+		return // one message is the text itself
+	}
+	if !cc.content.holds(strings.Join(texts, "")) {
 		return
 	}
 	cc.pieces = nil

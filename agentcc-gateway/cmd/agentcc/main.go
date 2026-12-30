@@ -75,6 +75,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	secretspkg "github.com/futureagi/agentcc-gateway/internal/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -667,6 +668,7 @@ func main() {
 			// Failed control-plane syncs and the time of the last good one.
 			metricsRegistry.SetCollector("control_plane_sync", tenant.ControlPlaneSyncMetrics)
 		}
+		metricsRegistry.SetCollector("streams", streaming.Metrics)
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
 		}

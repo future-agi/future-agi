@@ -119,7 +119,7 @@ def inject_graph_inputs(
             value = port.default_value
         elif port.required:
             raise GraphValidationError(
-                f"Required input '{port_key}' not provided in input_payload",
+                f"Missing required input: '{port_key}'",
                 graph_version_id=topology.graph_version_id,
                 details={"missing_input": port_key, "port_id": str(port.id)},
             )

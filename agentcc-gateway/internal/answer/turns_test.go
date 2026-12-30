@@ -105,3 +105,26 @@ func TestARequestKeepsItsTurns(t *testing.T) {
 		t.Errorf("turns %v and %v, want them where the request began", first.sizes, second.sizes)
 	}
 }
+
+// The checks take turns only in the context of an answer that waits for them, and a step
+// that takes none leaves the size of the answer as it was.
+func TestChecksTakeTurnsWhenTheAnswerWaits(t *testing.T) {
+	var log turnLog
+	ctx := log.with(t.Context())
+	CheckTurn(ctx, 1<<20)()
+	InTurn(ctx, 5, func() {})
+	if len(log.sizes) != 0 {
+		t.Errorf("turns %v before the answer waits", log.sizes)
+	}
+	waits := context.WithoutCancel(WithCheckTurns(ctx))
+	leave := CheckTurn(waits, 1<<20)
+	if log.open != 1 {
+		t.Errorf("%d turns while the step runs", log.open)
+	}
+	leave()
+	CheckTurn(waits, 0)()
+	if want := []int{1 << 20, 1 << 20}; !slices.Equal(log.sizes, want) || log.open != 0 {
+		t.Errorf("turns %v, %d open, want %v", log.sizes, log.open, want)
+	}
+	CheckTurn(WithCheckTurns(t.Context()), 1<<20)()
+}

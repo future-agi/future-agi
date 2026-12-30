@@ -37,16 +37,10 @@ func answerParts(raw json.RawMessage) (text, reasoning string, ok bool) {
 			part.Type = "text" // a bare string
 		}
 		switch part.Type {
-		case "text":
+		case "text", "output_text", "input_text":
 			said.WriteString(part.Text)
 		case "thinking":
-			var pieces []struct {
-				Text string `json:"text"`
-			}
-			_ = json.Unmarshal(part.Thinking, &pieces)
-			for _, piece := range pieces {
-				thought.WriteString(piece.Text)
-			}
+			thought.WriteString(extractThinkingPayload(part.Thinking))
 		case "reference": // the numbers of the sources of the text beside it
 		default:
 			omitted++

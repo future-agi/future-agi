@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
@@ -71,8 +72,9 @@ func giveChecksTheAnswer(ctx context.Context, rc *models.RequestContext, answer 
 
 // giveChecksTheStreamedAnswer puts the answer a stream sent, as capture
 // assembled it, on rc.Response, after the handler set the stream's usage
-// there. A stream that sent nothing that a check reads leaves rc as it is.
-func giveChecksTheStreamedAnswer(rc *models.RequestContext, capture *streamCapture) {
+// there. A stream that sent nothing that a check reads leaves rc as it is. ctx is that of
+// the checks (checksContext).
+func giveChecksTheStreamedAnswer(ctx context.Context, rc *models.RequestContext, capture *streamCapture) {
 	if !capture.hasText() && !capture.hasMoreThanText() {
 		return
 	}
@@ -83,6 +85,7 @@ func giveChecksTheStreamedAnswer(rc *models.RequestContext, capture *streamCaptu
 		}
 		rc.Response = &models.ChatCompletionResponse{Object: "chat.completion", Model: model}
 	}
+	defer answer.CheckTurn(ctx, capture.size)()
 	capture.applyTo(rc.Response)
 	completeOutputInspection(rc)
 }
@@ -140,9 +143,9 @@ func (a *sseAnswer) read(ev streaming.Event) {
 
 // holdAll makes the assembly hold what a held stream may hold
 // (streamCapture.holdAll). Safe on nil.
-func (a *sseAnswer) holdAll() {
+func (a *sseAnswer) holdAll(rc *models.RequestContext, all *heldMemory) {
 	if a != nil {
-		a.capture.holdAll()
+		a.capture.holdAll(rc, all)
 	}
 }
 
@@ -156,7 +159,7 @@ func (a *sseAnswer) complete() bool {
 
 // giveTo ends the assembly and puts the answer on rc.Response
 // (giveChecksTheStreamedAnswer).
-func (a *sseAnswer) giveTo(rc *models.RequestContext) {
+func (a *sseAnswer) giveTo(ctx context.Context, rc *models.RequestContext) {
 	if a == nil {
 		return
 	}
@@ -164,5 +167,5 @@ func (a *sseAnswer) giveTo(rc *models.RequestContext) {
 		a.ended = true
 		a.events.end()
 	}
-	giveChecksTheStreamedAnswer(rc, a.capture)
+	giveChecksTheStreamedAnswer(ctx, rc, a.capture)
 }

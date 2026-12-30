@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
@@ -717,7 +718,11 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		return pipeline.ResultContinue()
 	}
 
-	preserveSelectedProjection(rc, StagePost)
+	if readsProjection(rc, true) {
+		leave := answer.CheckTurn(ctx, 0)
+		preserveSelectedProjection(rc, StagePost)
+		leave()
+	}
 	wasComplete := p.SelectsKeyPolicies(rc) && rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
 
 	// The checks on the answer that read the request share what they read
@@ -766,7 +771,6 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	// text (answerView).
 	view := newAnswerView(rc.Response)
 	var responseProjection *models.ChatCompletionResponse
-	rawResponse := cloneCheckResponse(view.resp)
 	ctx = withAnswerView(ctx, view)
 	ctx = withResponseProjection(ctx, &responseProjection)
 
@@ -791,6 +795,11 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 			RewriteResponse:    true,
 			postDiagnostics:    diagnostics,
 			responseProjection: responseProjectionSlot(ctx),
+		}
+		// The checks after the rules read the answer as it was before them.
+		var rawResponse *models.ChatCompletionResponse
+		if input.InspectionOnly {
+			rawResponse = cloneResponseInTurn(ctx, view.resp)
 		}
 
 		var result *PipelineResult
@@ -821,7 +830,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		}
 
 		p.applyMetadata(rc, result)
-		if rawResponse != nil && input.InspectionOnly {
+		if rawResponse != nil {
 			view.resp.Choices = rawResponse.Choices
 		}
 	}
@@ -1241,7 +1250,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 			continue
 		}
 		pending++
-		owned, err := cloneCheckInput(inputFor(c.g))
+		owned, err := cloneInTurn(ctx, inputFor(c.g))
 		if err != nil {
 			ch <- outcome{idx: i, cr: &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}}
 			continue
@@ -1463,6 +1472,7 @@ func (p *GuardrailPlugin) createDynamicGuardrailScoped(orgID, name, cacheKey str
 
 // runGuardrailSafe runs a guardrail check with timeout and panic recovery.
 func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
+	leave, wanted := checkTurn(ctx, g) // the time of the check starts with its turn
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -1474,6 +1484,10 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	own, inTime := settling(input)
 
 	go func() {
+		defer leave() // when the check has ended, which can be after its time
+		if !wanted {
+			return
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				logDiagnostic(input, slog.LevelError, "dynamic guardrail panicked",

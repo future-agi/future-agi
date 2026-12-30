@@ -29,6 +29,9 @@ func (g *HallucinationGuardrail) Stage() guardrails.Stage { return guardrails.St
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *HallucinationGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *HallucinationGuardrail) ComputesOnly() bool { return true }
+
 // ChecksMessageTexts marks that Check also reads each message of an answer by itself.
 func (g *HallucinationGuardrail) ChecksMessageTexts() {}
 

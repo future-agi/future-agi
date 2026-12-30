@@ -189,7 +189,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 	// response.completed carries the whole response, so an event can be as
 	// large as the output.
 	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 32<<20)
 	waiting := false // for the usage, after an item that chat cannot carry
 	for scanner.Scan() {
 		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
@@ -1017,6 +1017,10 @@ type responsesOutputItem struct {
 		Text    string `json:"text"`
 		Refusal string `json:"refusal"`
 	} `json:"content"`
+	Summary []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"summary"`
 }
 
 // call is the call that the item holds; ok is false when it is another item.
@@ -1065,18 +1069,34 @@ func (u *responsesUsage) UnmarshalJSON(data []byte) error {
 func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 	msg := models.Message{Role: "assistant"}
 	var text strings.Builder
+	var reasoning strings.Builder
 	for _, item := range r.Output {
 		if err := checkOutputItem(item.Type); err != nil {
 			return nil, err
 		}
 		if call, ok := item.call(); ok {
 			msg.ToolCalls = append(msg.ToolCalls, call)
-		} else if item.Type == "message" {
-			for _, c := range item.Content {
-				text.WriteString(c.Text)
-				text.WriteString(c.Refusal)
+		} else {
+			switch item.Type {
+			case "message":
+				for _, c := range item.Content {
+					text.WriteString(c.Text)
+					text.WriteString(c.Refusal)
+				}
+			case "reasoning":
+				for _, s := range item.Summary {
+					if s.Text != "" {
+						if reasoning.Len() > 0 {
+							reasoning.WriteString("\n")
+						}
+						reasoning.WriteString(s.Text)
+					}
+				}
 			}
 		}
+	}
+	if reasoning.Len() > 0 {
+		msg.ReasoningContent = reasoning.String()
 	}
 	if text.Len() > 0 || len(msg.ToolCalls) == 0 {
 		msg.Content, _ = json.Marshal(text.String())

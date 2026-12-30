@@ -134,7 +134,10 @@ class GraphExecutionWorkflow:
         # Phase 1: Analyze graph topology
         analyze_result = await workflow.execute_activity(
             "analyze_graph_activity",
-            AnalyzeGraphInput(graph_version_id=input.graph_version_id),
+            AnalyzeGraphInput(
+                graph_version_id=input.graph_version_id,
+                graph_execution_id=input.graph_execution_id,
+            ),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=SETUP_RETRY_POLICY,
         )

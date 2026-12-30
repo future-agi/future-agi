@@ -850,7 +850,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('7e1efc817e93e1949ab26b76c8ac119c9f873b363a6b10f7895c15174437e38b', 'CREATE USER', 379),
+            ('42760910286e8dbf9d58fd32ab871d419177861a2e2f987797fff9a9d89feff1', 'CREATE USER', 379),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('e5f82a3c2f4d4b334fdd4b26020705bf41f4ec89e6d2ac3a8f072353eee1e6fd', 'DELETE FROM', 218),
     }

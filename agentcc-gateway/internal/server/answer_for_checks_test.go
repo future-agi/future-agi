@@ -25,7 +25,7 @@ func assembledText(t *testing.T, a *sseAnswer) string {
 	t.Helper()
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	a.giveTo(rc)
+	a.giveTo(t.Context(), rc)
 	if rc.Response == nil || len(rc.Response.Choices) == 0 {
 		return ""
 	}
@@ -76,7 +76,7 @@ func TestSSEAnswer_DisabledIsInert(t *testing.T) {
 	readStream(a, anthropicStream)
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	a.giveTo(rc)
+	a.giveTo(t.Context(), rc)
 	if rc.Response != nil {
 		t.Errorf("a disabled assembly set a response: %+v", rc.Response)
 	}

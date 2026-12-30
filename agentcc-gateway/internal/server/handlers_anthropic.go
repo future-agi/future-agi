@@ -924,12 +924,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	var errs *passedOnErrors       // the client's writer, once the stream has started
 	var flushes *streaming.Flusher // its flusher, from then on
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
 		if errs != nil {
 			holdTail(held, errs.ended())
@@ -937,11 +937,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
 		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
 		chain.book(rc)
-		answer.giveTo(rc)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		if errs != nil {
@@ -989,7 +990,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	flusher.Flush()
 	errs = newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
-	flushes = streaming.NewFlusher(errs)
+	flushes = streaming.NewFlusher(errs, inLine(streamCallCtx, rc, held))
 	w, flusher = errs, flushes
 
 	// Relay the stream one event at a time, each as it arrived. The
@@ -1084,7 +1085,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 				finalize(true)
 				return
 			}
-			flushes.Sent()
+			flushes.Sent(len(ev.Raw))
 		}
 		if readErr == io.EOF {
 			// A stream the request's deadline cut, or that closed cleanly
@@ -1358,13 +1359,24 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if canonicalResp == nil {
+		canonicalResp = rc.Response
+		if canonicalResp != nil {
+			canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
+		}
+	}
+	if canonicalResp != nil && rc.MessagesThinkingIntent.Active && rc.MessagesThinkingIntent.SentThinking {
+		servedModel := canonicalResp.Model
+		if servedModel == "" {
+			servedModel = rc.ResolvedModel
+		}
+		if servedModel != "" && anthropictrans.IsGemini3TextModel(servedModel) {
+			setTranslationDrop(rc, "thinking_unsupported", true)
+		}
+	}
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
 		return
-	}
-	if canonicalResp == nil {
-		canonicalResp = rc.Response
-		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -1553,7 +1565,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(streamCtx, startedChunks, capture)
 	chunkCh = anthropicStreamEstimates(streamCtx, chunkCh, estimatedManagedStreamUsage(rc, &streamedOutput{}))
@@ -1603,7 +1615,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	settled := false
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	settle := func() {
-		flushes.Rest()
+		flushes.End()
 		if settled {
 			return
 		}
@@ -1626,9 +1638,10 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		streamCancel()
 		opened.cancel()
@@ -1667,7 +1680,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(opened.ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1836,7 +1849,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				finalize(true)
 				return
 			}
-			flushes.Sent()
+			flushes.Sent(len(event))
 			if isStop {
 				// The canonical translator emits message_stop only after chunks
 				// close, so the usage tee has all trailing evidence. Do not wait

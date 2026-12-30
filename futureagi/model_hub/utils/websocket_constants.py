@@ -123,6 +123,8 @@ class CacheKeyPatterns:
     WEBSOCKET_SESSION = "websocket_session_{organization_id}_{template_id}"
     STOP_SESSION_UUID = "stop_session_uuid_{session_uuid}"
     ACTIVE_SESSION_UUIDS = "active_session_uuids_{template_id}_{version}"
+    ACTIVE_SESSION_LOCK = "active_session_lock_{template_id}_{version}"
+    SESSION_RUN_INDEX = "session_run_index_{session_uuid}"
 
 
 # Error messages

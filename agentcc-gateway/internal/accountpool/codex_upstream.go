@@ -580,7 +580,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
 	for !ended && scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -769,7 +769,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		nextToolIdx := 0
 
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				sendErr(ctx.Err())

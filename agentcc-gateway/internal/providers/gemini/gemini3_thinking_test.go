@@ -16,6 +16,7 @@ func TestTranslateRequest_Gemini3MessagesSuppressesThoughtSummaries(t *testing.T
 		model           string
 		translatedFrom  string
 		wantLevel       string
+		wantBudget      *int
 		wantIncludeFlag bool
 	}{
 		{
@@ -64,7 +65,7 @@ func TestTranslateRequest_Gemini3MessagesSuppressesThoughtSummaries(t *testing.T
 			name:            "gemini-2.5 from messages keeps includeThoughts",
 			model:           "gemini-2.5-flash",
 			translatedFrom:  "anthropic",
-			wantLevel:       "low",
+			wantBudget:      func() *int { n := 1024; return &n }(),
 			wantIncludeFlag: true,
 		},
 	}
@@ -86,6 +87,13 @@ func TestTranslateRequest_Gemini3MessagesSuppressesThoughtSummaries(t *testing.T
 			gotTC := gr.GenerationConfig.ThinkingConfig
 			if gotTC.ThinkingLevel != tc.wantLevel {
 				t.Fatalf("ThinkingLevel = %q, want %q", gotTC.ThinkingLevel, tc.wantLevel)
+			}
+			if tc.wantBudget == nil {
+				if gotTC.ThinkingBudget != nil {
+					t.Fatalf("ThinkingBudget = %v, want nil", *gotTC.ThinkingBudget)
+				}
+			} else if gotTC.ThinkingBudget == nil || *gotTC.ThinkingBudget != *tc.wantBudget {
+				t.Fatalf("ThinkingBudget = %v, want %d", gotTC.ThinkingBudget, *tc.wantBudget)
 			}
 			if gotTC.IncludeThoughts != tc.wantIncludeFlag {
 				t.Fatalf("IncludeThoughts = %v, want %v", gotTC.IncludeThoughts, tc.wantIncludeFlag)

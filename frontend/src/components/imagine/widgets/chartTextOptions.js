@@ -1,11 +1,10 @@
-import { escapeHtml } from "src/sections/dashboards/widgetUtils";
+import {
+  chartText,
+  escapedLegendFormatter,
+  escapedTooltip as baseEscapedTooltip,
+} from "src/components/charts/chartTextOptions";
 
-// Format text values rendered inside ApexCharts legend and tooltip HTML nodes
-// so span names and saved-view labels always display as plain text.
-export const chartText = (v) =>
-  escapeHtml(Array.isArray(v) ? v.join(" ") : String(v ?? ""));
-
-export const escapedLegendFormatter = (name) => chartText(name);
+export { chartText, escapedLegendFormatter };
 
 // Line and area charts pass the 1-based position of the point, not its
 // category; ApexCharts keeps the category names in globals.categoryLabels.
@@ -13,11 +12,8 @@ const tooltipHeading = (value, { dataPointIndex, w } = {}) =>
   chartText(w?.globals?.categoryLabels?.[dataPointIndex] ?? value);
 
 export const escapedTooltip = {
+  ...baseEscapedTooltip,
   x: { formatter: tooltipHeading },
-  y: {
-    formatter: chartText,
-    title: { formatter: (name) => (name ? `${chartText(name)}: ` : "") },
-  },
 };
 
 const toNumber = (v) => {

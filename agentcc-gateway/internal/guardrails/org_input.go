@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // InputRemediator is implemented by checks that intentionally rewrite content.
@@ -79,7 +81,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 		return &CheckInput{}, nil
 	}
 	rest := *input
-	rest.Request, rest.InspectionRequest = nil, nil
+	rest.Request, rest.InspectionRequest, rest.Response = nil, nil, nil
 	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
@@ -97,6 +99,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Response, err = input.Response.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
 	owned.Action = input.Action
 	owned.RewriteResponse = input.RewriteResponse
 	owned.InspectionOnly = input.InspectionOnly
@@ -105,13 +110,20 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
-	if input.Response != nil {
-		for i := range owned.Response.Choices { // their JSON leaves these out
-			owned.Response.Choices[i].MessageTexts = slices.Clone(input.Response.Choices[i].MessageTexts)
-		}
-	}
 	owned.responseProjection = input.responseProjection
 	return &owned, nil
+}
+
+// cloneInTurn is cloneCheckInput in a turn of the answer (answer.CheckTurn).
+func cloneInTurn(ctx context.Context, input *CheckInput) (*CheckInput, error) {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckInput(input)
+}
+
+// cloneResponseInTurn is cloneCheckResponse in a turn of the answer.
+func cloneResponseInTurn(ctx context.Context, response *models.ChatCompletionResponse) *models.ChatCompletionResponse {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckResponse(response)
 }
 
 func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
@@ -131,6 +143,8 @@ func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, in
 }
 
 func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {
+	leave := answer.CheckTurn(ctx, 0)
+	defer leave() // when there is no copy
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
@@ -159,8 +173,10 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			beforeResponse, _ = json.Marshal(owned.Response.Choices)
 		}
 	}
+	leave()
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
 	if messages, descriptions := published(g, cr, applyThreshold, threshold); mutates && (messages || descriptions) {
+		defer answer.CheckTurn(ctx, 0)() // to compare the answer and take the rewrite over
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
 		rewroteWire := false

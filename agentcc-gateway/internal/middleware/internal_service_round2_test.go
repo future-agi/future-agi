@@ -120,7 +120,7 @@ func TestInternalServiceStreamTerminalOutcomes(t *testing.T) {
 				}
 				// The auth plugin repeats this; there must still be one audit.
 				ApplyInternalServiceIdentity(r.Context(), rc)
-				sse := streaming.NewSSEWriter(w)
+				sse := streaming.NewSSEWriter(w, streaming.Stream{})
 				sse.WriteHeaders()
 				if err := sse.WriteRaw([]byte(`{"choices":[{"delta":{"content":"unchanged"}}]}`)); err != nil {
 					t.Fatal(err)

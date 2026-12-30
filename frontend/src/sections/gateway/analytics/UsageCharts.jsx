@@ -17,6 +17,10 @@ import {
   localTimeTooltip,
 } from "../utils/timeZone";
 import { groupedColors, groupedSeries, topGroups } from "./seriesColors";
+import {
+  escapedLegendFormatter,
+  escapedTooltip,
+} from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -59,9 +63,13 @@ function buildRequestChartOptions(theme, time, colors) {
       },
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
       x: localTimeTooltip(time),
-      y: { formatter: (val) => (val != null ? val.toLocaleString() : "0") },
+      y: {
+        ...escapedTooltip.y,
+        formatter: (val) => (val != null ? val.toLocaleString() : "0"),
+      },
     },
     grid: {
       borderColor: theme.palette.divider,
@@ -71,6 +79,7 @@ function buildRequestChartOptions(theme, time, colors) {
       position: "top",
       horizontalAlign: "left",
       labels: { colors: theme.palette.text.secondary },
+      formatter: escapedLegendFormatter,
     },
     responsive: [
       {
@@ -112,9 +121,13 @@ function buildTokenChartOptions(theme, time, groupColors) {
       },
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
       x: localTimeTooltip(time),
-      y: { formatter: (val) => (val != null ? val.toLocaleString() : "0") },
+      y: {
+        ...escapedTooltip.y,
+        formatter: (val) => (val != null ? val.toLocaleString() : "0"),
+      },
     },
     grid: {
       borderColor: theme.palette.divider,
@@ -124,6 +137,7 @@ function buildTokenChartOptions(theme, time, groupColors) {
       position: "top",
       horizontalAlign: "left",
       labels: { colors: theme.palette.text.secondary },
+      formatter: escapedLegendFormatter,
     },
     responsive: [
       {
