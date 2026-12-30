@@ -1,0 +1,31 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.elevenlabs.io
+serverSource: https://api.elevenlabs.io/openapi.json
+tools:
+- name: list_models
+  title: List ElevenLabs models
+  description: List available ElevenLabs text-to-speech and audio models.
+  operation:
+    method: GET
+    path: /v1/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: list_voices
+  title: List ElevenLabs voices
+  description: List available voices configured in the ElevenLabs account.
+  operation:
+    method: GET
+    path: /v1/voices
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      show_legacy: Whether to include legacy voices.
