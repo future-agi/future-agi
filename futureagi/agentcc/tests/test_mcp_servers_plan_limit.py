@@ -5,12 +5,14 @@ from __future__ import annotations
 import builtins
 import sys
 import types
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.mcp_plan_limit import (
+    _limit_reached_message,
     enabled_mcp_server_ids,
     enforce_mcp_server_limit,
 )
@@ -71,7 +73,8 @@ def _fake_ev2_module(limit: int, *, plan: str = "developer"):
             "upgrade_url": "/dashboard/settings/pricing",
             "reason": (
                 f"Mcp Servers Limit limit reached ({proposed} exceeds "
-                f"{plan.title()} plan limit of {limit})."
+                f"{plan.title()} plan limit of {limit}). "
+                f"Upgrade to {upgrade_plan.title()} at /dashboard/settings/pricing."
             ),
         }
 
@@ -149,6 +152,12 @@ def test_org_configs_enforces_developer_limit_of_5(
         )
         assert denied.status_code == 402, denied.content
         assert denied.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+        assert "Mcp Servers Limit" not in denied.content.decode()
+        assert (
+            "MCP server limit reached for your plan. Your Developer plan allows 5 "
+            "MCP servers, and this change would enable 6. Upgrade to Team to "
+            "enable more."
+        ) in denied.content.decode()
 
     active = AgentccOrgConfig.no_workspace_objects.get(
         organization=organization, is_active=True, deleted=False
@@ -363,6 +372,83 @@ def test_entitlements_fallback_when_ee_cloud_absent(monkeypatch, organization):
             )
         assert exc_info.value.status_code == 402
         assert exc_info.value.error_code == "PLAN_LIMIT_EXCEEDED"
+        assert str(exc_info.value.detail) == (
+            "MCP server limit reached for your plan. Your plan allows 5 MCP "
+            "servers, and this change would enable 6. Upgrade your plan to "
+            "enable more."
+        )
+
+
+@pytest.mark.parametrize(
+    ("limit", "names", "sentence"),
+    [
+        (
+            1,
+            {"plan": "developer", "upgrade_plan": "team"},
+            "Your Developer plan allows 1 MCP server, and this change would "
+            "enable 2. Upgrade to Team to enable more.",
+        ),
+        (
+            1,
+            {"plan": "enterprise", "upgrade_plan": "enterprise"},
+            "Your Enterprise plan allows 1 MCP server, and this change would "
+            "enable 2. Contact us to raise this limit.",
+        ),
+    ],
+    ids=["one-server", "contract-on-the-top-plan"],
+)
+def test_limit_message(limit, names, sentence):
+    assert _limit_reached_message(limit, 2, **names) == (
+        f"MCP server limit reached for your plan. {sentence}"
+    )
+
+
+# The plans companies bought before Pricing V2, by the name their subscription stores.
+UNCAPPED_LEGACY_PLANS = ["boost", "scale", "enterprise", "custom"]
+
+
+@pytest.mark.parametrize("stored_plan", UNCAPPED_LEGACY_PLANS)
+def test_the_price_list_leaves_legacy_plans_uncapped(stored_plan):
+    pricing = pytest.importorskip(
+        "ee.cloud.billing.pricing_v2", reason="needs the private cloud overlay"
+    )
+    catalog = pricing.load_catalog()
+
+    plan = catalog.plan(catalog.v2_plan_for_legacy(stored_plan))
+
+    assert plan.ladder_limits()["mcp_servers_limit"] == -1
+
+
+@pytest.mark.parametrize(
+    ("stored_plan", "limit", "refused"),
+    [("free", 5, True), *((plan, -1, False) for plan in UNCAPPED_LEGACY_PLANS)],
+)
+def test_legacy_plans_are_uncapped_without_the_v2_check(
+    monkeypatch, organization, stored_plan, limit, refused
+):
+    """The saved plan rows alone: only the subscription's plan name is given."""
+    from ee.usage.models.usage import PlanEntitlement
+
+    PlanEntitlement.objects.update_or_create(
+        organization=None,
+        plan=stored_plan,
+        feature="mcp_servers_limit",
+        defaults={"value_int": limit, "deleted": False},
+    )
+    # None makes the import fail, as in an install without the package.
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", None)
+    with (
+        patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+        patch(
+            "ee.usage.services.entitlements.get_cached_plan", return_value=stored_plan
+        ),
+        pytest.raises(FeatureUnavailable) if refused else nullcontext(),
+    ):
+        enforce_mcp_server_limit(
+            None,
+            AgentccOrgConfig(organization=organization, mcp=_mcp_payload(30)),
+            org=organization,
+        )
 
 
 def test_self_hosted_and_oss_without_ee_are_uncapped(

@@ -45,6 +45,28 @@ def enabled_mcp_server_ids(mcp: object) -> set[str]:
     return enabled
 
 
+def _limit_reached_message(
+    limit: object,
+    wanted: int,
+    *,
+    plan: str | None = None,
+    upgrade_plan: str | None = None,
+) -> str:
+    """What the customer reads. The plan check has a sentence too, but builds it
+    from the name of the setting: "Mcp Servers Limit limit reached"."""
+    your_plan = f"Your {plan.title()} plan" if plan else "Your plan"
+    servers = "MCP server" if limit == 1 else "MCP servers"
+    if plan and upgrade_plan == plan:
+        next_step = "Contact us to raise this limit."
+    else:
+        target = f"to {upgrade_plan.title()}" if upgrade_plan else "your plan"
+        next_step = f"Upgrade {target} to enable more."
+    return (
+        f"MCP server limit reached for your plan. {your_plan} allows {limit} "
+        f"{servers}, and this change would enable {wanted}. {next_step}"
+    )
+
+
 def _org_for_limit_check(
     config: AgentccOrgConfig | None, org: object | None = None
 ) -> object | None:
@@ -120,9 +142,12 @@ def enforce_mcp_server_limit(
                 upgrade_plan = result.get("upgrade_plan") or "team"
                 upgrade_url = result.get("upgrade_url") or PLANS_UPGRADE_URL
                 error_code = result.get("error_code") or "PLAN_LIMIT_EXCEEDED"
-                detail = result.get("reason") or (
-                    f"MCP servers limit reached ({new_count}/{limit_val}). "
-                    "Upgrade your plan to enable more MCP servers."
+                # The plan check also counts what is saved, which can be more.
+                detail = _limit_reached_message(
+                    limit_val,
+                    max(new_count, int(result.get("requested") or 0)),
+                    plan=result.get("plan"),
+                    upgrade_plan=result.get("upgrade_plan"),
                 )
                 raise FeatureUnavailable(
                     MCP_SERVERS_LIMIT_RESOURCE,
@@ -160,13 +185,9 @@ def enforce_mcp_server_limit(
         and limit_val >= 0
         and new_count > limit_val
     ):
-        noun = "MCP server" if limit_val == 1 else "MCP servers"
         raise FeatureUnavailable(
             MCP_SERVERS_LIMIT_RESOURCE,
-            detail=(
-                f"Your plan allows {limit_val} {noun} and this configuration enables "
-                f"{new_count}. Upgrade your plan to enable more MCP servers."
-            ),
+            detail=_limit_reached_message(limit_val, new_count),
             code="PLAN_LIMIT_EXCEEDED",
             upgrade_cta={"text": "View plans", "url": PLANS_UPGRADE_URL},
             metadata={
