@@ -27,6 +27,8 @@ migration copied over) gets object lock added, which that store allows once vers
 
 from __future__ import annotations
 
+import socket
+import ssl
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -48,6 +50,11 @@ RETENTION_LIFECYCLE = "lifecycle"
 RETENTION_APP = "app"
 BOOTSTRAP_TIMEOUT_SECONDS = 60
 RECONCILE_TIMEOUT_SECONDS = 30
+# How many times the operations check tries an endpoint that refuses or resets
+# connections, so a store that is only restarting does not pause uploads until the next
+# check. A count, not a time: the storage client's own retries already take several
+# seconds per attempt. RECONCILE_TIMEOUT_SECONDS still bounds the whole check.
+CHECK_ATTEMPTS = 3
 # The last verdict on the bucket, shared by every process through the cache: the operations check
 # and the operator's status/provision commands write it; intake and the checker's claim read it.
 # An hour covers twelve missed checks; after that the verdict is unknown again, never stale.
@@ -383,6 +390,45 @@ def _unreachable(exc: Exception) -> bool:
     return isinstance(exc, (ConnectionError, Urllib3Error)) and not hasattr(exc, "code")
 
 
+def _refused(exc: Exception) -> bool:
+    """A refused or reset connection, and nothing else, is behind this error.
+
+    urllib3 wraps the socket error, so the whole chain is read. A timeout, name lookup,
+    TLS or proxy failure anywhere in it wins: a retry would only delay the page.
+    """
+    from urllib3 import exceptions as urllib3_errors
+
+    refused = False
+    seen: set[int] = set()
+    pending: list[object] = [exc]
+    while pending:
+        error = pending.pop()
+        if not isinstance(error, BaseException) or id(error) in seen:
+            continue
+        seen.add(id(error))
+        if isinstance(
+            error,
+            (
+                socket.gaierror,
+                ssl.SSLError,
+                urllib3_errors.NameResolutionError,
+                urllib3_errors.ProxyError,
+                urllib3_errors.SSLError,
+            ),
+        ):
+            return False
+        # urllib3 derives NewConnectionError, its wrapper for a refused connection, from
+        # its timeout errors. Its cause says which failure it was.
+        timed_out = isinstance(error, (TimeoutError, urllib3_errors.TimeoutError))
+        if timed_out and not isinstance(error, urllib3_errors.NewConnectionError):
+            return False
+        if isinstance(error, (ConnectionRefusedError, ConnectionResetError)):
+            refused = True
+        pending += [error.__cause__, error.__context__, *error.args]
+        pending.append(getattr(error, "reason", None))
+    return refused
+
+
 def reconcile(
     *,
     timeout: float = RECONCILE_TIMEOUT_SECONDS,
@@ -393,13 +439,18 @@ def reconcile(
 
     `wait_for_storage` retries while the endpoint refuses connections, within `timeout`: the
     standalone image starts its MinIO beside the bootstrap, which does not wait for it.
+    Without it (the operations check) a refused or reset connection is tried
+    `CHECK_ATTEMPTS` times, also within `timeout`. Any other failure, a timeout
+    included, is reported at once.
     """
     kind = conf.storage_kind()
     if kind != "object":
         return {"ready": True, "kind": kind}
     bucket = conf.bucket()
     deadline = time.monotonic() + timeout
+    attempt = 0
     while True:
+        attempt += 1
         try:
             if client is None:
                 from tfc.utils.storage_client import get_storage_client
@@ -412,11 +463,8 @@ def reconcile(
             _clear_not_ready_log(bucket)
             return {"kind": kind, **result}
         except Exception as exc:  # noqa: BLE001 - every failure is reported as "not ready"
-            if (
-                wait_for_storage
-                and _unreachable(exc)
-                and time.monotonic() + 2 < deadline
-            ):
+            retry = wait_for_storage or (attempt < CHECK_ATTEMPTS and _refused(exc))
+            if retry and _unreachable(exc) and time.monotonic() + 2 < deadline:
                 time.sleep(2)
                 continue
             if isinstance(exc, TimeoutError):
