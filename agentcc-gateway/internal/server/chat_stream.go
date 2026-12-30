@@ -15,8 +15,7 @@ import (
 )
 
 func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
-	sseWriter := streaming.NewSSEWriter(w)
-	if sseWriter == nil {
+	if _, ok := w.(http.Flusher); !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
@@ -88,9 +87,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var held *heldStream
 	if chatStreamHolds(rc, streamChecker, checkerBlocks) {
 		if held = newHeldStream(rc, w, &h.held); held != nil {
-			sseWriter = streaming.NewSSEWriter(held)
+			w = held
 		}
 	}
+	sseWriter := streaming.NewSSEWriter(w, inLine(upstreamStreamCtx, rc, held))
 	sseWriter.WriteHeaders()
 
 	// Create a cancellable context for stream guardrail checks.
@@ -188,9 +188,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// estimate of what was received, unless its cost could be asked for
 	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
-		sseWriter.Rest()
+		sseWriter.End()
 		if flushRedaction != nil {
 			flushRedaction()
+			sseWriter.End()
 		}
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
@@ -283,7 +284,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
-			if err := sseWriter.WriteChunk(c); err != nil {
+			if err := sseWriter.RelayChunk(c); err != nil {
 				slog.Warn("error writing held stream finish chunk",
 					"request_id", rc.RequestID,
 					"error", err,
@@ -436,7 +437,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil // metered, never forwarded (see the loop below)
 			}
-			streamed.observe(chunk)
+			size := streamed.observe(chunk)
 
 			if streamChecker != nil {
 				sseWriter.Rest()
@@ -450,6 +451,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
+						sseWriter.Withheld(size)
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
@@ -561,7 +563,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 								{Delta: models.Delta{Content: &disclaimer}},
 							},
 						}
-						sseWriter.WriteChunk(disclaimerChunk)
+						sseWriter.RelayChunk(disclaimerChunk)
 						answered = true
 					} else {
 						streamChecker.StoreMatches(rc)
@@ -576,7 +578,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					if refusal := heldRefusal(blockErr); refusal != nil {
 						refuseHeld(refusal)
 						if metadataChunk != nil {
-							if err := sseWriter.WriteChunk(*metadataChunk); err != nil {
+							if err := sseWriter.RelayChunk(*metadataChunk); err != nil {
 								slog.Warn("error writing final stream metadata chunk",
 									"request_id", rc.RequestID,
 									"error", err,
@@ -603,7 +605,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					}
 				}
 				if metadataChunk != nil {
-					if err := sseWriter.WriteChunk(*metadataChunk); err != nil {
+					if err := sseWriter.RelayChunk(*metadataChunk); err != nil {
 						slog.Warn("error writing final stream metadata chunk",
 							"request_id", rc.RequestID,
 							"error", err,
@@ -636,7 +638,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil
 			}
-			streamed.observe(chunk)
+			size := streamed.observe(chunk)
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
@@ -651,6 +653,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				if streamChecker.Redacts() {
 					if len(res.Chunks) == 0 {
+						sseWriter.Withheld(size)
 						continue
 					}
 					for _, safeChunk := range res.Chunks {
@@ -882,7 +885,8 @@ func (o *streamedOutput) nameTier(u *models.Usage) {
 	}
 }
 
-func (o *streamedOutput) observe(chunk models.StreamChunk) {
+// observe says how much text chunk has.
+func (o *streamedOutput) observe(chunk models.StreamChunk) (size int) {
 	if tier := chunk.AnsweredTier(); tier != "" {
 		o.tier = tier
 	}
@@ -892,13 +896,15 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 	}
 	for _, c := range chunk.Choices {
 		if c.Delta.Content != nil {
-			o.chars += len(*c.Delta.Content)
+			size += len(*c.Delta.Content)
 		}
 		if c.Delta.ReasoningContent != nil {
-			o.chars += len(*c.Delta.ReasoningContent)
+			size += len(*c.Delta.ReasoningContent)
 		}
-		o.chars += c.Delta.CallBytes()
+		size += c.Delta.CallBytes()
 	}
+	o.chars += size
+	return size
 }
 
 // meteredStreamUsage is the usage a stream of chat chunks (chat,

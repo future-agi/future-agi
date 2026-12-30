@@ -577,7 +577,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
 		answer.giveTo(rc)
@@ -631,7 +631,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(streamCallCtx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -725,7 +725,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flushes.Sent()
+				flushes.Sent(len(out))
 			}
 		}
 		if readErr == io.EOF {
@@ -1198,7 +1198,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var failure *models.APIError   // the provider's, which can tell what the call used
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
@@ -1243,7 +1243,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1287,7 +1287,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flushes.Sent()
+		flushes.Sent(len(event))
 		return nil
 	}
 	for {

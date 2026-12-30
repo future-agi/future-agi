@@ -361,8 +361,29 @@ The events, their order and their content are the same.
 
 Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 `TestEventsOfAStreamLeaveBeforeTheGatewayWaits`, `TestEventsOfAStreamLeaveBeforeACheckOfItsText`,
-`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
-`TestStreamsThatNeverWaitLetOtherWorkRun`.
+`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`.
+
+### Streams take turns
+
+- A stream that has sent what was there lets the others go on, one at a time, and the other
+  work of the gateway between them. The Responses stream of a model of another provider does
+  this now too.
+- A stream that its client reads goes before one that waits for a check of the whole answer,
+  until that one has waited long. While both kinds wait, each gets at least every fourth turn.
+- Long streams that wait for such a check take turns by organization, and in each organization
+  the oldest request goes first.
+- A stream whose client has left ends before the others go on.
+- `/metrics` shows how many streams wait for their turn (`agentcc_streams_waiting`), and how
+  many turns there were and why (`agentcc_stream_turns_total`).
+
+**Who notices:** applications that stream while the gateway is busy, by more even pauses. The
+events, their order and their content are the same.
+**What to do:** nothing.
+
+Proof: `TestLineOrder`, `TestHeldStreamsGetEveryFourthTurn`, `TestOverdueStreamsLetOthersGoOn`,
+`TestWorkWaitsForOneStreamHoweverManyThereAre`, `TestStreamsWhoseClientsLeftEndOneByOne`,
+`TestTheStreamOfASlowProviderIsNotOverdue`, `TestOrganizationsTakeTurns`,
+`TestTheLineKnowsHeldStreamsOnEveryRoute`.
 
 ### Calls of a key without a guardrail policy take less processor time
 

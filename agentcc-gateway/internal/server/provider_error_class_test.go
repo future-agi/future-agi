@@ -116,7 +116,7 @@ func TestErrorClassOnTheSSEErrorEvent(t *testing.T) {
 	for _, c := range errorClassCases {
 		t.Run(c.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			sse := streaming.NewSSEWriter(w)
+			sse := streaming.NewSSEWriter(w, streaming.Stream{})
 			if err := sse.WriteError(attributeProviderFailure(c.err, "openai", credentialOrg)); err != nil {
 				t.Fatal(err)
 			}
