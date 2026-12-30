@@ -21,7 +21,7 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
     useUpdatePoolAccount: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useDeletePoolAccount: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useUpdatePoolPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
-    useRefreshPoolOAuth: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useRefreshPoolAccount: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useRefreshPoolModels: () => ({
       mutateAsync: (...args) => mockMutateAsync(...args),
       isPending: false,

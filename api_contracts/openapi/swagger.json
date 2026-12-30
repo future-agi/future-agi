@@ -10706,6 +10706,89 @@
                 }
             ]
         },
+        "/agentcc/account-pools/{account_id}/limit-reset/": {
+            "get": {
+                "operationId": "agentcc_account-pools_limit-reset_list",
+                "description": "GET /agentcc/account-pools/<account_id>/limit-reset[/]",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolLimitResetStatus"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/limit-reset/consume/": {
+            "post": {
+                "operationId": "agentcc_account-pools_limit-reset_consume_create",
+                "summary": "POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]",
+                "description": "Spends one of the account's limit resets, which cannot be undone. The gateway\ndecides who may (the owner of a personal account, an organization Owner or\nAdmin for a shared one). Repeating a ``redeem_request_id`` never spends a\nsecond reset, so every answer that leaves it open whether one was spent is\n``unconfirmed`` with the ID to repeat.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolLimitResetConsumeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolLimitResetResult"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolLimitResetResult"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/account-pools/{account_id}/oauth/refresh/": {
             "post": {
                 "operationId": "agentcc_account-pools_oauth_refresh_create",
@@ -10725,6 +10808,50 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AccountPoolMutationResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_refresh_create",
+                "summary": "POST /agentcc/account-pools/<account_id>/refresh[/]",
+                "description": "Renew one account's sign-in when it is about to expire, then read its models\nand limits. The answer has a result for each part.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolRefreshResponse"
                         }
                     },
                     "default": {
@@ -185853,6 +185980,10 @@
                     "title": "Models status",
                     "type": "string"
                 },
+                "models_sync": {
+                    "title": "Models sync",
+                    "type": "string"
+                },
                 "oauth_provider": {
                     "title": "Oauth provider",
                     "type": "string"
@@ -187275,6 +187406,196 @@
                 "strategy": {
                     "title": "Strategy",
                     "type": "string"
+                }
+            }
+        },
+        "AccountPoolLimitResetCredit": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "granted_at": {
+                    "title": "Granted at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolLimitResetStatus": {
+            "type": "object",
+            "properties": {
+                "supported": {
+                    "title": "Supported",
+                    "type": "boolean"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string"
+                },
+                "can_reset": {
+                    "title": "Can reset",
+                    "type": "boolean"
+                },
+                "available_count": {
+                    "title": "Available count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "next_expires_at": {
+                    "title": "Next expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "next_available_at": {
+                    "title": "Next available at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolLimitResetCredit"
+                    }
+                },
+                "synced_at": {
+                    "title": "Synced at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AccountPoolLimitResetConsumeRequest": {
+            "required": [
+                "redeem_request_id"
+            ],
+            "type": "object",
+            "properties": {
+                "redeem_request_id": {
+                    "title": "Redeem request id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AccountPoolLimitResetResult": {
+            "type": "object",
+            "properties": {
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "redeem_request_id": {
+                    "title": "Redeem request id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "windows_reset": {
+                    "title": "Windows reset",
+                    "type": "integer"
+                },
+                "available_count": {
+                    "title": "Available count",
+                    "type": "integer"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "limit_reset": {
+                    "$ref": "#/definitions/AccountPoolLimitResetStatus"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AccountPoolRefreshModels": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolRefreshUsage": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolRefreshResponse": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/AccountPoolItem"
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "string"
+                },
+                "models": {
+                    "$ref": "#/definitions/AccountPoolRefreshModels"
+                },
+                "usage": {
+                    "$ref": "#/definitions/AccountPoolRefreshUsage"
                 }
             }
         },

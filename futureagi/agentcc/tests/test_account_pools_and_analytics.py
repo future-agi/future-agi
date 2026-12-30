@@ -928,14 +928,18 @@ def test_refresh_rejection_asks_to_reconnect_oauth_not_fix_api_key():
     assert "reconnect" in resp.data["error"]["message"].lower()
 
 
-def test_refresh_persists_only_models_reported_by_gateway():
+def test_refresh_persists_only_models_the_gateway_discovered():
     gw = MagicMock()
-    gw.account_pools_request.return_value = (200, {"account": {"models": ["live-1"]}})
+    found = {"discovered_models": ["live-1"], "models_verified": True}
+    gw.account_pools_request.return_value = (
+        200,
+        {"account": {"models": ["live-1", "fallback-1"], **found}},
+    )
     req = factory.post("/r", {}, format="json")
     with patch(f"{_VIEWS}.update_persisted_account") as upd:
         resp, _, _ = _call(AccountPoolsOAuthRefreshView, req, gw, account_id="acc_1")
     assert resp.status_code == 200
-    upd.assert_called_once_with("org-1", "acc_1", {"models": ["live-1"]})
+    upd.assert_called_once_with("org-1", "acc_1", found)
 
 
 def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gateway():

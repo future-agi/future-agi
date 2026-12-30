@@ -3197,6 +3197,7 @@ export interface AccountPoolItemApi {
   discovered_models?: string[];
   models_verified?: boolean;
   models_status?: string;
+  models_sync?: string;
   oauth_provider?: string;
   owner_name?: string;
   owner_email?: string;
@@ -3590,6 +3591,68 @@ export interface AccountPoolUpdateRequestApi {
   /** @minimum 0 */
   monthly_usd_cap?: number;
   strategy?: string;
+}
+
+export interface AccountPoolLimitResetCreditApi {
+  type?: string;
+  status?: string;
+  /** @minLength 1 */
+  granted_at?: string;
+  /** @minLength 1 */
+  expires_at?: string;
+  title?: string;
+}
+
+export interface AccountPoolLimitResetStatusApi {
+  supported?: boolean;
+  state?: string;
+  can_reset?: boolean;
+  available_count?: number;
+  /** @minLength 1 */
+  next_expires_at?: string;
+  /** @minLength 1 */
+  next_available_at?: string;
+  credits?: AccountPoolLimitResetCreditApi[];
+  /** @minLength 1 */
+  synced_at?: string;
+}
+
+export interface AccountPoolLimitResetConsumeRequestApi {
+  redeem_request_id: string;
+}
+
+export interface AccountPoolLimitResetResultApi {
+  /** @minLength 1 */
+  outcome?: string;
+  redeem_request_id?: string;
+  windows_reset?: number;
+  available_count?: number;
+  reason?: string;
+  limit_reset?: AccountPoolLimitResetStatusApi;
+  /** @minLength 1 */
+  code?: string;
+  /** @minLength 1 */
+  detail?: string;
+}
+
+export interface AccountPoolRefreshModelsApi {
+  status?: string;
+  count?: number;
+  added?: string[];
+  removed?: string[];
+  error?: string;
+}
+
+export interface AccountPoolRefreshUsageApi {
+  status?: string;
+  error?: string;
+}
+
+export interface AccountPoolRefreshResponseApi {
+  account?: AccountPoolItemApi;
+  credentials?: string;
+  models?: AccountPoolRefreshModelsApi;
+  usage?: AccountPoolRefreshUsageApi;
 }
 
 export type AccountPoolUsageSnapshotApiQuota = {

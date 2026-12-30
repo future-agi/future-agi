@@ -5,6 +5,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import ConnectedAccountsPage from "../ConnectedAccountsPage";
 import { faTestTheme } from "../../__tests__/faTheme";
@@ -51,6 +52,9 @@ const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
     </HelmetProvider>,
   );
 };
+
+const openMore = async (id) =>
+  fireEvent.click(await screen.findByTestId(`pool-more-btn-${id}`));
 
 describe("ConnectedAccountsPage", () => {
   beforeEach(() => {
@@ -229,12 +233,8 @@ describe("ConnectedAccountsPage", () => {
       const { container } = renderPage();
       expect(await screen.findByText("Ann Admin")).toBeTruthy();
       expect(container.textContent).not.toContain(uuid);
-      expect(
-        screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/),
-      ).toBeTruthy();
-      expect(
-        screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/),
-      ).toBeTruthy();
+      expect(screen.getByText(/^0 \/ 5\.0K tokens\/day · Reset/)).toBeTruthy();
+      expect(screen.getByText(/^\$0\.00 \/ \$20\/month · Reset/)).toBeTruthy();
       expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
@@ -252,7 +252,8 @@ describe("ConnectedAccountsPage", () => {
       ]);
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
-      fireEvent.click(await screen.findByTestId("pool-pause-toggle-acc_1"));
+      await openMore("acc_1");
+      fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_1"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/acc_1"),
@@ -267,6 +268,41 @@ describe("ConnectedAccountsPage", () => {
           { scope: "workspace_pool" },
           expect.any(Object),
         ),
+      );
+    });
+
+    it("refreshes one account and tells how each part went", async () => {
+      accountsResponse([
+        {
+          id: "acc_1",
+          label: "Mine",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          status: "active",
+        },
+      ]);
+      axios.post.mockResolvedValue({
+        data: {
+          credentials: "ok",
+          models: { status: "ok", count: 16 },
+          usage: { status: "ok" },
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        await screen.findByTestId("pool-refresh-oauth-btn-acc_1"),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Refreshed: 16 models, limits up to date",
+          { variant: "success" },
+        ),
+      );
+      expect(axios.post).toHaveBeenCalledWith(
+        "/agentcc/account-pools/acc_1/refresh/",
+        {},
+        expect.any(Object),
       );
     });
 
@@ -404,6 +440,7 @@ describe("ConnectedAccountsPage", () => {
       expect(
         await screen.findByText(/^0 \/ 5\.0K tokens\/day · Reset/),
       ).toBeTruthy();
+      await openMore("acc_1");
       fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
       fireEvent.change(await screen.findByLabelText("Daily token limit"), {
         target: { value: "1000" },
@@ -431,7 +468,9 @@ describe("ConnectedAccountsPage", () => {
         accountsResponse([]);
         renderPage();
         fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
-        expect(await screen.findByText(/Browser sign-in needs HTTPS/)).toBeTruthy();
+        expect(
+          await screen.findByText(/Browser sign-in needs HTTPS/),
+        ).toBeTruthy();
         expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
       } finally {
         Object.defineProperty(window, "location", {
@@ -518,11 +557,22 @@ describe("ConnectedAccountsPage", () => {
       expect(wsScopePill).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(wsScopePill);
       expect(axios.patch).not.toHaveBeenCalled();
-      expect(screen.getByTestId("pool-pause-toggle-acc_ws").disabled).toBe(
-        true,
+      const secondary = [
+        "pool-pause-toggle",
+        "pool-limits-btn",
+        "pool-remove-btn",
+      ];
+      await openMore("acc_ws");
+      secondary.forEach((id) =>
+        expect(screen.getByTestId(`${id}-acc_ws`)).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        ),
       );
-      expect(screen.getByTestId("pool-limits-btn-acc_ws").disabled).toBe(true);
-      expect(screen.getByTestId("pool-remove-btn-acc_ws").disabled).toBe(true);
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByTestId("pool-remove-btn-acc_ws")).toBeNull(),
+      );
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_ws").disabled).toBe(
         true,
       );
@@ -532,15 +582,15 @@ describe("ConnectedAccountsPage", () => {
         "aria-disabled",
         "true",
       );
-      expect(screen.getByTestId("pool-pause-toggle-acc_me").disabled).toBe(
-        false,
-      );
-      expect(screen.getByTestId("pool-limits-btn-acc_me").disabled).toBe(false);
-      expect(screen.getByTestId("pool-remove-btn-acc_me").disabled).toBe(false);
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_me").disabled).toBe(
         false,
       );
-
+      await openMore("acc_me");
+      secondary.forEach((id) =>
+        expect(screen.getByTestId(`${id}-acc_me`)).not.toHaveAttribute(
+          "aria-disabled",
+        ),
+      );
       fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_me"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(

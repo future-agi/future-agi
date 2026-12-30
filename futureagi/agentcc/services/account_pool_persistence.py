@@ -58,6 +58,28 @@ def _merge_model_ids(*groups):
     return merged
 
 
+def _effective_models(user_models, discovered_models, reported_models):
+    """The models an account serves: the chosen and the discovered ones. What
+    the gateway reported counts only while neither is known."""
+    return _merge_model_ids(user_models, discovered_models) or _normalize_model_ids(
+        reported_models
+    )
+
+
+def _saved_model_fields(rec):
+    """The model fields of a saved account, the same wherever it is sent."""
+    user_models = _normalize_model_ids(getattr(rec, "user_models", None))
+    discovered_models = _normalize_model_ids(getattr(rec, "discovered_models", None))
+    return {
+        "models": _effective_models(
+            user_models, discovered_models, getattr(rec, "models_list", None)
+        ),
+        "user_models": user_models,
+        "discovered_models": discovered_models,
+        "models_verified": bool(getattr(rec, "models_verified", False)),
+    }
+
+
 def persist_account_record(
     org_id,
     gateway_account_id,
@@ -82,6 +104,8 @@ def persist_account_record(
     User-chosen model IDs (`user_models`) and live-discovered model IDs
     (`discovered_models`) are stored separately so refreshes or rehydration
     never erase user-chosen IDs, and unverified states remain explicit.
+    `models_list` is only what the gateway reported, which for a new account can
+    be its fallback list: it never becomes the user's choice.
     """
     existing = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
@@ -95,7 +119,7 @@ def persist_account_record(
             getattr(existing, "user_models", None)
         )
     else:
-        resolved_user_models = _normalize_model_ids(models_list)
+        resolved_user_models = []
 
     if discovered_models is not None:
         resolved_discovered = _normalize_model_ids(discovered_models)
@@ -115,10 +139,8 @@ def persist_account_record(
     else:
         resolved_verified = False
 
-    effective_models = _merge_model_ids(
-        resolved_user_models,
-        resolved_discovered,
-        models_list if user_models is None and discovered_models is None else [],
+    effective_models = _effective_models(
+        resolved_user_models, resolved_discovered, models_list
     )
 
     defaults = {
@@ -149,6 +171,11 @@ def persist_account_record(
 
 
 def update_persisted_account(org_id, gateway_account_id, patch):
+    """Save ``patch`` on a connected account; None when it is not connected.
+
+    The user's own choice arrives as ``user_models``. ``models`` is not read: the
+    gateway uses that name for everything an account serves.
+    """
     connected = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
@@ -184,10 +211,6 @@ def update_persisted_account(org_id, gateway_account_id, patch):
     models_changed = False
     if isinstance(patch.get("user_models"), list):
         put("user_models", _normalize_model_ids(patch["user_models"]))
-        models_changed = True
-    elif isinstance(patch.get("models"), list):
-        # Explicit PATCH models are user-chosen and kept separate from discovery.
-        put("user_models", _normalize_model_ids(patch["models"]))
         models_changed = True
     if isinstance(patch.get("discovered_models"), list):
         put("discovered_models", _normalize_model_ids(patch["discovered_models"]))
@@ -253,16 +276,7 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
             "auth_type": r.auth_type,
             "scope": r.scope,
             "owner_user_id": r.owner_user_id,
-            "models": _merge_model_ids(
-                getattr(r, "user_models", None),
-                getattr(r, "discovered_models", None),
-                getattr(r, "models_list", None),
-            ),
-            "user_models": _normalize_model_ids(getattr(r, "user_models", None)),
-            "discovered_models": _normalize_model_ids(
-                getattr(r, "discovered_models", None)
-            ),
-            "models_verified": bool(getattr(r, "models_verified", False)),
+            **_saved_model_fields(r),
             "models_status": (
                 "verified" if getattr(r, "models_verified", False) else "unverified"
             ),
@@ -465,13 +479,6 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             continue
         if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
             continue
-        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
-        discovered_models = _normalize_model_ids(
-            getattr(rec, "discovered_models", None)
-        )
-        effective_models = _merge_model_ids(
-            user_models, discovered_models, getattr(rec, "models_list", None)
-        )
         payload = {
             "id": rec.gateway_account_id,
             "provider": rec.provider,
@@ -479,10 +486,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "auth_type": rec.auth_type,
             "scope": (rec.scope or "").strip() or "personal",
             "owner_user_id": rec.owner_user_id,
-            "models": effective_models,
-            "user_models": user_models,
-            "discovered_models": discovered_models,
-            "models_verified": bool(getattr(rec, "models_verified", False)),
+            **_saved_model_fields(rec),
             "paused": bool(rec.paused),
             "oauth_provider": rec.oauth_provider,
             "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
@@ -602,20 +606,13 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
         creds = _decrypt_payload(rec.encrypted_credentials)
         if not isinstance(creds, dict) or not creds:
             continue
-        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
-        discovered_models = _normalize_model_ids(
-            getattr(rec, "discovered_models", None)
-        )
-        effective_models = _merge_model_ids(
-            user_models, discovered_models, getattr(rec, "models_list", None)
-        )
         account_payload = {
             "id": rec.gateway_account_id,
             "provider": rec.provider,
             "label": rec.label,
             "auth_type": rec.auth_type,
             "scope": (rec.scope or "").strip() or "personal",
-            "models": effective_models,
+            **_saved_model_fields(rec),
             "paused": bool(rec.paused),
             "oauth_provider": rec.oauth_provider,
             "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),

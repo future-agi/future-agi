@@ -49,8 +49,10 @@ import { GATEWAY_MONO } from "../utils/fonts";
 import { LogoMark } from "../components/frame";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import AccountPoolRow from "./AccountPoolRow";
+import { refreshAccountToast } from "./accountRefresh";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import ConnectedAccountTestDialog from "./ConnectedAccountTestDialog";
+import ResetLimitDialog from "./ResetLimitDialog";
 import {
   FEATURED_OAUTH_PROVIDERS,
   MORE_OAUTH_PROVIDERS,
@@ -72,8 +74,8 @@ import {
   useAccountPools,
   useDeletePoolAccount,
   useExchangePoolOAuth,
+  useRefreshPoolAccount,
   useRefreshPoolModels,
-  useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
@@ -469,6 +471,7 @@ export default function AccountPoolsPanel({
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
   const [testOpen, setTestOpen] = useState(false);
   const [testAccount, setTestAccount] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
@@ -488,7 +491,7 @@ export default function AccountPoolsPanel({
   const deleteAccount = useDeletePoolAccount();
   const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
-  const refreshOAuth = useRefreshPoolOAuth();
+  const refreshAccount = useRefreshPoolAccount();
   const refreshModels = useRefreshPoolModels();
   const [oauthNotice, setOauthNotice] = useState(null);
 
@@ -620,12 +623,17 @@ export default function AccountPoolsPanel({
     }
   };
 
-  const handleRefreshOAuth = (account) =>
-    run(
-      account.id,
-      () => refreshOAuth.mutateAsync(account.id),
-      `Refreshed OAuth token for ${account.label || account.provider}`,
-    );
+  const handleRefresh = (account) =>
+    run(account.id, async () => {
+      const res = await refreshAccount.mutateAsync(account.id);
+      const { message, variant } = res?.onlySignIn
+        ? {
+            message: `Refreshed OAuth token for ${account.label || account.provider}`,
+            variant: "success",
+          }
+        : refreshAccountToast(res);
+      enqueueSnackbar(message, { variant });
+    });
 
   const handleReconnect = (account) => {
     openConnectModal(normalizeProviderKey(account.provider), {
@@ -1004,8 +1012,9 @@ export default function AccountPoolsPanel({
                         onViewUsage={onViewUsage}
                         onTest={openTest}
                         onEditLimits={openLimits}
-                        onRefreshOAuth={handleRefreshOAuth}
+                        onRefresh={handleRefresh}
                         onReconnect={handleReconnect}
+                        onResetLimit={setResetTarget}
                       />
                     ))}
                   </Stack>
@@ -1037,8 +1046,9 @@ export default function AccountPoolsPanel({
                             onViewUsage={onViewUsage}
                             onTest={openTest}
                             onEditLimits={openLimits}
-                            onRefreshOAuth={handleRefreshOAuth}
+                            onRefresh={handleRefresh}
                             onReconnect={handleReconnect}
+                            onResetLimit={setResetTarget}
                           />
                         ))}
                       </TableBody>
@@ -1291,6 +1301,13 @@ export default function AccountPoolsPanel({
           </Button>
         </DialogActions>
       </ClosableDialog>
+
+      {resetTarget && (
+        <ResetLimitDialog
+          account={resetTarget}
+          onClose={() => setResetTarget(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(removeTarget)}
