@@ -16,6 +16,7 @@ import VersionLoadError from "./components/VersionLoadError";
 import DraftConfirmationDialog from "./components/DraftConfirmationDialog";
 import SaveAgentDialog from "./components/SaveAgentDialog";
 import ExecutionStopDialog from "./components/ExecutionStopDialog";
+import RunInactiveVersionDialog from "./components/RunInactiveVersionDialog";
 import {
   resetAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
@@ -36,6 +37,7 @@ import { parseUrlVersionId } from "./utils/parseUrlVersionId";
 import usePrefillRowVariables from "./hooks/usePrefillRowVariables";
 import useLoadError from "./hooks/useLoadError";
 import useRecoveryVersion from "./hooks/useRecoveryVersion";
+import useActiveVersion from "./hooks/useActiveVersion";
 
 const TabContentLoader = () => (
   <LoadingScreen variant="orbit" sx={{ minHeight: "60vh" }} />
@@ -87,7 +89,11 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
     enabled: !!agentId && !currentAgent,
     meta: { errorHandled: true },
   });
-  const { data: agentData, refetch: refetchGraph } = graphQuery;
+  const {
+    data: agentData,
+    refetch: refetchGraph,
+    isFetching: isGraphFetching,
+  } = graphQuery;
   const graphLoad = useLoadError(graphQuery);
 
   // Fetch version detail when URL points to a specific version (needed for correct isDraft/versionName)
@@ -109,6 +115,16 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
     hasVersionLoadError,
   );
 
+  // With no version in the URL the agent opens on its active version. The
+  // graph read names its newest version, which a rollback leaves inactive.
+  const { active: activeVersion, isResolving: isResolvingActive } =
+    useActiveVersion(
+      agentId,
+      !currentAgent &&
+        !urlVersionId &&
+        agentData?.version_status === VERSION_STATUS.INACTIVE,
+    );
+
   // ONE-TIME initial setup — once currentAgent is set, this never runs again.
   // AgentBuilder owns all subsequent version changes via store.updateVersion().
   useEffect(() => {
@@ -125,11 +141,21 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
         version_status: urlVersionData.status,
       });
     } else {
-      // No valid URL version: use the active version and sync the URL only when present
-      setCurrentAgent({
-        ...agentData,
-      });
-      const activeVersionId = parseUrlVersionId(agentData.version_id);
+      // No valid URL version: use the active version and sync the URL only when present.
+      // A read in flight is waited for: the cached copy may predate a rollback.
+      if (isGraphFetching || isResolvingActive) return;
+      const opened = activeVersion
+        ? {
+            ...agentData,
+            version_id: activeVersion.id,
+            version_number: activeVersion.version_number,
+            version_name: `Version ${activeVersion.version_number}`,
+            version_status: activeVersion.status,
+            is_draft: false,
+          }
+        : { ...agentData };
+      setCurrentAgent(opened);
+      const activeVersionId = parseUrlVersionId(opened.version_id);
       if (activeVersionId) {
         if (rawUrlVersion !== activeVersionId) {
           const nextParams = new URLSearchParams(searchParams);
@@ -145,6 +171,9 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
   }, [
     agentData,
     currentAgent,
+    activeVersion,
+    isGraphFetching,
+    isResolvingActive,
     urlVersionId,
     urlVersionData,
     rawUrlVersion,
@@ -233,6 +262,7 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
       <DraftConfirmationDialog />
       <SaveAgentDialog />
       <ExecutionStopDialog />
+      <RunInactiveVersionDialog />
     </>
   );
 });

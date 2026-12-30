@@ -1,8 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { handleError } from "src/utils/queryErrorHandler";
 import CreatePrompt from "../CreatePrompt";
 
 vi.mock("src/hooks/useRestrictSimulateToEnvironments", () => ({
@@ -59,6 +65,8 @@ vi.mock("src/utils/axios", () => ({
 
 function renderCreatePrompt(promptId = "tmpl-versionless") {
   const client = new QueryClient({
+    // The app's own toast for a failed read.
+    queryCache: new QueryCache({ onError: handleError }),
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
@@ -93,6 +101,7 @@ describe("CreatePrompt viewer access empty states", () => {
       statusCode: 403,
       code: "no_saved_version",
       detail: "Workspace editors can create a draft version.",
+      result: "Workspace editors can create a draft version.",
     });
 
     renderCreatePrompt("tmpl-empty");
@@ -107,6 +116,16 @@ describe("CreatePrompt viewer access empty states", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("prompt-editor-container")).toBeNull();
     expect(axios.get).toHaveBeenCalledTimes(1);
+    // The page says it; no "Something went wrong" beside it.
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("still toasts a failure the page does not explain", async () => {
+    axios.get.mockRejectedValueOnce({ statusCode: 404, result: "Not found." });
+
+    renderCreatePrompt("tmpl-gone");
+
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
   });
 
   it("renders a generic access-denied empty state for other 403 responses", async () => {
