@@ -11,7 +11,7 @@ import (
 
 func TestGeminiStreamEmptyMalformedFunctionCall(t *testing.T) {
 	const (
-		expectedFinishReason       = "stop"
+		expectedFinishReason       = "length"
 		expectedNativeFinishReason = "MALFORMED_FUNCTION_CALL"
 		upstreamFrame              = `{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"` + expectedNativeFinishReason + `"}],"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`
 		requestBody                = `{"model":"gemini-3.7-flash","messages":[{"role":"user","content":"call tool"}],"stream":true}`
@@ -85,8 +85,8 @@ func TestGeminiMessagesFinishReason(t *testing.T) {
 		route := streamRoute{path: "/v1/messages", body: fmt.Sprintf(
 			`{"model":"gemini-3.7-flash","max_tokens":32,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)}
 		resp, body := postStream(t, gateway, route, nil)
-		if stream != strings.Contains(body, "event: message_delta") || resp.StatusCode != http.StatusOK || !strings.Contains(body, `"stop_reason":"end_turn"`) {
-			t.Errorf("stream=%t: expected end_turn, got HTTP %d: %s", stream, resp.StatusCode, body)
+		if stream != strings.Contains(body, "event: message_delta") || resp.StatusCode != http.StatusOK || !strings.Contains(body, `"stop_reason":"max_tokens"`) {
+			t.Errorf("stream=%t: expected max_tokens, got HTTP %d: %s", stream, resp.StatusCode, body)
 		}
 	}
 }

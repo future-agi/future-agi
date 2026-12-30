@@ -918,6 +918,7 @@ func SettleMessagesThinking(body []byte, targetModel string, req *models.ChatCom
 		Active:               true,
 		AskedLow:             askedLow,
 		SentThinking:         sentThinking,
+		SentEffort:           parsed.OutputConfig != nil && strings.TrimSpace(parsed.OutputConfig.Effort) != "",
 		NonGemini3Level:      nonGemini3Level,
 		FirstHadThinkingDrop: hasDrop(drops, "thinking_unsupported"),
 	}

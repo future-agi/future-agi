@@ -24,6 +24,7 @@ from model_hub.models.ai_model import AIModel
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.renderers import TraceDetailJSONRenderer
+from tracer.services import simulation_recordings
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetailHandler,
     compute_trace_summary_and_graph,
@@ -50,6 +51,7 @@ from tracer.tests.test_trace_detail_renderer import _chain_oracle, _digest
 from tracer.views.trace import TraceView
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
+SPAN_CAP = 1000
 
 
 def _span_id(index):
@@ -71,8 +73,9 @@ def _chain_rows(depth):
 class _ChainAnalytics:
     """Serves one trace's identity read and its content replay, batch by batch.
 
-    Routed by bound parameters, not SQL text: the eval and annotation reads
-    return no rows.
+    Routed by bound parameters, not SQL text, but for the count of a trace over
+    the span cap, which binds what the identity read binds. The eval and
+    annotation reads return no rows.
     """
 
     def __init__(self, rows):
@@ -84,7 +87,27 @@ class _ChainAnalytics:
             return _FakeResult(
                 [self.rows[span_id] for span_id in params["detail_span_ids"]]
             )
+        if "AS live_spans" in query:
+            root = next(row for row in self.rows.values() if not row["parent_span_id"])
+            return _FakeResult(
+                [
+                    {
+                        "project_id": "P1",
+                        "live_spans": len(self.rows),
+                        "root_span_id": root["id"],
+                    }
+                ]
+            )
         if "detail_trace_id" in params:
+            rows = list(self.rows.values())
+            if "detail_root_span_id" in params:
+                rows.sort(
+                    key=lambda row: (
+                        row["id"] != params["detail_root_span_id"],
+                        row["start_time"],
+                    )
+                )
+                rows = rows[:SPAN_CAP]
             return _FakeResult(
                 [
                     {
@@ -95,7 +118,7 @@ class _ChainAnalytics:
                         "latest_is_deleted": 0,
                         "latest_version": 1,
                     }
-                    for row in self.rows.values()
+                    for row in rows
                 ]
             )
         return _FakeResult([])
@@ -263,10 +286,31 @@ def test_v2_handler_returns_deep_chain(depth):
     assert _digest(body) == _digest(_chain_oracle(_envelope(result)))
 
 
-def test_v2_handler_keeps_span_cap_for_deep_chain():
-    with pytest.raises(TraceDetailReadUnavailable) as raised:
-        _v2_chain_result(1001)
-    assert raised.value.code == "span_limit_exceeded"
+@pytest.mark.parametrize("depth", [SPAN_CAP + 1, SPAN_CAP + 500])
+def test_v2_handler_keeps_span_cap_for_deep_chain(depth):
+    key = {"ev_project_id": "P1", "ev_trace_id": "T1"}
+    with (
+        # Spans are left out, so the recording gate reads the stored rows; none
+        # of them names a call.
+        patch(
+            "simulate.utils.recording_visibility.organization_has_calls",
+            return_value=True,
+        ),
+        patch.object(
+            simulation_recordings,
+            "evidence_execute",
+            side_effect=[
+                [{**key, "ev_rows": depth}],
+                [{**key, "evidence_rows": 0, "evidence": []}],
+            ],
+        ),
+    ):
+        result = _v2_chain_result(depth)
+    _assert_chain(result, SPAN_CAP)
+    assert result["spans_truncated"] is True
+    assert result["trace_span_count"] == depth
+    body = TraceDetailJSONRenderer().render(_envelope(result))
+    assert _digest(body) == _digest(_chain_oracle(_envelope(result)))
 
 
 def test_v1_handler_returns_deep_chain():

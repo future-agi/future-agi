@@ -16,6 +16,7 @@ const mockAuth = vi.hoisted(() => ({
 
 const mockWs = vi.hoisted(() => ({
   currentWorkspaceRole: "workspace_viewer",
+  isReady: true,
 }));
 
 const mockKeys = vi.hoisted(() => ({ data: [] }));

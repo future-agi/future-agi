@@ -374,7 +374,7 @@ describe("ConnectedAccountsPage", () => {
       fireEvent.click(checkbox);
       await waitFor(() =>
         expect(axios.put).toHaveBeenCalledWith(
-          expect.stringContaining("/agentcc/account-pools/policy"),
+          "/agentcc/account-pools/policy",
           { fallback_to_byok: false },
           expect.any(Object),
         ),

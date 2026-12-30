@@ -207,6 +207,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	deployment := resolveDeployment(req.Model)
 
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = false
 	// Azure ignores the model field in the body — routing is via URL deployment name.
 	p.normalizeMaxTokens(&reqCopy)
@@ -266,6 +267,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 
 	deployment := resolveDeployment(req.Model)
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = true
 	// Azure tells the usage of a stream only when asked, and not every API of the
 	// gateway asks. An api-version before the one that brought stream_options, with

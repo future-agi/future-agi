@@ -298,6 +298,7 @@ type MCPServerSettings struct {
 	Auth                 *MCPAuthOrgConfig // legacy inline credential, nil when unset
 	TrustedAnnotations   bool
 	TimeoutMs            int
+	TimeoutSet           bool // timeout_ms is stored, so TimeoutMs is not the default
 	ToolsCacheTTLSeconds int
 	ForwardHeaders       []string
 	PropagateDepth       bool
@@ -345,6 +346,7 @@ func mcpServerSettings(id string, s *MCPServerOrgConfig) MCPServerSettings {
 		Auth:                 s.Auth,
 		TrustedAnnotations:   boolOr(s.TrustedAnnotations, false),
 		TimeoutMs:            intOr(s.TimeoutMs, 30000),
+		TimeoutSet:           s.TimeoutMs != nil,
 		ToolsCacheTTLSeconds: toolsCacheTTLSeconds(s),
 		ForwardHeaders:       s.ForwardHeaders,
 		PropagateDepth:       boolOr(s.PropagateDepth, false),

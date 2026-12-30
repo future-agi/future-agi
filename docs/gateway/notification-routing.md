@@ -158,12 +158,11 @@ such as `request_count < 1`, is also checked every 10 seconds, once it has
 counted one whole window, unless a request is still running. Without a cooldown
 (`0s`) it sends one alert per window.
 
-On a gateway with Redis (`redis.enabled`) there is no such timer, because each
-gateway counts its own requests and one of several can be idle while the others
-work. There, a rule for too little traffic says nothing while traffic is
-stopped. A pause of at least two windows is reported when traffic is back, as
-soon as the first request after it begins. With several gateways, that alert can
-mean that only the gateway that sends it was idle.
+With Redis (`redis.enabled`) all gateways count together for such a rule, and
+one of them sends the alert, about 10 to 15 seconds after the window without
+traffic is over: every gateway first reports what it counted. A restart of one
+gateway does not start the window anew. While Redis cannot be reached, these
+rules send nothing. Every other rule still counts for each gateway by itself.
 
 Organization alert rules run in the gateway's `alerting` plugin, which must be
 loaded (`alerting.enabled` in the gateway config).

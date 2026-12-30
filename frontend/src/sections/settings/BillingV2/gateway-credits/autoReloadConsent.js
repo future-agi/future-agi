@@ -45,6 +45,12 @@ export const BILLING_UNAVAILABLE_NOTE =
 // Said while the switch here is off and an earlier reload is still on.
 export const EARLIER_RELOAD_TEXT =
   "An automatic reload that was set up earlier is still on. Saving this form ends it, even if you change only the alert. To keep automatic reload, turn it on here before you save.";
+// The same save, when nobody could tell yet whether an earlier reload is on.
+export const EARLIER_RELOAD_CHECKING_TEXT =
+  "Checking whether an automatic reload that was set up earlier is on. Save again in a moment.";
+export const EARLIER_RELOAD_UNREAD_TEXT =
+  "It could not be checked whether an automatic reload that was set up earlier is on. If one is, saving this form ends it.";
+export const EARLIER_RELOAD_STATUS = "Auto-reload on, set up earlier";
 
 // This release runs no automatic reload. The server reports this reason for
 // every organization, whatever it has stored, and refuses turning auto-reload

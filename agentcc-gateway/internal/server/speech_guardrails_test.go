@@ -217,12 +217,14 @@ func TestSpeechGuardrailsTranscriptionPost(t *testing.T) {
 				path := "/cartesia/stt/websocket?encoding=pcm_s16le&sample_rate=16000"
 				final := `{"type":"transcript","text":"` + text + `","is_final":true}`
 				interim := `{"type":"transcript","text":"prohibited interim","is_final":false}`
+				replies := []string{interim, final, `{"type":"flush_done","request_id":"r"}`}
 				if vendor == "deepgram" {
 					path = "/deepgram/v1/listen?encoding=linear16&sample_rate=16000"
 					final = `{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"` + text + `"}]}}`
 					interim = `{"type":"Results","is_final":false,"channel":{"alternatives":[{"transcript":"prohibited interim"}]}}`
+					replies = []string{interim, final}
 				}
-				f := newSpeechFixture(t, vendor, "post", "managed", "block", []string{interim, final})
+				f := newSpeechFixture(t, vendor, "post", "managed", "block", replies)
 				client, _, err := f.dial(t, path, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -247,6 +249,100 @@ func TestSpeechGuardrailsTranscriptionPost(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// dialCartesiaTranscription opens a transcription session whose vendor answers
+// the first audio frame with replies and then disconnects.
+func dialCartesiaTranscription(t *testing.T, source, action string, replies []string) *websocket.Conn {
+	t.Helper()
+	f := newSpeechFixture(t, "cartesia", "post", source, action, replies)
+	client, _, err := f.dial(t, "/cartesia/stt/websocket?encoding=pcm_s16le&sample_rate=16000", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.WriteMessage(websocket.BinaryMessage, []byte{0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// A session carries several utterances: each one's final transcripts arrive in
+// vendor order, ahead of the flush_done or done that completes it.
+func TestSpeechGuardrailsCartesiaTranscriptionTurns(t *testing.T) {
+	const (
+		interim   = `{"type":"transcript","text":"prohibited interim","is_final":false}`
+		greeting  = `{"type":"transcript","text":"hello","is_final":true}`
+		rest      = `{"type":"transcript","text":" there","is_final":true}`
+		phrase    = `{"type":"transcript","text":"prohibited","is_final":true}`
+		flushDone = `{"type":"flush_done","is_final":false,"request_id":"r"}`
+		vendorErr = `{"type":"error","error_code":"invalid","message":"bad config","request_id":"r"}`
+		done      = `{"type":"done","request_id":"r"}`
+	)
+	for _, tc := range []struct {
+		name, source, action string
+		replies, want        []string
+	}{
+		{"block", "managed", "block",
+			[]string{interim, greeting, rest, flushDone, interim, greeting, done},
+			[]string{greeting, rest, flushDone, greeting, done}},
+		{"warn", "managed", "warn",
+			[]string{interim, greeting, phrase, flushDone, interim, phrase, done},
+			[]string{greeting, phrase, flushDone, phrase, done}},
+		{"log", "managed", "log",
+			[]string{interim, greeting, phrase, flushDone, interim, phrase, done},
+			[]string{greeting, phrase, flushDone, phrase, done}},
+		{"static log", "static", "log",
+			[]string{phrase, flushDone, greeting, rest, done},
+			[]string{phrase, flushDone, greeting, rest, done}},
+		{"nothing transcribed", "managed", "block",
+			[]string{flushDone, done},
+			[]string{flushDone, done}},
+		{"error discards the held utterance", "managed", "block",
+			[]string{rest, vendorErr, greeting, done},
+			[]string{vendorErr, greeting, done}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := dialCartesiaTranscription(t, tc.source, tc.action, tc.replies)
+			if err := client.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range tc.want {
+				if _, data, err := client.ReadMessage(); err != nil || string(data) != want {
+					t.Fatalf("frame %d=%s err=%v want=%s", i, data, err, want)
+				}
+			}
+			_, data, err := client.ReadMessage()
+			var closeErr *websocket.CloseError
+			if !errors.As(err, &closeErr) || closeErr.Code != websocket.CloseNormalClosure {
+				t.Fatalf("session must end normally with the vendor: data=%s err=%v", data, err)
+			}
+		})
+	}
+}
+
+func TestSpeechGuardrailsCartesiaTranscriptionRefusals(t *testing.T) {
+	final := func(text string) string {
+		return `{"type":"transcript","text":"` + text + `","is_final":true}`
+	}
+	for _, tc := range []struct {
+		name, reason string
+		replies      []string
+	}{
+		{"phrase across two finals", "realtime_guardrail_blocked",
+			[]string{final("pro"), final("hibited"), `{"type":"flush_done","request_id":"r"}`}},
+		{"phrase across three finals", "realtime_guardrail_blocked",
+			[]string{final("pro"), final("hib"), final("ited"), `{"type":"done","request_id":"r"}`}},
+		{"unknown event", "realtime_guardrail_unsupported",
+			[]string{final("hello"), `{"type":"unknown","request_id":"r"}`}},
+		{"flush_done with text", "realtime_guardrail_unsupported",
+			[]string{final("hello"), `{"type":"flush_done","text":"extra"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := dialCartesiaTranscription(t, "managed", "block", tc.replies)
+			requireSpeechClose(t, client, tc.reason)
+		})
 	}
 }
 

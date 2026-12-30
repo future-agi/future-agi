@@ -773,6 +773,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				// Close our stream as soon as the finish reason arrives so callers
 				// receive their final message event without waiting for EOF.
 				if finished {
+					if !chunk.Usage.HasCompletionTokens() {
+						sendLateUsage(ctx, cancelUpstream, scanner, state, chunks)
+					}
 					cancelUpstream()
 					return
 				}
