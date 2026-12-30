@@ -4343,7 +4343,7 @@ class HarnessNudgeSerializer(serializers.Serializer):
         help_text="Whether the card asks if the changed rules are a fix or a policy change."
     )
     change_kind = serializers.ChoiceField(
-        choices=("fix", "policy"),
+        choices=HarnessNudge.ChangeKind.values,
         allow_null=True,
         help_text="What this offer's changed rules were recorded as.",
     )
@@ -4374,7 +4374,7 @@ class HarnessNudgeAnswerSerializer(serializers.Serializer):
 
     answer = serializers.ChoiceField(choices=("yes", "no"), required=False)
     change_kind = serializers.ChoiceField(
-        choices=("fix", "policy"),
+        choices=HarnessNudge.ChangeKind.values,
         required=False,
         help_text="A fix skips the rebuild; a policy change rebuilds.",
     )

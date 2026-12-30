@@ -411,7 +411,7 @@ const NULLABLE_FIELDS_ONLY = {
   OrgConfigGuardrailChange: ["by"],
   // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
   OptimiserAnalysisResultPayload: ["response"],
-  // A version whose changed rules were never marked a fix or a policy change.
+  // An offer whose changed rules were never marked a fix or a policy change.
   HarnessNudge: ["change_kind"],
   // A task with no run condition or webhook rule returns null for it.
   EvalTaskDetailsResult: ["run_condition", "webhook_condition"],

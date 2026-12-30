@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from itertools import permutations
 from typing import Any
 
 from simulate.models import (
@@ -349,19 +350,14 @@ def policy_changes_between(
                     str(name) for name in change.get("sub_goals") or []
                 )
     found: dict[frozenset[str], dict[str, set[str]]] = {}
-    for newer in ids:
-        path: list[str] = []
-        current = newer if newer in parents else None
-        while current and current not in path:
-            path.append(current)
-            current = parents.get(current)
-            if current in ids:
-                union: dict[str, set[str]] = {}
-                for one in path:
-                    for key, names in touched.get(one, {}).items():
-                        union.setdefault(key, set()).update(names)
-                if union:
-                    found[frozenset({newer, current})] = union
+    for newer, older in permutations(sorted(ids), 2):
+        chain = _lineage(parents, newer, older)
+        union: dict[str, set[str]] = {}
+        for one in chain or ():
+            for key, names in touched.get(one, {}).items():
+                union.setdefault(key, set()).update(names)
+        if union:
+            found[frozenset({newer, older})] = union
     return found
 
 
