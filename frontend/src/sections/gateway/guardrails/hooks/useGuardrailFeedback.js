@@ -84,14 +84,14 @@ export function useGuardrailFeedback(params = {}, options = {}) {
   });
 }
 
-// The signed-in reviewer's own answer on one check of one request. Even if the
-// backend ignores `mine=true` and returns other workspace members' rows, only a
-// row whose author matches the signed-in user is returned as `answer`; other
-// members' rows are exposed separately as read-only `otherReviews`.
+// The signed-in reviewer's own answer on one check of one request. The list is
+// workspace-scoped, so only a row whose author matches the signed-in user is
+// returned as `answer`; other members' rows are exposed separately as read-only
+// `otherReviews`.
 export function useMyGuardrailFeedback(requestLogId, checkName) {
   const { user } = useSafeAuthContext();
   const query = useGuardrailFeedback(
-    { request_log_id: requestLogId, check_name: checkName, mine: "true" },
+    { request_log_id: requestLogId, check_name: checkName },
     {
       enabled: Boolean(requestLogId && checkName),
       placeholderData: undefined,
