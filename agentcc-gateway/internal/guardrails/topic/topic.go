@@ -84,6 +84,9 @@ func (g *TopicGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *TopicGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *TopicGuardrail) ComputesOnly() bool { return true }
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *TopicGuardrail) ChecksRequestTextOnly() {}
 

@@ -73,10 +73,14 @@ def _create_graph_execution(
         Graph,
         GraphExecution,
         GraphVersion,
+        Node,
         NodeExecution,
     )
     from agent_playground.models.choices import GraphExecutionStatus
-    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+    from agent_playground.utils.graph_validation import (
+        EMPTY_GRAPH_MESSAGE,
+        REFERENCE_NOT_FOUND_MESSAGE,
+    )
     from agent_playground.utils.reference_locks import (
         lock_reference_graphs,
         version_links_usable,
@@ -118,6 +122,9 @@ def _create_graph_execution(
                 usable = version_links_usable(version.pk)
             if not usable:
                 raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
+            nodes = Node.no_workspace_objects.using("default")
+            if not nodes.filter(graph_version=version).exists():
+                raise ValueError(EMPTY_GRAPH_MESSAGE)
         graph_execution = GraphExecution.no_workspace_objects.create(
             graph_version=version,
             status=GraphExecutionStatus.PENDING,

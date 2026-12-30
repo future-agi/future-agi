@@ -597,7 +597,8 @@ class TestDatasetExecute:
         graph_dataset,
         active_graph_version,
     ):
-        """Calls execute_rows and returns execution_ids."""
+        """Calls execute_rows and returns execution_ids. The client does not
+        choose the queue: a queue without a worker would keep the run pending."""
         fake_ids = [str(uuid.uuid4())]
         with patch(
             "agent_playground.views.dataset_link.execute_rows",
@@ -610,9 +611,7 @@ class TestDatasetExecute:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["execution_ids"] == fake_ids
-        assert (
-            mock_execute_rows.call_args.kwargs["task_queue"] == "agent-playground-test"
-        )
+        assert "task_queue" not in mock_execute_rows.call_args.kwargs
         assert mock_execute_rows.call_args.kwargs["row_ids"] is None
         assert mock_execute_rows.call_args.kwargs["max_concurrent_nodes"] == 10
 
@@ -851,6 +850,7 @@ class TestDatasetExecute:
         graph,
         graph_dataset,
         active_graph_version,
+        node_in_active_version,
         monkeypatch,
         in_flight,
     ):

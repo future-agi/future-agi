@@ -4,7 +4,7 @@ import {
   useQueryClient,
   keepPreviousData,
 } from "@tanstack/react-query";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios, { endpoints } from "src/utils/axios";
 
 import { rotateApiKey } from "../rotate";
@@ -180,7 +180,7 @@ export function useApiKeyLimits(gatewayId, keyId, { enabled = true } = {}) {
     queryFn: async () => {
       try {
         const { data } = await axios.get(
-          uncontractedApiPath("/agentcc/api-keys/{id}/limits/", { id: keyId }),
+          apiPath("/agentcc/api-keys/{id}/limits/", { id: keyId }),
         );
         return normalizeKeyLimits(data?.result ?? data);
       } catch (error) {

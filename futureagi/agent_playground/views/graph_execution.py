@@ -28,7 +28,7 @@ from agent_playground.serializers.graph_execution import (
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
-    prefetch_version_detail,
+    prefetch_run_version_detail,
 )
 from agent_playground.utils.reference_locks import (
     ReferenceChecks,
@@ -319,7 +319,7 @@ class GraphExecutionViewSet(GenericViewSet):
         """
         data = GraphExecutionSerializer(graph_execution).data
 
-        version = prefetch_version_detail(graph_execution.graph_version)
+        version = prefetch_run_version_detail(graph_execution.graph_version)
         checks: ReferenceChecks = {}
         version_data = GraphVersionDetailSerializer(
             version, context={"reference_checks": checks}

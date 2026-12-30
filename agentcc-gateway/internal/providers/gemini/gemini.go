@@ -568,7 +568,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 // maxStreamData bounds the data of one SSE event. An image arrives whole, as base64
 // in a single event, so the bound is the one that the native GenAI relay has. The
-// scanner starts with 64 KiB and grows only for an event that needs more.
+// scanner starts small and grows only for an event that needs more.
 const maxStreamData = streaming.MaxEventBytes
 
 var errStreamDataTooLarge = fmt.Errorf("SSE event data exceeds %d MiB", maxStreamData>>20)
@@ -705,7 +705,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxStreamData+len("data: \r\n"))
 
 		state := newStreamState(model)
 		sent := false

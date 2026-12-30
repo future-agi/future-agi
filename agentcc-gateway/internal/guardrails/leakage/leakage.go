@@ -32,6 +32,9 @@ func (g *LeakageGuardrail) Stage() guardrails.Stage { return guardrails.StagePos
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *LeakageGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *LeakageGuardrail) ComputesOnly() bool { return true }
+
 // ChecksMessageTexts marks that Check also reads each message of an answer by itself.
 func (g *LeakageGuardrail) ChecksMessageTexts() {}
 
