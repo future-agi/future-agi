@@ -2,15 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
-import {
-  Alert,
-  Box,
-  Button,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Checkbox, Stack, Typography } from "@mui/material";
 
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
@@ -27,7 +19,8 @@ import { REFRESH_COPY as COPY } from "./refresh.constants";
 /**
  * A source file changed since the environment's copy of it. Lists the changed
  * rules and rows that touch a scenario, and the scenarios whose cited rule or
- * row is gone. Each is accepted unless rejected; saving makes new versions.
+ * row is gone. Each is ticked to go in, as in Review changes; an unticked one
+ * keeps the current text. Applying makes new versions.
  */
 export default function ReviewRefreshDrawer({ envId, source, onClose }) {
   const changes = useSourceChanges(envId, source.source_id);
@@ -105,21 +98,18 @@ ReviewRefreshDrawer.propTypes = {
 
 function ReviewBody({ envId, data, accept, onClose }) {
   const navigate = useNavigate();
-  const [rejected, setRejected] = useState(() => new Set());
-  const kept = (one) => !rejected.has(one.id);
+  const [left, setLeft] = useState(() => new Set());
+  const kept = (one) => !left.has(one.id);
   const changes = data.changes.filter(kept);
   const stale = data.stale.filter(kept);
   const count = changes.length + stale.length;
 
-  const decide = (id, value) => {
-    if (!value) return;
-    setRejected((current) => {
+  const include = (ids, on) =>
+    setLeft((current) => {
       const next = new Set(current);
-      if (value === "reject") next.add(id);
-      else next.delete(id);
+      ids.forEach((id) => (on ? next.delete(id) : next.add(id)));
       return next;
     });
-  };
 
   const save = () =>
     accept.mutate(
@@ -155,77 +145,57 @@ function ReviewBody({ envId, data, accept, onClose }) {
       },
     );
 
-  const decision = (one, label) => (
-    <ToggleButtonGroup
-      size="small"
-      exclusive
-      value={kept(one) ? "accept" : "reject"}
-      disabled={accept.isPending}
-      onChange={(_, value) => decide(one.id, value)}
-      aria-label={label}
-      sx={{ alignSelf: "flex-start", flexShrink: 0 }}
-    >
-      <ToggleButton value="accept">{COPY.accept}</ToggleButton>
-      <ToggleButton value="reject">{COPY.reject}</ToggleButton>
-    </ToggleButtonGroup>
-  );
+  const group = (list, title) => ({
+    title,
+    included: list.filter(kept).length,
+    total: list.length,
+    disabled: accept.isPending,
+    onInclude: (on) =>
+      include(
+        list.map((one) => one.id),
+        on,
+      ),
+  });
+  const item = (one, name) => ({
+    title: name,
+    included: kept(one),
+    disabled: accept.isPending,
+    before: one.before,
+    after: one.after,
+    onInclude: (on) => include([one.id], on),
+  });
 
   return (
     <>
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+      <Stack
+        spacing={2}
+        sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 2 }}
+      >
         {data.changes.length > 0 && (
-          <Group title={COPY.changed(data.changes.length)}>
+          <Group {...group(data.changes, COPY.changed(data.changes.length))}>
             {data.changes.map((one) => (
               <Item
                 key={one.id}
-                title={COPY.cite(one.ref)}
-                action={decision(one, COPY.decide(COPY.cite(one.ref)))}
-              >
-                {one.before && (
-                  <Typography
-                    component="del"
-                    sx={{ typography: "s1", color: "text.tertiary" }}
-                  >
-                    {one.before}
-                  </Typography>
-                )}
-                {one.after && (
-                  <Typography sx={{ typography: "s1" }}>{one.after}</Typography>
-                )}
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {COPY.affects(one.scenarios.map((s) => s.name))}
-                </Typography>
-              </Item>
+                {...item(one, COPY.cite(one.ref))}
+                note={COPY.affects(one.scenarios.map((s) => s.name))}
+                keptNote={COPY.keptText}
+              />
             ))}
           </Group>
         )}
         {data.stale.length > 0 && (
-          <Group title={COPY.stale(data.stale.length)}>
+          <Group {...group(data.stale, COPY.stale(data.stale.length))}>
             {data.stale.map((one) => (
               <Item
                 key={one.id}
-                title={one.name}
-                action={decision(one, COPY.decide(one.name))}
-              >
-                <Typography sx={{ typography: "s1" }}>
-                  {COPY.staleReason(one.ref)}
-                </Typography>
-                {one.before && (
-                  <Typography
-                    component="del"
-                    sx={{ typography: "s1", color: "text.tertiary" }}
-                  >
-                    {one.before}
-                  </Typography>
-                )}
-                {one.after && (
-                  <Typography sx={{ typography: "s1" }}>{one.after}</Typography>
-                )}
-              </Item>
+                {...item(one, one.name)}
+                reason={COPY.staleReason(one.ref)}
+                keptNote={COPY.keptScenario}
+              />
             ))}
           </Group>
         )}
-      </Box>
+      </Stack>
       {accept.isError && (
         <Alert severity="error" sx={{ mx: 2.5, mb: 1.5 }}>
           {accept.error?.detail || accept.error?.message || COPY.saveError}
@@ -246,7 +216,7 @@ function ReviewBody({ envId, data, accept, onClose }) {
           aria-live="polite"
           sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
         >
-          {COPY.accepted(count, data.changes.length + data.stale.length)}
+          {COPY.selected(count, data.changes.length + data.stale.length)}
           {count > 0 &&
             ` · ${COPY.creates(
               changes.length > 0,
@@ -268,7 +238,7 @@ function ReviewBody({ envId, data, accept, onClose }) {
           disabled={accept.isPending || !count}
           onClick={save}
         >
-          {accept.isPending ? COPY.saving : COPY.save}
+          {accept.isPending ? COPY.applying : COPY.apply(count)}
         </Button>
       </Stack>
     </>
@@ -281,45 +251,143 @@ ReviewBody.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-function Group({ title, children }) {
+function Group({ title, included, total, disabled, onInclude, children }) {
   return (
     <Box component="section" aria-label={title}>
-      <Typography
-        component="h3"
-        sx={{ typography: "m3", px: 2.5, pt: 2, pb: 0.5 }}
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+        <Checkbox
+          size="small"
+          checked={included === total}
+          indeterminate={included > 0 && included < total}
+          disabled={disabled}
+          onChange={() => onInclude(included < total)}
+          inputProps={{ "aria-label": COPY.includeAll(title) }}
+          sx={{ p: 0.5, ml: 1 }}
+        />
+        <Typography component="h3" sx={{ typography: "m3" }}>
+          {title}
+        </Typography>
+      </Stack>
+      <Box
+        sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
       >
-        {title}
-      </Typography>
-      {children}
+        {children}
+      </Box>
     </Box>
   );
 }
-Group.propTypes = { title: PropTypes.string, children: PropTypes.node };
+Group.propTypes = {
+  title: PropTypes.string,
+  included: PropTypes.number,
+  total: PropTypes.number,
+  disabled: PropTypes.bool,
+  onInclude: PropTypes.func,
+  children: PropTypes.node,
+};
 
-function Item({ title, action, children }) {
+/** One change. The whole row is the checkbox's label, so a click anywhere ticks it. */
+function Item({
+  title,
+  reason,
+  before,
+  after,
+  note,
+  keptNote,
+  included,
+  disabled,
+  onInclude,
+}) {
   return (
     <Stack
+      component="label"
       direction="row"
-      spacing={2}
+      alignItems="flex-start"
+      spacing={1}
       sx={{
-        px: 2.5,
+        px: 1,
         py: 1.25,
-        borderBottom: "1px solid",
-        borderColor: "divider",
+        cursor: disabled ? "default" : "pointer",
+        "&:hover": { bgcolor: "action.hover" },
+        "& + &": { borderTop: "1px solid", borderColor: "divider" },
       }}
     >
+      <Checkbox
+        size="small"
+        checked={included}
+        disabled={disabled}
+        onChange={(event) => onInclude(event.target.checked)}
+        inputProps={{ "aria-label": COPY.include(title) }}
+        sx={{ p: 0.5, mt: -0.375, flexShrink: 0 }}
+      />
       <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
         <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {title}
         </Typography>
-        {children}
+        {reason && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {reason}
+          </Typography>
+        )}
+        {before && <Line sign="−" text={before} included={included} />}
+        {after && <Line sign="+" text={after} included={included} />}
+        {(!included || note) && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {included ? note : keptNote}
+          </Typography>
+        )}
       </Stack>
-      {action}
     </Stack>
   );
 }
 Item.propTypes = {
   title: PropTypes.string,
-  action: PropTypes.node,
-  children: PropTypes.node,
+  reason: PropTypes.string,
+  before: PropTypes.string,
+  after: PropTypes.string,
+  note: PropTypes.string,
+  keptNote: PropTypes.string,
+  included: PropTypes.bool,
+  disabled: PropTypes.bool,
+  onInclude: PropTypes.func,
+};
+
+// The old text goes and the new comes in. On an unticked change it is the other
+// way round: the old text stays, and the new is struck through.
+function Line({ sign, text, included }) {
+  const removed = sign === "−";
+  const struck = removed === included;
+  return (
+    <Stack direction="row" spacing={1} alignItems="baseline">
+      <Typography
+        role="img"
+        aria-label={removed ? COPY.removed : COPY.added}
+        sx={{
+          typography: "code_sm",
+          fontWeight: 600,
+          width: 10,
+          flexShrink: 0,
+          color: removed ? "status.danger.fg" : "status.success.fg",
+          // Nothing is removed or added on an unticked change.
+          visibility: included ? "visible" : "hidden",
+        }}
+      >
+        {sign}
+      </Typography>
+      <Typography
+        component={struck ? "del" : "span"}
+        sx={{
+          typography: "s1",
+          minWidth: 0,
+          color: struck ? "text.tertiary" : "text.primary",
+        }}
+      >
+        {text}
+      </Typography>
+    </Stack>
+  );
+}
+Line.propTypes = {
+  sign: PropTypes.string,
+  text: PropTypes.string,
+  included: PropTypes.bool,
 };

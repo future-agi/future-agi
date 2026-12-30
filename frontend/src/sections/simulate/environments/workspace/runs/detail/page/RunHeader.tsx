@@ -20,6 +20,7 @@ import type {
 import AgentDiffersTag from "../../../run/AgentDiffersTag";
 import { runColorValue, waitingCapacityLabel } from "../../runs.constants";
 import { stopTipOf } from "../../runStop";
+import RunMarkTag from "../../RunMarkTag";
 import StatusChip from "../../StatusChip";
 import StopRunControl from "../../StopRunControl";
 import ReliabilityHeadline from "../ReliabilityHeadline";
@@ -160,6 +161,7 @@ export default function RunHeader({
                 )}
               </Typography>
             )}
+            <RunMarkTag mark={identity?.mark} />
             {identity?.agentDiffers && (
               <AgentDiffersTag
                 agentVersion={identity.pinnedAgentVersion}

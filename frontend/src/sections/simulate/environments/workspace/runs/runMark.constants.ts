@@ -2,15 +2,14 @@ type MarkKind = "bridge" | "baseline";
 
 // Marking a finished run, and what the mark says wherever the run is listed.
 export const RUN_MARK_COPY: {
-  action: string;
   clear: string;
   saved: Record<MarkKind | "none", string>;
   label: Record<MarkKind, string>;
+  markAs: Record<MarkKind, string>;
   hint: Record<MarkKind, string>;
   tip: Record<MarkKind, string>;
   icon: Record<MarkKind, string>;
 } = {
-  action: "Mark run",
   clear: "Clear mark",
   saved: {
     bridge: "Marked as a bridge run",
@@ -18,6 +17,7 @@ export const RUN_MARK_COPY: {
     none: "Mark cleared",
   },
   label: { bridge: "Bridge run", baseline: "New baseline" },
+  markAs: { bridge: "Mark as bridge run", baseline: "Mark as new baseline" },
   hint: {
     bridge: "Same agent on newer versions, to link old and new scores",
     baseline: "Compare later runs with this one",

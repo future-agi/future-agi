@@ -37,7 +37,6 @@ import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
 import BenchmarkExtraEvalsNote from "./page/BenchmarkExtraEvalsNote";
 import BenchmarkRunOfficialScore from "./page/BenchmarkRunOfficialScore";
-import ExportRunMenu from "./page/ExportRunMenu";
 import LiveResultsHeader from "./page/LiveResultsHeader";
 import LiveRunViewFallback from "./page/LiveRunViewFallback";
 import RunCallDrawer from "./page/RunCallDrawer";
@@ -45,6 +44,7 @@ import RunEvalDrawers from "./page/RunEvalDrawers";
 import RunFixDrawers from "./page/RunFixDrawers";
 import RunHeader from "./page/RunHeader";
 import RunHeaderActions from "./page/RunHeaderActions";
+import RunMoreMenu from "./page/RunMoreMenu";
 import RunNotices from "./page/RunNotices";
 import RunTabs from "./page/RunTabs";
 import RunTrialsTab from "./page/RunTrialsTab";
@@ -299,12 +299,19 @@ export default function RunDetail({
       runStarting={runStarting}
       onStartRun={onStartRun}
       onRunEvals={backed ? openAllEvals : () => setAddingEvals(true)}
-      exportMenu={
-        <ExportRunMenu
+      moreMenu={
+        <RunMoreMenu
+          executionId={executionId}
           exportRun={exportRun}
           query={tableQuery}
           hasStepTrajectories={hasStepTrajectories === true}
           live={live}
+          mark={
+            !fixRun && executionStatus === "completed"
+              ? identity?.mark
+              : undefined
+          }
+          onCodingAgent={fix.canOfferCodingAgent ? fix.openBrief : undefined}
         />
       }
       fix={fix}

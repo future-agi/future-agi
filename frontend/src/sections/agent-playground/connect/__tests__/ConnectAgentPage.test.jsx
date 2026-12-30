@@ -172,6 +172,18 @@ describe("ConnectAgentPage", () => {
     );
   });
 
+  it.each(["github", "upload"])(
+    "offers to run the agent locally with ALK when connecting by %s",
+    (platform) => {
+      renderPage(`/dashboard/agents/connect?source=${platform}`);
+      expect(
+        screen.getByRole("button", {
+          name: "Run it on your machine with ALK",
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("opens on Code: GitHub, cloud SDK/CLI boilerplate, 9 supported + 10 coming-soon frameworks, and folder drop", () => {
     renderPage();
 

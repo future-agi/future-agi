@@ -86,26 +86,28 @@ describe("reviewing a changed source", () => {
     show();
     const drawer = await open();
     expect(await within(drawer).findByText("Page 1")).toBeVisible();
-    expect(drawer).toHaveTextContent("Affects Refund one day too late");
+    expect(drawer).toHaveTextContent("Also updates Refund one day too late");
     expect(drawer).toHaveTextContent(
       "Page 3, which it cites, is no longer in the file.",
     );
     expect(drawer).toHaveTextContent(
-      "2 of 2 accepted · Saves a new environment and scenario version",
+      "2 of 2 selected · Saves a new environment and scenario version",
     );
   });
 
-  it("saves only what was accepted, then closes", async () => {
+  it("applies only what is ticked, then closes", async () => {
     show();
     const drawer = await open();
-    const rule = await within(drawer).findByRole("group", {
-      name: "Page 1: accept or reject",
-    });
-    await userEvent.click(within(rule).getByRole("button", { name: "Reject" }));
-    expect(drawer).toHaveTextContent(
-      "1 of 2 accepted · Saves a new scenario version",
+    await userEvent.click(
+      await within(drawer).findByRole("checkbox", { name: "Update Page 1" }),
     );
-    await userEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    expect(drawer).toHaveTextContent("Not updated. Keeps your current text.");
+    expect(drawer).toHaveTextContent(
+      "1 of 2 selected · Saves a new scenario version",
+    );
+    await userEvent.click(
+      within(drawer).getByRole("button", { name: "Apply 1 change" }),
+    );
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         "/simulate/api/harness-environments/env-1/sources/source-1/changes/accept/",
@@ -115,17 +117,23 @@ describe("reviewing a changed source", () => {
     await waitFor(() => expect(drawerOf()).toBeNull());
   });
 
-  it("can't save with everything rejected", async () => {
+  it("unticks a whole group at once, and can't apply nothing", async () => {
     show();
     const drawer = await open();
     await within(drawer).findByText("Page 1");
-    for (const button of within(drawer).getAllByRole("button", {
-      name: "Reject",
-    })) {
+    for (const name of [
+      "Update all: 1 change in the file",
+      "Update all: 1 scenario out of date",
+    ]) {
       // eslint-disable-next-line no-await-in-loop
-      await userEvent.click(button);
+      await userEvent.click(within(drawer).getByRole("checkbox", { name }));
     }
-    expect(within(drawer).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      within(drawer).getByRole("checkbox", { name: "Update Page 1" }),
+    ).not.toBeChecked();
+    expect(
+      within(drawer).getByRole("button", { name: "Apply changes" }),
+    ).toBeDisabled();
   });
 
   it("keeps the drawer open and says why when saving fails", async () => {
@@ -135,7 +143,7 @@ describe("reviewing a changed source", () => {
     show();
     const drawer = await open();
     await userEvent.click(
-      await within(drawer).findByRole("button", { name: "Save" }),
+      await within(drawer).findByRole("button", { name: "Apply 2 changes" }),
     );
     expect(await within(drawer).findByRole("alert")).toHaveTextContent(
       "The environment has a newer version.",

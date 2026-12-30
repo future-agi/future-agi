@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Alert } from "@mui/material";
 
+import RunMarkTag from "../../RunMarkTag";
 import ReliabilityHeadline from "../ReliabilityHeadline";
 import RunResultsHeader from "../live/RunResultsHeader";
 import { RunShareButton } from "../live/RunShareDialog";
@@ -45,6 +46,7 @@ export default function LiveResultsHeader({
         onBack={onBack}
         reliability={reliability.runReliability}
         reliabilityPending={reliability.runReliabilityPending}
+        markSlot={<RunMarkTag mark={identity?.mark} />}
         reliabilitySlot={
           <ReliabilityHeadline
             executionId={executionId}

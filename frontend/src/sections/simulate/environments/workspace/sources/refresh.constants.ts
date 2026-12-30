@@ -23,28 +23,33 @@ export const REFRESH_COPY = {
   title: (filename?: string) => `Changes to ${filename || "this file"}`,
   subtitle: (from: number, to: number, ago: string) =>
     `Your copy is version ${from}. Version ${to} arrived ${ago}.`,
-  changed: (n: number) => plural(n, "change"),
-  stale: (n: number) => plural(n, "stale scenario"),
+  changed: (n: number) => `${plural(n, "change")} in the file`,
+  stale: (n: number) => `${plural(n, "scenario")} out of date`,
   cite,
-  affects: (names: string[]) => `Affects ${names.join(", ")}`,
+  affects: (names: string[]) =>
+    names.length ? `Also updates ${names.join(", ")}` : "",
   staleReason: (ref: Citation) =>
     `${cite(ref)}, which it cites, is no longer in the file.`,
-  accept: "Accept",
-  reject: "Reject",
-  decide: (name: string) => `${name}: accept or reject`,
-  accepted: (n: number, total: number) => `${n} of ${total} accepted`,
+  include: (name: string) => `Update ${name}`,
+  includeAll: (group: string) => `Update all: ${group}`,
+  removed: "Removed",
+  added: "Added",
+  // On a change that is not ticked: what stays as it is.
+  keptText: "Not updated. Keeps your current text.",
+  keptScenario: "Not updated. The scenario stays as it is.",
+  selected: (n: number, total: number) => `${n} of ${total} selected`,
   creates: (env: boolean, scenarios: boolean) =>
     `Saves a new ${[env && "environment", scenarios && "scenario"]
       .filter(Boolean)
       .join(" and ")} version`,
   cancel: "Cancel",
-  save: "Save",
-  saving: "Saving…",
+  apply: (n: number) => (n ? `Apply ${plural(n, "change")}` : "Apply changes"),
+  applying: "Applying…",
   saved: (env?: string | null, scenarios?: string | null) =>
     `Saved as ${versionNames(env, scenarios)}`,
   viewHistory: "View history",
   empty: "No changes to review",
   emptyBody: "Your copy matches the current file.",
   loadError: "Couldn't load the changes",
-  saveError: "Couldn't save the changes. Try again.",
+  saveError: "Couldn't apply the changes. Try again.",
 };

@@ -166,7 +166,7 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
     userGoal: 'From a finished run, a developer opens Fix with your coding agent without starting a diagnosis, reads the brief and copies it',
     steps: [
       'open a finished run: 15 connected calls, 6 failing, failing cases in its launch options',
-      'click Fix with your coding agent in the run header',
+      'click Fix with your coding agent in the run header\'s More actions menu',
       'read the brief drawer',
       'click Copy brief',
     ],
@@ -194,7 +194,7 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
   const seen = await stubApi(page, ids, executionId);
   const runPath = `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${executionId}`;
 
-  const codingAgent = page.getByRole('button', { name: BUTTON });
+  const codingAgent = page.getByRole('menuitem', { name: BUTTON });
   // includeHidden: a Debug failures drawer opened under the brief drawer is
   // aria-hidden behind it, but it is still a diagnosis started.
   const diagnosisTab = page.getByRole('tab', { name: 'Diagnosis', includeHidden: true });
@@ -203,6 +203,7 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
 
   await test.step('ui: the finished run offers Fix with your coding agent', async () => {
     await page.goto(runPath);
+    await page.getByRole('button', { name: 'More actions' }).click({ timeout: UI_READY });
     await expect(codingAgent).toBeVisible({ timeout: UI_READY });
     await expect(codingAgent).toBeEnabled({ timeout: UI_READY });
     prompt = copiedPrompt(ids, await page.evaluate(() => window.location.origin));

@@ -445,7 +445,7 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     const evaluatedEl = screen.getByTestId("run-results-evaluated-requested");
     expect(evaluatedEl).toHaveStyle({
       whiteSpace: "nowrap",
-      flexShrink: "0",
+      flexShrink: "100",
     });
 
     const sublineEnv = screen.getByTestId("run-results-subline-env");
@@ -513,7 +513,11 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
       createElement(RunResultsHeader, {
         run: multiTrialRun,
         cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
-        reliability: { k: 3, scenario_pass_rate: null, scenario_result_counts: null },
+        reliability: {
+          k: 3,
+          scenario_pass_rate: null,
+          scenario_result_counts: null,
+        },
       }),
     );
     expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(

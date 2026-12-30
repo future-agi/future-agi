@@ -16,27 +16,40 @@ vi.mock("../../../../hooks/useSimulationAccess", () => ({
   default: () => access,
 }));
 
-const { default: RunMarkMenu } = await import("../page/RunMarkMenu");
+const { default: RunMoreMenu } = await import("../page/RunMoreMenu");
 const { runMarkOf } = await import("src/api/simulate-environments/runMarks");
 
-const show = (mark: "bridge" | "baseline" | null) =>
+type Props = React.ComponentProps<typeof RunMoreMenu>;
+const mutate = vi.fn();
+const show = async (props: Partial<Props> = {}) => {
   renderWithRouter(
     <QueryClientProvider client={new QueryClient()}>
-      <RunMarkMenu executionId="run-1" mark={mark} />
+      <RunMoreMenu
+        executionId="run-1"
+        exportRun={
+          { mutate, isPending: false } as unknown as Props["exportRun"]
+        }
+        query={null}
+        hasStepTrajectories={false}
+        live={false}
+        {...props}
+      />
     </QueryClientProvider>,
     { route: "/" },
   );
+  await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+};
+const item = (name: RegExp | string) => screen.getByRole("menuitem", { name });
 
 beforeEach(() => {
   put.mockReset().mockResolvedValue({ data: {} });
   access.canEdit = true;
 });
 
-describe("RunMarkMenu", () => {
+describe("RunMoreMenu", () => {
   it("marks a run as a bridge run", async () => {
-    show(null);
-    await userEvent.click(screen.getByRole("button", { name: "Mark run" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: /Bridge run/ }));
+    await show({ mark: null });
+    await userEvent.click(item(/Mark as bridge run/));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         "/simulate/v3/test-executions/run-1/comparison-mark/",
@@ -45,19 +58,31 @@ describe("RunMarkMenu", () => {
     );
   });
 
-  it("names the mark it has, and clears it", async () => {
-    show("baseline");
-    await userEvent.click(screen.getByRole("button", { name: "New baseline" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Clear mark" }));
+  it("clears the mark a run has", async () => {
+    await show({ mark: "baseline" });
+    await userEvent.click(item("Clear mark"));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(expect.any(String), { kind: null }),
     );
   });
 
-  it("is locked for a viewer", () => {
+  it("says why a viewer can't export or mark", async () => {
     access.canEdit = false;
-    show(null);
-    expect(screen.getByRole("button", { name: "Mark run" })).toBeDisabled();
+    await show({ mark: null });
+    for (const [name, reason] of [
+      [/Export CSV/, "You don't have permission to export run results."],
+      [/Mark as bridge/, "You don't have permission to edit this environment."],
+    ] as const) {
+      expect(item(name)).toHaveAttribute("aria-disabled", "true");
+      expect(item(name)).toHaveTextContent(reason);
+    }
+  });
+
+  it("leaves out marks and the coding agent where the run doesn't offer them", async () => {
+    await show();
+    expect(
+      screen.getAllByRole("menuitem").map((one) => one.textContent),
+    ).toEqual([expect.stringContaining("Export CSV")]);
   });
 });
 

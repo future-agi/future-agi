@@ -10,7 +10,6 @@ import ViewerLock from "../../../../components/ViewerLock";
 import useSimulationAccess from "../../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../../workspace.constants";
 import RunAgainMenu from "../RunAgainMenu";
-import RunMarkMenu from "./RunMarkMenu";
 import RunFixActions from "./RunFixActions";
 import type {
   RunIdentity,
@@ -34,7 +33,8 @@ interface RunHeaderActionsProps {
   onStartRun?: StartRun;
   // Opens the run's evals; adding one, on an environment without a backend.
   onRunEvals: () => void;
-  exportMenu: ReactNode;
+  // The less used actions, after the main ones.
+  moreMenu: ReactNode;
   fix: RunFix;
 }
 
@@ -51,7 +51,7 @@ export default function RunHeaderActions({
   runStarting,
   onStartRun,
   onRunEvals,
-  exportMenu,
+  moreMenu,
   fix,
 }: RunHeaderActionsProps) {
   const navigate = useNavigate();
@@ -95,12 +95,6 @@ export default function RunHeaderActions({
           {backed ? "Run evals" : "Add evals"}
         </Button>
       </ViewerLock>
-      {!fixRun &&
-        executionStatus === "completed" &&
-        identity?.mark !== undefined && (
-          <RunMarkMenu executionId={executionId} mark={identity.mark} />
-        )}
-      {exportMenu}
       {!liveViewAllowed &&
         resumeState?.resumable &&
         (fixRun ||
@@ -179,6 +173,7 @@ export default function RunHeaderActions({
           </ViewerLock>
         )}
       <RunFixActions fix={fix} identity={identity} live={live} />
+      {moreMenu}
     </>
   );
 }

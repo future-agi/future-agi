@@ -4,7 +4,10 @@ import { Box, Tooltip } from "@mui/material";
 import { VersionBadge } from "../versions/VersionBadge";
 import { RUN_MARK_COPY } from "./runMark.constants";
 
-/** "Bridge run" or "New baseline" beside a marked run. Nothing on any other. */
+/**
+ * "Bridge run" or "New baseline" beside a marked run. Nothing on any other.
+ * @param {{ mark?: string | null }} props
+ */
 export default function RunMarkTag({ mark = null }) {
   if (!mark || !RUN_MARK_COPY.label[mark]) return null;
   return (
