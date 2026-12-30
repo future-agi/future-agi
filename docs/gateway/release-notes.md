@@ -432,6 +432,17 @@ Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
 
+### The checks on an answer copy it with less processor time
+
+- Each check on an answer reads a copy of its own. The text of the answer is now copied in
+  one step. What the checks read does not change.
+
+**Who notices:** people who run a gateway with checks on answers. **What to do:** nothing.
+
+Proof: `TestCloneOfAnAnswerEqualsTheCopyThroughJSON`,
+`TestCloneOfAnAnswerCopiesEveryField`, `TestCloneOfALongAnswerWritesItsTextOnce`,
+`TestCloneCheckInputOwnsItsAnswer`.
+
 ### A Messages request takes less processor time
 
 - A request to `POST /v1/messages` takes less processor time and memory when no guardrail

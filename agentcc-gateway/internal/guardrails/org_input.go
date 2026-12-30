@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
@@ -81,7 +80,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 		return &CheckInput{}, nil
 	}
 	rest := *input
-	rest.Request, rest.InspectionRequest = nil, nil
+	rest.Request, rest.InspectionRequest, rest.Response = nil, nil, nil
 	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
@@ -99,6 +98,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Response, err = input.Response.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
 	owned.Action = input.Action
 	owned.RewriteResponse = input.RewriteResponse
 	owned.InspectionOnly = input.InspectionOnly
@@ -107,11 +109,6 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
-	if input.Response != nil {
-		for i := range owned.Response.Choices { // their JSON leaves these out
-			owned.Response.Choices[i].MessageTexts = slices.Clone(input.Response.Choices[i].MessageTexts)
-		}
-	}
 	owned.responseProjection = input.responseProjection
 	return &owned, nil
 }
