@@ -58,6 +58,29 @@ func TestStreamUsageScannerReadsALargeEvent(t *testing.T) {
 	}
 }
 
+// The last model that an event names counts, also when another text has the earlier name.
+func TestStreamUsageScannerNamesTheLastModel(t *testing.T) {
+	for name, event := range map[string]string{
+		"a text is the earlier name":     `{"candidates":[{"content":{"parts":[{"text":"m-1"}]}}],"modelVersion":"m-2"}`,
+		"an argument has the same key":   `{"candidates":[{"content":{"parts":[{"functionCall":{"args":{"modelVersion":"m-1"}}}]}}],"modelVersion":"m-2"}`,
+		"the name starts as the earlier": `{"modelVersion": "m-1-002"}`,
+		"spaces around the colon":        `{"modelVersion"  :  "m-2"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s StreamUsageScanner
+			s.Write([]byte(`data: {"modelVersion": "m-1"}` + "\n\n"))
+			s.Write([]byte("data: " + event + "\n\n"))
+			if got := s.Model(); got != "m-2" && got != "m-1-002" {
+				t.Errorf("model = %q", got)
+			}
+			s.Write([]byte(`data: {"modelVersion": null}` + "\n\n"))
+			if got := s.Model(); got == "" || got == "m-1" {
+				t.Errorf("model = %q after an event without a name", got)
+			}
+		})
+	}
+}
+
 func TestStreamUsageScannerNoUsage(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}` + "\n\n"))

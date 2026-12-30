@@ -31,8 +31,7 @@ func (p *countsCapture) ProcessResponse(ctx context.Context, rc *models.RequestC
 	return p.chargeCapture.ProcessResponse(ctx, rc)
 }
 
-// A native stream is recorded with the last token counts that it reported, whatever the
-// size of the event that has them, or of one that comes after them.
+// A native stream is recorded with the last token counts that it reported.
 func TestANativeStreamKeepsItsLastCounts(t *testing.T) {
 	const (
 		// Gemini's own stream.

@@ -15,23 +15,20 @@ type StreamUsageScanner struct {
 	terminal bool          // an event closed generation (TerminalReading)
 	media    bool          // an event had inline data or a file, such as an image
 	model    string
-	named    []byte // model as it stands in an event
 }
 
 // Write feeds one relayed event to the scanner, whole or as far as it arrived. The
 // counts are read here and kept as numbers, never the event.
 func (s *StreamUsageScanner) Write(event []byte) {
 	s.media = s.media || holdsMedia(event)
-	// Gemini names the model in each event, and its name rarely changes.
-	otherModel := bytes.Contains(event, []byte(`"modelVersion"`)) && (s.model == "" || !bytes.Contains(event, s.named))
-	reading := holdsReading(event)
+	otherModel, reading := s.namesOtherModel(event), holdsReading(event)
 	if !otherModel && !reading {
 		return // a picture is not read as JSON for nothing
 	}
 	for line := range sseDataLines(event) {
 		if otherModel {
 			if model := ExtractModelVersion(line); model != "" {
-				s.model, s.named = model, []byte(`"`+model+`"`)
+				s.model = model
 			}
 		}
 		if reading {
@@ -40,6 +37,19 @@ func (s *StreamUsageScanner) Write(event []byte) {
 			s.usage = models.MergeUsage(s.usage, usage)
 		}
 	}
+}
+
+// namesOtherModel reports whether event can name a model that is not the known one. Gemini
+// names the model in each event, and the name rarely changes.
+func (s *StreamUsageScanner) namesOtherModel(event []byte) bool {
+	key := []byte(`"modelVersion"`)
+	_, value, named := bytes.Cut(event, key)
+	if !named || s.model == "" || bytes.Contains(value, key) {
+		return named
+	}
+	value, _ = bytes.CutPrefix(bytes.TrimLeft(value, " "), []byte(":"))
+	value, quoted := bytes.CutPrefix(bytes.TrimLeft(value, " "), []byte(`"`))
+	return !quoted || !bytes.HasPrefix(value, []byte(s.model+`"`))
 }
 
 // holdsReading reports whether event has a field that readingEvidence reads. Quotes
