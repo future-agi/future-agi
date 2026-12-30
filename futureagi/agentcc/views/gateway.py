@@ -244,6 +244,7 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
+from agentcc.services.mcp_server_health import server_status
 from agentcc.services.mcp_credentials import (
     MCPCredentialError,
     console_server_entry,
@@ -4052,6 +4053,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
                     raise SettingsRefused(reason)
+                if mcp_cfg.get("enabled") is not True:
+                    mcp_cfg["enabled"] = True
+                    outcome["turned_on"] = True
                 servers = dict(mcp_cfg.get("servers") or {})
                 # A client can send back the placeholder a read shows.
                 # URL credentials and header values are put back first: the
