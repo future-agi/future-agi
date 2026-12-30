@@ -742,7 +742,7 @@ function canTrySharedSignIn({
     signInServed(provider) &&
     server.enabled === true &&
     server.start?.state !== "unavailable" &&
-    !server.start?.reason &&
+    (server.start?.state === "ready" || !server.start?.reason) &&
     !provider.connect?.reason &&
     !server.cleanup_pending &&
     // An ambiguous shared setup may already have a grant. This inventory
@@ -1284,16 +1284,17 @@ export default function AppDetailDrawer({
     (ownRow?.status === "active" && status !== READINESS_STATUS.REAUTH) ||
     methodReadiness?.confirmed;
   // Back from the vendor without finishing: once reads made since then show
-  // that no account was saved and a sign-in is ready, nothing is unknown.
-  // Drop the resume, so the drawer offers that sign-in as a reopened one does.
-  // A read still running or failed proves nothing and keeps the notice.
+  // no working account and a sign-in that is ready, nothing is unknown. Drop
+  // the resume, so the drawer offers that sign-in as a reopened one does. A
+  // read still running or failed proves nothing and keeps the notice.
   const readSinceResume = (read) =>
     Boolean(read?.isSuccess) &&
     !read.isFetching &&
     read.dataUpdatedAt >= resumedHere?.at;
   const noAccountSaved = shared
     ? sharedNotSignedIn && readSinceResume(catalogRead)
-    : ownRow?.status === null &&
+    : ownRow &&
+      ownRow.status !== "active" &&
       ownRow.start?.state === "ready" &&
       readSinceResume(catalogRead) &&
       readSinceResume(ownRead);

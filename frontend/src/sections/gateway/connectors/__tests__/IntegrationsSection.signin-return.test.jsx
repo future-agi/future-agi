@@ -25,8 +25,10 @@ import IntegrationsSection from "../IntegrationsSection";
 import {
   connected,
   connection,
+  disconnectUrl,
   listOf,
   notStartable,
+  revoked,
 } from "../__fixtures__/my-connections";
 import { catalogSignInReturn, markSignInResume } from "../signin-result";
 
@@ -786,6 +788,7 @@ const AUTHORIZE = "https://vendor.example.test/authorize";
 const TRY_SHARED = "Try signing in to the organization's account";
 const SHARED_SIGN_IN = "Sign in to the organization's account";
 const MEMBER_COPY = /^An admin (needs|can) .*organization's shared/;
+const READY = { state: "ready", reason: "platform_oauth_app" };
 const REVIEW_REMOVAL =
   "You can review removal and set up this app again. This may not fix the sign-in.";
 
@@ -916,16 +919,53 @@ describe("Back from an unfinished sign-in", () => {
     }
   });
 
-  // The API offers no start_url for a shared account today; the drawer then
-  // offers an Admin the same explicit attempt a reopened drawer does.
+  // An account that no longer works, as the API lists it: a sign-in can start.
+  const unusable = (status) =>
+    connection(SLATE, {
+      status,
+      connected_at: "2026-10-26T10:00:00Z",
+      disconnect_url: disconnectUrl(SLATE),
+    });
   it.each([
-    ["no start_url", null, TRY_SHARED],
-    ["a start_url", START, SHARED_SIGN_IN],
+    ["revoked", 8, revoked(SLATE), SIGN_IN],
+    ["revoked", 3, revoked(SLATE), SIGN_IN],
+    ["expired", 8, unusable("expired"), "Sign in again"],
+    ["expired", 3, unusable("expired"), "Sign in again"],
+    ["needs_reauth", 8, unusable("needs_reauth"), "Sign in again"],
+    ["needs_reauth", 3, unusable("needs_reauth"), "Sign in again"],
+  ])(
+    "offers the sign-in again when the account is still %s (role %s)",
+    async (_status, role, row, label) => {
+      context.role = role;
+      setup(slateServer({ start_url: START }), [row]);
+      const { drawer } = await returnFrom();
+      await startAndPressBack(drawer, label);
+      expect(
+        await within(drawer).findByRole("button", { name: label }),
+      ).toBeEnabled();
+      expectNothingUnknown(drawer);
+      await startAndPressBack(drawer, label);
+      expect(opened).toEqual([AUTHORIZE, AUTHORIZE]);
+    },
+  );
+
+  // A ready shared server names where its sign-in starts and why it can. An
+  // API that sends neither leaves an Admin the explicit attempt.
+  it.each([
+    ["no start", null, undefined, TRY_SHARED],
+    ["platform_oauth_app", START, "platform_oauth_app", SHARED_SIGN_IN],
+    ["org_oauth_app", START, "org_oauth_app", SHARED_SIGN_IN],
+    ["registers_by_itself", START, "registers_by_itself", SHARED_SIGN_IN],
   ])(
     "offers an Admin the shared sign-in again (server with %s)",
-    async (_offer, start_url, label) => {
+    async (_offer, start_url, reason, label) => {
       setup(
-        slateServer({ credential_mode: "shared", start_url, accounts: [] }),
+        slateServer({
+          credential_mode: "shared",
+          start_url,
+          accounts: [],
+          ...(reason && { start: { state: "ready", reason } }),
+        }),
         [],
         "shared",
       );
@@ -945,6 +985,7 @@ describe("Back from an unfinished sign-in", () => {
     },
   );
 
+  // The API sends a Member no shared start; a start_url alone offers none either.
   it.each([null, START])(
     "never offers a Member the shared sign-in (start_url %s)",
     async (start_url) => {
@@ -1017,7 +1058,11 @@ describe("Back from an unfinished sign-in", () => {
   });
 
   it("offers no shared sign-in when the recheck finds the organization connected", async () => {
-    const shared = { credential_mode: "shared", start_url: START };
+    const shared = {
+      credential_mode: "shared",
+      start_url: START,
+      start: READY,
+    };
     setup(slateServer({ ...shared, accounts: [] }), [], "shared");
     const { drawer } = await returnFrom();
     await within(drawer).findByRole("button", { name: SHARED_SIGN_IN });
@@ -1043,6 +1088,43 @@ describe("Back from an unfinished sign-in", () => {
     ).toBeNull();
     expect(api.post).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["needs_admin", "org_oauth_app_required"],
+    ["unknown", "client_not_confirmed"],
+    ["unavailable", "per_user_channel_off"],
+    ["not_ready", "not_ready"],
+  ])(
+    "keeps the save unknown when the shared sign-in is %s",
+    async (state, reason) => {
+      const shared = { credential_mode: "shared", accounts: [] };
+      setup(
+        slateServer({ ...shared, start_url: START, start: READY }),
+        [],
+        "shared",
+      );
+      const { drawer } = await returnFrom();
+      await within(drawer).findByRole("button", { name: SHARED_SIGN_IN });
+      const { providers } = api.catalog.results.find(({ id }) => id === SLATE);
+      const notReady = catalogWith(
+        slateApp({
+          providers,
+          servers: [
+            slateServer({
+              ...shared,
+              start_url: null,
+              start: { state, reason },
+            }),
+          ],
+        }),
+      );
+      addEndpoint(CATALOG, async () => ({ data: notReady }));
+      await startAndPressBack(drawer, SHARED_SIGN_IN);
+      expect(await within(drawer).findByText(SAVE_UNKNOWN)).toBeVisible();
+      expectSaveUnknown(drawer);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("keeps the save unknown when no sign-in is ready", async () => {
     let row = connection(SLATE);
