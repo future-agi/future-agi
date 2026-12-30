@@ -9839,6 +9839,24 @@ class EditAndRunUserEvalView(APIView):
                         eval_metric, effective_config=new_config
                     )
 
+                # The binding's config repeats a composite's child weights (the
+                # edit form can read them there), so both are saved together.
+                from model_hub.services.composite_weights import (
+                    WEIGHTS_UNSET,
+                    edited_weight_overrides,
+                    store_weight_overrides,
+                )
+
+                try:
+                    weights = edited_weight_overrides(
+                        {**request_data, "template_id": eval_metric.template_id},
+                        eval_metric.template,
+                        eval_metric,
+                    )
+                except ValueError as e:
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(str(e))
+
                 # An explicitly selected version becomes the binding's version
                 # before maybe_pin_new_version compares the request with it:
                 #   - the version alone, or with settings of its own → that exact
@@ -9893,8 +9911,9 @@ class EditAndRunUserEvalView(APIView):
                         request_data["config"]["run_config"]["error_localizer_enabled"]
                     )
                 eval_metric.model = request_data.get("model") or eval_metric.model
-                # Persist composite weight overrides when provided
-                if request_data.get("composite_weight_overrides") is not None:
+                if weights is not WEIGHTS_UNSET:
+                    store_weight_overrides(eval_metric, weights)
+                elif request_data.get("composite_weight_overrides") is not None:
                     eval_metric.composite_weight_overrides = request_data[
                         "composite_weight_overrides"
                     ]

@@ -103,6 +103,14 @@ def with_weight_overrides(config, weights):
     return updated
 
 
+def store_weight_overrides(metric, weights):
+    """Set ``weights`` on ``metric`` and in its config, so neither goes stale."""
+    if weights is WEIGHTS_UNSET:
+        return
+    metric.composite_weight_overrides = weights
+    metric.config = with_weight_overrides(metric.config, weights)
+
+
 def metric_weight_overrides(metric):
     """The weights an experiment's stored evaluation scores with, or ``None``.
 

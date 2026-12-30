@@ -5294,6 +5294,7 @@ class NativeEvaluationRunner(EvaluationRunner):
         self.user_eval_metric = copy(metric)
         self.user_eval_metric.config = deepcopy(metric.config or {})
         self.dataset = dataset
+        self._native_workspace = scope
         self._resolved_version = version
         self.eval_template = copy(metric.template)
         self.eval_template.config = deepcopy(metric.template.config or {})
@@ -5315,6 +5316,63 @@ class NativeEvaluationRunner(EvaluationRunner):
         self.futureagi_eval = (
             self.eval_template.config.get("eval_type_id") in FUTUREAGI_EVAL_TYPES
         )
+
+    def _process_eval_result(self, row, mappings, *, selected_row=False):
+        """A composite has no evaluator class: its children are scored instead."""
+        if getattr(self.eval_template, "template_type", None) != "composite":
+            return super()._process_eval_result(
+                row, mappings, selected_row=selected_row
+            )
+        return self._process_composite_result(row, mappings)
+
+    def _process_composite_result(self, row, mappings):
+        """Score a composite's children on this row's immutable values.
+
+        The caller writes the result cell and the outcome, as for one evaluator.
+        No usage step is passed: this activity runs every trial of the row, and
+        a step that names only the row would bill the first trial alone.
+        """
+        from model_hub.services.composite_weights import metric_weight_overrides
+        from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+        metric = self.user_eval_metric
+        assert metric is not None
+        keys, values = self._prepare_mapping_data(row, mappings)
+        composite = CompositeEvaluationRunner(
+            self.user_eval_metric_id,
+            source="experiment",
+            source_id=self.source_id,
+            source_configs=self.source_configs,
+            metric=metric,
+            workspace=self._native_workspace,
+        )
+        outcome = composite.score_mapping(
+            composite._decode_mapping(dict(zip(keys, values, strict=True))),
+            metric_weight_overrides(metric),
+        )
+        reason = composite.reason_text(outcome)
+        response = {**composite.value_infos(outcome), "reason": reason}
+        if composite.all_children_failed(outcome):
+            return response, CellStatus.ERROR.value, CellStatus.ERROR.value
+        # Without an aggregate the cell carries the summary, as in a dataset.
+        value = (
+            outcome.summary or ""
+            if outcome.aggregate_score is None
+            else round(outcome.aggregate_score, 4)
+        )
+        reason_column = self._create_reason_column(
+            self.dataset, f"{metric.name}-reason"
+        )
+        if reason_column is not None:
+            self._create_reason_cell(
+                self.dataset,
+                reason_column,
+                row,
+                {"reason": reason},
+                reason,
+                CellStatus.PASS.value,
+            )
+        return response, CellStatus.PASS.value, value
 
     def _preview_diagnostics(self, log, value, response, mappings):
         if log is None:
