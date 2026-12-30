@@ -773,7 +773,6 @@ CAPABILITY_FLAG_KEYS = {
     # The kinds of "already running" sources this server can run.
     "experiment_run_sources",
     "voice_provider_import_enabled",
-    "experiment_run_sources",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",

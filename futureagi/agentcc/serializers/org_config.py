@@ -1301,7 +1301,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             )
         if isinstance(left, list) and isinstance(right, list):
             return len(left) == len(right) and all(
-                cls._same_json_value(a, b) for a, b in zip(left, right)
+                cls._same_json_value(a, b) for a, b in zip(left, right, strict=True)
             )
         return left == right
 
