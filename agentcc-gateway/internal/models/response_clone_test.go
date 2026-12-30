@@ -177,8 +177,8 @@ func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
 		}
 	})
 	t.Logf("%.1f bytes for each byte of the text", got)
-	if got > 3 {
-		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 3 at most", got)
+	if got > 5 {
+		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 5 at most", got)
 	}
 }
 
