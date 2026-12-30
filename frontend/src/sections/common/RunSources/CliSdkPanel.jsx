@@ -24,6 +24,7 @@ import {
   CLI_RESULTS_LINE,
   CLI_SIGN_IN_LINE,
   CLI_TARGET_LINE,
+  PY_SDK_INSTALL,
   cliCommands,
   cliSignIn,
   shortScript,
@@ -159,6 +160,11 @@ export function CliSteps({
         <Hint>
           {`${CLI_TARGET_LINE} It makes one try per row. For a TypeScript agent or several tries, use the SDK.`}
         </Hint>
+        <CodeLine
+          text={PY_SDK_INSTALL}
+          testId={`${testId}-cli-python-install`}
+          copy="Copy Python SDK install command"
+        />
         {commands.localPython ? (
           <>
             <Hint>The same run without fagi, from the futureagi package:</Hint>
@@ -257,6 +263,7 @@ ShortRunDownloads.propTypes = {
 export function StandaloneDisclosure({
   children,
   testId,
+  label = "Need a standalone script without SDK?",
   open: openProp,
   onOpen,
 }) {
@@ -284,7 +291,7 @@ export function StandaloneDisclosure({
         data-testid={`${testId}-standalone-toggle`}
         sx={{ typography: "s2", color: "text.secondary", px: 0.5 }}
       >
-        Need a standalone script without SDK?
+        {label}
       </Button>
       <Collapse in={open} unmountOnExit>
         <Stack
@@ -301,6 +308,7 @@ export function StandaloneDisclosure({
 StandaloneDisclosure.propTypes = {
   children: PropTypes.node,
   testId: PropTypes.string.isRequired,
+  label: PropTypes.string,
   open: PropTypes.bool,
   onOpen: PropTypes.func,
 };

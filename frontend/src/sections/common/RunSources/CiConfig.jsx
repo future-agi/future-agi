@@ -20,8 +20,14 @@ import {
 import Iconify from "src/components/iconify";
 import ScriptBlock, { downloadText } from "./ScriptBlock";
 import RecipeRow from "./recipe/RecipeRow";
-import { CodeLine, Hint } from "./CliSdkPanel";
 import {
+  CodeLine,
+  Hint,
+  ShortRunDownloads,
+  StandaloneDisclosure,
+} from "./CliSdkPanel";
+import {
+  CLI_INSTALL,
   cliCommands,
   shortWayFor,
   shortWayGapsLine,
@@ -119,6 +125,36 @@ export default function CiConfig({
     params: cmdFlags?.params,
     runId: runIds.runId,
   });
+  const isHarness = entry?.kind === "harness";
+  const commitRow = commit.length ? (
+    <RecipeRow
+      label="Commit these"
+      hint={`The job runs them: commit them next to ${path}`}
+    >
+      <Stack
+        direction="row"
+        gap={0.75}
+        flexWrap="wrap"
+        data-testid="ci-commit-files"
+      >
+        {commit.map((f) => (
+          <Button
+            key={f.fileName}
+            size="small"
+            variant="outlined"
+            startIcon={
+              <Iconify icon="solar:download-minimalistic-linear" width={13} />
+            }
+            onClick={() => downloadText(f.fileName, f.text)}
+            data-testid="ci-commit-download"
+            sx={{ typography: "s2" }}
+          >
+            {`Download ${f.fileName}`}
+          </Button>
+        ))}
+      </Stack>
+    </RecipeRow>
+  ) : null;
   if (!offer.ok)
     return (
       <Stack spacing={1} data-testid="ci-config">
@@ -217,38 +253,37 @@ export default function CiConfig({
         testId="ci-yaml"
         fileName={path.split("/").pop()}
       />
-      {commit.length ? (
-        <RecipeRow
-          label="Commit these"
-          hint={`The job runs them: commit them next to ${path}`}
-        >
-          <Stack
-            direction="row"
-            gap={0.75}
-            flexWrap="wrap"
-            data-testid="ci-commit-files"
+      {isHarness ? (
+        <>
+          <RecipeRow
+            label="Prefer CLI or SDK?"
+            hint={`Run the harness in your own CI step, write results.jsonl, and upload with fagi (${CLI_INSTALL}) — or use a short script:`}
           >
-            {commit.map((f) => (
-              <Button
-                key={f.fileName}
-                size="small"
-                variant="outlined"
-                startIcon={
-                  <Iconify
-                    icon="solar:download-minimalistic-linear"
-                    width={13}
-                  />
-                }
-                onClick={() => downloadText(f.fileName, f.text)}
-                data-testid="ci-commit-download"
-                sx={{ typography: "s2" }}
-              >
-                {`Download ${f.fileName}`}
-              </Button>
-            ))}
-          </Stack>
-        </RecipeRow>
-      ) : null}
+            <Stack spacing={0.75}>
+              <CodeLine
+                text={cliCommands(runIds).upload}
+                testId="ci-harness-upload-command"
+                copy="Copy upload command"
+              />
+              <ShortRunDownloads
+                ids={runIds}
+                lang="python"
+                testId="ci-harness"
+              />
+            </Stack>
+          </RecipeRow>
+          {commitRow ? (
+            <StandaloneDisclosure
+              testId="ci-harness"
+              label="Need the standalone harness runner (run_harness_and_upload.py)?"
+            >
+              {commitRow}
+            </StandaloneDisclosure>
+          ) : null}
+        </>
+      ) : (
+        commitRow
+      )}
       {runner === "cli" ? (
         <RecipeRow
           label="No agent in this repo?"

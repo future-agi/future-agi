@@ -28,6 +28,7 @@ const IDS = {
   baseUrl: "http://localhost:8000",
 };
 const RUN = "a6000000-0000-4000-8000-00000000004a";
+const DEFAULT_APP = globalThis.location?.origin || "https://app.futureagi.com";
 // Quotes, a backslash, newlines, the line separators that end a `//` comment,
 // a direction override, shell syntax, and text that must survive as it is.
 const NASTY =
@@ -70,7 +71,10 @@ class _Experiments:
     def upload_results(self, items, **kwargs):
         with open(os.environ["TEST_OUT"], "w", encoding="utf8") as f:
             json.dump({"items": items, "kwargs": kwargs, "base": os.environ.get("FI_BASE_URL")}, f)
-        return {"run_id": kwargs.get("run_id") or "new-run", "uploaded_count": len(items)}
+        res = {"run_id": kwargs.get("run_id") or "new-run", "uploaded_count": len(items)}
+        if os.environ.get("TEST_APP_URL"):
+            res["app_url"] = os.environ["TEST_APP_URL"]
+        return res
 
 
 class Client:
@@ -97,7 +101,10 @@ export class Client {
   experiments = {
     uploadResults: async (items, kwargs) => {
       writeFileSync(process.env.TEST_OUT, JSON.stringify({ items, kwargs, base: process.env.FI_BASE_URL }));
-      return { run_id: kwargs.runId ?? "new-run" };
+      return {
+        run_id: kwargs.runId ?? "new-run",
+        ...(process.env.TEST_APP_URL ? { app_url: process.env.TEST_APP_URL } : {}),
+      };
     },
   };
 }
@@ -252,7 +259,33 @@ describe.each(["python", "typescript"])("the %s script runs", (lang) => {
       metadata: { evals: IDS.evals },
     });
     expect(out.base).toBe("http://localhost:8000");
-    expect(out.stdout).toBe("Uploaded 150 results to run new-run\n");
+    expect(out.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${DEFAULT_APP}/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
+  });
+  it("prints the server's app_url when returned, or falls back to the configured appUrl origin", () => {
+    const serverUrl =
+      "http://localhost:3100/dashboard/develop/ds-9?tab=experiments&run=new-run";
+    const fromServer = runScript(
+      shortScript({ lang, ...IDS }),
+      IDS.inputColumn,
+      { TEST_APP_URL: serverUrl },
+    );
+    expect(fromServer.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${serverUrl}\n`,
+    );
+    const customOrigin = runScript(
+      shortScript({ lang, ...IDS, appUrl: "http://localhost:3100/" }),
+    );
+    expect(customOrigin.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: http://localhost:3100/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
+    const badOrigin = runScript(
+      shortScript({ lang, ...IDS, appUrl: 'http://evil" + pwned' }),
+    );
+    expect(badOrigin.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${DEFAULT_APP}/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
   });
   it("leaves an address set in the shell alone", () => {
     const env = { FI_BASE_URL: "https://eval.example" };

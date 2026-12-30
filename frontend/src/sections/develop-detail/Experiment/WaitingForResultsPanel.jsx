@@ -55,6 +55,7 @@ import { RUNNER_FILES } from "src/sections/common/RunSources/snippets/lines";
 import {
   CLI_NEEDS,
   CLI_TARGET_LINE,
+  PY_SDK_INSTALL,
   cliSignIn,
   shortScript,
 } from "src/sections/common/RunSources/snippets/sdkShort";
@@ -450,6 +451,13 @@ const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
             testId="run-install-line"
             copy="Copy install command"
           />
+          {wait.way === "cli" ? (
+            <CodeLine
+              text={PY_SDK_INSTALL}
+              testId="run-python-install-line"
+              copy="Copy Python SDK install command"
+            />
+          ) : null}
           {install.label ? (
             <Typography
               typography="s2"

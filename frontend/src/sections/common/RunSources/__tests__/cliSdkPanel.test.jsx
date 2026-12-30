@@ -86,6 +86,7 @@ describe.each([
     expect(text(`${id}-command`)).toBe(
       "fagi eval run --dataset-id ds-1 --experiment-id exp-1 agent.py:target",
     );
+    expect(text(`${id}-cli-python-install`)).toBe("pip install -U futureagi");
     expect(text(`${id}-cli-platform`)).toMatch(
       /^fagi experiments run --dataset ds-1 --name '#1A' .*--eval Tone --wait$/,
     );
@@ -286,5 +287,15 @@ describe("CiConfig", () => {
     render(ci("claude_code"));
     expect(screen.queryByTestId("ci-runner")).toBeNull();
     expect(yaml()).toContain("python run_harness_and_upload.py");
+    expect(text("ci-harness-upload-command")).toBe(
+      "fagi experiments upload --file results.jsonl --run-id run-1 --wait",
+    );
+    expect(screen.getByTestId("ci-harness-download-script")).toBeEnabled();
+    expect(screen.getByTestId("ci-harness-download-notebook")).toBeEnabled();
+    expect(screen.queryByTestId("ci-commit-download")).toBeNull();
+    click("ci-harness-standalone-toggle");
+    expect(
+      screen.getAllByTestId("ci-commit-download").map((b) => b.textContent),
+    ).toEqual(["Download run_harness_and_upload.py"]);
   });
 });

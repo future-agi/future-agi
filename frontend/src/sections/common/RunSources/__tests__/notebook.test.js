@@ -18,6 +18,7 @@ const IDS = {
   collectorUrl: "http://localhost:4318",
 };
 const RUN = "a6000000-0000-4000-8000-00000000004a";
+const DEFAULT_APP = globalThis.location?.origin || "https://app.futureagi.com";
 const NASTY =
   'Ti"ck\\et\'s\n\u2028"""<img src=x onerror=alert(1)> [x](javascript:1) # `y` 日本';
 
@@ -89,6 +90,23 @@ describe("buildExperimentNotebook", () => {
     expect(cell(nb, "run")).toContain("client.experiments.upload_results(");
     expect(cell(nb, "run")).toContain("wait=True");
     expect(cell(nb, "run")).toContain('result["run_id"]');
+    expect(cell(nb, "run")).toContain('result.get("app_url")');
+    expect(cell(nb, "run")).toContain(
+      `${DEFAULT_APP}/dashboard/develop/{DATASET_ID}?tab=experiments&run={result['run_id']}`,
+    );
+    expect(cell(nb, "run")).toContain('print("Results:", url)');
+  });
+
+  it("uses a valid appUrl origin for the fallback results link and rejects hostile origins", () => {
+    const localNb = read({ ...IDS, appUrl: "http://localhost:3100/" });
+    expect(cell(localNb, "run")).toContain(
+      "http://localhost:3100/dashboard/develop/{DATASET_ID}?tab=experiments&run={result['run_id']}",
+    );
+    const badNb = read({ ...IDS, appUrl: 'http://x" + y' });
+    expect(cell(badNb, "run")).toContain(
+      `${DEFAULT_APP}/dashboard/develop/{DATASET_ID}?tab=experiments&run={result['run_id']}`,
+    );
+    expect(compile(python(badNb)).status).toBe(0);
   });
 
   it("is filled with the page's ids", () => {

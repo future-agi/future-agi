@@ -10,6 +10,7 @@ import {
   pyBaseUrl,
   pyConstants,
   pyFetchRows,
+  pyResultsUrl,
   pyRunRows,
   pyUpload,
   shortIds,
@@ -113,7 +114,9 @@ export function buildExperimentNotebook(p = {}) {
       "items = []",
       ...pyRunRows(p),
       ...pyUpload(p, { wait: true }),
+      pyResultsUrl(p),
       'print("Run:", result["run_id"], "Status:", result.get("status"))',
+      'print("Results:", url)',
     ]),
   ];
   return `${JSON.stringify(

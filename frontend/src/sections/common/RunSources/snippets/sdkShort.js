@@ -35,6 +35,7 @@ export const CLI_RESULTS_LINE =
   "results.jsonl holds one JSON object per line: row_id (the dataset row's id) and output or error. It may also carry trial_number, latency_ms, cost and trace_id.";
 
 const SDK_DEFAULT_API = "https://api.futureagi.com";
+const APP_DEFAULT_URL = "https://app.futureagi.com";
 const unitEscape = (c) =>
   c
     .split("")
@@ -69,7 +70,7 @@ export function shellArg(v) {
 
 const clean = (v) => String(v ?? "").trim();
 const names = (xs) => [...new Set((xs ?? []).map(clean).filter(Boolean))];
-const cleanCollector = (url) => {
+const cleanOrigin = (url) => {
   const text = clean(url);
   if (!/^https?:\/\/[A-Za-z0-9.\-[\]:]+\/?$/.test(text)) return "";
   return text.replace(/\/+$/, "");
@@ -92,7 +93,11 @@ export function shortIds(p = {}) {
     runIdEnv: clean(p.runIdEnv),
     // "" when the SDK and the CLI already call this address
     baseUrl: base === SDK_DEFAULT_API ? "" : base,
-    collectorUrl: cleanCollector(p.collectorUrl),
+    appUrl:
+      cleanOrigin(p.appUrl) ||
+      cleanOrigin(globalThis.location?.origin) ||
+      APP_DEFAULT_URL,
+    collectorUrl: cleanOrigin(p.collectorUrl),
   };
 }
 
@@ -303,6 +308,12 @@ export function pyBaseUrl(p) {
     : [];
 }
 
+/** Direct link to the run: the server's app_url, else this app's dataset link. */
+export function pyResultsUrl(p) {
+  const { appUrl } = shortIds(p);
+  return `url = result.get("app_url") or f"${appUrl}/dashboard/develop/{DATASET_ID}?tab=experiments&run={result['run_id']}"`;
+}
+
 // ------------------------------------------------------ the two scripts
 
 const heading = (ids) =>
@@ -329,15 +340,15 @@ export function shortPythonScript(p = {}) {
     "",
     ...env,
     ...pyConstants(p),
-    ...(ids.collectorUrl ? [""] : ["", ""]),
-    ...PY_RUN_AGENT,
     "",
+    ...PY_RUN_AGENT,
     "",
     "client = Client()",
     ...pyFetchRows(p, "rows, items, more = [], [], True"),
     ...pyRunRows(p),
     ...pyUpload(p),
-    "print(f\"Uploaded {len(items)} results to run {result['run_id']}\")",
+    pyResultsUrl(p),
+    "print(f\"Uploaded {len(items)} results to run {result['run_id']}\\nResults: {url}\")",
     "",
   ].join("\n");
 }
@@ -423,7 +434,8 @@ export function shortTypescriptScript(p = {}) {
     "  const result = await client.experiments.uploadResults(items, {",
     ...target.map((t) => `    ${t},`),
     "  });",
-    "  console.log(`Uploaded ${items.length} results to run ${result.run_id}`);",
+    `  const url = result.app_url || \`${ids.appUrl}/dashboard/develop/\${DATASET_ID}?tab=experiments&run=\${result.run_id}\`;`,
+    "  console.log(`Uploaded ${items.length} results to run ${result.run_id}\\nResults: ${url}`);",
     "}",
     "",
     "main().catch((err) => { console.error(err); process.exitCode = 1; });",

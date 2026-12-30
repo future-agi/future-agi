@@ -192,6 +192,9 @@ describe("WaitingForResultsPanel command guidance", () => {
     expect(screen.getByTestId("run-install-line").textContent).toBe(
       "npm i -g @future-agi/cli",
     );
+    expect(screen.getByTestId("run-python-install-line").textContent).toBe(
+      "pip install -U futureagi",
+    );
     // files are offered, and the full script waits in a closed section
     expect(screen.getByTestId("run-download-script")).toBeEnabled();
     expect(screen.getByTestId("run-download-notebook")).toBeEnabled();
