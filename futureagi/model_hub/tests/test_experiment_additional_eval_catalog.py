@@ -9,6 +9,10 @@ from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentRunItem
+from model_hub.services.evaluator_comparison_identity import (
+    _comparison,
+    comparison_keys,
+)
 from model_hub.services.experiment_additional_eval_catalog import (
     append_metric_to_recorded_runs,
     backfill_metric_scores,
@@ -301,3 +305,104 @@ def test_a_twin_of_a_pinned_eval_keeps_the_runs_readable(
     assert response.status_code == 200, response.data
     run.refresh_from_db()
     assert len({pin["comparison"]["metric_id"] for pin in run.evaluator_versions}) == 2
+
+
+@pytest.fixture
+def later_on_three(
+    auth_client, organization, workspace, user, prompt_version, monkeypatch, settings
+):
+    """Three finished experiments, two on one dataset, that then get one eval."""
+    run_code_evals_locally(monkeypatch, settings)
+    template = make_code_eval(organization, workspace)
+    shared = make_dataset(organization, workspace, user)
+    other = make_dataset(organization, workspace, user)
+    worlds = [
+        make_experiment(dataset, user, prompt_version, name=name)
+        for dataset, name in ((shared, "a"), (shared, "b"), (other, "c"))
+    ]
+    runs = [
+        world.record_run(outputs)
+        for world, outputs in zip(
+            worlds, (["a1", "a2"], ["a1", "wrong"], ["no", "wrong"]), strict=True
+        )
+    ]
+    metrics = []
+    with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
+        for world in worlds:
+            metrics.append(add_eval(auth_client, world, template))
+    for metric in metrics:
+        score(metric)
+    for run in runs:
+        run.refresh_from_db()
+    return worlds, runs, metrics
+
+
+def test_an_eval_added_to_finished_experiments_keeps_one_valid_key(later_on_three):
+    worlds, runs, metrics = later_on_three
+    # Every experiment maps the evaluation to its own copy of the column.
+    assert len({m.config["mapping"]["expected"] for m in metrics}) == 3
+    key = str(metrics[0].id)
+
+    saved = [_comparison(run.evaluator_versions[-1]) for run in runs]
+
+    assert None not in saved
+    assert [comparison["metric_id"] for comparison in saved] == [key] * 3
+    assert saved[0]["identity"] == saved[1]["identity"] == saved[2]["identity"]
+    assert [comparison_keys(run) for run in runs] == [
+        {str(metric.id): key} for metric in metrics
+    ]
+
+
+def test_an_eval_added_to_finished_experiments_is_ranked_and_compared_as_one(
+    auth_client, later_on_three
+):
+    worlds, runs, metrics = later_on_three
+    key = str(metrics[0].id)
+    datasets = [str(worlds[0].dataset.id), str(worlds[2].dataset.id)]
+    pair = ",".join(str(run.id) for run in runs[:2])
+
+    # "Rank by" offers the evaluation once on each dataset, under one key.
+    for dataset_id, scored in zip(datasets, (runs[:2], runs[2:]), strict=True):
+        catalog = auth_client.get(
+            f"/model-hub/datasets/{dataset_id}/runs/?include=metrics"
+        ).data["result"]
+        (column,) = catalog["metric_defs"]
+        assert column["key"] == key
+        assert sorted(column["runs"]) == sorted(str(run.id) for run in scored)
+
+    board = auth_client.post(
+        "/model-hub/leaderboards/",
+        {"name": "later", "dataset_ids": datasets, "columns": [{"key": key}]},
+        format="json",
+    )
+    assert board.status_code == 200, board.data
+    board = board.data["result"]
+    assert [
+        (row["run_id"], row["rank"], row["values"][key]) for row in board["rows"]
+    ] == [
+        (str(run.id), rank, pytest.approx(value))
+        for run, rank, value in zip(runs, (1, 2, 3), (0.9, 0.55, 0.2), strict=True)
+    ]
+    assert board["unranked"] == []
+    assert board["left_out"] == {"no_value": 0, "not_finished": 0}
+
+    analysis = auth_client.get(
+        f"/model-hub/datasets/{datasets[0]}/results/analysis/?runs={pair}"
+    )
+    assert analysis.status_code == 200, analysis.data
+    analysis = analysis.data["result"]
+    assert analysis["unshared_evaluators"] == []
+    (metric,) = analysis["metrics"]
+    assert metric["key"] == key
+    assert [value["value"] for value in metric["per_run"]] == [
+        pytest.approx(0.9),
+        pytest.approx(0.55),
+    ]
+
+    # The strict grid needs equal evaluators, so a refused seal made it a 409.
+    grid = auth_client.get(f"/model-hub/datasets/{datasets[0]}/results/?runs={pair}")
+    assert grid.status_code == 200, grid.data
+    assert sorted(
+        tuple(row["results"][str(run.id)]["scores"][key]["value"] for run in runs[:2])
+        for row in grid.data["result"]["rows"]
+    ) == [(0.9, 0.2), (0.9, 0.9)]

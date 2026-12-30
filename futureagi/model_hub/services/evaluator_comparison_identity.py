@@ -227,7 +227,9 @@ def finalize_comparison_identities(pins, *, taken=()):
         keys = resolved
     result = []
     for pin, key in zip(pins, keys, strict=True):
-        comparison = {**pin["comparison"], "metric_id": key}
+        # A pin that joins a finished run is sealed twice; its first seal must
+        # not enter the second, since reads check the seal without it.
+        comparison = {"metric_id": key, "identity": pin["comparison"]["identity"]}
         result.append(
             {
                 **pin,

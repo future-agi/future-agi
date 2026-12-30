@@ -12,6 +12,9 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.services.evaluator_comparison_identity import (
+    _comparison as sealed_comparison,
+)
+from model_hub.services.evaluator_comparison_identity import (
     finalize_comparison_identities,
     with_comparison_identity,
 )
@@ -165,6 +168,30 @@ def test_copied_columns_of_one_name_are_one_evaluator(two_experiments):
     assert _comparison(dataset, two) == before
 
 
+def test_copied_columns_of_another_dataset_are_one_evaluator(
+    two_experiments, organization, workspace, user, prompt_version
+):
+    dataset, template, first, _ = two_experiments
+    other_dataset = make_dataset(organization, workspace, user)
+    other = make_experiment(other_dataset, user, prompt_version, name="other")
+    one = first.attach_eval(template)
+    # One route stores the copied column, another the dataset's own column.
+    copied = other.attach_eval(template)
+    direct = other.attach_eval(
+        template,
+        dataset=other_dataset,
+        config={
+            "mapping": {"output": "output", "expected": other_dataset.column_order[1]},
+            "reason_column": True,
+        },
+    )
+    assert len({m.config["mapping"]["expected"] for m in (one, copied, direct)}) == 3
+
+    assert _comparison(dataset, one)["metric_id"] == str(one.id)
+    assert _comparison(other_dataset, copied) == _comparison(dataset, one)
+    assert _comparison(other_dataset, direct) == _comparison(dataset, one)
+
+
 def test_a_column_named_inside_a_setting_is_compared_by_name(two_experiments):
     dataset, template, first, second = two_experiments
     one, two = (
@@ -261,3 +288,21 @@ def test_every_pin_of_a_run_gets_its_own_key():
     assert keys(pin("a", "x"), taken={"x"}) == ["a"]
     # "b" falls back to its own id, which is also the alias "a" was given.
     assert keys(pin("a", "b"), pin("b", "x"), pin("c", "x")) == ["a", "b", "c"]
+
+
+def test_sealing_a_sealed_pin_again_keeps_it_valid():
+    """An evaluation that joins a finished run is sealed, then sealed for that run."""
+    identity = {"schema": 1, "eval_name": "Later"}
+    pin = {
+        "metric_id": "own",
+        "binding_config": {"sha256": "0" * 64},
+        "comparison": {"metric_id": "shared", "identity": identity},
+    }
+    (sealed,) = finalize_comparison_identities([pin])
+    assert sealed_comparison(sealed) == pin["comparison"]
+
+    (again,) = finalize_comparison_identities([sealed], taken={"another"})
+    assert again == sealed
+
+    (renamed,) = finalize_comparison_identities([sealed], taken={"shared"})
+    assert sealed_comparison(renamed) == {"metric_id": "own", "identity": identity}
