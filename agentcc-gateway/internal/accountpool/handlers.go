@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -706,7 +707,7 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 	}
 	if isCodex {
 		req.Header.Set("originator", codexOriginatorHeader)
-		req.Header.Set("User-Agent", codexUserAgentHeader)
+		req.Header.Set("User-Agent", codexUserAgent())
 	}
 	if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
 		req.Header.Set("ChatGPT-Account-Id", id)
@@ -871,6 +872,38 @@ func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Tim
 		}
 	}
 	return upd, nil
+}
+
+// usageProbeTimeout bounds a usage probe that nobody waits for.
+const usageProbeTimeout = 10 * time.Second
+
+// EnableUsageProbes makes the manager read an account's live usage by itself once it is
+// connected or its tokens are refreshed. Without it only RefreshUsage does.
+func (m *Manager) EnableUsageProbes() { m.usageProbes.Store(true) }
+
+// probeUsageInBackground reads the live usage of the account with id, best effort and
+// without holding up the call that gave it new credentials. A failure cached for the old
+// ones is dropped first.
+func (m *Manager) probeUsageInBackground(id string) {
+	if !m.usageProbes.Load() {
+		return
+	}
+	m.usageMu.Lock()
+	if prev, ok := m.usageRefresh[id]; ok && prev.err != nil {
+		delete(m.usageRefresh, id)
+	}
+	m.usageMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), usageProbeTimeout)
+		defer cancel()
+		acct, ok := m.store.Get(id)
+		if !ok {
+			return
+		}
+		if _, _, source, err := m.refreshUsage(ctx, acct); err != nil {
+			slog.Debug("account usage probe failed", "account_id", id, "reason", sanitizeUsageProbeError(source, err))
+		}
+	}()
 }
 
 func (m *Manager) cacheUsageProbe(id string, quota QuotaSnapshot, cached bool, source string, probeErr error) (QuotaSnapshot, bool, string, error) {

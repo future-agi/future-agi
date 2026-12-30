@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 import ObserveHeader from "../ObserveHeader";
 
 const h = vi.hoisted(() => ({
@@ -146,5 +146,23 @@ describe("ObserveHeader TagEditor permissions", () => {
     expect(h.tagEditorProps).not.toBeNull();
     expect(h.tagEditorProps.projectId).toBe("project-1");
     expect(h.tagEditorProps.readOnly).toBe(false);
+  });
+
+  it("hides the project Share button when user cannot edit the project", () => {
+    h.canEdit = false;
+    render(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+
+    expect(
+      screen.queryByRole("button", { name: "Share project" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the project Share button when user can edit the project", () => {
+    h.canEdit = true;
+    render(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+
+    expect(
+      screen.getByRole("button", { name: "Share project" }),
+    ).toBeInTheDocument();
   });
 });

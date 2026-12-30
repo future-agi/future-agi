@@ -416,6 +416,24 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
+  it("shows the skeleton, not the old page's rows, while the next page loads", async () => {
+    listHarnessEnvironments.mockImplementation(({ page }) =>
+      page === 1
+        ? Promise.resolve({ ...HARNESS_ENVS, count: 30, total_pages: 2 })
+        : new Promise(() => {}),
+    );
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText("Customer Support Line");
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Customer Support Line")).toBeNull(),
+    );
+    expect(screen.getByText("26–30 of 30")).toBeInTheDocument();
+  });
+
   it("removes the environment after confirming delete", async () => {
     const user = userEvent.setup();
     renderTab();

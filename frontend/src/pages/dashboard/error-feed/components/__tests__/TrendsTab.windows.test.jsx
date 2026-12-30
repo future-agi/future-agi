@@ -57,6 +57,11 @@ const payload = (overrides) => ({
   time_zone: "Asia/Kolkata",
   ...overrides,
 });
+const ticksOf = ({ min, max, tickAmount }) =>
+  Array.from(
+    { length: tickAmount + 1 },
+    (_, i) => min + ((max - min) / tickAmount) * i,
+  );
 
 describe("TrendsTab windows", () => {
   beforeEach(() => {
@@ -84,6 +89,70 @@ describe("TrendsTab windows", () => {
       if (previousTz === undefined) delete process.env.TZ;
       else process.env.TZ = previousTz;
     }
+  });
+
+  it("gives the count axes distinct whole-number ticks", () => {
+    state.data = payload({
+      events_over_time: [
+        { date: "2026-12-20", errors: 14, passing: 0 },
+        { date: "2026-12-21", errors: 15, passing: 22 },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    const [errorsAxis, trafficAxis] = state.charts[0].yaxis;
+    const errorTicks = ticksOf(errorsAxis);
+    expect(errorTicks).toEqual([14, 15]);
+    const labels = errorTicks.map(errorsAxis.labels.formatter);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(errorsAxis.decimalsInFloat).toBe(0);
+
+    const trafficTicks = ticksOf(trafficAxis);
+    expect(trafficTicks.every(Number.isInteger)).toBe(true);
+    expect(trafficTicks[0]).toBe(0);
+    expect(trafficTicks.at(-1)).toBeGreaterThanOrEqual(37);
+  });
+
+  it.each([
+    { low: 3, high: 480, minStep: 1 },
+    { low: 1000, high: 1180, minStep: 100 },
+  ])(
+    "keeps $low..$high errors on at most 5 distinct whole-number ticks",
+    ({ low, high, minStep }) => {
+      state.data = payload({
+        events_over_time: [
+          { date: "2026-12-20", errors: low, passing: 0 },
+          { date: "2026-12-21", errors: high, passing: 0 },
+        ],
+      });
+
+      render(<TrendsTab error={error} />);
+
+      const [errorsAxis] = state.charts[0].yaxis;
+      const step = (errorsAxis.max - errorsAxis.min) / errorsAxis.tickAmount;
+      expect(errorsAxis.tickAmount).toBeLessThanOrEqual(5);
+      expect(Number.isInteger(step)).toBe(true);
+      expect(step).toBeGreaterThanOrEqual(minStep);
+      expect(errorsAxis.min).toBeLessThanOrEqual(low);
+      expect(errorsAxis.max).toBeGreaterThanOrEqual(high);
+      const labels = ticksOf(errorsAxis).map(errorsAxis.labels.formatter);
+      expect(new Set(labels).size).toBe(labels.length);
+    },
+  );
+
+  it("keeps a flat count series on a one-step whole-number axis", () => {
+    state.data = payload({
+      events_over_time: [
+        { date: "2026-12-20", errors: 0, passing: 0 },
+        { date: "2026-12-21", errors: 0, passing: 0 },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    const [errorsAxis] = state.charts[0].yaxis;
+    expect(errorsAxis).toMatchObject({ min: 0, max: 1, tickAmount: 1 });
   });
 
   it("asks again without the zone when the zoned request fails", () => {

@@ -101,13 +101,14 @@ from simulate.services.harness_alk_features import alk_features
 from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
-    AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
     GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     MODEL_PROVIDER_API_KEYS,
     OPENAI_BASE_ALIASES,
+    agentcc_gateway_hosts,
     configured_base,
+    default_agentcc_host,
     number_spelled_host,
 )
 from simulate.services.harness_credentials import (
@@ -5285,11 +5286,11 @@ def _refuse_misdirected_endpoint_key(
     version_id: Any,
     from_environment: AbstractSet[str],
 ) -> None:
-    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    """Refuse a chat target's stored endpoint key unless it goes over https or wss
     to the agent's own endpoint.
 
-    The job's own ``config.url`` names where the key would go. It must be https,
-    and it must be every endpoint (scheme, host and port) the key is bound to in
+    The job's own ``config.url`` names where the key would go. It must be https
+    or wss, and it must be every endpoint (scheme, host and port) the key is bound to in
     the agent version it was read from: the definition's endpoint URL, only for a
     non-voice agent whose set ``serves_endpoint_key`` names (a voice agent's URL,
     or a set a move doesn't clear, changes freely), and the version's own
@@ -5300,7 +5301,7 @@ def _refuse_misdirected_endpoint_key(
     The version is the pending child or the pin (``version_id``). A job pinned to
     none takes its environment's version, as ``environment_credential_values``
     does, but only for a value read from that version (``from_environment``); a
-    job's own vault ref is its author's secret and has the https check alone, as
+    job's own vault ref is its author's secret and has the scheme check alone, as
     does any value when there is no version. The error is static: it names
     neither the key nor a URL.
     """
@@ -5312,6 +5313,7 @@ def _refuse_misdirected_endpoint_key(
         pinned_endpoint,
         same_endpoint,
         serves_endpoint_key,
+        takes_stored_key,
     )
     from simulate.services.voice_binding import STORAGE, logical
 
@@ -5369,11 +5371,11 @@ def _refuse_misdirected_endpoint_key(
         misdirected = not expected or any(
             not same_endpoint(url, one) for one in expected
         )
-    if not url.startswith("https://") or misdirected:
+    if misdirected or not takes_stored_key(url):
         raise HostedHarnessError(
             "endpoint_key_refused",
-            "A stored endpoint key is sent only over https to the agent's own "
-            "endpoint.",
+            "A stored endpoint key is sent only over https or wss to the agent's "
+            "own endpoint.",
             status_code=409,
         )
 
@@ -5996,10 +5998,10 @@ def _wire_host(host: str) -> str | None:
 
 
 def _is_model_api_host(host: str) -> bool:
-    """True when ``host`` is a Vertex, Gemini, or default gateway model-API host that
-    must stay closed to the agent on a Path B run even if kept credentials or the
-    customer egress list mention it."""
-    normalized = str(host or "").strip().lower()
+    """True when ``host`` is a Vertex, Gemini, or configured AgentCC gateway
+    model-API host that must stay closed to the agent on a Path B run even if
+    kept credentials or the customer egress list mention it."""
+    normalized = str(host or "").strip().lower().rstrip(".")
     return (
         normalized == "aiplatform.googleapis.com"
         or normalized.endswith("-aiplatform.googleapis.com")
@@ -6008,7 +6010,7 @@ def _is_model_api_host(host: str) -> bool:
             and normalized.endswith(".rep.googleapis.com")
         )
         or normalized == "generativelanguage.googleapis.com"
-        or normalized == AGENTCC_DEFAULT_HOST
+        or normalized in agentcc_gateway_hosts()
     )
 
 
@@ -6795,8 +6797,15 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             domains.add(base_host)
         elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
-            # closed rather than falling back to the cloud gateway.
-            domains.add(AGENTCC_DEFAULT_HOST)
+            # closed rather than falling back to the deployment's default gateway.
+            default_host = default_agentcc_host()
+            if default_host and not number_spelled_host(default_host):
+                try:
+                    _validate_egress_host(default_host)
+                except HostedHarnessError:
+                    pass
+                else:
+                    domains.add(default_host)
     if str(values.get("FI_API_KEY") or "").strip():
         _fi_base_name, fi_base = configured_base(values, ("FI_BASE_URL",))
         if fi_base:

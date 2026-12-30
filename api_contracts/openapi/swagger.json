@@ -102617,6 +102617,31 @@
                         ]
                     },
                     {
+                        "name": "ordering",
+                        "in": "query",
+                        "description": "Agents with no value come last either way. Without it, the last updated first.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "agent_name",
+                            "-agent_name",
+                            "agent_type",
+                            "-agent_type",
+                            "source",
+                            "-source",
+                            "latest_version",
+                            "-latest_version",
+                            "observe_project",
+                            "-observe_project",
+                            "environment_count",
+                            "-environment_count",
+                            "updated_at",
+                            "-updated_at",
+                            "created_at",
+                            "-created_at"
+                        ]
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -297471,6 +297496,106 @@
                 }
             }
         },
+        "RunStop": {
+            "description": "The run's Stop and how far it got confirmed; null for a run never stopped.",
+            "required": [
+                "status",
+                "kind",
+                "provider",
+                "requested_at",
+                "confirmed_at",
+                "confirmed_by",
+                "reason",
+                "check_window_minutes",
+                "cleanup_grace_minutes"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+                    "type": "string",
+                    "enum": [
+                        "requested",
+                        "confirmed",
+                        "unconfirmed",
+                        "cleanup_failed"
+                    ]
+                },
+                "kind": {
+                    "title": "Kind",
+                    "description": "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+                    "type": "string",
+                    "enum": [
+                        "sandbox",
+                        "provider",
+                        "endpoint"
+                    ]
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider display name when kind is provider or LiveKit; null otherwise.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "requested_at": {
+                    "title": "Requested at",
+                    "description": "Timestamp when the stop was requested.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "confirmed_at": {
+                    "title": "Confirmed at",
+                    "description": "Timestamp when stop confirmation completed, or null while pending.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "confirmed_by": {
+                    "title": "Confirmed by",
+                    "description": "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+                    "type": "string",
+                    "enum": [
+                        "sandbox_absent",
+                        "provider_call_ended",
+                        "cleanup_failed",
+                        "provider_call_open",
+                        "provider_unchecked",
+                        "unchecked_no_key",
+                        "unchecked_key_rejected",
+                        "unchecked_no_target",
+                        "unchecked_no_calls",
+                        "unchecked_too_many_calls"
+                    ],
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+                    "type": "string",
+                    "enum": [
+                        "no_key",
+                        "key_rejected",
+                        "no_target",
+                        "no_calls",
+                        "too_many_calls"
+                    ],
+                    "x-nullable": true
+                },
+                "check_window_minutes": {
+                    "title": "Check window minutes",
+                    "description": "How long the provider check waits for open calls to end.",
+                    "type": "integer"
+                },
+                "cleanup_grace_minutes": {
+                    "title": "Cleanup grace minutes",
+                    "description": "How long a stop stays unverified before it reads cleanup_failed.",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "AgentVersionRef": {
             "required": [
                 "id",
@@ -297694,6 +297819,22 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1
+                },
+                "stop": {
+                    "$ref": "#/definitions/RunStop"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start"
+                    ],
+                    "x-nullable": true
                 },
                 "environment": {
                     "$ref": "#/definitions/RunEnvironmentRef"
@@ -299646,6 +299787,19 @@
                         "$ref": "#/definitions/HarnessEnvironmentWorker"
                     },
                     "readOnly": true
+                },
+                "chat_transport": {
+                    "title": "Chat transport",
+                    "description": "How a chat endpoint is talked to; null for any other agent.",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "sse",
+                        "websocket",
+                        "process"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -300019,6 +300173,7 @@
                 "name",
                 "provider_ref",
                 "behaviour",
+                "flow_entry",
                 "tools",
                 "model",
                 "voice",
@@ -300060,6 +300215,13 @@
                     "items": {
                         "$ref": "#/definitions/StoredBehaviourUnit"
                     }
+                },
+                "flow_entry": {
+                    "title": "Flow entry",
+                    "description": "Id of the agent the conversation starts at; null when the code does not say.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "tools": {
                     "type": "array",
@@ -313845,6 +314007,9 @@
                 "last_run": {
                     "$ref": "#/definitions/HarnessRunSummary"
                 },
+                "last_completed_run": {
+                    "$ref": "#/definitions/HarnessRunSummary"
+                },
                 "epoch_pickable": {
                     "title": "Epoch pickable",
                     "description": "Whether Run Epoch can be picked for it: an uploaded or GitHub agent, with or without its agent version yet. Once picked, the plan says what is still missing.",
@@ -323623,106 +323788,6 @@
                     "title": "Locked",
                     "type": "boolean",
                     "readOnly": true
-                }
-            },
-            "x-nullable": true
-        },
-        "RunStop": {
-            "description": "The run's Stop and how far it got confirmed; null for a run never stopped.",
-            "required": [
-                "status",
-                "kind",
-                "provider",
-                "requested_at",
-                "confirmed_at",
-                "confirmed_by",
-                "reason",
-                "check_window_minutes",
-                "cleanup_grace_minutes"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "description": "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
-                    "type": "string",
-                    "enum": [
-                        "requested",
-                        "confirmed",
-                        "unconfirmed",
-                        "cleanup_failed"
-                    ]
-                },
-                "kind": {
-                    "title": "Kind",
-                    "description": "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
-                    "type": "string",
-                    "enum": [
-                        "sandbox",
-                        "provider",
-                        "endpoint"
-                    ]
-                },
-                "provider": {
-                    "title": "Provider",
-                    "description": "Provider display name when kind is provider or LiveKit; null otherwise.",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "requested_at": {
-                    "title": "Requested at",
-                    "description": "Timestamp when the stop was requested.",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "confirmed_at": {
-                    "title": "Confirmed at",
-                    "description": "Timestamp when stop confirmation completed, or null while pending.",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "confirmed_by": {
-                    "title": "Confirmed by",
-                    "description": "Mechanism or outcome that settled the stop confirmation, or null while pending.",
-                    "type": "string",
-                    "enum": [
-                        "sandbox_absent",
-                        "provider_call_ended",
-                        "cleanup_failed",
-                        "provider_call_open",
-                        "provider_unchecked",
-                        "unchecked_no_key",
-                        "unchecked_key_rejected",
-                        "unchecked_no_target",
-                        "unchecked_no_calls",
-                        "unchecked_too_many_calls"
-                    ],
-                    "x-nullable": true
-                },
-                "reason": {
-                    "title": "Reason",
-                    "description": "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
-                    "type": "string",
-                    "enum": [
-                        "no_key",
-                        "key_rejected",
-                        "no_target",
-                        "no_calls",
-                        "too_many_calls"
-                    ],
-                    "x-nullable": true
-                },
-                "check_window_minutes": {
-                    "title": "Check window minutes",
-                    "description": "How long the provider check waits for open calls to end.",
-                    "type": "integer"
-                },
-                "cleanup_grace_minutes": {
-                    "title": "Cleanup grace minutes",
-                    "description": "How long a stop stays unverified before it reads cleanup_failed.",
-                    "type": "integer"
                 }
             },
             "x-nullable": true
@@ -349192,6 +349257,14 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "provider_label": {
+                    "title": "Provider label",
+                    "description": "The provider's display name, on a single call's detail only.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "phone_number": {
                     "title": "Phone number",
                     "description": "Phone number called (null for TEXT/chat simulations)",
@@ -351604,6 +351677,106 @@
             },
             "x-nullable": true
         },
+        "RunExecutionCostSummary": {
+            "description": "Header-level run cost summary at list rates matching Run Detail; null when unavailable.",
+            "required": [
+                "credits",
+                "basis",
+                "state",
+                "limit_reached_at",
+                "stopped_by",
+                "not_started",
+                "final_credits",
+                "cost_final_at",
+                "cost_adjusted_at",
+                "late_usage_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "enum": [
+                        "list_rate"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "provisional",
+                        "final"
+                    ]
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "number",
+                    "format": "decimal",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "limit_reached_at": {
+                    "title": "Limit reached at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "stopped_by": {
+                    "title": "Stopped by",
+                    "type": "string",
+                    "enum": [
+                        "run_limit",
+                        "org_limit"
+                    ],
+                    "x-nullable": true
+                },
+                "not_started": {
+                    "title": "Not started",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "final_credits": {
+                    "title": "Final credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "cost_final_at": {
+                    "title": "Cost final at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "cost_adjusted_at": {
+                    "title": "Cost adjusted at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "late_usage_credits": {
+                    "title": "Late usage credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "billing_off",
+                        "pricing_unavailable"
+                    ],
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionItemResponse": {
             "required": [
                 "graded_passed",
@@ -351997,6 +352170,16 @@
                 },
                 "default_baseline": {
                     "$ref": "#/definitions/DefaultBaselineResponse"
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "description": "Sum of per-call total_tokens across non-deleted calls in the run; null when no call recorded tokens.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cost": {
+                    "$ref": "#/definitions/RunExecutionCostSummary"
                 }
             }
         },
@@ -357046,6 +357229,14 @@
                     "title": "Provider",
                     "type": "string",
                     "readOnly": true
+                },
+                "provider_label": {
+                    "title": "Provider label",
+                    "description": "The provider's display name, on a single call's detail only.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "phone_number": {
                     "title": "Phone number",

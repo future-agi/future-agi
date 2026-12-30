@@ -1095,7 +1095,7 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
-  "internal/redisstate/ratelimit_usage.go|*RateLimiter.ReadCounters|Do": {
+  "internal/redisstate/ratelimit_usage.go|*RateLimiter.sharedReadWindows|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client (bounded rate-limit counter read via MGET); keys and integer counts only, no provider, customer or platform credential."
   },

@@ -696,7 +696,8 @@ export function Select({
   useEffect(() => {
     if (!open) return undefined;
     const inside = (t) =>
-      wrap.current?.contains(t) || menu.current?.contains(t);
+      t instanceof Node &&
+      (wrap.current?.contains(t) || menu.current?.contains(t));
     const close = (e) => {
       if (!inside(e.target)) setOpen(false);
     };
@@ -705,17 +706,19 @@ export function Select({
     // also closed it on the browser's own scroll adjustments while the page
     // settles after load.) Scrolling the menu's own list is ignored.
     const follow = (e) => {
-      if (e?.target && menu.current?.contains(e.target)) return;
+      if (e?.target instanceof Node && menu.current?.contains(e.target)) return;
       const next = menuPlace(trigger.current, options.length);
       if (next) setPlace(next);
       else setOpen(false);
     };
     document.addEventListener("mousedown", close);
     window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow);
     document.addEventListener("scroll", follow, true);
     return () => {
       document.removeEventListener("mousedown", close);
       window.removeEventListener("resize", follow);
+      window.removeEventListener("scroll", follow);
       document.removeEventListener("scroll", follow, true);
     };
   }, [open, options.length]);

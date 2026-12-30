@@ -138,5 +138,73 @@
   {
     "change": "POST /tracer/dashboard/{dashboard_pk}/widgets/ | request-property-min-increased | the `height` request property's min was increased to `1.00`",
     "reason": "PR #16056 (TH-15682): adds height bounds of 1..10000 on dashboard widgets. The server already rejects values above 10000, so the contract now states what the server already enforces."
+  },
+  {
+    "change": "POST /simulate/agent-definitions/create/ | response-property-max-increased | the `agent/epoch_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /simulate/agent-definitions/create/ | response-property-max-increased | the `agent/epoch_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `201`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "GET /simulate/agent-definitions/{agent_id}/ | response-property-max-increased | the `epoch_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "PUT /simulate/agent-definitions/{agent_id}/edit/ | response-property-max-increased | the `agent/epoch_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /simulate/api/agent-fix-issues/ | response-property-max-increased | the `defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `201`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "GET /simulate/api/agent-fix-issues/plan/ | response-property-max-increased | the `defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "GET /simulate/api/agent-fix-issues/{id}/ | response-property-max-increased | the `defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /simulate/api/agent-fix-issues/{id}/run/ | response-property-max-increased | the `defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `202`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /simulate/api/agent-fix-issues/{id}/stop/ | response-property-max-increased | the `defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "GET /simulate/api/agent-fix-runs/launch-options/ | response-property-max-increased | the `agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/ | response-property-max-increased | the `epoch_defaults/agent_constraints/budget_credits` response property's max was increased from `500.00` to `50000.00` for the response status `202`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Callers without the X-FI-Credit-Unit: usd_1 header receive budget_credits scaled in $0.01 credits (up to 50000), matching the v1.68.2 contract; callers sending X-FI-Credit-Unit: usd_1 still receive at most 500. Migration decision: no client migration; preserves backward compatibility for existing callers."
+  },
+  {
+    "change": "POST /tracer/eval-task/ | request-property-became-not-nullable | the request property `run_condition/value` became not nullable",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Null is still accepted on run_condition/value and webhook_condition/value. The OpenAPI 3.0 converter normalizes x-json-value fields by moving nullable onto the string branch of oneOf; oasdiff reports the outer nullable removal as a false positive. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /tracer/eval-task/ | request-property-became-not-nullable | the request property `webhook_condition/value` became not nullable",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Null is still accepted on run_condition/value and webhook_condition/value. The OpenAPI 3.0 converter normalizes x-json-value fields by moving nullable onto the string branch of oneOf; oasdiff reports the outer nullable removal as a false positive. Migration decision: no client migration."
+  },
+  {
+    "change": "PATCH /tracer/eval-task/update_eval_task/ | request-property-became-not-nullable | the request property `run_condition/value` became not nullable",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Null is still accepted on run_condition/value and webhook_condition/value. The OpenAPI 3.0 converter normalizes x-json-value fields by moving nullable onto the string branch of oneOf; oasdiff reports the outer nullable removal as a false positive. Migration decision: no client migration."
+  },
+  {
+    "change": "PATCH /tracer/eval-task/update_eval_task/ | request-property-became-not-nullable | the request property `webhook_condition/value` became not nullable",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): Null is still accepted on run_condition/value and webhook_condition/value. The OpenAPI 3.0 converter normalizes x-json-value fields by moving nullable onto the string branch of oneOf; oasdiff reports the outer nullable removal as a false positive. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /tracer/eval-task/{id}/ | response-property-list-of-types-widened | response property `run_condition/value` list-of-types was widened by adding types `string, number, boolean and array` to media type `application/json` of response `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): eval-task run_condition/value and webhook_condition/value accept and return scalar JSON values (number, string, boolean, or null) depending on the operator rather than objects. Typing them with JsonValueField aligns the contract with existing runtime validation, matching #14877. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /tracer/eval-task/{id}/ | response-property-list-of-types-widened | response property `webhook_condition/value` list-of-types was widened by adding types `string, number, boolean and array` to media type `application/json` of response `200`",
+    "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): eval-task run_condition/value and webhook_condition/value accept and return scalar JSON values (number, string, boolean, or null) depending on the operator rather than objects. Typing them with JsonValueField aligns the contract with existing runtime validation, matching #14877. Migration decision: no client migration."
   }
 ]

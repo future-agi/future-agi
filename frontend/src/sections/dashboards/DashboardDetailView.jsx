@@ -1617,16 +1617,18 @@ export default function DashboardDetailView() {
               </IconButton>
             </span>
           </Tooltip>
-          <Tooltip title="Share dashboard">
-            <IconButton
-              size="small"
-              aria-label="Share dashboard"
-              onClick={() => setShareDialogOpen(true)}
-              sx={{ color: "text.secondary" }}
-            >
-              <Iconify icon="solar:share-linear" width={18} />
-            </IconButton>
-          </Tooltip>
+          {!isReadOnly && (
+            <Tooltip title="Share dashboard">
+              <IconButton
+                size="small"
+                aria-label="Share dashboard"
+                onClick={() => setShareDialogOpen(true)}
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:share-linear" width={18} />
+              </IconButton>
+            </Tooltip>
+          )}
           {!isReadOnly && (
             <Tooltip title="More options">
               <IconButton

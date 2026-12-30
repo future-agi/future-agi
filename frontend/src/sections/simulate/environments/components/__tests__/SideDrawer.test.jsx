@@ -15,6 +15,17 @@ describe("SideDrawer", () => {
     expect(screen.getByText("Manage versions")).toBeInTheDocument();
   });
 
+  it("is a named dialog when it has a label", () => {
+    render(
+      <SideDrawer open label="Build environment" onClose={() => {}}>
+        <p>Pick a way</p>
+      </SideDrawer>,
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Build environment" }),
+    ).toHaveTextContent("Pick a way");
+  });
+
   it("does not render its children when closed", () => {
     render(
       <SideDrawer open={false} onClose={() => {}}>

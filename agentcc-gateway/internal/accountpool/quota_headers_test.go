@@ -88,8 +88,8 @@ func TestRefreshUsagePersistsAnthropicAndCodexWindowsAndRedactsProbeError(t *tes
 				}
 			}`))
 		case "/backend-api/codex/models":
-			if r.URL.Query().Get("client_version") != "0.104.0" {
-				t.Errorf("client_version = %q, want 0.104.0", r.URL.Query().Get("client_version"))
+			if r.URL.Query().Get("client_version") != "0.180.0" {
+				t.Errorf("client_version = %q, want 0.180.0", r.URL.Query().Get("client_version"))
 			}
 			if r.Header.Get("originator") != codexOriginatorHeader || r.Header.Get("User-Agent") == "" {
 				t.Errorf("codex models headers missing originator/UA: originator=%q ua=%q", r.Header.Get("originator"), r.Header.Get("User-Agent"))
@@ -178,7 +178,7 @@ func TestRefreshUsagePersistsAnthropicAndCodexWindowsAndRedactsProbeError(t *tes
 		t.Fatalf("persisted codex windows = %+v, want primary=12 secondary=45", persistedCodex.Quota.Windows)
 	}
 
-	// 3. Codex live model discovery uses client_version=0.104.0 and originator/User-Agent headers.
+	// 3. Codex live model discovery uses client_version=0.180.0 and originator/User-Agent headers.
 	models, fallback, err := mgr.fetchLiveProviderModelsWithCreds(context.Background(), codexAcct, CredentialMaterial{AccessToken: "tok"})
 	if err != nil || fallback || len(models) != 1 || models[0] != "gpt-5.3-codex" {
 		t.Fatalf("codex models = %v fallback=%v err=%v", models, fallback, err)

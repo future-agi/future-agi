@@ -241,8 +241,13 @@ func TestWhatRunsWhenTheGatewayEndsIsCut(t *testing.T) {
 		<-started
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		if err := p.Drain(ctx); err != nil {
-			t.Fatal(err)
+		p.StopWithin(ctx)
+		// The cut comes 100ms ahead of ctx's end. A loaded machine can take longer than
+		// that to store the result, so this wait has a limit of its own.
+		select {
+		case <-p.drained:
+		case <-time.After(sharedWait):
+			t.Fatal("the end of the batch was not stored after the cut")
 		}
 		if err, _ := cause.Load().(error); !errors.Is(err, models.ErrBatchCut) {
 			t.Errorf("the call ended with %v, want %v", err, models.ErrBatchCut)

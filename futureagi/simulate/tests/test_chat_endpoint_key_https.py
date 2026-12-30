@@ -1,4 +1,4 @@
-"""A stored chat endpoint key is only ever sent over https.
+"""A stored chat endpoint key is only ever sent over https or wss.
 
 For an http:// endpoint with a stored key, no key goes out and the user sees why:
 the hosted run fails with the message as its error_reason, and an adaptation is
@@ -31,9 +31,11 @@ from simulate.services.hosted_runner import (
 
 pytestmark = pytest.mark.django_db
 
-HTTPS_MESSAGE = "This endpoint must use https to receive a stored key."
+HTTPS_MESSAGE = "This endpoint must use https or wss to receive a stored key."
 HTTP_URL = "http://chat.example.test/v1/chat/completions"
 HTTPS_URL = "https://chat.example.test/v1/chat/completions"
+WS_URL = "ws://chat.example.test/chat"
+WSS_URL = "wss://chat.example.test/chat"
 SAVED_KEY = "saved-endpoint-key"
 
 
@@ -182,7 +184,13 @@ def _connected_text_version(url):
     return SimpleNamespace(id="ver-1", agent_definition=definition)
 
 
-def _connect(url):
+def _connect(url, *, transport="http"):
+    pinned = SimpleNamespace(
+        agent_payload={
+            "connector": "http",
+            "config": {"url": url, "transport": transport},
+        }
+    )
     with (
         patch(
             "simulate.services.harness_agent_versions._version_values",
@@ -196,7 +204,9 @@ def _connect(url):
             "simulate.services.harness_releases.HarnessAgentVersionRuntime"
         ) as runtimes,
     ):
-        runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = None
+        runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = (
+            None if transport == "http" else pinned
+        )
         return connected_agent_connection(
             SimpleNamespace(id="org-1"), _connected_text_version(url)
         )
@@ -218,3 +228,19 @@ def test_an_adaptation_to_an_https_endpoint_gets_its_stored_key():
 
     assert agent["config"]["url"] == HTTPS_URL
     assert secrets == {"API_KEY": SAVED_KEY}
+
+
+def test_an_adaptation_to_a_wss_endpoint_gets_its_stored_key():
+    agent, secrets = _connect(WSS_URL, transport="websocket")
+
+    assert agent["config"]["url"] == WSS_URL
+    assert secrets == {"API_KEY": SAVED_KEY}
+
+
+def test_an_adaptation_to_a_ws_endpoint_is_refused_without_its_key():
+    with pytest.raises(HostedHarnessError) as refused:
+        _connect(WS_URL, transport="websocket")
+
+    assert refused.value.code == "chat_endpoint_https_required"
+    assert refused.value.message == HTTPS_MESSAGE
+    assert SAVED_KEY not in str(refused.value)

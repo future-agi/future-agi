@@ -46,6 +46,15 @@ type App struct {
 	byName map[string]*Tool
 	listed []json.RawMessage // tools/list entries, in tool order
 	hash   string            // binds list cursors to this tool list
+
+	// When a platform-managed REST sibling (auth.kind == managed_vendor)
+	// shares /<app-id>/mcp with a BYO api_key REST provider, managed calls
+	// authenticated via managedBearerFallback are strictly scoped to the
+	// managed provider's declared tool subset so account-scoped BYO tools
+	// never leak onto a shared platform key.
+	managedByName map[string]*Tool
+	managedListed []json.RawMessage
+	managedHash   string
 }
 
 // Tool is one tool and the REST call it makes.
@@ -121,6 +130,10 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				// keep sending the provider's declared API-key header/query.
 				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
+						if rs := app.setManagedScope(other); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						app.cred.managedBearerFallback = true
 						for i := range apps {
 							if apps[i] == other {
@@ -130,6 +143,10 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 						}
 						paths[app.Path] = app
 					} else {
+						if rs := other.setManagedScope(app); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						other.cred.managedBearerFallback = true
 					}
 					continue
@@ -146,6 +163,76 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 		return nil, &CompileError{Refusals: refused}
 	}
 	return apps, nil
+}
+
+func sameToolSet(a, b *App) bool {
+	if a == nil || b == nil || len(a.byName) != len(b.byName) {
+		return false
+	}
+	for name := range a.byName {
+		if b.byName[name] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *credentialSpec) usesAuthorizationHeader() bool {
+	if s == nil {
+		return false
+	}
+	if s.bearer {
+		return true
+	}
+	for _, p := range s.parts {
+		if p.in == "header" && strings.EqualFold(p.name, "Authorization") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setManagedScope(managed *App) []Refusal {
+	if managed == nil {
+		return nil
+	}
+	if a.cred.usesAuthorizationHeader() && !sameToolSet(a, managed) {
+		return []Refusal{{
+			App:      managed.ID,
+			Provider: managed.Provider,
+			Reason:   "managed provider tool subset cannot be isolated from api_key provider sharing the Authorization header",
+		}}
+	}
+	var refused []Refusal
+	credNames := a.cred.names()
+	for _, t := range managed.tools {
+		if clash := a.cred.queryClash(t); clash != "" {
+			refused = append(refused, Refusal{App: managed.ID, Provider: managed.Provider, Tool: t.Name, Reason: clash})
+			continue
+		}
+		t.schema.reserveCredentialNames(credNames)
+	}
+	if len(refused) > 0 {
+		return refused
+	}
+	a.managedByName = managed.byName
+	a.managedListed = managed.listed
+	a.managedHash = managed.hash
+	return nil
+}
+
+func (a *App) toolFor(name string, cred *credential) *Tool {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedByName[name]
+	}
+	return a.byName[name]
+}
+
+func (a *App) listedFor(cred *credential) ([]json.RawMessage, string) {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedListed, a.managedHash
+	}
+	return a.listed, a.hash
 }
 
 func servedProvider(p *manifest.Provider) bool {

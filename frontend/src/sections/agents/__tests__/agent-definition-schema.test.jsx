@@ -151,17 +151,64 @@ describe("createAgentDefinitionSchema — voice transport", () => {
     );
   });
 
-  it("accepts a telephony agent with a full number", async () => {
-    const schema = createAgentDefinitionSchema();
+  it.each([
+    ["United States", "1", "4155551234"],
+    ["Australia", "61", "412345678"],
+    ["Singapore", "65", "81234567"],
+    ["United Kingdom", "44", "7911123456"],
+  ])(
+    "accepts a telephony agent with a full %s number",
+    async (_, countryCode, contactNumber) => {
+      const schema = createAgentDefinitionSchema();
 
-    const result = await schema.safeParseAsync({
+      const result = await schema.safeParseAsync({
+        ...voiceAgent,
+        voiceTransport: "telephony",
+        countryCode,
+        contactNumber,
+      });
+
+      expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    },
+  );
+
+  it("accepts an Italian landline that keeps its national trunk zero", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
       ...voiceAgent,
       voiceTransport: "telephony",
-      countryCode: "1",
-      contactNumber: "4155551234",
+      countryCode: "39",
+      contactNumber: "0612345678",
     });
 
-    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    expect(result.success).toBe(true);
+  });
+
+  it("validates the combined number against the E.164 lower bound", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...voiceAgent,
+      voiceTransport: "telephony",
+      countryCode: "61",
+      contactNumber: "1234",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error.issues.map((issue) => issue.message)).toContain(
+      "Contact number must contain at least 7 digits including the country code",
+    );
+  });
+
+  it("validates the combined number against the E.164 upper bound", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...voiceAgent,
+      voiceTransport: "telephony",
+      countryCode: "61",
+      contactNumber: "12345678901234",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error.issues.map((issue) => issue.message)).toContain(
+      "Contact number cannot exceed 15 digits including the country code",
+    );
   });
 
   it("asks for no number at all when the transport is webrtc", async () => {
@@ -201,6 +248,37 @@ describe("createAgentDefinitionSchema — voice transport", () => {
     expect(result.success).toBe(false);
     expect(errorPaths(result)).toEqual(
       expect.arrayContaining(["contactNumber"]),
+    );
+  });
+
+  it("rejects a non-exempt Australian number with a trunk-prefix zero", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...voiceAgent,
+      voiceTransport: "telephony",
+      countryCode: "61",
+      contactNumber: "0412345678",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error.issues.map((issue) => issue.message)).toContain(
+      "Contact number must not start with 0 after the country code",
+    );
+  });
+
+  it("rejects a non-digit country code", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...voiceAgent,
+      voiceTransport: "telephony",
+      countryCode: "+61",
+      contactNumber: "412345678",
+    });
+
+    expect(result.success).toBe(false);
+    expect(errorPaths(result)).toEqual(
+      expect.arrayContaining(["countryCode"]),
+    );
+    expect(result.error.issues.map((issue) => issue.message)).toContain(
+      "Country code must contain only digits",
     );
   });
 

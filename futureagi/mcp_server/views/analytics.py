@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from agentcc.services.percentile import OrderedPercentile
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
@@ -20,6 +21,7 @@ from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
 )
 from mcp_server.session_manager import active_session_filter
+from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_errors import build_error_envelope
 
 DEFAULT_DAYS = 7
@@ -79,7 +81,14 @@ def _parse_days(request):
 class MCPAnalyticsSummaryView(APIView):
     """Usage summary (total calls, sessions, latency)."""
 
-    permission_classes = [IsAuthenticated]
+    # Usage is added up across the whole organization, so only organization
+    # Owners and Admins may read it, matching the MCP session list.
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -159,7 +168,13 @@ class MCPAnalyticsSummaryView(APIView):
 class MCPAnalyticsToolsView(APIView):
     """Per-tool usage breakdown."""
 
-    permission_classes = [IsAuthenticated]
+    # Covers the whole organization, like the summary.
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -221,7 +236,13 @@ class MCPAnalyticsToolsView(APIView):
 class MCPAnalyticsTimelineView(APIView):
     """Tool calls over time (hourly buckets)."""
 
-    permission_classes = [IsAuthenticated]
+    # Covers the whole organization, like the summary.
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={

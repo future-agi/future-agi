@@ -519,6 +519,10 @@ const withEarlyDetail = (env, detailEnv) => {
   EARLY_DETAIL_FIELDS.forEach((key) => {
     if (detailEnv[key] != null) early[key] = detailEnv[key];
   });
+  // Under "auto" the channel is a default until the build has read the agent.
+  if (detailEnv.connector && detailEnv.connector !== "auto") {
+    early.surface = detailEnv.surface;
+  }
   if (env.counts == null && detailEnv.counts != null) {
     early.counts = detailEnv.counts;
   }

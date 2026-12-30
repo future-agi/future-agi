@@ -373,6 +373,26 @@ describe("AgentConnectionsTab", () => {
     );
   });
 
+  it.each([
+    ["voice", "Calls", "Inbound · Agent speaks first"],
+    ["text", "Chat", "Inbound · Agent writes first"],
+  ])("names a %s agent's direction row %s", async (agentType, label, value) => {
+    serveAgent({
+      ...HOSTED_AGENT_DETAIL,
+      agent_type: agentType,
+      inbound: true,
+      target_speaks_first: true,
+    });
+
+    renderTab(HOSTED_AGENT_DETAIL.id);
+
+    expect(await screen.findByText(value)).toBeInTheDocument();
+    expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+    expect(
+      screen.queryByText(label === "Chat" ? "Calls" : "Chat", { exact: true }),
+    ).toBeNull();
+  });
+
   it("renders Phone agent reach with phone number and no Move…", async () => {
     serveAgent({
       ...HOSTED_AGENT_DETAIL,
@@ -617,6 +637,38 @@ describe("AgentConnectionsTab", () => {
       "Endpoint URL and API key saved.",
       { variant: "success" },
     );
+  });
+
+  it("shows a chat endpoint's transport and masked key", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-key",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: "chat_endpoint",
+      assistant_id: null,
+      contact_number: null,
+      api_key: "sk-a...9f2c",
+      websocket_url: "wss://orders.example.com/v1/socket",
+      active_version: { id: "endpoint-key-v1", version_number: 1 },
+    };
+    const version = {
+      id: "endpoint-key-v1",
+      version_number: 1,
+      chat_transport: "websocket",
+    };
+    serveAgent(endpointAgent, version, undefined, [version]);
+
+    renderTab(endpointAgent.id);
+
+    expect(
+      await screen.findByTestId("connections-transport-row"),
+    ).toHaveTextContent("TransportWebSocket");
+    expect(
+      screen.getByTestId("connections-endpoint-key-row"),
+    ).toHaveTextContent("API keysk-a...9f2c");
+    expect(screen.queryByTestId("connections-key-row")).toBeNull();
   });
 
   it("resets inline endpoint editor draft and errors when cancelled and reopened", async () => {

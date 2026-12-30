@@ -181,3 +181,13 @@ func TestToolMarkupDefaultStaysZero(t *testing.T) {
 		t.Fatalf("omitted tool_markup_percent drifted to %v (%d bps), want 0", selfCfg.Managed.ToolMarkupPercent, selfCfg.Managed.ToolMarkupBps())
 	}
 }
+
+func TestIsVercel(t *testing.T) {
+	for name, want := range map[string]bool{
+		"vercel": true, "Vercel": true, "vercel-ai-gateway": true, "": false, "openrouter": false, "my-vercel": false,
+	} {
+		if got := IsVercel(name); got != want {
+			t.Errorf("IsVercel(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

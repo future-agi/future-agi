@@ -485,6 +485,18 @@ def schedule_environment_update(
     transaction.on_commit(callback, robust=True)
 
 
+def import_update_scheduled(import_id: Any) -> bool:
+    """Whether this transaction already publishes an EVIDENCE_IMPORT update for the
+    import when it commits. One rolled back with its savepoint no longer counts."""
+    return any(
+        isinstance(callback, partial)
+        and callback.func is notify_environment_update
+        and callback.keywords["resource"] == EnvironmentUpdateResource.EVIDENCE_IMPORT
+        and callback.keywords["import_id"] == str(import_id)
+        for _savepoints, callback, _robust in transaction.get_connection().run_on_commit
+    )
+
+
 def schedule_test_execution_update(
     test_execution_id: Any,
     *,

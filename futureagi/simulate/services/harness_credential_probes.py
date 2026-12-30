@@ -23,6 +23,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import idna
 import requests
 import structlog
+from django.conf import settings
 from google.protobuf import json_format
 
 from agentcc.services.url_safety import (
@@ -99,6 +100,111 @@ _GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS: tuple[re.Pattern[str], ...] = (
 AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
 AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
 AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
+AGENTCC_REGION_BASE_URL_SETTINGS: Mapping[str, str] = {
+    "US": "AGENTCC_DEFAULT_BASE_URL_US",
+    "EU": "AGENTCC_DEFAULT_BASE_URL_EU",
+    "DEV": "AGENTCC_DEFAULT_BASE_URL_DEV",
+}
+AGENTCC_SHARED_BASE_URL_SETTINGS = (
+    "AGENTCC_DEFAULT_BASE_URL",
+    "ALK_HOSTED_AGENTCC_BASE_URL",
+    "AGENTCC_GATEWAY_PUBLIC_URL",
+    "AGENTCC_BASE_URL",
+    "FUTUREAGI_CLOUD_GATEWAY_URL",
+)
+
+
+def _text_setting(name: str) -> str:
+    return str(getattr(settings, name, "") or "").strip()
+
+
+def _normalize_agentcc_default_base_url(raw: str) -> str | None:
+    """Normalize a configured default AgentCC gateway URL or bare hostname to
+    ``scheme://host[:port][path]`` without trailing slash, or None if invalid."""
+    candidate = str(raw or "").strip()
+    if not candidate or any(char.isspace() for char in candidate) or "#" in candidate:
+        return None
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port  # raises ValueError on malformed ports
+    except ValueError:
+        return None
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if not host:
+        return None
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return urlunparse((parsed.scheme, netloc, parsed.path.rstrip("/"), "", "", ""))
+
+
+def _active_agentcc_region() -> str:
+    """Active deployment/region key (e.g. ``US``, ``EU``, ``DEV``).
+
+    ``CLOUD_DEPLOYMENT`` takes precedence over ``REGION`` so DEV deployments that
+    retain ``REGION=us`` still resolve the DEV gateway configuration.
+    """
+    return (_text_setting("CLOUD_DEPLOYMENT") or _text_setting("REGION")).upper()
+
+
+def default_agentcc_base_url() -> str:
+    """Resolve the default AgentCC gateway base URL for the active deployment/region.
+
+    The region's own setting wins, then ``AGENTCC_SHARED_BASE_URL_SETTINGS`` in order,
+    then the fallback constant. A value that is not an http(s) URL or hostname is skipped.
+    """
+    region_setting = AGENTCC_REGION_BASE_URL_SETTINGS.get(_active_agentcc_region())
+    names = (
+        *((region_setting,) if region_setting else ()),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
+    )
+    for name in names:
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
+        if normalized:
+            return normalized
+    return AGENTCC_DEFAULT_BASE_URL
+
+
+def default_agentcc_host() -> str:
+    """Hostname of the resolved default AgentCC gateway for this deployment/region."""
+    parsed = urlparse(default_agentcc_base_url())
+    return (parsed.hostname or AGENTCC_DEFAULT_HOST).strip().lower().rstrip(".")
+
+
+def agentcc_gateway_hosts() -> frozenset[str]:
+    """All configured regional/deployment AgentCC gateway hosts plus the fallback host."""
+    hosts = {AGENTCC_DEFAULT_HOST}
+    for name in (
+        *AGENTCC_REGION_BASE_URL_SETTINGS.values(),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
+    ):
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
+        if normalized:
+            hosts.add((urlparse(normalized).hostname or "").strip().lower().rstrip("."))
+    return frozenset(filter(None, hosts))
+
+
+def _probe_host_label(url: str) -> str:
+    """Secret-safe host (with explicit port if present) of a probed URL."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    host_display = f"[{host}]" if ":" in host else host
+    return f"{host_display}:{port}" if port is not None else host_display
 
 
 class BaseUrlRefused(ValueError):
@@ -301,7 +407,11 @@ def configured_base(
     return "", ""
 
 
-def _at_base(default_base: str, path: str, base_aliases: tuple[str, ...]):
+def _at_base(
+    default_base: str | Callable[[], str],
+    path: str,
+    base_aliases: tuple[str, ...],
+):
     """The probe URL, under the agent's own base when it sets one.
 
     A configured base often already ends in ``/v1``, so the version is not added twice.
@@ -310,7 +420,20 @@ def _at_base(default_base: str, path: str, base_aliases: tuple[str, ...]):
     def url(values: Mapping[str, str]) -> str:
         name, base = configured_base(values, base_aliases)
         if not name:
-            return default_base + path
+            resolved_default = (
+                default_base() if callable(default_base) else default_base
+            ).rstrip("/")
+            parsed_default = urlparse(resolved_default)
+            base_path = parsed_default.path.rstrip("/")
+            tail, _, query = path.partition("?")
+            if base_path.endswith("/v1") and tail.startswith("/v1/"):
+                tail = tail[len("/v1") :]
+            return urlunparse(
+                parsed_default._replace(
+                    path=base_path + tail,
+                    query="&".join(one for one in (parsed_default.query, query) if one),
+                )
+            )
         try:
             parsed = urlparse(base)
             parsed.port  # noqa: B018 - raises on a malformed port
@@ -723,7 +846,7 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ("AGENTCC_API_KEY",),
         _bearer(
             _at_base(
-                AGENTCC_DEFAULT_BASE_URL,
+                default_agentcc_base_url,
                 "/v1/models",
                 AGENTCC_BASE_ALIASES,
             ),
@@ -1452,9 +1575,21 @@ def _probe_single(
             status=response.status_code,
             **_safe_error_diagnostics(response, submitted_values=values.values()),
         )
+        if provider == "agentcc":
+            probed_host = _probe_host_label(request.url)
+            host_note = f" ({probed_host})" if probed_host else ""
+            rejection_message = (
+                f"{spec.label}{at}{host_note} rejected {named} "
+                f"(HTTP {response.status_code}); set AGENTCC_BASE_URL if using a "
+                "different gateway"
+            )
+        else:
+            rejection_message = (
+                f"{spec.label}{at} rejected {named} (HTTP {response.status_code})"
+            )
         return failed(
             spec.aliases,
-            f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
+            rejection_message,
             rejected=True,
             reason_code="auth_rejected",
         )

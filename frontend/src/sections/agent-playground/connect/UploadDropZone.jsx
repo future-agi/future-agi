@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useDropzone } from "react-dropzone";
-import { useAuthContext } from "src/auth/hooks";
 import { useStartScan, useStopScan } from "src/api/agents/agentConnect";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   prepareSourceFolder,
@@ -16,7 +17,6 @@ import {
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
 import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
 import { DraftRow } from "src/sections/common/agents/DraftStrip";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   FOLDER_KIND,
   ZIP_KIND,
@@ -24,6 +24,9 @@ import {
   uploadDetailsOf,
   uploadIconOf,
 } from "src/sections/common/agents/uploadKind";
+
+const VIEWER_UPLOAD_LOCK =
+  "You don't have permission to upload or connect agents.";
 
 /**
  * Drop or browse a folder or ZIP right on the New agent page. It is uploaded
@@ -35,9 +38,7 @@ export default function UploadDropZone({
   disabled = false,
   unavailableNote = null,
 }) {
-  const { role } = useAuthContext();
-  const canConnect =
-    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
+  const { canEdit: canConnect } = useSimulationAccess();
   const pickerRef = useRef(null);
   const zipRef = useRef(null);
   const startScan = useStartScan();
@@ -271,28 +272,32 @@ export default function UploadDropZone({
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={inert}
-                onClick={browseZip}
-              >
-                Choose a ZIP
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={inert}
-              >
-                Browse folder
-              </Button>
+              <ViewerLock locked={!canConnect} title={VIEWER_UPLOAD_LOCK}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={inert}
+                  onClick={browseZip}
+                >
+                  Choose a ZIP
+                </Button>
+              </ViewerLock>
+              <ViewerLock locked={!canConnect} title={VIEWER_UPLOAD_LOCK}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={inert}
+                >
+                  Browse folder
+                </Button>
+              </ViewerLock>
             </Stack>
           </Stack>
         )}
       </Box>
-      {!disabled && (
+      {!disabled && canConnect && (
         <>
           <Box ref={pickerRef} component="span" sx={{ display: "none" }}>
             <FolderInput onPick={upload} />

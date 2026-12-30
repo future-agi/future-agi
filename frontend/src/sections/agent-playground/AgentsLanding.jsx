@@ -6,6 +6,7 @@ import { LoadingScreen } from "src/components/loading-screen";
 import PageHeader from "src/components/page-header";
 import CreateAgentsButton from "./components/CreateAgentsButton";
 import useCanEditAgent from "./hooks/useCanEditAgent";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import { agentsTabPath, resolveAgentsTab } from "./agentsTabs";
 
 /**
@@ -18,6 +19,9 @@ export default function AgentsLanding() {
   const match = useMatch(`${agentsTabPath(":tab")}/*`);
   const tab = resolveAgentsTab(match?.params.tab);
   const { canCreate } = useCanEditAgent();
+  const { canEdit } = useSimulationAccess();
+  const canCreatePlayground = canCreate && canEdit;
+  const canConnect = canEdit;
 
   return (
     <>
@@ -37,7 +41,12 @@ export default function AgentsLanding() {
           <PageHeader
             title="Agents"
             description="Build agents in the Playground or connect the ones you already run, then test them in simulations."
-            actions={<CreateAgentsButton canCreatePlayground={canCreate} />}
+            actions={
+              <CreateAgentsButton
+                canCreatePlayground={canCreatePlayground}
+                canConnect={canConnect}
+              />
+            }
             sx={{ mb: 0 }}
           />
         </Box>

@@ -87445,6 +87445,29 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
     .enum(["options"])
     .optional()
     .describe("options: only each agent's id and agent_name, for a picker."),
+  ordering: zod
+    .enum([
+      "agent_name",
+      "-agent_name",
+      "agent_type",
+      "-agent_type",
+      "source",
+      "-source",
+      "latest_version",
+      "-latest_version",
+      "observe_project",
+      "-observe_project",
+      "environment_count",
+      "-environment_count",
+      "updated_at",
+      "-updated_at",
+      "created_at",
+      "-created_at",
+    ])
+    .optional()
+    .describe(
+      "Agents with no value come last either way. Without it, the last updated first.",
+    ),
   page: zod
     .number()
     .min(1)
@@ -88850,6 +88873,86 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
         run_test_name: zod.string(),
         run_number: zod.number(),
         status: zod.string().min(1),
+        stop: zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod.iso
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod.iso
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .optional()
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+          ),
         environment: zod.object({
           id: zod.guid(),
           name: zod.string().min(1),
@@ -89871,6 +89974,16 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       }),
     )
     .optional(),
+  chat_transport: zod
+    .union([
+      zod
+        .enum(["http", "sse", "websocket", "process"])
+        .describe(
+          "How a chat endpoint is talked to; null for any other agent.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -90090,6 +90203,15 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
         transitions: zod.array(zod.string().min(1)),
       }),
     ),
+    flow_entry: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "Id of the agent the conversation starts at; null when the code does not say.",
+        ),
+      zod.null(),
+    ]),
     tools: zod.array(
       zod.object({
         name: zod.string().min(1),
@@ -101666,6 +101788,9 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax = 100;
 
+export const simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMin = 0;
+export const simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMax = 100;
+
 export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
@@ -101790,6 +101915,86 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         run_test_name: zod.string(),
         run_number: zod.number(),
         status: zod.string().min(1),
+        stop: zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod.iso
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod.iso
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .optional()
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+          ),
         environment: zod.object({
           id: zod.guid(),
           name: zod.string().min(1),
@@ -101853,6 +102058,229 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         started_at: zod.iso.datetime({ offset: true }),
         completed_at: zod.iso.datetime({ offset: true }),
       }),
+      last_completed_run: zod
+        .object({
+          graded_passed: zod.number().describe("Calls that passed."),
+          graded_measured: zod
+            .number()
+            .describe(
+              "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+            ),
+          graded_pass_rate: zod
+            .number()
+            .nullable()
+            .describe(
+              "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+            ),
+          trials_passed: zod
+            .number()
+            .describe("Comparable trials that passed."),
+          trials_evaluated: zod
+            .number()
+            .describe(
+              "Comparable trials that passed or failed: the trial pass rate's base.",
+            ),
+          trials_inconclusive: zod
+            .number()
+            .describe(
+              "Comparable trials that errored or were inconclusive, counted apart from the base.",
+            ),
+          trials_excluded_not_comparable: zod
+            .number()
+            .describe(
+              "Trials left out because they did not start from the seeded records.",
+            ),
+          trial_pass_rate: zod
+            .number()
+            .nullable()
+            .describe(
+              "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
+            ),
+          scenarios_passed: zod.number().describe("Every trial passed."),
+          scenarios_flaky: zod
+            .number()
+            .describe("Some trials passed, others did not."),
+          scenarios_failed: zod
+            .number()
+            .describe("No trial passed and one failed."),
+          scenarios_running: zod
+            .number()
+            .describe("A trial is still queued or in progress."),
+          scenarios_not_scored: zod.number().describe("No trial was scored."),
+          scenario_pass_rate: zod
+            .number()
+            .describe(
+              "Passed scenarios over the scored ones, in percent; null when none.",
+            ),
+          previous_run_id: zod
+            .guid()
+            .describe("The previous completed run; null for the first."),
+          delta_scenario_pass_rate: zod
+            .number()
+            .describe("Points since the previous run; null without one."),
+          delta_trial_pass_rate: zod
+            .number()
+            .describe("Points since the previous run; null without one."),
+          delta_flaky: zod
+            .number()
+            .describe("Flaky scenarios since the previous run."),
+          kind: zod.enum(["environment", "simulate"]),
+          test_execution_id: zod.guid(),
+          run_test_id: zod.guid(),
+          run_test_name: zod.string(),
+          run_number: zod.number(),
+          status: zod.string().min(1),
+          stop: zod
+            .object({
+              status: zod
+                .enum([
+                  "requested",
+                  "confirmed",
+                  "unconfirmed",
+                  "cleanup_failed",
+                ])
+                .describe(
+                  "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+                ),
+              kind: zod
+                .enum(["sandbox", "provider", "endpoint"])
+                .describe(
+                  "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+                ),
+              provider: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Provider display name when kind is provider or LiveKit; null otherwise.",
+                ),
+              requested_at: zod.iso
+                .datetime({ offset: true })
+                .describe("Timestamp when the stop was requested."),
+              confirmed_at: zod.iso
+                .datetime({ offset: true })
+                .describe(
+                  "Timestamp when stop confirmation completed, or null while pending.",
+                ),
+              confirmed_by: zod
+                .enum([
+                  "sandbox_absent",
+                  "provider_call_ended",
+                  "cleanup_failed",
+                  "provider_call_open",
+                  "provider_unchecked",
+                  "unchecked_no_key",
+                  "unchecked_key_rejected",
+                  "unchecked_no_target",
+                  "unchecked_no_calls",
+                  "unchecked_too_many_calls",
+                ])
+                .describe(
+                  "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+                ),
+              reason: zod
+                .enum([
+                  "no_key",
+                  "key_rejected",
+                  "no_target",
+                  "no_calls",
+                  "too_many_calls",
+                ])
+                .describe(
+                  "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+                ),
+              check_window_minutes: zod
+                .number()
+                .describe(
+                  "How long the provider check waits for open calls to end.",
+                ),
+              cleanup_grace_minutes: zod
+                .number()
+                .describe(
+                  "How long a stop stays unverified before it reads cleanup_failed.",
+                ),
+            })
+            .optional()
+            .describe(
+              "The run's Stop and how far it got confirmed; null for a run never stopped.",
+            ),
+          status_reason: zod
+            .enum([
+              "stopped",
+              "timed_out",
+              "usage_limit",
+              "platform_error",
+              "could_not_start",
+            ])
+            .optional()
+            .describe(
+              "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+            ),
+          environment: zod.object({
+            id: zod.guid(),
+            name: zod.string().min(1),
+          }),
+          agent_version: zod.union([
+            zod.object({
+              id: zod.guid(),
+              version_number: zod.number(),
+              ref: zod.union([zod.string().min(1), zod.null()]).optional(),
+              commit_sha: zod
+                .union([zod.string().min(1), zod.null()])
+                .optional(),
+            }),
+            zod.null(),
+          ]),
+          environment_version: zod.object({
+            id: zod.guid(),
+            version_number: zod.number(),
+          }),
+          partial: zod.boolean(),
+          outcome_passed: zod
+            .number()
+            .describe("Passed receipts; null for a run without receipts."),
+          outcome_failed: zod
+            .number()
+            .describe(
+              "Failed verdicts, including errors attributed to the agent.",
+            ),
+          outcome_errored: zod
+            .number()
+            .describe(
+              "Non-agent errors, excluded from failed verdicts and scoring.",
+            ),
+          outcome_skipped: zod.number(),
+          outcome_cancelled: zod
+            .number()
+            .describe("Calls the user stopped; neither errored nor failed."),
+          outcome_no_score: zod
+            .number()
+            .describe("Calls that ran with no pass or fail."),
+          outcome_status: zod
+            .enum(["running", "cancelled", "passed", "failed", "no_score"])
+            .describe(
+              "The run's verdict from its receipts; null for a run without receipts.",
+            ),
+          pass_rate: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMax,
+            )
+            .nullable()
+            .describe(
+              "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
+            ),
+          scored: zod
+            .number()
+            .describe(
+              "Passed, failed, and skipped receipts; null for a run without receipts.",
+            ),
+          started_at: zod.iso.datetime({ offset: true }),
+          completed_at: zod.iso.datetime({ offset: true }),
+        })
+        .optional(),
       epoch_pickable: zod
         .boolean()
         .describe(
@@ -145745,6 +146173,11 @@ export const SimulateCallExecutionsReadResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateCallExecutionsReadResponsePhoneNumberMax)
@@ -149622,6 +150055,12 @@ export const SimulateRunTestsExecutionsListParams = zod.object({
 export const simulateRunTestsExecutionsListResponseResultsItemPassRateMin = 0;
 export const simulateRunTestsExecutionsListResponseResultsItemPassRateMax = 100;
 
+export const simulateRunTestsExecutionsListResponseResultsItemCostCreditsMin = 0;
+
+export const simulateRunTestsExecutionsListResponseResultsItemCostNotStartedMin = 0;
+
+export const simulateRunTestsExecutionsListResponseResultsItemCostFinalCreditsMin = 0;
+
 export const SimulateRunTestsExecutionsListResponse = zod.object({
   count: zod.number().optional(),
   next: zod.string().min(1).optional(),
@@ -149931,6 +150370,43 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .optional()
           .describe(
             "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+          ),
+        total_tokens: zod
+          .number()
+          .optional()
+          .describe(
+            "Sum of per-call total_tokens across non-deleted calls in the run; null when no call recorded tokens.",
+          ),
+        cost: zod
+          .object({
+            credits: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostCreditsMin,
+              ),
+            basis: zod.enum(["list_rate"]),
+            state: zod.enum(["running", "provisional", "final"]),
+            max_credits: zod.number().optional(),
+            limit_reached_at: zod.iso.datetime({ offset: true }),
+            stopped_by: zod.enum(["run_limit", "org_limit"]),
+            not_started: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostNotStartedMin,
+              ),
+            final_credits: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostFinalCreditsMin,
+              ),
+            cost_final_at: zod.iso.datetime({ offset: true }),
+            cost_adjusted_at: zod.iso.datetime({ offset: true }),
+            late_usage_credits: zod.number(),
+            reason: zod.enum(["billing_off", "pricing_unavailable"]).optional(),
+          })
+          .optional()
+          .describe(
+            "Header-level run cost summary at list rates matching Run Detail; null when unavailable.",
           ),
       }),
     )
@@ -152498,6 +152974,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateV3CallExecutionDetailResponsePhoneNumberMax)

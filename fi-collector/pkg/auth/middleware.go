@@ -1,11 +1,54 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 )
+
+// httpMaxUnverified matches the gRPC cold-auth admission limit.
+const httpMaxUnverified = 16
+
+// A semaphore is kept per authenticator so every HTTP middleware wrapper shares
+// one cold-auth budget. The map is keyed by the authenticator pointer, whose
+// lifetime is the collector process.
+var httpColdAuthSemaphores sync.Map
+
+var errHTTPColdAuthBusy = errors.New("http cold authentication capacity exhausted")
+
+func httpColdAuthSemaphore(a *Authenticator) chan struct{} {
+	if sem, ok := httpColdAuthSemaphores.Load(a); ok {
+		return sem.(chan struct{})
+	}
+	sem, _ := httpColdAuthSemaphores.LoadOrStore(a, make(chan struct{}, httpMaxUnverified))
+	return sem.(chan struct{})
+}
+
+func httpCredentialsKnown(a *Authenticator, apiKey, secretKey string) bool {
+	entry, status := a.cache.peek(CacheKey(apiKey, secretKey))
+	return status != "miss" && entry != nil && entry.result != nil && !entry.result.Expired(time.Now())
+}
+
+// authenticateHTTP holds a cold-auth slot only while credentials are validated.
+func (a *Authenticator) authenticateHTTP(ctx context.Context, apiKey, secretKey string) (*ResolveResult, error) {
+	if !httpCredentialsKnown(a, apiKey, secretKey) {
+		sem := httpColdAuthSemaphore(a)
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		default:
+			// A concurrent validator may have populated this key.
+			if !httpCredentialsKnown(a, apiKey, secretKey) {
+				return nil, errHTTPColdAuthBusy
+			}
+		}
+	}
+	return a.Authenticate(ctx, apiKey, secretKey)
+}
 
 // HTTPMiddleware wraps an http.Handler with API key authentication.
 // Accepts credentials via X-Api-Key/X-Secret-Key headers or
@@ -27,7 +70,12 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		result, err := a.Authenticate(r.Context(), apiKey, secretKey)
+		result, err := a.authenticateHTTP(r.Context(), apiKey, secretKey)
+		if errors.Is(err, errHTTPColdAuthBusy) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, `{"error":"authentication capacity temporarily unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			if errors.Is(err, ErrKeyExpired) {
 				a.refuseKey(transportHTTP, refusedExpiredKey, err, apiKey, hasProject)

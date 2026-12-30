@@ -910,13 +910,8 @@ func (p *Plugin) processMultiScope(
 	if counterKeyID == "" {
 		counterKeyID = keyID
 	}
-	if realKeyID != "" && len(orgRL.Keys) > 0 {
-		for _, candidate := range keyLookupKeys(rc) {
-			if _, ok := orgRL.Keys[candidate]; ok {
-				counterKeyID = candidate
-				break
-			}
-		}
+	if realKeyID != "" {
+		counterKeyID = keyCountName(orgRL, counterKeyID, keyLookupKeys(rc)...)
 	}
 	addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rpm"), effKeyRPM, 1, redisstate.RPMWindowSeconds,
 		checkMeta{name: effKeyRPMName, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPM})

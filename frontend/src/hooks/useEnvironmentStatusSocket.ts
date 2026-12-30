@@ -34,6 +34,11 @@ export interface FallbackPollOptions {
   baseMs?: number;
   maxMs?: number;
   signature?: string;
+  /**
+   * Optional low-frequency safety-net poll interval (ms) while `active` is true
+   * and the WebSocket is connected. Omit for default disconnected-only polling.
+   */
+  connectedPollMs?: number;
 }
 
 export interface BackoffTracker {
@@ -240,6 +245,7 @@ export function useEnvironmentStatusSocket({
         baseMs = MIN_FALLBACK_POLL_MS,
         maxMs = MAX_FALLBACK_POLL_MS,
         signature,
+        connectedPollMs,
       }: FallbackPollOptions,
     ): number | false => {
       if (!active) {
@@ -251,6 +257,13 @@ export function useEnvironmentStatusSocket({
       }
       if (connected) {
         backoffRef.current.reset();
+        if (
+          typeof connectedPollMs === "number" &&
+          Number.isFinite(connectedPollMs) &&
+          connectedPollMs > 0
+        ) {
+          return Math.max(connectedPollMs, MIN_FALLBACK_POLL_MS);
+        }
         return false;
       }
       return backoffRef.current.nextDelay(query, { baseMs, maxMs, signature });

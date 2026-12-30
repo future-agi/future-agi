@@ -29,6 +29,8 @@ import {
   ALL_STATUSES,
   STATUS_OPTIONS,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 import {
   type AgentDetailModel,
@@ -41,6 +43,7 @@ const COPY = {
   search: "Search by environment",
   allEnvironments: "All environments",
   newEpoch: "New epoch",
+  viewerNewEpoch: "You don't have permission to start epochs.",
   emptyTitle: "No epochs for this agent yet",
   emptyFiltered: "Nothing matches.",
   failedTitle: "Couldn't load epochs",
@@ -82,6 +85,7 @@ function useLastEnvironments(
 /** Epochs: every epoch for this agent across its environments, newest first. */
 export default function AgentEpochsTab() {
   const { agentId, agent } = useAgentRoute();
+  const { canEdit } = useSimulationAccess();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
 
@@ -178,17 +182,22 @@ export default function AgentEpochsTab() {
       : [...environments, { id: envId, name: "Selected environment" }];
 
   const newEpochButton = (
-    <Button
-      size="small"
-      variant="contained"
-      color="primary"
-      disabled={!presetAgent}
-      startIcon={<Iconify icon="solar:add-linear" width={14} />}
-      onClick={() => setCreating(true)}
-      data-testid="agent-epochs-new-button"
-    >
-      {COPY.newEpoch}
-    </Button>
+    <ViewerLock locked={!canEdit} title={COPY.viewerNewEpoch}>
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        disabled={!presetAgent || !canEdit}
+        startIcon={<Iconify icon="solar:add-linear" width={14} />}
+        onClick={() => {
+          if (!canEdit) return;
+          setCreating(true);
+        }}
+        data-testid="agent-epochs-new-button"
+      >
+        {COPY.newEpoch}
+      </Button>
+    </ViewerLock>
   );
 
   const firstRunEmpty =
@@ -339,7 +348,7 @@ export default function AgentEpochsTab() {
           )}
         </>
       )}
-      {creating && presetAgent && (
+      {creating && canEdit && presetAgent && (
         <NewEpochDrawer
           open
           agent={presetAgent}

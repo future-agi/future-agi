@@ -515,6 +515,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} direction     "Inbound"|"Outbound" (`call_type`); voice only.
  * @property {?string} phone         `phone_number`.
  * @property {?string} provider      `provider`.
+ * @property {?string} providerLabel `provider_label`: the provider's display name.
  * @property {?number} durationS     `duration` (seconds).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
  *   thinking?: string, at: ?number, toolCalls: unknown }>} turns  From
@@ -968,6 +969,7 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
+    providerLabel: raw.provider_label ?? null,
     providerEndReason: raw.provider_end_reason ?? null,
     mediaConnectedOffsetMs: raw.media_connected_offset_ms ?? null,
     // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
