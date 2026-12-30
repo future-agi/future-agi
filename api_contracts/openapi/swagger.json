@@ -185607,6 +185607,52 @@
                     "title": "Needs reconnect",
                     "type": "boolean"
                 },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "reauth_required": {
+                    "title": "Reauth required",
+                    "type": "boolean"
+                },
+                "key_fingerprint": {
+                    "title": "Key fingerprint",
+                    "type": "string"
+                },
+                "plan_type": {
+                    "title": "Plan type",
+                    "type": "string"
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string"
+                },
+                "token_expires_at": {
+                    "title": "Token expires at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_models_sync_at": {
+                    "title": "Last models sync at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_models_sync_error": {
+                    "title": "Last models sync error",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -185618,6 +185664,10 @@
                 "user_models": [],
                 "discovered_models": [],
                 "models_verified": false,
+                "quota": null,
+                "token_expires_at": null,
+                "last_models_sync_at": null,
+                "last_models_sync_error": null,
                 "created_at": null
             }
         },
@@ -185638,6 +185688,19 @@
                 "source": {
                     "title": "Source",
                     "type": "string"
+                },
+                "oauth_client_configs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "default": []
                 }
             }
         },
@@ -185673,8 +185736,10 @@
                     "title": "Credentials",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     },
                     "x-nullable": true
                 },
@@ -185695,6 +185760,38 @@
                 "oauth_provider": {
                     "title": "Oauth provider",
                     "type": "string"
+                },
+                "oauth_access_token": {
+                    "title": "Oauth access token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "access_token": {
+                    "title": "Access token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "oauth_refresh_token": {
+                    "title": "Oauth refresh token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "refresh_token": {
+                    "title": "Refresh token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "oauth_expires_at": {
+                    "title": "Oauth expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "token_expires_at": {
+                    "title": "Token expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -186151,11 +186248,23 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             },
             "default": {
                 "scopes": [],
-                "auth_types": []
+                "auth_types": [],
+                "quota": null
             }
         },
         "AccountPoolsModelsResponse": {
@@ -186477,6 +186586,10 @@
                 "redirect_uri": {
                     "title": "Redirect uri",
                     "type": "string"
+                },
+                "callback_url": {
+                    "title": "Callback url",
+                    "type": "string"
                 }
             }
         },
@@ -186500,6 +186613,26 @@
                     "title": "Redirect uri",
                     "type": "string"
                 },
+                "callback_url": {
+                    "title": "Callback url",
+                    "type": "string"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string"
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string"
+                },
+                "strategy": {
+                    "title": "Strategy",
+                    "type": "string"
+                },
+                "flow": {
+                    "title": "Flow",
+                    "type": "string"
+                },
                 "auth_url": {
                     "title": "Auth url",
                     "type": "string"
@@ -186520,6 +186653,34 @@
         "AccountPoolOAuthStartResponse": {
             "type": "object",
             "properties": {
+                "flow": {
+                    "title": "Flow",
+                    "type": "string"
+                },
+                "verification_uri": {
+                    "title": "Verification uri",
+                    "type": "string"
+                },
+                "verification_uri_complete": {
+                    "title": "Verification uri complete",
+                    "type": "string"
+                },
+                "user_code": {
+                    "title": "User code",
+                    "type": "string"
+                },
+                "device_code": {
+                    "title": "Device code",
+                    "type": "string"
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "integer"
+                },
                 "authorization_url": {
                     "title": "Authorization url",
                     "type": "string"
@@ -186531,6 +186692,14 @@
                 "provider": {
                     "title": "Provider",
                     "type": "string"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "needs_manual_callback": {
+                    "title": "Needs manual callback",
+                    "type": "boolean"
                 }
             }
         },
@@ -186564,6 +186733,22 @@
                 "allow_shared_codex_subscriptions": {
                     "title": "Allow shared codex subscriptions",
                     "type": "boolean"
+                },
+                "managed_prompt_caching": {
+                    "title": "Managed prompt caching",
+                    "type": "boolean"
+                },
+                "soft_balance_cap_pct": {
+                    "title": "Soft balance cap pct",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 10
+                },
+                "sticky_affinity_ttl_sec": {
+                    "title": "Sticky affinity ttl sec",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 30
                 },
                 "source": {
                     "title": "Source",
@@ -186601,6 +186786,22 @@
                 "allow_shared_codex_subscriptions": {
                     "title": "Allow shared codex subscriptions",
                     "type": "boolean"
+                },
+                "managed_prompt_caching": {
+                    "title": "Managed prompt caching",
+                    "type": "boolean"
+                },
+                "soft_balance_cap_pct": {
+                    "title": "Soft balance cap pct",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 10
+                },
+                "sticky_affinity_ttl_sec": {
+                    "title": "Sticky affinity ttl sec",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 30
                 }
             }
         },
@@ -192394,6 +192595,16 @@
                 "triggers_enabled": {
                     "title": "Triggers enabled",
                     "type": "boolean"
+                },
+                "max_request_timeout_ms": {
+                    "title": "Max request timeout ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "default_request_timeout_ms": {
+                    "title": "Default request timeout ms",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -193237,6 +193448,14 @@
                 "gateway_mcp_enabled": {
                     "title": "Gateway mcp enabled",
                     "type": "boolean"
+                },
+                "live_status_unavailable": {
+                    "title": "Live status unavailable",
+                    "type": "boolean"
+                },
+                "access_default": {
+                    "title": "Access default",
+                    "type": "string"
                 },
                 "gateway_tools_enabled": {
                     "title": "Gateway tools enabled",
@@ -194211,6 +194430,16 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "base": {
+                    "title": "Base",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -194319,8 +194548,20 @@
                     "title": "Connection state",
                     "type": "string",
                     "enum": [
+                        "configured",
+                        "connecting",
+                        "connected",
+                        "error",
                         "not_attempted"
                     ]
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
                 }
             }
         },
@@ -196221,6 +196462,10 @@
                     "title": "Balance usd",
                     "type": "number",
                     "x-nullable": true
+                },
+                "allow_data_collection": {
+                    "title": "Allow data collection",
+                    "type": "boolean"
                 }
             }
         },
@@ -429630,8 +429875,10 @@
                     "title": "Quota",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     },
                     "x-nullable": true
                 },
@@ -429639,8 +429886,10 @@
                     "title": "Usage",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     },
                     "x-nullable": true
                 },
@@ -429671,8 +429920,10 @@
                     "title": "Rate limits",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     }
                 },
                 "budgets": {
@@ -429680,8 +429931,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     }
                 },
@@ -429689,8 +429942,10 @@
                     "title": "Credits",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     }
                 },
                 "account_pools": {
@@ -429698,8 +429953,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     }
                 },
