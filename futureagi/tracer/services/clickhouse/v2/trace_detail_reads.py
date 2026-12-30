@@ -765,6 +765,7 @@ def read_trace_detail(
         params: dict[str, Any],
         *,
         max_result_rows: int,
+        identity_lookup: bool = False,
         allow_unknown_identifier: bool = False,
     ) -> list[dict[str, Any]]:
         nonlocal query_count
@@ -772,11 +773,16 @@ def read_trace_detail(
         if remaining_ms < 25:
             raise TraceDetailReadUnavailable("deadline_exceeded")
         try:
+            settings = _read_settings(max_result_rows)
+            if identity_lookup and settings["max_threads"] == 1:
+                # Without a date bound we probe a small bloom filter in each part.
+                # Avoid a thread-pool round trip per local read on this serial path.
+                settings["local_filesystem_read_method"] = "pread"
             result = analytics.execute_ch_query(
                 query,
                 params,
                 timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-                settings=_read_settings(max_result_rows),
+                settings=settings,
             )
         except Exception as exc:
             if is_read_budget_error(exc):
@@ -794,6 +800,7 @@ def read_trace_detail(
         identity_query,
         identity_params,
         max_result_rows=_MAX_PHYSICAL_SPANS + 1,
+        identity_lookup=True,
     )
     truncated_span_count: int | None = None
     over_limit = len(identity_rows) > _MAX_PHYSICAL_SPANS
