@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hypotize
+version: 1.0.0
+name: Hypotize
+description: 'The first agentic Growth OS: your agent gets growth skills and a shared memory of every test.'
+vendor:
+  name: Hypotize
+  domains:
+  - hypotize.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://hypotize.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hypotize.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

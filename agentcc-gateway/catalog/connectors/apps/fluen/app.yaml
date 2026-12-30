@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fluen
+version: 1.0.0
+name: Fluen
+description: AI captions and subtitle translations for video and audio, as SRT files or a review link.
+vendor:
+  name: Fluen
+  domains:
+  - fluen.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fluen.ai/help/use-fluen-in-claude
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fluen.ai/help/use-fluen-in-claude
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

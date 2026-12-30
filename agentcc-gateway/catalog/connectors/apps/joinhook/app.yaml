@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: joinhook
+version: 1.0.0
+name: Joinhook
+description: Stateful webhook correlation barriers, multi-leg fan-in joins, and SLA watchdogs.
+vendor:
+  name: Joinhook
+  domains:
+  - joinhook.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://joinhook.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://joinhook.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

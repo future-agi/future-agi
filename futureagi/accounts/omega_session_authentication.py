@@ -5,9 +5,10 @@ Two credentials, never combined in one request:
 - A browser access token (``Authorization: Bearer``). It must be an active ACCESS row of an
   active user whose ``interactive_auth_at`` (the last password, passkey or second-factor
   check in that session) is at most ``OMEGA_SESSION_MAX_AUTH_AGE_SECONDS`` old (default 12
-  hours). A session with no such check (a refresh, an SSO or invite sign-in, a support
-  session, a reset link) or an older one is refused ``401 omega_reauthentication_required``:
-  the person signs in again.
+  hours). A Google, GitHub or Microsoft sign-in counts from the moment its callback created
+  the row. A session with neither (a refresh, a SAML or invite sign-in, a support session, a
+  reset link) or an older one is refused ``401 omega_reauthentication_required``: the person
+  signs in again.
 - A personal API key (``X-Api-Key`` and ``X-Secret-Key``), admitted by
   ``accounts.omega_api_key``. An ``X-Organization-Id`` that is not the key's organization is
   refused ``401 exchange_refused``.
@@ -30,6 +31,9 @@ from accounts.authentication import APIKeyAuthentication, decrypt_message
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
     AuthToken,
@@ -51,6 +55,13 @@ _NEVER_INTERACTIVE_ORIGINS = (
     PASSWORD_RESET_ORIGIN,
     AuthTokenOrigin.SAML.value,
 )
+# Rows only a state-bound, single-use OAuth callback creates. They have no refresh sibling,
+# so ``created_at`` is the time of that sign-in and never moves.
+_OAUTH_SIGN_IN_ORIGINS = (
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
+)
 
 
 def max_auth_age_seconds() -> int:
@@ -67,6 +78,19 @@ def max_auth_age_seconds() -> int:
     return value if value > 0 else DEFAULT_MAX_AUTH_AGE_SECONDS
 
 
+def signed_in_at(token):
+    """When the person last signed in or was checked in this session, or None.
+
+    An OAuth sign-in is not written to ``interactive_auth_at``: that column also opens the
+    step-up window, and a provider may answer from a session it already had.
+    """
+    if token.interactive_auth_at is not None:
+        return token.interactive_auth_at
+    if token.auth_origin in _OAUTH_SIGN_IN_ORIGINS:
+        return token.created_at
+    return None
+
+
 def is_fresh(token) -> bool:
     """Whether ``token`` (an ACCESS row) was interactively checked recently enough.
 
@@ -79,7 +103,7 @@ def is_fresh(token) -> bool:
         or token.scoped_organization_id is not None
     ):
         return False
-    checked_at = token.interactive_auth_at
+    checked_at = signed_in_at(token)
     if checked_at is None:
         return False
     now = timezone.now()

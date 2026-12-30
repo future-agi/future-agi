@@ -140,9 +140,23 @@ export function sandboxState(sandbox) {
 
 const RESUMABLE = new Set(["hibernated", "paused", "recovery_required"]);
 
-/** Whether the page offers Resume: not for a sandbox of an agent run. */
+/**
+ * Why the reader may not work in a sandbox that they can see, in the server's
+ * words, or null. An older server does not say it.
+ */
+export const operateRefusal = (sandbox) =>
+  sandbox.actions?.operate?.available === false
+    ? sandbox.actions.operate.reason || "You can't work in this sandbox."
+    : null;
+
+/**
+ * Whether the page offers Resume: not for a sandbox of an agent run, nor where
+ * the server refuses it to the reader.
+ */
 export const mayResume = (sandbox) =>
-  !sandbox.readOnly && RESUMABLE.has(sandboxState(sandbox));
+  !sandbox.readOnly &&
+  !operateRefusal(sandbox) &&
+  RESUMABLE.has(sandboxState(sandbox));
 
 export function stateLabel(state) {
   return STATE_LABELS[state] || state || EMPTY;
@@ -237,6 +251,10 @@ const VERBS = {
   "network-policy": ["Changed the network rules", "change the network rules"],
   "sandbox.pause": ["Paused", "pause it"],
   "sandbox.hibernate": ["Hibernated", "hibernate it"],
+  "sandbox.hibernate-refused": [
+    "Stopped, with its files where they are",
+    "hibernate it; it was stopped, and its files stay where they are",
+  ],
   "sandbox.resume": ["Resumed", "resume it"],
   "sandbox.stop-intent": ["Emergency stop", "stop it in an emergency"],
   "sandbox.stop-kept-in-place": [
@@ -256,4 +274,61 @@ export function verbLabel(verb, done = true) {
   const [past, tried, unknown] = VERBS[verb];
   if (done === null && unknown) return unknown;
   return done ? past : `Tried to ${tried}`;
+}
+
+const DELETE_SOME =
+  "Delete files it does not need, for example node_modules or a cache.";
+
+/**
+ * Why the files of a sandbox could not be saved, and what helps, from the
+ * `detail` of its `sandbox.hibernate-refused` line. `limit` is a number of
+ * files or of bytes; null for a reason that has no words here.
+ */
+export function notSavedReason(detail) {
+  const { reason, limit } = detail ?? {};
+  const known = Number.isFinite(limit);
+  const count = known ? limit.toLocaleString("en-US") : "";
+  const size = known ? formatBytes(limit) : "";
+  switch (reason) {
+    case "too_many_files":
+      return [
+        known
+          ? `It holds more than ${count} files, the most that can be saved.`
+          : "It holds more files than can be saved.",
+        DELETE_SOME,
+      ];
+    case "file_too_large":
+      return [
+        known
+          ? `It holds a file larger than ${size}, the most that can be saved in one file.`
+          : "It holds a file that is too large to be saved.",
+        "Delete, split or compress that file.",
+      ];
+    case "file_name":
+      return [
+        "It holds a file with a backslash or a control character in its name, and such a name can't be saved.",
+        "Rename or delete that file.",
+      ];
+    case "file_name_not_text":
+      return [
+        "It holds a file, folder or link whose name is not UTF-8 text, and such a name can't be saved.",
+        "Rename or delete that file, folder or link.",
+      ];
+    case "too_large_when_it_wakes":
+      return [
+        known
+          ? `Its files would take more than the ${size} it has after hibernation.`
+          : "Its files would take more space than it has after hibernation.",
+        DELETE_SOME,
+      ];
+    case "too_many_when_it_wakes":
+      return [
+        known
+          ? `It holds more files and folders than the ${count} that fit into it after hibernation.`
+          : "It holds more files and folders than fit into it after hibernation.",
+        DELETE_SOME,
+      ];
+    default:
+      return null;
+  }
 }

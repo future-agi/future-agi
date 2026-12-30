@@ -185,17 +185,17 @@ func ResponsesProvidersShell(item json.RawMessage) (id string, ok bool) {
 	return i.ID, i.providersShell
 }
 
-// ResponsesOutput is the text of every output_text part of a response object, joined, and
-// its calls, as the last event of a stream has them. No response has neither.
-func ResponsesOutput(response json.RawMessage) (text string, calls []ResponsesCall, err error) {
+// ResponsesOutput is the text of each message of a response object that has one, and its
+// calls, as the last event of a stream has them. No response has neither.
+func ResponsesOutput(response json.RawMessage) (texts []string, calls []ResponsesCall, err error) {
 	if len(response) == 0 {
-		return "", nil, nil
+		return nil, nil, nil
 	}
 	var resp responsesOutput
 	if err := json.Unmarshal(response, &resp); err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
-	return resp.text(), resp.calls(), nil
+	return resp.texts(), resp.calls(), nil
 }
 
 func (r *responsesOutput) calls() (calls []ResponsesCall) {
@@ -211,7 +211,8 @@ func (r *responsesOutput) calls() (calls []ResponsesCall) {
 // ResponsesAnswer reads a Responses API response body, which /v1/responses
 // relays as the provider sent it, into the canonical response the output
 // checks read: one choice holding the text of every output_text part of its
-// message items, joined, and the calls that are for the caller to carry out as tool calls. The
+// message items, joined, and the calls that are for the caller to carry out as tool calls. With
+// more than one message the choice has their texts too (models.Choice.MessageTexts). The
 // relayed body itself is not changed.
 func ResponsesAnswer(body []byte) (*models.ChatCompletionResponse, error) {
 	var resp responsesOutput
@@ -221,26 +222,33 @@ func ResponsesAnswer(body []byte) (*models.ChatCompletionResponse, error) {
 	return resp.answer(), nil
 }
 
-func (r *responsesOutput) text() string {
-	var text strings.Builder
+// texts is the text of each message that has one: its output_text parts, joined.
+func (r *responsesOutput) texts() (texts []string) {
 	for _, item := range r.Output {
 		if item.Type != "message" {
 			continue
 		}
+		var text strings.Builder
 		for _, part := range item.Content {
 			if part.Type == "output_text" {
 				text.WriteString(part.Text)
 			}
 		}
+		if text.Len() > 0 {
+			texts = append(texts, text.String())
+		}
 	}
-	return text.String()
+	return texts
 }
 
 func (r *responsesOutput) answer() *models.ChatCompletionResponse {
-	msg := models.Message{Role: "assistant"}
-	if text := r.text(); text != "" {
-		content, _ := json.Marshal(text)
+	msg, texts := models.Message{Role: "assistant"}, r.texts()
+	if len(texts) > 0 {
+		content, _ := json.Marshal(strings.Join(texts, ""))
 		msg.Content = content
+	}
+	if len(texts) == 1 {
+		texts = nil // the content has it
 	}
 	for _, call := range r.calls() {
 		msg.ToolCalls = append(msg.ToolCalls, call.ToolCall)
@@ -254,6 +262,6 @@ func (r *responsesOutput) answer() *models.ChatCompletionResponse {
 	}
 	return &models.ChatCompletionResponse{
 		Object:  "chat.completion",
-		Choices: []models.Choice{{Index: 0, Message: msg, FinishReason: finish}},
+		Choices: []models.Choice{{Index: 0, Message: msg, FinishReason: finish, MessageTexts: texts}},
 	}
 }

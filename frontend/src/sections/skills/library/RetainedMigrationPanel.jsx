@@ -135,7 +135,7 @@ export default function RetainedMigrationPanel({ onBusyChange, onClose, initialP
     </Stack>
     <Box hidden={plans.length > 0 && !sourceSetupOpen}><Stack spacing={1.5}>
     <Typography variant="s1">Bring skills from Langfuse or a local folder. Nothing is published until you review each one.</Typography>
-    {kind === 'langfuse' && <Typography variant="s3" color="text.secondary">Use a Langfuse skills export file.{' '}<Link href="https://docs.futureagi.com/docs/skills/migration#before-migration" target="_blank" rel="noopener noreferrer">How to prepare the file</Link></Typography>}
+    {kind === 'langfuse' && <Typography variant="s3" color="text.secondary">Use a Langfuse skills export file.{' '}<Link href="https://docs.futureagi.com/docs/skills/guides/import-skills#before-migration" target="_blank" rel="noopener noreferrer">How to prepare the file</Link></Typography>}
     <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
       <Button variant="outlined" disabled={busy} onClick={() => upload.current?.click()}>Choose export file</Button>
       <Button variant="outlined" disabled={busy} onClick={() => folder.current?.click()}>Choose folder</Button>

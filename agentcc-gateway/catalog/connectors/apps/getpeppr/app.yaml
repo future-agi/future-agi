@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getpeppr
+version: 1.0.0
+name: getpeppr
+description: 'Peppol e-invoicing: look up participants, validate invoices, and send sandbox test invoices.'
+vendor:
+  name: getpeppr
+  domains:
+  - getpeppr.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://getpeppr.dev/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getpeppr.dev/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

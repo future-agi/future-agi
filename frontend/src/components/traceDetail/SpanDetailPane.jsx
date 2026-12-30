@@ -1695,6 +1695,7 @@ EvalCard.propTypes = { ev: PropTypes.object, spanLabel: PropTypes.string };
 const AnnotationsTabContent = ({
   spanId,
   traceId,
+  isRootSpan = true,
   projectId,
   onAction,
   canEdit = true,
@@ -1704,8 +1705,8 @@ const AnnotationsTabContent = ({
       <ScoresListSection
         sourceType="observation_span"
         sourceId={spanId}
-        secondarySourceType="trace"
-        secondarySourceId={traceId}
+        secondarySourceType={isRootSpan ? "trace" : undefined}
+        secondarySourceId={isRootSpan ? traceId : undefined}
         projectId={projectId}
         title=""
         openQueueItemOnRowClick
@@ -1733,6 +1734,7 @@ const AnnotationsTabContent = ({
 AnnotationsTabContent.propTypes = {
   spanId: PropTypes.string,
   traceId: PropTypes.string,
+  isRootSpan: PropTypes.bool,
   projectId: PropTypes.string,
   onAction: PropTypes.func,
   canEdit: PropTypes.bool,
@@ -2851,6 +2853,7 @@ const SpanDetailPane = ({
           <AnnotationsTabContent
             spanId={span?.id}
             traceId={span?.trace}
+            isRootSpan={isRootSpan}
             projectId={projectId}
             onAction={onAction}
             canEdit={canEdit}

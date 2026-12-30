@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fallax
+version: 1.0.0
+name: Fallax
+description: Fallax is a phishing simulation and security awareness training platform. Read your results.
+vendor:
+  name: Fallax
+  domains:
+  - fallax.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://fallax.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fallax.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

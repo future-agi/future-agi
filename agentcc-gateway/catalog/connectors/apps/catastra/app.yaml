@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: catastra
+version: 1.0.0
+name: Catastra
+description: Parcelas catastrales de CABA y AMBA (Buenos Aires) desde tu asistente de IA (MCP remoto).
+vendor:
+  name: Catastra
+  domains:
+  - ldest.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://catastra.ldest.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://catastra.ldest.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

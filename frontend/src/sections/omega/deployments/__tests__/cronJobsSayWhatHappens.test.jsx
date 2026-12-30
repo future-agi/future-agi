@@ -147,6 +147,32 @@ describe("a cron job of a deployment", () => {
     expect(api.listCronRuns).toHaveBeenCalledTimes(asked);
   });
 
+  it("shows the end of the first run also when a second job was started meanwhile", async () => {
+    const api = await card([job(), job({ id: "cron-2", path: "/other" })]);
+    vi.useFakeTimers();
+    for (const id of ["cron-1", "cron-2"])
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`cron-run-now-${id}`));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    expect(api.runCronJob).toHaveBeenCalledTimes(2);
+    const ends = (which) =>
+      api.listCronRuns.mockImplementation(async (_, id) =>
+        which.includes(id) ? [run({ jobId: id, trigger: "manual" })] : [],
+      );
+    ends(["cron-1"]);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(row()).toHaveTextContent("manual · ok (HTTP 200)");
+    // The other one is still at work.
+    const other = screen.getByTestId("cron-row-cron-2");
+    expect(other).not.toHaveTextContent("manual");
+    expect(screen.getByText("Manual cron run queued.")).toBeInTheDocument();
+    ends(["cron-1", "cron-2"]);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(other).toHaveTextContent("manual · ok (HTTP 200)");
+    expect(screen.queryByText("Manual cron run queued.")).toBeNull();
+  });
+
   it("stops looking for it once it cannot come any more", async () => {
     const api = await card([job()]);
     vi.useFakeTimers();

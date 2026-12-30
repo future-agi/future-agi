@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kosmodrom
+version: 1.0.0
+name: Kosmodrom
+description: 'Task tracker for product teams: projects, features, tasks, bugs, team chats and code context.'
+vendor:
+  name: Kosmodrom
+  domains:
+  - kosmodrom.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://kosmodrom.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kosmodrom.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

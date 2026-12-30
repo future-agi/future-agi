@@ -81,4 +81,39 @@ describe("SpanDetailPane annotations tab", () => {
       }),
     );
   });
+
+  it("reads only observation_span scores when a child span is selected", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SpanDetailPane
+          entry={{
+            observation_span: {
+              id: "span-child",
+              trace: "trace-1",
+              parent_span_id: "span-root",
+              name: "GenerateContent",
+            },
+          }}
+          isRootSpan={false}
+          projectId="project-1"
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByText("Annotations"));
+
+    expect(screen.getByTestId("scores-list")).toBeInTheDocument();
+    expect(scoresListProps.at(-1)).toEqual(
+      expect.objectContaining({
+        sourceType: "observation_span",
+        sourceId: "span-child",
+        secondarySourceType: undefined,
+        secondarySourceId: undefined,
+        projectId: "project-1",
+      }),
+    );
+  });
 });

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: limefizz
+version: 1.0.0
+name: Limefizz
+description: On-brand social posts, stories and short clips made from your website, scheduled to your accounts.
+vendor:
+  name: Limefizz
+  domains:
+  - limefizz.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.limefizz.ai/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.limefizz.ai/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

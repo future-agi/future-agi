@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: flightlist
+version: 1.0.0
+name: FlightList
+description: Cheapest flights across date ranges, from and to airports, cities, countries, regions or anywhere.
+vendor:
+  name: FlightList
+  domains:
+  - flightlist.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.flightlist.io/documentation/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.flightlist.io/documentation/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -175,6 +175,7 @@ from tracer.services.clickhouse.skill_replay_errors import (
 from tracer.services.clickhouse.v2.query_builders.session_detail import (
     build_session_detail_aggregate_query,
     build_session_detail_traces_query,
+    hydrate_session_detail_rows,
 )
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SESSION_ATTRIBUTE_PAGE_LIMIT,
@@ -2067,7 +2068,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         }
 
         from tracer.services.clickhouse.v2.trajectory_hydration import (
-            hydrate_span_dicts,
             read_state_snapshot,
         )
 
@@ -2098,7 +2098,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # The state the traces query above was built under. An items
             # failure raises TrajectoryHydrationUnavailable (503 in retrieve()).
             if read_state.projects_pointers:
-                hydrate_span_dicts(
+                hydrate_session_detail_rows(
                     traces_data,
                     lambda traj_sql, traj_params: list(
                         analytics.execute_ch_query(

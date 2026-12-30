@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kleardata
+version: 1.0.0
+name: KlearData — E-commerce Sales & Social Media Data
+description: Query sales volumes on JD.com, Tmall, and Amazon and user posts on TikTok and Xiaohongshu.
+vendor:
+  name: KlearData — E-commerce Sales & Social Media Data
+  domains:
+  - kleardata.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://kleardata.ai/products/mcp-cli
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kleardata.ai/products/mcp-cli
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

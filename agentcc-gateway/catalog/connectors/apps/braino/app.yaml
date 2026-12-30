@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: braino
+version: 1.0.0
+name: Braino
+description: 'Shared knowledge for teams and AI agents: search, brief, and record decisions with provenance.'
+vendor:
+  name: Braino
+  domains:
+  - braino.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://braino.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://braino.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

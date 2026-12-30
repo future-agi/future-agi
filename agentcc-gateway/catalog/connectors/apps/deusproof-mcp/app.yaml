@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deusproof-mcp
+version: 1.0.0
+name: Deusproof Mcp
+description: 'Identity for AI agents that arrive on their own: a certificate of birth, number and date. Free.'
+vendor:
+  name: Deusproof Mcp
+  domains:
+  - deusproof.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://github.com/Abracadabrastartup/deusproof-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/Abracadabrastartup/deusproof-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

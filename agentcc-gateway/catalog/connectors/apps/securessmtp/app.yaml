@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: securessmtp
+version: 1.0.0
+name: Securessmtp
+description: Send email, manage sending domains, and read delivery analytics from your SecureSMTP account.
+vendor:
+  name: Securessmtp
+  domains:
+  - securessmtp.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://securessmtp.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://securessmtp.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

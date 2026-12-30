@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdfdispatch
+version: 1.0.0
+name: PDFDispatch
+description: PDFs from HTML, Markdown, web pages and Office files; merge PDFs, screenshots. Sign in or API key.
+vendor:
+  name: PDFDispatch
+  domains:
+  - pdfdispatch.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://pdfdispatch.com/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdfdispatch.com/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

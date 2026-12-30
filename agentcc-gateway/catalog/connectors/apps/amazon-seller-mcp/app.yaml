@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: amazon-seller-mcp
+version: 1.0.0
+name: Amazon Seller MCP Server — AgentXray
+description: Amazon Seller Central and Ads inside Claude, ChatGPT or Grok. Fees from your own settlements.
+vendor:
+  name: Amazon Seller MCP Server — AgentXray
+  domains:
+  - agentxray.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://agentxray.ai/amazon-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentxray.ai/amazon-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

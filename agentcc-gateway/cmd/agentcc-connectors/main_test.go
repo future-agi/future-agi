@@ -112,7 +112,7 @@ func TestRefusesWhatItCannotServe(t *testing.T) {
 		Apps      []json.RawMessage `json:"apps"`
 		Providers []json.RawMessage `json:"providers"`
 	}
-	if err := json.Unmarshal(connectors.BundleJSON, &b); err != nil {
+	if err := json.Unmarshal(connectors.BundleJSON(), &b); err != nil {
 		t.Fatal(err)
 	}
 	wroteApp := false

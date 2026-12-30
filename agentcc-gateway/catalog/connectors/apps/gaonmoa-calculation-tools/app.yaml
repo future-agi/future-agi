@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gaonmoa-calculation-tools
+version: 1.0.0
+name: 가온모아 계산 도구
+description: 한국 생활·실무 계산(평수 환산, 영업일, 근무시간, 복리) — 참고용, 기준일·출처 포함
+vendor:
+  name: 가온모아 계산 도구
+  domains:
+  - gaonmoa.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://gaonmoa.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gaonmoa.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

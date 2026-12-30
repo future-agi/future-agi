@@ -186,10 +186,11 @@ func (s *Server) runUsageJob(job usageJob, emitted func()) {
 				_, recFallback = job.fallbackOrgs[u.orgID]
 			}
 			recs[i] = auth.StorageUsageRecord{
-				OrgID:      u.orgID,
-				DedupKey:   u.dedupKey,
-				AcceptedAt: u.acceptedAt,
-				Properties: storageProperties(u, recFallback, billDeduped, forceRaw),
+				OrgID:       u.orgID,
+				DedupKey:    u.dedupKey,
+				AcceptedAt:  u.acceptedAt,
+				Properties:  storageProperties(u, recFallback, billDeduped, forceRaw),
+				Reservation: u.reservation,
 			}
 			if u.dedupKey != "" {
 				recs[i].Claim = billedClaim()

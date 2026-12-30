@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: checkup-mcp
+version: 1.0.0
+name: 8Hats Checkup (Cloud Connector)
+description: Read saved Checkup summaries, compare runs, and check anonymous benchmark status via OAuth 2.1.
+vendor:
+  name: 8Hats Checkup (Cloud Connector)
+  domains:
+  - 8hats.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://8hats.ai/checkup?utm_source=mcp_registry&utm_medium=registry&utm_campaign=checkup_agent_publics&utm_content=compatibility
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://8hats.ai/checkup?utm_source=mcp_registry&utm_medium=registry&utm_campaign=checkup_agent_publics&utm_content=compatibility
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

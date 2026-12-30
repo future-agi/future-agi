@@ -1,0 +1,36 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.weather.gov
+serverSource: https://api.weather.gov/openapi.json
+tools:
+- name: get_active_alerts
+  title: Get active weather alerts
+  description: Retrieve active National Weather Service alerts filtered by US state area.
+  operation:
+    method: GET
+    path: /alerts/active
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      area: Two-letter US state or territory code such as CA or NY.
+- name: get_point_forecast
+  title: Get point metadata
+  description: Look up NWS forecast grid metadata for a latitude and longitude point.
+  operation:
+    method: GET
+    path: /points/{point}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      point: Latitude,longitude pair such as 37.7749,-122.4194.
+    required:
+    - point

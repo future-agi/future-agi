@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: asoscan
+version: 1.0.0
+name: ASOScan
+description: 'Complete ASO platform for App Store and Google Play: keywords, daily ranks, competitors, AI, reviews'
+vendor:
+  name: ASOScan
+  domains:
+  - asoscan.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://asoscan.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://asoscan.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

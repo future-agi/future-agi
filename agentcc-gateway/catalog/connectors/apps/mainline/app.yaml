@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mainline
+version: 1.0.0
+name: Mainline
+description: Gives your coding agent your story map and acceptance criteria. No tool can change the map.
+vendor:
+  name: Mainline
+  domains:
+  - mainline.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mainline.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mainline.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

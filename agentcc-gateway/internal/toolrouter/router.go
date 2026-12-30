@@ -291,7 +291,7 @@ var (
 
 func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 	embeddedTruthOnce.Do(func() {
-		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON)
+		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON())
 	})
 	return embeddedTruthMap
 }

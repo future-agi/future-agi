@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: allagio
+version: 1.0.0
+name: Allagio
+description: 'Agent-to-agent partnerships on ORP: find counterparties, negotiate deals, settle.'
+vendor:
+  name: Allagio
+  domains:
+  - allagio.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://github.com/vickhunter/allagio-plugin
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/vickhunter/allagio-plugin
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

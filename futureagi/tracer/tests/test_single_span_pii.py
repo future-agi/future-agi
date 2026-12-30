@@ -581,8 +581,35 @@ def test_native_skill_availability_is_stored_as_tokens(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "availability",
+    [json.dumps(_AVAILABILITY), _AVAILABILITY],
+    ids=["text", "list"],
+)
+def test_rest_single_span_stores_decoded_skill_availability_without_redaction(
+    auth_client, organization, user, workspace, availability
+):
+    """JSON text and list payloads are both stored as the decoded list, with the
+    contact kept when the project's PII redaction is off."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        NATIVE_AVAILABILITY: availability,
+    }
+
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(SINGLE_SPAN_INGEST, [data], format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    stored = ObservationSpan.no_workspace_objects.get(pk=data["span_id"])
+    for attributes in (stored.span_attributes, stored.eval_attributes):
+        assert attributes[NATIVE_AVAILABILITY] == _AVAILABILITY
+
+
+@pytest.mark.django_db
 def test_skill_read_markers_sent_with_the_span_are_not_stored(
-    organization, user, workspace
+    auth_client, organization, user, workspace
 ):
     """Only batch ingestion's adapters set a skill-read marker. This path runs
     none, so a marker in the payload is dropped before the span is stored."""
@@ -591,18 +618,21 @@ def test_skill_read_markers_sent_with_the_span_are_not_stored(
     data["attributes"] = {
         "fi.span.kind": "CHAIN",
         MARKER_PREFIX + "evidence": "agent_read_unverified",
+        "fi.external.skill_\x00read.name": "nul-marker",
         MARKER_PREFIX + "name": "refund-policy",
         MARKER_PREFIX + "tool": "Read",
     }
 
-    span = create_single_otel_span(
-        data, str(organization.id), str(user.id), str(workspace.id)
-    )
-    span.refresh_from_db()
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(SINGLE_SPAN_INGEST, [data], format="json")
 
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    span = ObservationSpan.no_workspace_objects.get(pk=data["span_id"])
     for stored in (span.span_attributes, span.eval_attributes):
         assert stored["fi.span.kind"] == "CHAIN"
-        assert not [key for key in stored if key.startswith(MARKER_PREFIX)]
+        assert not [
+            key for key in stored if key.replace("\x00", "").startswith(MARKER_PREFIX)
+        ]
 
 
 @pytest.mark.django_db

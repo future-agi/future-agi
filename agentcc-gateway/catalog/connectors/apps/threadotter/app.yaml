@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: threadotter
+version: 1.0.0
+name: Thread Otter
+description: Free buyer-thread finder, Reddit demand board + full GTM agent tools; try with no key.
+vendor:
+  name: Thread Otter
+  domains:
+  - threadotter.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.threadotter.com/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.threadotter.com/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

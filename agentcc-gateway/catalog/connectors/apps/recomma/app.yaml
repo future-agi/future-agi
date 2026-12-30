@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: recomma
+version: 1.0.0
+name: Recomma
+description: What ChatGPT, Gemini and Google AI Overviews say about your brand, and which sources they cite
+vendor:
+  name: Recomma
+  domains:
+  - recomma.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://docs.recomma.ai/reference/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.recomma.ai/reference/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

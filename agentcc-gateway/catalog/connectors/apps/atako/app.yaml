@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: atako
+version: 1.0.0
+name: Atako
+description: Remote MCP server to read and manage your Atako AI agents, messages, files, and integrations.
+vendor:
+  name: Atako
+  domains:
+  - atako.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://atako.ai/en/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://atako.ai/en/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

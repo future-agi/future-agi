@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cnaps-studio
+version: 1.0.0
+name: CNAPS Studio
+description: Run 100+ AI models on cnaps.ai with a single natural-language request — directly from Claude.
+vendor:
+  name: CNAPS Studio
+  domains:
+  - cnaps.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://docs.cnaps.ai/mcp-user-guide
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.cnaps.ai/mcp-user-guide
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: apis
+version: 1.0.0
+name: Fare
+description: 'Pay-per-call APIs for agents: grade a domain''s SPF, DKIM and DMARC; validate a PDF against PDF/UA.'
+vendor:
+  name: Fare
+  domains:
+  - fare.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://fare.dev/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fare.dev/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

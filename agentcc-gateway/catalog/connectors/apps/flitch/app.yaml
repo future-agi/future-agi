@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: flitch
+version: 1.0.0
+name: Flitch
+description: Query your Flitch data, and build, edit and publish dashboards, reports and apps on it.
+vendor:
+  name: Flitch
+  domains:
+  - flitch.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://flitch.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://flitch.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

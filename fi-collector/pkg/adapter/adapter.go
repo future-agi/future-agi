@@ -227,6 +227,17 @@ func hasOverflowPrefix(key string) bool {
 	return false
 }
 
+// MapToJSON converts a pcommon.Map into a JSON-encodable map, stringifying
+// non-finite floats so json.Marshal never fails.
+func MapToJSON(attributes pcommon.Map) map[string]any {
+	out := make(map[string]any, attributes.Len())
+	attributes.Range(func(key string, value pcommon.Value) bool {
+		out[key] = otelValueToJSON(value)
+		return true
+	})
+	return out
+}
+
 // otelValueToJSON converts a pcommon.Value into a plain Go value suitable
 // for json.Marshal. We don't use the OTel-native AsRaw() helper because at
 // 1B spans/day its reflection-heavy implementation showed up in CPU

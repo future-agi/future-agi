@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: logo
+version: 1.0.0
+name: Official Logo.dev MCP
+description: Find brands, logos and brandmarks, and manage brand subscriptions and webhooks with Logo.dev.
+vendor:
+  name: Official Logo.dev MCP
+  domains:
+  - logo.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.logo.dev/docs/mcp/introduction
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.logo.dev/docs/mcp/introduction
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

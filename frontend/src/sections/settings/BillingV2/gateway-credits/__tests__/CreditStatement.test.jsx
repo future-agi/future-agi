@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "src/utils/test-utils";
 import CreditStatement from "../CreditStatement";
+import { otherEntriesOf } from "../statementEntries";
 
 const mockUseCreditStatement = vi.fn();
 
@@ -61,5 +62,32 @@ describe("CreditStatement month selector dropdown", () => {
     const link = screen.queryByRole("link", { name: "invoice history" });
     expect(Boolean(link)).toBe(leads);
     if (leads) expect(link).toHaveAttribute("href", "#billing-invoices");
+  });
+});
+
+describe("the entries that lead to the closing balance", () => {
+  const MONTH = {
+    opening_balance: "20.00",
+    credits_by_kind: { grant: "5.00" },
+    spend_by_model: [{ model: "m", spend_usd: "1.00" }],
+  };
+  it("names platform usage that the server sends", () => {
+    expect(
+      otherEntriesOf({
+        ...MONTH,
+        platform_usage_usd: "8.00",
+        other_adjustments_usd: "-2.00",
+        closing_balance: "14.00",
+      }),
+    ).toEqual([
+      { label: "Platform usage", amount: -8 },
+      { label: "Other changes", amount: -2 },
+    ]);
+  });
+  it("names what an older server leaves out", () => {
+    expect(otherEntriesOf({ ...MONTH, closing_balance: "16.00" })).toEqual([
+      { label: "Platform usage and other changes", amount: -8 },
+    ]);
+    expect(otherEntriesOf({ ...MONTH, closing_balance: "24.00" })).toEqual([]);
   });
 });

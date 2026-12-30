@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brainfile
+version: 1.0.0
+name: Brainfile
+description: 'Brainfile memory layer for Claude Code over MCP: free starter files + weekly freshness feed.'
+vendor:
+  name: Brainfile
+  domains:
+  - brainfile.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://brainfile.io/mcp?utm_source=mcpregistry&utm_medium=directory&utm_campaign=brainfile_mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brainfile.io/mcp?utm_source=mcpregistry&utm_medium=directory&utm_campaign=brainfile_mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

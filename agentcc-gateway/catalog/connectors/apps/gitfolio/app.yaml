@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gitfolio
+version: 1.0.0
+name: Gitfolio
+description: 'Match a GitHub profile to a job post: which public repos back up each requirement, for a CV.'
+vendor:
+  name: Gitfolio
+  domains:
+  - dcoder.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://gitfolio.dcoder.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gitfolio.dcoder.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nyayassist
+version: 1.0.0
+name: NyayAssist
+description: Indian legal research, judgments and Acts, drafting, translation, matters and due diligence.
+vendor:
+  name: NyayAssist
+  domains:
+  - nyayassist.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://nyayassist.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nyayassist.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

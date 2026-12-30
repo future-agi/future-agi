@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: datarecord
+version: 1.0.0
+name: DataRecord
+description: 'Daily web data: prices, real estate, jobs, local business. Search, fetch, changes. Read-only.'
+vendor:
+  name: DataRecord
+  domains:
+  - datarecord.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://datarecord.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://datarecord.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

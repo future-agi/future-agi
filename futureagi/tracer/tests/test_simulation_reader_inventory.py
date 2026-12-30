@@ -1693,6 +1693,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.UserAlertMonitor",
         ),
+        "MonitorMetricsQueryBuilder._session_eval_rows_source": filed(
+            NO_SPAN_TABLE,
+            ROW_DRIVEN,
+            why=(
+                "session results of an eval monitor, whose spans come through "
+                "_session_members_subquery, for the project of the monitor row"
+            ),
+            table="tracer_eval_logger",
+            row="tracer.UserAlertMonitor",
+        ),
+        "MonitorMetricsQueryBuilder._session_members_subquery": filed(
+            ROW_DRIVEN,
+            why=(
+                "sessions of an eval monitor with a live span in the window, for "
+                "the project of the monitor row"
+            ),
+            row="tracer.UserAlertMonitor",
+        ),
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
@@ -2788,6 +2806,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reads root spans of one visible Observe project for the caller's "
                 "authorized project_id"
             ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.trace_session_dict_reader": {
+        "_lookup_clickhouse_session_ids": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves native session filter values against trace_sessions "
+                "and trace_session_id_remap for the caller's authorized project_ids"
+            ),
+            table="trace_sessions and trace_session_id_remap",
         ),
     },
     "tracer.services.clickhouse.v2.trajectory_lifecycle": {

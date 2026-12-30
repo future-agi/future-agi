@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kovapdf
+version: 1.0.0
+name: KovaPDF
+description: 'Work on PDF files: compress, merge, split, convert, read scans, redact and check signatures.'
+vendor:
+  name: KovaPDF
+  domains:
+  - kovapdf.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.kovapdf.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.kovapdf.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

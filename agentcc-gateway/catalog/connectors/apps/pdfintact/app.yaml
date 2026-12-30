@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdfintact
+version: 1.0.0
+name: Pdfintact
+description: Extract tables, text and formulas from PDFs, including scanned pages and broken text layers.
+vendor:
+  name: Pdfintact
+  domains:
+  - pdfintact.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://en.pdfintact.com/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://en.pdfintact.com/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

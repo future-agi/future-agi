@@ -83,6 +83,42 @@ func TestCancelRacesWithStartAndCompletion(t *testing.T) {
 	}
 }
 
+// A delete returns the job as it removed it: queued only when the job can
+// never start, and processing when a worker had claimed it.
+func TestDeleteForOwnerReturnsTheJobItRemoved(t *testing.T) {
+	for i := 0; i < 1000; i++ {
+		s := NewStore()
+		s.Put(&Job{ID: "job", Status: StatusQueued, OrgID: "org-a", Metadata: map[string]string{"hold": "h-1"}})
+		if other, err := s.DeleteForOwnerErr("job", "org-b", "org:org-b"); err != nil || other != nil {
+			t.Fatalf("another org's delete = (%+v, %v), want (nil, nil)", other, err)
+		}
+		var started bool
+		var removed *Job
+		var err error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _, started = s.start("job", func() {})
+		}()
+		go func() {
+			defer wg.Done()
+			removed, err = s.DeleteForOwnerErr("job", "org-a", "org:org-a")
+		}()
+		wg.Wait()
+		want := StatusQueued
+		if started {
+			want = StatusProcessing
+		}
+		if err != nil || removed == nil || removed.Status != want || removed.Metadata["hold"] != "h-1" {
+			t.Fatalf("iteration=%d started=%v removed=%+v err=%v, want status %q", i, started, removed, err, want)
+		}
+		if again, err := s.DeleteForOwnerErr("job", "org-a", "org:org-a"); err != nil || again != nil {
+			t.Fatalf("second delete = (%+v, %v), want (nil, nil)", again, err)
+		}
+	}
+}
+
 func TestWorkerCancellationStopsProviderAndDoesNotResurrect(t *testing.T) {
 	s := NewStore()
 	entered, stopped := make(chan struct{}), make(chan struct{})

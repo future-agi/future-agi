@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agent-reach
+version: 1.0.0
+name: Agent Reach Cloud
+description: Search & read 30+ social, e-commerce, hiring & web platforms (Reddit, X, Xiaohongshu, Douyin).
+vendor:
+  name: Agent Reach Cloud
+  domains:
+  - agent-reach.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agent-reach.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agent-reach.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

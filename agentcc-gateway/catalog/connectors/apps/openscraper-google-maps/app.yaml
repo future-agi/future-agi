@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: openscraper-google-maps
+version: 1.0.0
+name: OpenScraper Google Maps
+description: Google Maps places, verified emails and reviews in your AI. Excel or CSV export, no Google API key.
+vendor:
+  name: OpenScraper Google Maps
+  domains:
+  - openscraper.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://openscraper.ai/google-maps-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://openscraper.ai/google-maps-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

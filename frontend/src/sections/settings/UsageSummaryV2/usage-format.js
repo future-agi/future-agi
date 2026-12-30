@@ -2,12 +2,20 @@
 
 import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 
-import { sharedAllowanceFor } from "./statement-families";
+import { isDollarUnit } from "../billingUnits";
+import { isIncludedAtNoCharge, sharedAllowanceFor } from "./statement-families";
 
+/** "Above 1,000,000 requests" for the server's "Above 1000000 request". */
 export function readableTierRange(range, unit) {
   return String(range ?? "")
     .split(" ")
-    .map((word) => (word === unit ? formatUsageUnit(unit) : word))
+    .map((word) => {
+      if (unit && word === unit) return formatUsageUnit(unit);
+      if (unit && word === `(${unit})`) return `(${formatUsageUnit(unit)})`;
+      return /^\d{4,}$/.test(word)
+        ? Number(word).toLocaleString("en-US")
+        : word;
+    })
     .join(" ");
 }
 
@@ -91,6 +99,12 @@ export function formatUsage(value, unit, options) {
  */
 export function meterQuantity(value, unit) {
   const quantity = Number(value || 0);
+  if (isDollarUnit(unit)) {
+    return quantity.toLocaleString("en-US", {
+      style: "currency",
+      currency: "USD",
+    });
+  }
   if (/^credits?$/i.test(unit || "") && !Number.isInteger(quantity)) {
     const cents = quantity.toLocaleString("en-US", {
       minimumFractionDigits: 2,
@@ -105,11 +119,14 @@ export function meterQuantity(value, unit) {
 
 /** What of a meter is free, and what is billed where that is known. */
 export function allowanceText(dim, periodMonthCount = 1) {
+  if (isIncludedAtNoCharge(dim)) return "Included at no charge";
   const allowance = Number(dim.free_allowance || 0);
   if (!(allowance > 0)) return "";
   const unit = dim.display_unit;
   const free = `${meterQuantity(allowance, unit)} free`;
-  const each = periodMonthCount > 1 ? " each month" : "";
+  // A free amount of the Developer plan can be there once and for all.
+  const isOnce = dim.free_period === "once";
+  const each = periodMonthCount > 1 && !isOnce ? " each month" : "";
   const shared = sharedAllowanceFor(dim.key);
   // How much of a shared allowance this meter took is not in the reply.
   if (shared) return `${free}${each}, shared by ${shared.label}`;

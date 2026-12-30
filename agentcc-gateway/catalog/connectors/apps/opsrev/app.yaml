@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: opsrev
+version: 1.0.0
+name: OpsRev Roofing AI
+description: Connect roofing jobs, estimates, measurements, proposals, and field photos to AI assistants.
+vendor:
+  name: OpsRev Roofing AI
+  domains:
+  - opsrev.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://roofing-mcp.opsrev.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://roofing-mcp.opsrev.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

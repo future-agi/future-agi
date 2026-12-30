@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: coingecko
+version: 1.0.0
+name: CoinGecko
+description: Query live cryptocurrency prices, market caps, trending coins, and market data.
+vendor:
+  name: CoinGecko
+  domains:
+  - coingecko.com
+eeCategory: data
+group: other
+categories:
+- finance
+- crypto
+- data
+tags:
+- crypto
+- markets
+- prices
+docsUrl: https://docs.coingecko.com/docs/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.coingecko.com/docs/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

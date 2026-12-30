@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bazi-ziwei-chinese-astrology
+version: 1.0.0
+name: 'Multifate: BaZi, ZiWei (Zi Wei Dou Shu) & Chinese.'
+description: Deterministic BaZi (Four Pillars), ZiWei (Zi Wei Dou Shu) & Da Liu Ren Chinese astrology charts.
+vendor:
+  name: 'Multifate: BaZi, ZiWei (Zi Wei Dou Shu) & Chinese.'
+  domains:
+  - multifate.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://multifate.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://multifate.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

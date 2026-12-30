@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eventsend
+version: 1.0.0
+name: EventSend
+description: Ask your AI about your product's events, delivery health and usage
+vendor:
+  name: EventSend
+  domains:
+  - eventsend.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://eventsend.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eventsend.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

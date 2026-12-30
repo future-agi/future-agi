@@ -33,7 +33,6 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
-import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
@@ -82,13 +81,7 @@ import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
 
-// Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
-// whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
-// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
-const POOL_POLICY_PUT_AVAILABLE = false;
 const POLICY_SWITCH_SX = { m: 0, ml: "-7px", minHeight: 28 };
-const POOL_POLICY_UNAVAILABLE_TOOLTIP =
-  "Unavailable until backend gateway supports PUT /account-pools/policy";
 
 // Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
@@ -785,89 +778,65 @@ export default function AccountPoolsPanel({
             sx={{ rowGap: 1.5, columnGap: 2.5 }}
           >
             <Stack direction="row" spacing={1} alignItems="center">
-              <Tooltip
-                title={
-                  POOL_POLICY_PUT_AVAILABLE
-                    ? ""
-                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
-                }
+              <TextField
+                select
+                size="small"
+                label="Balancing strategy"
+                value={strategy}
+                disabled={!canEdit || isBusy("policy")}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const match = strategyOptions.find((o) => o.id === next);
+                  handlePolicyPatch(
+                    { strategy: next },
+                    `Balancing set to ${match?.label || next}`,
+                  );
+                }}
+                SelectProps={{
+                  inputProps: {
+                    "aria-label": "Balancing strategy",
+                    "data-testid": "pool-strategy-select",
+                  },
+                }}
+                sx={{ minWidth: 220 }}
               >
-                <Box component="span" sx={{ display: "inline-flex" }}>
-                  <TextField
-                    select
-                    size="small"
-                    label="Balancing strategy"
-                    value={strategy}
-                    disabled={
-                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
-                    }
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      const match = strategyOptions.find((o) => o.id === next);
-                      handlePolicyPatch(
-                        { strategy: next },
-                        `Balancing set to ${match?.label || next}`,
-                      );
-                    }}
-                    SelectProps={{
-                      inputProps: {
-                        "aria-label": "Balancing strategy",
-                        "data-testid": "pool-strategy-select",
-                      },
-                    }}
-                    sx={{ minWidth: 220 }}
-                  >
-                    {strategyOptions.map((opt) => (
-                      <MenuItem key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Box>
-              </Tooltip>
+                {strategyOptions.map((opt) => (
+                  <MenuItem key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Stack>
 
-            <Tooltip
-              title={
-                POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
-              }
-            >
-              <Box component="span" sx={{ display: "inline-flex" }}>
-                <FormControlLabel
-                  sx={POLICY_SWITCH_SX}
-                  control={
-                    <Switch
-                      size="small"
-                      checked={Boolean(fallbackToByok)}
-                      disabled={
-                        !POOL_POLICY_PUT_AVAILABLE ||
-                        !canEdit ||
-                        isBusy("policy")
-                      }
-                      onChange={(e) =>
-                        handlePolicyPatch(
-                          { fallback_to_byok: e.target.checked },
-                          e.target.checked
-                            ? "BYOK & Credits fallback enabled"
-                            : "BYOK & Credits fallback disabled",
-                        )
-                      }
-                      inputProps={{
-                        "aria-label":
-                          "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
-                        "data-testid": "byok-fallback-toggle",
-                      }}
-                    />
+            <FormControlLabel
+              sx={POLICY_SWITCH_SX}
+              control={
+                <Switch
+                  size="small"
+                  checked={Boolean(fallbackToByok)}
+                  disabled={!canEdit || isBusy("policy")}
+                  onChange={(e) =>
+                    handlePolicyPatch(
+                      { fallback_to_byok: e.target.checked },
+                      e.target.checked
+                        ? "BYOK & Credits fallback enabled"
+                        : "BYOK & Credits fallback disabled",
+                    )
                   }
-                  label={
-                    <Typography variant="s3" color="text.secondary">
-                      Fall back to Providers (BYOK) / Credits when OAuth
-                      accounts hit rate limits
-                    </Typography>
-                  }
+                  inputProps={{
+                    "aria-label":
+                      "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
+                    "data-testid": "byok-fallback-toggle",
+                  }}
                 />
-              </Box>
-            </Tooltip>
+              }
+              label={
+                <Typography variant="s3" color="text.secondary">
+                  Fall back to Providers (BYOK) / Credits when OAuth accounts
+                  hit rate limits
+                </Typography>
+              }
+            />
 
             <FormControlLabel
               sx={POLICY_SWITCH_SX}

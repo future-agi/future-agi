@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: insightfulmcp-microsoft-ads
+version: 1.0.0
+name: Microsoft Ads MCP by InsightfulPipe
+description: Hosted Microsoft Ads MCP server, with each action switched on or off per account.
+vendor:
+  name: Microsoft Ads MCP by InsightfulPipe
+  domains:
+  - insightfulmcp.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://insightfulpipe.com/mcp-servers/microsoft-ads
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://insightfulpipe.com/mcp-servers/microsoft-ads
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

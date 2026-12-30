@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rankconsole
+version: 1.0.0
+name: RankConsole
+description: 'Google, Maps and AI answer rankings for a business: competitors, gaps and fixes for your agent.'
+vendor:
+  name: RankConsole
+  domains:
+  - rankconsole.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://rankconsole.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rankconsole.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

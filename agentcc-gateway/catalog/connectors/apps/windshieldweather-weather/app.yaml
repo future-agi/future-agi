@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: windshieldweather-weather
+version: 1.0.0
+name: Windshield Weather
+description: Weather forecasts along driving routes and highways.
+vendor:
+  name: Windshield Weather
+  domains:
+  - windshieldweather.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://windshieldweather.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://windshieldweather.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

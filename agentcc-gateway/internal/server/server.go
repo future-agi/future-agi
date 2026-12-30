@@ -683,6 +683,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		// The submitting request handed its pooled-account quota reservation to
+		// this job, which holds it until it ends, however it ends.
+		defer handlers.releaseAccountPoolReservation(rc)
 		stripEdgeRevalidation(rc.Metadata)
 		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
 			ident := (&auth.APIKey{

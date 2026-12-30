@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentgrid
+version: 1.0.0
+name: Agent Grid
+description: Shared workspace for humans and agents to create, edit, and share live apps, docs, and files.
+vendor:
+  name: Agent Grid
+  domains:
+  - agentgrid.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://agentgrid.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentgrid.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

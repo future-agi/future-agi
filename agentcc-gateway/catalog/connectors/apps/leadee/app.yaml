@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: leadee
+version: 1.0.0
+name: Leadee
+description: 'SEO + GEO for AI agents: audit pages, track AI visibility, get prioritized fixes, re-measure.'
+vendor:
+  name: Leadee
+  domains:
+  - leadee.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://leadee.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://leadee.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
