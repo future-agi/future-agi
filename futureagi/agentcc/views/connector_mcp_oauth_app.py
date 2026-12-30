@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog_oauth as catalog
@@ -148,6 +149,10 @@ class _OAuthAppBaseView(APIView):
         permissions = list(super().get_permissions())
         if self.request.method != "GET":
             permissions.append(IsOrgGatewayAdmin())
+        # Configuring an app stores the organization's OAuth client, and
+        # discovery calls out to the provider: neither is open to support.
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
         return permissions
 
     def get_throttles(self):

@@ -3,7 +3,9 @@
 from rest_framework import serializers
 
 from model_hub.services.http_experiment_source import (
+    REDACTED_CREDENTIAL,
     VARIABLE,
+    holds_literal_credential,
     path_tokens,
 )
 from tfc.utils.serializer_fields import JsonValueField
@@ -35,6 +37,9 @@ class HttpExperimentHeaderSerializer(_HttpStrictSerializer):
 
     def validate(self, data):
         refs = [data[key] for key in ("secret", "secret_ref") if data.get(key)]
+        if refs and data.get("value") == REDACTED_CREDENTIAL:
+            # The secret picked for this header replaces its hidden value.
+            data.pop("value")
         if len(set(refs)) > 1 or (refs and data.get("value")):
             raise serializers.ValidationError(
                 "Choose one header value or secret reference."
@@ -58,6 +63,10 @@ class HttpExperimentHeaderSerializer(_HttpStrictSerializer):
         }:
             raise serializers.ValidationError(
                 "This header is managed by the HTTP transport."
+            )
+        if holds_literal_credential({"http": {"headers": [data]}}):
+            raise serializers.ValidationError(
+                "This header carries a credential. Pick a workspace secret for it."
             )
         return data
 
@@ -195,6 +204,12 @@ class HttpExperimentSettingsSerializer(_HttpStrictSerializer):
             raise serializers.ValidationError(
                 "Use a public HTTP(S) URL with a fixed host and no embedded credentials."
             )
+        if holds_literal_credential({"http": {"url": value}}):
+            raise serializers.ValidationError(
+                "Remove the credential from the URL query. "
+                "Send it in a header that uses a workspace secret.",
+                code="credential_query",
+            )
         return value
 
     def validate_output_path(self, value):
@@ -269,6 +284,20 @@ class HttpExperimentEntrySerializer(_HttpStrictSerializer):
                     "Use a column reference, a text constant, or an explicit empty value."
                 )
         return value
+
+    def validate(self, data):
+        # The URL and headers are checked on their own; a constant needs both
+        # the mapping and the URL that sends it.
+        if data.get("http") and holds_literal_credential(data):
+            raise serializers.ValidationError(
+                {
+                    "variable_mapping": (
+                        "A text constant cannot fill a credential in the URL query. "
+                        "Send it in a header that uses a workspace secret."
+                    )
+                }
+            )
+        return data
 
 
 class HarnessLimitsSerializer(_HttpStrictSerializer):

@@ -59,6 +59,62 @@ describe("MonthlyCreditsLeft", () => {
     ).toHaveAttribute("href", "/dashboard/settings/billing");
   });
 
+  const ONCE = {
+    grant_cadence: "one_time",
+    left_in_month_usd: 1000,
+    // The credit outlasts the programme, for the bill of its last month.
+    expires_at: "2028-01-06T00:00:00+00:00",
+  };
+  const MONTHLY = { grant_cadence: "monthly", left_in_month_usd: 20 };
+  const STARTUP = { plan_key: "startup", contract_end_date: "2027-12-01" };
+
+  it.each([
+    [
+      "a startup's one-time credit, until its programme ends",
+      [ONCE],
+      STARTUP,
+      "Startup credit: $1,000.00 left until Dec 1, 2027",
+    ],
+    [
+      "a one-time credit that ends before the contract",
+      [{ ...ONCE, expires_at: "2027-06-01T00:00:00+00:00" }],
+      { plan_key: "enterprise", contract_end_date: "2027-12-01" },
+      "One-time credit: $1,000.00 left until Jun 1, 2027",
+    ],
+    [
+      "a one-time credit without an end",
+      [{ ...ONCE, expires_at: null }],
+      null,
+      "One-time credit: $1,000.00 left",
+    ],
+    [
+      "one-time credits with different ends",
+      [ONCE, { ...ONCE, expires_at: null }],
+      null,
+      "One-time credit: $1,000.00 left",
+    ],
+    [
+      "one-time and monthly credits together",
+      [ONCE, MONTHLY],
+      STARTUP,
+      "Credits: $1,000.00 left",
+    ],
+    [
+      "a startup's monthly credits",
+      [MONTHLY],
+      STARTUP,
+      "Monthly credits: $1,000.00 left for January",
+    ],
+  ])("names %s", (_, grants, contract, text) => {
+    render(
+      <MonthlyCreditsLeft
+        credits={{ month: "2027-01", left_in_month_usd: 1000, grants }}
+        contract={contract}
+      />,
+    );
+    expect(screen.getByTestId("usage-monthly-credits").textContent).toBe(text);
+  });
+
   it("says nothing when the server does not know it", () => {
     render(<MonthlyCreditsLeft credits={{ total_remaining_usd: 20 }} />);
     expect(screen.queryByTestId("usage-monthly-credits")).toBeNull();

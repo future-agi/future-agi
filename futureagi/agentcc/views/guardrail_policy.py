@@ -6,9 +6,10 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
@@ -52,6 +53,14 @@ class AgentccGuardrailPolicyViewSet(
     serializer_class = AgentccGuardrailPolicySerializer
     queryset = AgentccGuardrailPolicy.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read guardrail policies, not change or sync them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:

@@ -588,6 +588,12 @@ def _is_ready_k2_rest_oauth(
         return False
     if rest_runtime_configured is False:
         return False
+    app_id = str(provider.get("app") or "").strip().lower()
+    from agentcc.services import connector_k2
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    if microsoft.blocked(provider, app_id=app_id):
+        return False
     gateway = provider.get("x-gateway")
     enablement = (
         gateway.get("connectionEnablement") if isinstance(gateway, Mapping) else None
@@ -599,13 +605,15 @@ def _is_ready_k2_rest_oauth(
     sources = oauth2.get("clientSources") if isinstance(oauth2, Mapping) else None
     if isinstance(sources, list) and sources and "platform" not in sources:
         return False
-    from agentcc.services import connector_k2
+    if microsoft.is_microsoft(provider, app_id=app_id) and (
+        not isinstance(sources, list) or "platform" not in sources
+    ):
+        return False
 
     if rest_runtime_configured is None and (
         connector_k2.rest_runtime_url() is None and connector_k2.runtime_url() is None
     ):
         return False
-    app_id = str(provider.get("app") or "").strip().lower()
     return provider_platform_client_installed(
         provider,
         app_id=app_id,
@@ -918,6 +926,10 @@ def classify_one_click_mode(
         return None
 
     if auth_kind in _OAUTH_AUTH_KINDS:
+        from agentcc.services import microsoft_connect_gate as microsoft
+
+        if microsoft.blocked(provider, app_id=app_id):
+            return None
         upstream_on = (
             upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
         )

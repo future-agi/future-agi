@@ -565,15 +565,13 @@ class CreateScenarioView(APIView):
                 "agent_definition_version_id"
             )
             if agent_definition_version_id:
-                try:
-                    agent_version = AgentVersion.objects.get(
-                        id=agent_definition_version_id,
-                        agent_definition=agent_definition,
-                        organization=_request_organization(request),
-                        deleted=False,
-                    )
-                except AgentVersion.DoesNotExist:
-                    agent_version = None
+                # A miss stops the request: the id must not reach the workflow.
+                agent_version = AgentVersion.objects.get(
+                    id=agent_definition_version_id,
+                    agent_definition=agent_definition,
+                    organization=_request_organization(request),
+                    deleted=False,
+                )
 
             agent_prompt = generate_simulator_agent_prompt(
                 agent_version=agent_version, agent_definition=agent_definition

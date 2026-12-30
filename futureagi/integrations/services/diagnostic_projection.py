@@ -56,6 +56,28 @@ CONTINUES_NOTE = re.compile(
     r"Backfill in progress: [0-9]{1,12} page\(s\) completed, "
     r"continuing on next sync\."
 )
+# Traces a Langfuse sync could not import: those the next sync tries again, and
+# those it gave up on (integrations/temporal/activities.py
+# _failed_traces_message). They carry a count only.
+RETRIED_TRACES_NOTE = re.compile(
+    r"(?:1 trace was not imported\. The next sync tries it again\.|"
+    r"[0-9]{1,12} traces were not imported\. The next sync tries them again\.)"
+)
+SKIPPED_TRACES_NOTE = re.compile(
+    r"(?:1 trace could not be imported and is skipped\.|"
+    r"[0-9]{1,12} traces could not be imported and are skipped\.)"
+)
+# What one Langfuse sync can say, in the order it says it. Each part may be
+# missing.
+_IMPORT_NOTES = (
+    CONTINUES_NOTE,
+    RETRIED_TRACES_NOTE,
+    SKIPPED_TRACES_NOTE,
+    REFUSED_NOTE,
+)
+IMPORT_NOTE = re.compile(
+    "".join(f"(?:{note.pattern}(?: |$))?" for note in _IMPORT_NOTES)
+)
 
 
 def public_host(value: str) -> str:
@@ -86,8 +108,7 @@ def public_sync_message(log) -> str | None:
     if (
         raw_str in FIXED_NOTES
         or SKIPPED_NOTE.fullmatch(raw_str)
-        or REFUSED_NOTE.fullmatch(raw_str)
-        or CONTINUES_NOTE.fullmatch(raw_str)
+        or IMPORT_NOTE.fullmatch(raw_str)
     ):
         return raw_str
     details = safe_details(log.error_details)
@@ -130,7 +151,7 @@ def stopped_import_sentence(connection, log) -> str:
 
 def public_status_message(connection) -> str | None:
     raw = connection.status_message
-    if not raw or raw in FIXED_NOTES or CONTINUES_NOTE.fullmatch(raw):
+    if not raw or raw in FIXED_NOTES or IMPORT_NOTE.fullmatch(raw):
         return str(raw) if raw is not None else None
     latest = getattr(connection, "latest_sync_log", None)
     log = latest[0] if latest else None

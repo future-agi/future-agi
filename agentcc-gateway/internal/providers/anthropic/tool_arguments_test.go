@@ -37,8 +37,8 @@ func TestChatCompletion_ReplayToolArguments(t *testing.T) {
 					http.Error(w, "invalid replay", http.StatusBadRequest)
 					return
 				}
-				if len(req.Messages) != 4 {
-					t.Errorf("messages = %d, want 4", len(req.Messages))
+				if len(req.Messages) != 3 {
+					t.Errorf("messages = %d, want 3", len(req.Messages))
 					http.Error(w, "missing messages", http.StatusBadRequest)
 					return
 				}
@@ -59,14 +59,12 @@ func TestChatCompletion_ReplayToolArguments(t *testing.T) {
 				if blocks[2].Type != "tool_use" || blocks[2].ID != "call_lookup" || blocks[2].Name != "lookup" || string(blocks[2].Input) != `{"value":7,"nested":{"enabled":true}}` {
 					t.Errorf("valid tool_use was not preserved: %+v, input = %s", blocks[2], blocks[2].Input)
 				}
-				for i, id := range []string{"call_ping", "call_lookup"} {
-					msg := req.Messages[i+2]
-					var results []anthropicContentBlock
-					if err := json.Unmarshal(msg.Content, &results); err != nil || len(results) != 1 {
-						t.Errorf("tool result = %s, want one block (error: %v)", msg.Content, err)
-					} else if msg.Role != "user" || results[0].Type != "tool_result" || results[0].ToolUseID != id {
-						t.Errorf("tool result ID was not preserved: %+v, want %s", results, id)
-					}
+				msg := req.Messages[2]
+				var results []anthropicContentBlock
+				if err := json.Unmarshal(msg.Content, &results); err != nil || len(results) != 2 {
+					t.Errorf("tool results = %s, want two blocks (error: %v)", msg.Content, err)
+				} else if msg.Role != "user" || results[0].Type != "tool_result" || results[0].ToolUseID != "call_ping" || results[1].Type != "tool_result" || results[1].ToolUseID != "call_lookup" {
+					t.Errorf("tool result IDs were not preserved: %+v", results)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(anthropicResponse{

@@ -1,0 +1,51 @@
+schema: connector-manifest/v1#provider
+app: frankfurter-fx
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/frankfurter-fx/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: none
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://api.frankfurter.dev/v1/openapi.json
+    format: openapi-3
+    sha256: 5adc98b98802814722ef90c5aa904524daffe77ac1aaea8e458746e05f86508a
+    licence: Vendor API specification at frankfurter.dev
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.frankfurter.dev/v1/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

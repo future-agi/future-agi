@@ -13,11 +13,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
+from django.conf import settings
+
 from agentcc.services import mcp_safe_fetch
 from agentcc.services.mcp_credentials import origin_of
 
 METADATA_LIMIT = 256 * 1024
 DISCOVERY_TIMEOUT_SECONDS = 8.0
+CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CONFIDENTIAL_AUTH_METHODS = ("client_secret_basic", "client_secret_post")
 _CANONICAL_PORT = re.compile(r"^[1-9][0-9]{0,4}$")
 _HEX_LABEL = re.compile(r"^0x[0-9a-f]+$")
@@ -50,6 +53,19 @@ class Discovery:
     authorize_params: tuple[tuple[str, str], ...] = ()
 
 
+def callback_url() -> str:
+    """Return the canonical redirect URI shared by upstream MCP OAuth flows."""
+    for attr in ("AGENTCC_MCP_CONNECT_CALLBACK_URL", "AGENTCC_MCP_OAUTH_CALLBACK_URL"):
+        raw = getattr(settings, attr, None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    for attr in ("BASE_URL", "BACKEND_URL", "SITE_URL"):
+        raw = getattr(settings, attr, None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().rstrip("/") + CALLBACK_PATH
+    return f"https://api.futureagi.com{CALLBACK_PATH}"
+
+
 def registration_host(url: object) -> str | None:
     """Return the lowercase host (and explicit port) of a registration endpoint."""
     if not isinstance(url, str) or not url:
@@ -74,18 +90,46 @@ def confidential_auth_method(auth_methods: tuple[str, ...] | None) -> str | None
 
 
 def discover(server_url: str) -> Discovery:
-    """Discover and validate OAuth protected-resource and AS metadata for server_url."""
-    prm, from_root = _protected_resource(server_url)
-    resource = prm.get("resource")
-    if not isinstance(resource, str) or not _resource_covers(
-        resource, server_url, from_root
-    ):
-        raise _discovery("the server's resource metadata names another resource")
-    servers = prm.get("authorization_servers")
-    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
-        raise _discovery("the server's resource metadata names no authorization server")
-    issuer = servers[0]
-    meta = _authorization_server(issuer)
+    """Discover OAuth metadata, falling back to AS discovery when PRM is absent."""
+    resource: str = server_url
+    resource_scopes: tuple[str, ...] = ()
+    servers: list[object] = []
+    try:
+        prm, from_root = _protected_resource(server_url)
+    except ConnectRefused as exc:
+        if str(exc) != "the server publishes no protected-resource metadata":
+            raise
+        parts = urlsplit(server_url)
+        origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+        meta = _authorization_server(origin)
+        servers = [meta.get("issuer") or origin]
+        from_root = False
+    else:
+        resource_value = prm.get("resource")
+        if not isinstance(resource_value, str) or not _resource_covers(
+            resource_value, server_url, from_root
+        ):
+            raise _discovery("the server's resource metadata names another resource")
+        resource = resource_value
+        scopes = prm.get("scopes_supported")
+        resource_scopes = (
+            tuple(s for s in scopes if isinstance(s, str))
+            if isinstance(scopes, list)
+            else ()
+        )
+        raw_servers = prm.get("authorization_servers")
+        if (
+            not isinstance(raw_servers, list)
+            or not raw_servers
+            or not isinstance(raw_servers[0], str)
+        ):
+            raise _discovery(
+                "the server's resource metadata names no authorization server"
+            )
+        servers = raw_servers
+        issuer = raw_servers[0]
+        meta = _authorization_server(issuer)
+    issuer = str(servers[0])
     issuer_val = meta.get("issuer")
     if not isinstance(issuer_val, str) or issuer_val.rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
@@ -94,7 +138,6 @@ def discover(server_url: str) -> Discovery:
         raise _discovery("the authorization server does not support PKCE S256")
     authorize = endpoint_of(meta, "authorization_endpoint", issuer, required=True)
     token = endpoint_of(meta, "token_endpoint", issuer, required=True)
-    scopes = prm.get("scopes_supported")
     auth_methods = meta.get("token_endpoint_auth_methods_supported")
     return Discovery(
         issuer=issuer_val,
@@ -105,9 +148,7 @@ def discover(server_url: str) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=tuple(s for s in scopes if isinstance(s, str))
-        if isinstance(scopes, list)
-        else (),
+        scopes=resource_scopes,
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,
@@ -273,13 +314,12 @@ def _metadata(url: str) -> dict[str, object] | None:
     return body if isinstance(body, dict) else None
 
 
-def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
+def _resource_covers(resource: str, server_url: str, from_root: bool = False) -> bool:
+    del from_root
     if origin_of(resource) != origin_of(server_url):
         return False
     resource_path = urlsplit(resource).path.rstrip("/")
     server_path = urlsplit(server_url).path.rstrip("/")
     if resource_path == server_path:
         return True
-    return from_root and (
-        not resource_path or server_path.startswith(resource_path + "/")
-    )
+    return not resource_path or server_path.startswith(resource_path + "/")

@@ -1687,7 +1687,10 @@ export default function UsageSummaryV2({ credits = null }) {
           )}
           {!isRange && (
             <>
-              <MonthlyCreditsLeft credits={overview.scoped_credits} />
+              <MonthlyCreditsLeft
+                credits={overview.scoped_credits}
+                contract={overview.custom_contract}
+              />
               <CreditBalance
                 summary={credits}
                 setAsideUsd={appliedCredits(overview).balance}

@@ -309,20 +309,22 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return p.refusal(resp, respBody)
 	}
+	models.MarkStreamAccepted(ctx)
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var sawFinishReason, sawOutput bool
+	var end common.StreamEnd
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			return nil
 		}
@@ -353,6 +355,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 				models.ErrorTypeAttr(err), "provider", p.id)
 			continue
 		}
+		end.Sees(&chunk)
 		for _, c := range chunk.Choices {
 			if c.FinishReason != nil && *c.FinishReason != "" {
 				sawFinishReason = true
@@ -374,12 +377,12 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() == nil {
+		if end.ReadFailed(ctx, err) {
 			return common.ReadError(err, 0, "stream read")
 		}
 		return nil
 	}
-	if ctx.Err() == nil && sawOutput && !sawFinishReason {
+	if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
 		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 	}
 	return nil

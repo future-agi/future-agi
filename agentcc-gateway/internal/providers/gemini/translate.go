@@ -561,7 +561,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	var systemParts []geminiPart
 	leadingSystem := true
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)
 				if text != "" {
@@ -699,6 +699,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// thinking part does not commit the SSE stream early and disable retries.
 	includeThoughts := !(req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model))
 	if tc := buildThinkingConfig(req.Extra, includeThoughts); tc != nil {
+		fitLevel(tc, model, false)
 		gc.ThinkingConfig = tc
 	}
 
@@ -762,13 +763,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // buildThinkingConfig derives a Gemini thinkingConfig from the opt-in request
 // extras. Returns nil when the caller did not request thinking, leaving other
 // Gemini traffic untouched. `thinking_budget` (int) maps to thinkingBudget;
-// `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel.
+// `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel; a
+// canonical `thinking` object ({type, budget_tokens}) is honored when neither
+// direct field is set. A zero budget always forces includeThoughts=false because
+// Gemini rejects budget=0 combined with includeThoughts=true.
 func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
 	tc := &geminiThinkingConfig{IncludeThoughts: includeThoughts}
 	set := false
+	exclude := false
 	if raw, ok := extra["thinking_budget"]; ok {
 		var n int
 		if err := json.Unmarshal(raw, &n); err == nil {
@@ -783,8 +788,70 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 			set = true
 		}
 	}
+	// The canonical reasoning object carries the same effort knob and an
+	// optional exclude flag used by Responses clients to suppress summaries.
+	if raw, ok := extra["reasoning"]; ok && tc.ThinkingBudget == nil && tc.ThinkingLevel == "" {
+		var obj struct {
+			Effort  string `json:"effort"`
+			Exclude *bool  `json:"exclude"`
+		}
+		if err := json.Unmarshal(raw, &obj); err == nil {
+			if obj.Effort != "" {
+				tc.ThinkingLevel = strings.ToLower(obj.Effort)
+				set = true
+			}
+			if obj.Exclude != nil {
+				exclude = *obj.Exclude
+				if set || exclude {
+					set = true
+				}
+			}
+		}
+	}
+	if !set {
+		if raw, ok := extra["thinking"]; ok {
+			var obj struct {
+				Type         string `json:"type"`
+				BudgetTokens *int   `json:"budget_tokens"`
+			}
+			if err := json.Unmarshal(raw, &obj); err == nil {
+				switch strings.ToLower(strings.TrimSpace(obj.Type)) {
+				case "disabled":
+					tc.ThinkingLevel = "none"
+					tc.IncludeThoughts = false
+					tc.ThinkingBudget = nil
+					set = true
+				case "enabled":
+					tc.ThinkingBudget = nil
+					if obj.BudgetTokens == nil {
+						tc.ThinkingLevel = "medium"
+					} else if *obj.BudgetTokens <= 0 {
+						tc.ThinkingLevel = "none"
+						tc.IncludeThoughts = false
+					} else if *obj.BudgetTokens <= 2048 {
+						tc.ThinkingLevel = "low"
+					} else if *obj.BudgetTokens <= 12288 {
+						tc.ThinkingLevel = "medium"
+					} else {
+						tc.ThinkingLevel = "high"
+					}
+					set = true
+				case "adaptive":
+					tc.ThinkingLevel = "medium"
+					tc.ThinkingBudget = nil
+					set = true
+				}
+			}
+		}
+	}
 	if !set {
 		return nil
+	}
+	if tc.ThinkingBudget != nil && *tc.ThinkingBudget == 0 {
+		tc.IncludeThoughts = false
+	}
+	if exclude {
+		tc.IncludeThoughts = false
 	}
 	return tc
 }
@@ -1472,7 +1539,7 @@ func mapRoleToGemini(role string) string {
 	switch role {
 	case "assistant":
 		return "model"
-	case "user":
+	case "user", "developer":
 		return "user"
 	default:
 		return role

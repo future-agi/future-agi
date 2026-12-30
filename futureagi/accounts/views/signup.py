@@ -2417,6 +2417,7 @@ def update_user(request):
         lock_member_role_rows,
         locked_org_level,
     )
+    from tfc.utils.audit import log_audit
     from tfc.utils.error_codes import get_error_message
     from tracer.services.derived_metrics.pg_response_hooks import (
         cooperative_pg_response_writer,
@@ -2425,6 +2426,7 @@ def update_user(request):
     _gm = GeneralMethods()
     data = request.validated_data
     current_org = getattr(request, "organization", None) or request.user.organization
+    role_changes: dict[str, object] | None = None
 
     try:
         user = User.objects.get(
@@ -2442,7 +2444,7 @@ def update_user(request):
             actor_id=request.user.pk,
             target_user_id=user.pk,
             lock_invites=False,
-            lock_seats=False,
+            lock_seats="organization_role" in data,
             include_owner_rows="organization_role" in data,
         )
         if not locked.active_by_id.get(request.user.pk):
@@ -2478,6 +2480,10 @@ def update_user(request):
             ):
                 return _gm.bad_request("Cannot demote the last owner.")
 
+            # The level this change replaces, read under the locks.
+            user.refresh_from_db(fields=["organization_role"])
+            old_level = locked_org_level(user, current_org, locked.org_memberships)
+
             # ``user`` is looked up in this organization above, so
             # User.organization_role here describes this organization.
             user.organization_role = data["organization_role"]
@@ -2491,11 +2497,45 @@ def update_user(request):
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
             if new_level is not None:
-                OrganizationMembership.objects.filter(
+                updated = OrganizationMembership.objects.filter(
                     user=user,
                     organization=user.organization,
                     is_active=True,
                 ).update(level=new_level, role=Level.to_org_string(new_level))
+                # An account with no membership row holds its role in the legacy
+                # field. A deactivated member's row, seats and level stay as is.
+                if updated or not any(
+                    row.user_id == user.pk for row in locked.org_memberships
+                ):
+                    role_changes = {"org_level": {"old": old_level, "new": new_level}}
+                    # Leaving Admin/Owner lowers each of the member's seats in
+                    # this organization to at most the new role's workspace
+                    # level, as the other role endpoints do. The locked seats
+                    # belong to this organization only.
+                    seat_level = Level.get_default_ws_level(new_level)
+                    seats_to_lower = [
+                        seat
+                        for seat in locked.workspace_seats
+                        if old_level >= Level.ADMIN > new_level
+                        and seat.user_id == user.pk
+                        and seat.level_or_legacy > seat_level
+                    ]
+                    for seat in seats_to_lower:
+                        seat.level = seat_level
+                        seat.role = Level.to_ws_role(seat_level)
+                        seat.save(update_fields=["level", "role", "updated_at"])
+                    if seats_to_lower:
+                        role_changes["lowered_workspaces"] = len(seats_to_lower)
+
+    if role_changes is not None:
+        log_audit(
+            organization=current_org,
+            action="member.role_updated",
+            scope="organization",
+            target_id=user.pk,
+            changes=role_changes,
+            actor=request.user,
+        )
 
     return _gm.success_response("User updated successfully.")
 

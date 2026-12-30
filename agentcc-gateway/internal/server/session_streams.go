@@ -11,9 +11,10 @@ import (
 
 // sessionStreamRoutes are the GET routes that keep their connection open for
 // a whole session: the speech vendor WebSocket relays, the MCP endpoint's SSE
-// stream and, with virtual servers on, each virtual server's SSE stream
-// (GET {endpoint}/v/{vs_id}). middleware.MaxInFlight does not count them, so
-// one tenant's open sessions never take the slots of ordinary requests.
+// streams (GET {endpoint} and GET {endpoint}/sse) and, with virtual servers
+// on, each virtual server's SSE stream (GET {endpoint}/v/{vs_id}).
+// middleware.MaxInFlight does not count them, so one tenant's open sessions
+// never take the slots of ordinary requests.
 //
 // /v1/realtime is not listed: its session tracker already caps each org's
 // sessions, so it stays under the request gate. POST and DELETE on the MCP
@@ -34,6 +35,7 @@ func newSessionStreamRoutes(cfg *config.Config) sessionStreamRoutes {
 	if cfg.MCP.Enabled {
 		endpoint := httppath.Canonical(mcpEndpoint(cfg))
 		s.paths[endpoint] = struct{}{}
+		s.paths[httppath.Canonical(strings.TrimSuffix(endpoint, "/")+"/sse")] = struct{}{}
 		if cfg.MCP.VirtualServersEnabled {
 			s.vsPrefix = strings.TrimSuffix(endpoint, "/") + "/v/"
 		}

@@ -1534,7 +1534,7 @@ func TestServerDormantDefaultsIdenticalToDev(t *testing.T) {
 	if dev.RawQuery != dormant.RawQuery {
 		t.Fatalf("insert URL changed: %q vs %q", dormant.RawQuery, dev.RawQuery)
 	}
-	if dev.RawQuery != "database=default&query=INSERT+INTO+spans+FORMAT+JSONEachRow&async_insert=0" {
+	if dev.RawQuery != "database=default&query=INSERT+INTO+spans+FORMAT+JSONEachRow&async_insert=0&type_json_skip_duplicated_paths=1" {
 		t.Fatalf("dev insert URL changed: %q", dev.RawQuery)
 	}
 	strip := func(rows []map[string]any) string {

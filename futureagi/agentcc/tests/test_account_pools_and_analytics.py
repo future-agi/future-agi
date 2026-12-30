@@ -102,7 +102,8 @@ def test_post_codex_oauth_account_normalizes_and_persists():
         resp = AccountPoolsCollectionView.as_view()(req)
     assert resp.status_code == 201
     sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
-    assert sent_body["provider"] == "openai-codex"
+    # A key that may use "openai" may use the account; the login keeps its kind.
+    assert sent_body["provider"] == "openai"
     assert sent_body["oauth_provider"] == "openai-codex"
     mock_persist.assert_called_once()
     assert mock_persist.call_args.args[:2] == ("org-1", "acc_codex_1")
@@ -938,13 +939,13 @@ def test_refresh_persists_only_models_reported_by_gateway():
 
 
 def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gateway():
-    def rec(account_id, creds, auth_type="oauth"):
+    def rec(account_id, creds, auth_type="oauth", scope="workspace"):
         return SimpleNamespace(
             gateway_account_id=account_id,
             provider="openai-codex",
             label=account_id,
             auth_type=auth_type,
-            scope="personal",
+            scope=scope,
             owner_user_id="u1",
             models_list=[],
             paused=False,
@@ -961,6 +962,8 @@ def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gatew
         rec("present", token),
         rec("no-creds", b""),
         rec("api", token, auth_type="api_key"),
+        # A member's own login is never replayed by an admin's visit.
+        rec("of-a-member", token, scope="personal"),
         rec("lost", token),
     ]
     client = MagicMock()
@@ -1168,7 +1171,7 @@ def test_explicit_user_models_preserved_separately_from_discovery_and_rehydrate(
         provider="openai-codex",
         label="Explicit Models Account",
         auth_type="oauth",
-        scope="personal",
+        scope="workspace",
         owner_user_id="user-1",
         models_list=["custom-user-model"],
         user_models=["custom-user-model"],

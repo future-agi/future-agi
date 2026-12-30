@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -41,6 +42,10 @@ func NativeError(status int, headers http.Header, body []byte, secrets ...string
 		e.Status = http.StatusBadGateway // a redirect, say: a host that does not serve the call
 	}
 	e.DetailCode = anthropicfmt.DetailCode(body)
+	if status == http.StatusBadRequest && strings.Contains(strings.ToLower(string(body)), "extra usage") {
+		e.Code = "anthropic_oauth_extra_usage_required"
+		e.DetailCode = e.Code
+	}
 	e.RetryAfter = headers.Get("Retry-After")
 	return e
 }

@@ -27,13 +27,19 @@ type carriage struct {
 
 	// models.ChatCompletionResponse.CallsWhole, of an answer that ended at its limit.
 	CallsWhole bool `json:"calls_whole,omitempty"`
+
+	// CachedDrops persists attempt-level translation drops (such as
+	// thinking_unsupported after a fallback to a model that drops thinking)
+	// so subsequent cache hits emit the same x-agentcc-translation-drops header.
+	CachedDrops []string `json:"cached_drops,omitempty"`
 }
 
 // withCarriage returns the copy of resp to store, marked when the attempt
-// used a translation route or left out a part. The field is always
-// rewritten here, so an upstream body that happens to carry the same key is
-// never taken for the gateway's mark. resp itself is not modified.
-func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, sent *models.SentForm) *models.ChatCompletionResponse {
+// used a translation route, left out a part, or recorded attempt-level
+// translation drops. The field is always rewritten here, so an upstream body
+// that happens to carry the same key is never taken for the gateway's mark.
+// resp itself is not modified.
+func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, sent *models.SentForm, cachedDrops ...[]string) *models.ChatCompletionResponse {
 	if resp == nil {
 		return nil
 	}
@@ -48,15 +54,24 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 	if sent != nil {
 		mark.LeftOut = sent.LeftOut
 	}
+	if len(cachedDrops) > 0 && len(cachedDrops[0]) > 0 {
+		for _, d := range cachedDrops[0] {
+			// Only persist fallback-derived thinking_unsupported; caller-dependent
+			// inbound drops (e.g. top_k_unsupported) are recomputed per request.
+			if d == "thinking_unsupported" && !slices.Contains(mark.CachedDrops, d) {
+				mark.CachedDrops = append(mark.CachedDrops, d)
+			}
+		}
+	}
 	if sent != nil && sent.Request != nil {
 		mark.Schema, mark.Tools, mark.Messages, mark.Settings = sent.Request.SchemaAsBefore, sent.Request.ToolsAsBefore, sent.Request.AsBefore, sent.Request.SettingsAsBefore
 		if mark.Schema && mark.Tools && mark.Messages && mark.Settings == models.AddsSettings {
-			mark = carriage{Route: route, Before: true, LeftOut: sent.LeftOut}
+			mark = carriage{Route: route, Before: true, LeftOut: sent.LeftOut, CachedDrops: mark.CachedDrops}
 		}
 	}
 	mark.CallsWhole = resp.CallsWhole && len(resp.Choices) > 0 && resp.Choices[0].FinishReason == "length"
 	switch {
-	case mark.CallsWhole || mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
+	case mark.CallsWhole || mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0 || len(mark.CachedDrops) > 0:
 		extra[carriageField], _ = json.Marshal(mark)
 	case route == models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
@@ -136,6 +151,15 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 		if slices.Contains(mark.LeftOut, models.ResultPicturesPart) {
 			sent = models.WithoutResultPictures(sent)
 		}
+	}
+	for _, d := range mark.CachedDrops {
+		if d == "" || slices.Contains(rc.TranslationDrops, d) {
+			continue
+		}
+		if d == "thinking_unsupported" && !rc.MessagesThinkingIntent.SentThinking {
+			continue
+		}
+		rc.TranslationDrops = append(rc.TranslationDrops, d)
 	}
 	rc.ChatRoute = mark.Route
 	drops := models.OmittedParams(mark.Route, sent)

@@ -19,7 +19,9 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
+    RequiresUserSignIn,
     refuse_org_api_key_change,
+    refuse_support_session,
 )
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
@@ -844,6 +846,13 @@ class WorkspaceManagementView(APIView):
     )
     def put(self, request, workspace_id=None, *args, **kwargs):
         """Update workspace details"""
+        # Whether production data may be imported is decided by a person's own
+        # sign-in. Refused ahead of any read or write, so the other fields sent
+        # with it are not saved either.
+        if "allow_production_scenarios" in request.validated_data:
+            RequiresUserSignIn().has_permission(request, self)
+            refuse_support_session(request)
+
         if not workspace_id:
             return self._gm.bad_request("workspace_id is required")
 
@@ -887,17 +896,16 @@ class WorkspaceManagementView(APIView):
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # Update workspace fields
-        if "display_name" in request.validated_data:
-            workspace.display_name = request.validated_data["display_name"]
-        if "description" in request.validated_data:
-            workspace.description = request.validated_data["description"]
-        if "allow_production_scenarios" in request.validated_data:
-            workspace.allow_production_scenarios = request.validated_data[
-                "allow_production_scenarios"
-            ]
+        # Save only the fields sent. The row was read earlier in the request, so
+        # saving all of it could undo a change made since, such as an admin
+        # turning allow_production_scenarios off.
+        update_fields = ["updated_at"]
+        for field in ("display_name", "description", "allow_production_scenarios"):
+            if field in request.validated_data:
+                setattr(workspace, field, request.validated_data[field])
+                update_fields.append(field)
 
-        workspace.save()
+        workspace.save(update_fields=update_fields)
 
         response_data = {
             "workspace": {
