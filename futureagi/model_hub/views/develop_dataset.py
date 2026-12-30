@@ -7312,6 +7312,24 @@ def _parse_datetime_value(raw_value, *, allow_unix_timestamp: bool = True):
     if not cell_value:
         return None
 
+    # Parse 10-digit (seconds) and 13-digit (milliseconds) Unix timestamps
+    # before DateTimeFormatChoices.OPTIONS so strptime("%Y%m%d%H%M%S") cannot
+    # misinterpret them via 1-digit fields (e.g. 1722101263 -> 1722-10-01 02:06:03).
+    # All-digit date formats are 8 (YYYYMMDD) or 14 (YYYYMMDDHHMMSS) digits.
+    if (
+        allow_unix_timestamp
+        and cell_value.isascii()
+        and cell_value.isdigit()
+        and len(cell_value) in (10, 13)
+    ):
+        try:
+            timestamp = float(cell_value)
+            if len(cell_value) == 13:  # Milliseconds
+                timestamp /= 1000
+            return datetime.fromtimestamp(timestamp, tz=UTC).replace(tzinfo=None)
+        except (ValueError, OverflowError, OSError):
+            return None
+
     for date_format in DateTimeFormatChoices.OPTIONS.value:
         try:
             return datetime.strptime(cell_value, date_format)
@@ -7329,17 +7347,7 @@ def _parse_datetime_value(raw_value, *, allow_unix_timestamp: bool = True):
             if dt.tzinfo is not None:
                 dt = dt.astimezone(UTC).replace(tzinfo=None)
             return dt
-        except ValueError:
-            pass
-
-    if allow_unix_timestamp and cell_value.isdigit():
-        try:
-            timestamp = float(cell_value)
-            if len(cell_value) == 10:  # Seconds
-                return datetime.fromtimestamp(timestamp)
-            if len(cell_value) == 13:  # Milliseconds
-                return datetime.fromtimestamp(timestamp / 1000)
-        except (ValueError, OverflowError, OSError):
+        except (ValueError, OverflowError):
             pass
 
     return None

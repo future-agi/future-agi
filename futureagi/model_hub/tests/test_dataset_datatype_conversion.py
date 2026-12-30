@@ -239,24 +239,49 @@ class TestDatatypeConverter(APITestCase):
         assert "2025-01-12" in result.new_value
 
     def test_convert_to_datetime_unix_timestamp_seconds(self):
-        """Test datetime conversion with Unix timestamp (seconds)"""
+        """Test datetime conversion with Unix timestamp (seconds) in UTC"""
         converter = DatatypeConverter(DataTypeChoices.DATETIME.value)
-        cell = self._create_cell("1704067200")  # 10-digit timestamp
-
-        result = converter._convert_single_cell(cell)
-
-        assert result.success is True
-        assert result.new_value is not None
+        cases = [
+            ("1704067200", "2024-01-01 00:00:00"),
+            ("1722101263", "2024-07-27 17:27:43"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                cell = self._create_cell(raw)
+                result = converter._convert_single_cell(cell)
+                assert result.success is True
+                assert result.new_value == expected
+                assert result.status == CellStatus.PASS.value
 
     def test_convert_to_datetime_unix_timestamp_milliseconds(self):
-        """Test datetime conversion with Unix timestamp (milliseconds)"""
+        """Test datetime conversion with Unix timestamp (milliseconds) in UTC"""
         converter = DatatypeConverter(DataTypeChoices.DATETIME.value)
-        cell = self._create_cell("1704067200000")  # 13-digit timestamp
+        cases = [
+            ("1704067200000", "2024-01-01 00:00:00"),
+            ("1722101263000", "2024-07-27 17:27:43"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                cell = self._create_cell(raw)
+                result = converter._convert_single_cell(cell)
+                assert result.success is True
+                assert result.new_value == expected
+                assert result.status == CellStatus.PASS.value
 
-        result = converter._convert_single_cell(cell)
-
-        assert result.success is True
-        assert result.new_value is not None
+    def test_convert_to_datetime_compact_digit_formats(self):
+        """8-digit YYYYMMDD and 14-digit YYYYMMDDHHMMSS still parse as dates."""
+        converter = DatatypeConverter(DataTypeChoices.DATETIME.value)
+        cases = [
+            ("20240727", "2024-07-27 00:00:00"),
+            ("20240727123456", "2024-07-27 12:34:56"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                cell = self._create_cell(raw)
+                result = converter._convert_single_cell(cell)
+                assert result.success is True
+                assert result.new_value == expected
+                assert result.status == CellStatus.PASS.value
 
     def test_convert_to_datetime_iso8601_utc_and_offsets(self):
         """ISO-8601 UTC and offset timestamps convert to canonical UTC format."""
@@ -276,10 +301,18 @@ class TestDatatypeConverter(APITestCase):
                 assert result.new_value == expected
                 assert result.status == CellStatus.PASS.value
 
-        impossible = self._create_cell("2024-02-31T10:30:00Z")
-        result = converter._convert_single_cell(impossible)
-        assert result.success is False
-        assert "Cannot parse datetime" in result.error_message
+        invalid_iso_cases = [
+            "2024-02-31T10:30:00Z",
+            "0001-01-01T00:00:00+05:30",
+            "9999-12-31T23:59:59-05:30",
+        ]
+        for bad_value in invalid_iso_cases:
+            with self.subTest(value=bad_value):
+                cell = self._create_cell(bad_value)
+                result = converter._convert_single_cell(cell)
+                assert result.success is False
+                assert result.status == CellStatus.ERROR.value
+                assert "Cannot parse datetime" in result.error_message
 
     def test_convert_to_datetime_invalid_format(self):
         """Test datetime conversion fails for invalid format"""

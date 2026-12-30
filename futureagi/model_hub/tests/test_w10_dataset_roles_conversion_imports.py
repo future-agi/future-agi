@@ -27,6 +27,23 @@ def test_parse_datetime_value_accepts_iso8601_utc_and_offsets():
     assert dt_offset.strftime("%Y-%m-%d %H:%M:%S") == "2024-03-01 10:30:00"
 
     assert _parse_datetime_value("2024-02-31T10:30:00Z") is None
+    assert _parse_datetime_value("0001-01-01T00:00:00+05:30") is None
+    assert _parse_datetime_value("9999-12-31T23:59:59-05:30") is None
+
+
+def test_parse_datetime_value_unix_timestamps_and_compact_digit_formats():
+    cases = [
+        ("1722101263", "2024-07-27 17:27:43"),
+        ("1704067200", "2024-01-01 00:00:00"),
+        ("1722101263000", "2024-07-27 17:27:43"),
+        ("1704067200000", "2024-01-01 00:00:00"),
+        ("20240727", "2024-07-27 00:00:00"),
+        ("20240727123456", "2024-07-27 12:34:56"),
+    ]
+    for raw, expected in cases:
+        parsed = _parse_datetime_value(raw)
+        assert parsed is not None, f"Failed to parse {raw!r}"
+        assert parsed.strftime("%Y-%m-%d %H:%M:%S") == expected
 
 
 def test_converter_single_cell_rejects_corrupt_boolean_json_and_blank_array():
