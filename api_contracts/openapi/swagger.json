@@ -374372,6 +374372,72 @@
                                 ],
                                 "additionalProperties": false
                             }
+                        },
+                        "source_type": {
+                            "type": "string",
+                            "enum": [
+                                "dataset"
+                            ],
+                            "description": "Present on a task that scores dataset rows, not traces."
+                        },
+                        "dataset_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "The dataset the task scores."
+                        },
+                        "dataset_name": {
+                            "type": "string",
+                            "description": "The dataset's name when the source was attached."
+                        },
+                        "dataset_version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "The dataset version the task is pinned to, when it is."
+                        },
+                        "row_ids": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            },
+                            "description": "The selected dataset rows. Absent means every row."
+                        },
+                        "column_mapping": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "description": "Evaluator input variable to dataset column name or path."
+                        },
+                        "dataset_progress": {
+                            "type": "object",
+                            "properties": {
+                                "scored_row_ids": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                "failed_row_ids": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                "row_results": {
+                                    "type": "object",
+                                    "additionalProperties": true
+                                },
+                                "total_rows": {
+                                    "type": "integer",
+                                    "x-nullable": true
+                                },
+                                "last_run_at": {
+                                    "type": "string",
+                                    "x-nullable": true
+                                }
+                            },
+                            "additionalProperties": true,
+                            "description": "Which rows the task has scored so far."
                         }
                     },
                     "additionalProperties": false

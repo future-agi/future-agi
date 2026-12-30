@@ -6,6 +6,10 @@ from django.db import router, transaction
 from django.utils import timezone
 
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+from tracer.services.eval_tasks.dataset_source import (
+    is_dataset_task,
+    keep_dataset_source,
+)
 
 
 def continuous_coverage_floor(task: EvalTask, *, now: datetime) -> datetime:
@@ -57,6 +61,12 @@ def update_task_configuration(task: EvalTask, changes: dict) -> EvalTask:
             .get(pk=task.pk)
         )
         updates = dict(changes)
+        if "filters" in updates and is_dataset_task(current):
+            # The edit sends trace filter keys only. Replacing the stored
+            # object with them would turn a dataset task into a trace task.
+            updates["filters"] = keep_dataset_source(
+                current.filters, updates["filters"]
+            )
         if "status" in updates and (
             updates["status"] != EvalTaskStatus.FAILED
             or updates["status"] != current.status

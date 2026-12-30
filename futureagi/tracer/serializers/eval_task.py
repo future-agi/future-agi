@@ -29,9 +29,11 @@ from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
     eval_task_filters_field,
+    eval_task_stored_filters_field,
     filter_list_query_param_field,
 )
 from tracer.services.eval_tasks.configuration import update_task_configuration
+from tracer.services.eval_tasks.dataset_source import is_dataset_task
 from tracer.services.eval_tasks.sampling.policy import (
     ATTRIBUTE_SEMANTICS,
     OVERFLOW_V1,
@@ -345,7 +347,7 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*EvalTaskStatus.choices, ("", "")], allow_null=True, allow_blank=True
     )
     failure_reason = serializers.CharField(allow_null=True, required=False)
-    filters_applied = eval_task_filters_field(allow_null=True)
+    filters_applied = eval_task_stored_filters_field(allow_null=True)
     created_at = serializers.DateTimeField()
     evals_applied = EvalTaskDetailsEvalSerializer(many=True)
     spans_limit = serializers.IntegerField(allow_null=True)
@@ -678,6 +680,19 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if (
+            attrs.get("run_type") == RunType.CONTINUOUS
+            and self.instance is not None
+            and is_dataset_task(self.instance)
+        ):
+            raise serializers.ValidationError(
+                {
+                    "run_type": (
+                        "A dataset eval task scores a fixed set of rows and "
+                        "cannot run on new incoming data."
+                    )
+                }
+            )
         try:
             if self.context.get("sampling_edit_preflight"):
                 # The contract decorator validates without the stored instance.
