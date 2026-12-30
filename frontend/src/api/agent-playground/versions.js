@@ -31,17 +31,19 @@ export const useGetVersionDetail = (
  * Hook for saving a draft version (nodes, edges, config) via PUT.
  * @param {object} options - useMutation options
  */
-export const useSaveDraftVersion = (options = {}) =>
-  useMutation({
+export const useSaveDraftVersion = (options = {}) => {
+  const { meta, ...restOptions } = options;
+
+  return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, versionId, payload }) =>
       axios.put(
         endpoints.agentPlayground.versionDetail(graphId, versionId),
         payload,
       ),
-    meta: { errorHandled: true },
-    onSuccess: (...args) => options.onSuccess?.(...args),
-    ...options,
+    meta: { errorHandled: true, ...meta },
   });
+};
 
 /**
  * Hook for deleting a version via DELETE.
@@ -50,17 +52,18 @@ export const useSaveDraftVersion = (options = {}) =>
  */
 export const useDeleteVersion = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
 
   return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, versionId }) =>
       axios.delete(endpoints.agentPlayground.versionDetail(graphId, versionId)),
     onSuccess: (res, variables, context) => {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph-versions", variables.graphId],
       });
-      options.onSuccess?.(res, variables, context);
+      return onSuccess?.(res, variables, context);
     },
-    ...options,
   });
 };
 
@@ -69,13 +72,16 @@ export const useDeleteVersion = (options = {}) => {
  * Used when the current version is active and user makes edits.
  * @param {object} options - useMutation options
  */
-export const useCreateVersion = (options = {}) =>
-  useMutation({
+export const useCreateVersion = (options = {}) => {
+  const { meta, ...restOptions } = options;
+
+  return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, payload }) =>
       axios.post(endpoints.agentPlayground.graphVersions(graphId), payload),
-    meta: { errorHandled: true },
-    ...options,
+    meta: { errorHandled: true, ...meta },
   });
+};
 
 /**
  * Hook for activating an inactive version (atomic swap with current active).
@@ -84,10 +90,16 @@ export const useCreateVersion = (options = {}) =>
  */
 export const useActivateVersion = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
+
   return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, versionId }) =>
       axios.post(endpoints.agentPlayground.activateVersion(graphId, versionId)),
     onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph", variables.graphId],
       });
@@ -97,9 +109,8 @@ export const useActivateVersion = (options = {}) => {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "version-detail", variables.graphId],
       });
-      options.onSuccess?.(res, variables, context);
+      return onSuccess?.(res, variables, context);
     },
-    ...options,
   });
 };
 

@@ -60,7 +60,7 @@ func ErrBudgetExhausted(keyID string, b Budget, spentMicros int64, now time.Time
 		msg = fmt.Sprintf("This API key has spent its %s budget ($%.2f). It resets at %s, or an org admin raises the workspace's agent key budget.",
 			b.Period, float64(b.LimitMicros)/1_000_000, resets.UTC().Format(time.RFC3339))
 	}
-	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeBudgetExhausted, msg, meta)
+	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeBudgetExhausted, msg, meta).MarkLimitRefusal()
 }
 
 func truncate(s string, n int) string {

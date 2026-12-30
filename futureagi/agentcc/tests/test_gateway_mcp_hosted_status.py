@@ -131,6 +131,26 @@ def _call_mcp_status(*, org_enabled: bool, gw_caps: dict):
     return resp.data["result"]
 
 
+@pytest.mark.parametrize(
+    ("platform", "gateway", "offered"),
+    [
+        ("true", {"client_oauth_enabled": True}, True),
+        ("true", {"client_oauth_enabled": False}, False),
+        ("false", {"client_oauth_enabled": True}, False),
+        # An older gateway does not say.
+        ("true", {}, True),
+        ("true", {"client_oauth_enabled": "no"}, True),
+    ],
+)
+def test_mcp_status_offers_client_sign_in_only_when_the_gateway_serves_it(
+    monkeypatch, platform, gateway, offered
+):
+    monkeypatch.setenv("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", platform)
+    caps = extract_gateway_surface_capabilities({"mcp": {"enabled": False, **gateway}})
+    status = _call_mcp_status(org_enabled=True, gw_caps=caps)
+    assert status["features"]["client_oauth"] is offered
+
+
 def test_mcp_status_distinguishes_hosted_closed_from_self_hosted_off():
     hosted_closed = _call_mcp_status(
         org_enabled=True,
@@ -202,6 +222,35 @@ def test_mcp_status_reports_virtual_servers_feature_from_the_save_switch(
     for gw_caps in ({"mcp_enabled": True}, {"reason": "gateway_unreachable"}):
         res = _call_mcp_status(org_enabled=True, gw_caps=gw_caps)
         assert res["features"]["virtual_servers"] is flag
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [("true", True), ("false", False), (None, False)],
+    ids=["on", "off", "unset"],
+)
+@pytest.mark.parametrize(
+    "gw_caps",
+    [{"mcp_enabled": True}, {"reason": "gateway_unreachable"}],
+    ids=["reachable", "unreachable"],
+)
+def test_mcp_status_reports_siem_export_feature_from_the_deployment_switch(
+    monkeypatch, gw_caps, raw, expected
+):
+    if raw is None:
+        monkeypatch.delenv("AGENTCC_SIEM_EXPORT_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_SIEM_EXPORT_ENABLED", raw)
+
+    result = _call_mcp_status(org_enabled=True, gw_caps=gw_caps)
+
+    assert result["features"]["siem_export"] is expected
+    # The console reads the answer through this contract, so it must keep the field.
+    contract = GatewayMCPStatusResponseSerializer(
+        data={"status": True, "result": result}
+    )
+    assert contract.is_valid(), contract.errors
+    assert contract.validated_data["result"]["features"]["siem_export"] is expected
 
 
 def test_contract_serializers_accept_runtime_profile_fields():

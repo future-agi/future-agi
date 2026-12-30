@@ -33,7 +33,6 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
-import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
@@ -51,6 +50,7 @@ import { LogoMark } from "../components/frame";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
+import ConnectedAccountTestDialog from "./ConnectedAccountTestDialog";
 import {
   FEATURED_OAUTH_PROVIDERS,
   MORE_OAUTH_PROVIDERS,
@@ -60,11 +60,13 @@ import {
   providerBrandSrc,
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
+import { modelsForAccount } from "./hooks/useConnectedAccountModels";
 import {
   ACCOUNT_POOL_HEALTH_QUERY_KEY,
   ACCOUNT_POOL_MODELS_QUERY_KEY,
   ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
+  hasSavedOAuthClient,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
@@ -80,12 +82,7 @@ import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
 
-// Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
-// whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
-// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
-const POOL_POLICY_PUT_AVAILABLE = false;
-const POOL_POLICY_UNAVAILABLE_TOOLTIP =
-  "Unavailable until backend gateway supports PUT /account-pools/policy";
+const POLICY_SWITCH_SX = { m: 0, ml: "-7px", minHeight: 28 };
 
 // Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
@@ -462,7 +459,7 @@ export default function AccountPoolsPanel({
   hideHeader = false,
   onViewUsage,
 }) {
-  const mobile = useMediaQuery("(max-width:639.95px)");
+  const mobile = useMediaQuery("(max-width:1023.95px)");
   const [addOpen, setAddOpen] = useState(false);
   const [connectPrefill, setConnectPrefill] = useState({
     provider: null,
@@ -472,6 +469,8 @@ export default function AccountPoolsPanel({
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [testOpen, setTestOpen] = useState(false);
+  const [testAccount, setTestAccount] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
     daily_token_cap: "",
@@ -664,6 +663,11 @@ export default function AccountPoolsPanel({
     );
   };
 
+  const openTest = (account) => {
+    setTestAccount({ ...account, label: accountDisplayLabel(account) });
+    setTestOpen(true);
+  };
+
   const openLimits = (acc) => {
     setLimitsFor(acc);
     setLimits({
@@ -702,7 +706,7 @@ export default function AccountPoolsPanel({
     await run(
       target.id,
       () => deleteAccount.mutateAsync(target.id),
-      "Subscription disconnected and OAuth tokens revoked",
+      "Subscription disconnected. Its stored sign-in was removed here.",
     );
   };
 
@@ -764,104 +768,79 @@ export default function AccountPoolsPanel({
       >
         <Stack
           direction={{ xs: "column", lg: "row" }}
-          alignItems={{ xs: "flex-start", lg: "center" }}
+          alignItems={{ xs: "flex-start", lg: "flex-end" }}
           justifyContent="space-between"
           spacing={1.5}
         >
           <Stack
             direction={{ xs: "column", sm: "row" }}
-            alignItems={{ xs: "flex-start", sm: "center" }}
-            spacing={1.5}
+            alignItems={{ xs: "flex-start", sm: "flex-end" }}
             flexWrap="wrap"
-            useFlexGap
+            sx={{ rowGap: 1.5, columnGap: 2.5 }}
           >
             <Stack direction="row" spacing={1} alignItems="center">
-              <Tooltip
-                title={
-                  POOL_POLICY_PUT_AVAILABLE
-                    ? ""
-                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
-                }
+              <TextField
+                select
+                size="small"
+                label="Balancing strategy"
+                value={strategy}
+                disabled={!canEdit || isBusy("policy")}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const match = strategyOptions.find((o) => o.id === next);
+                  handlePolicyPatch(
+                    { strategy: next },
+                    `Balancing set to ${match?.label || next}`,
+                  );
+                }}
+                SelectProps={{
+                  inputProps: {
+                    "aria-label": "Balancing strategy",
+                    "data-testid": "pool-strategy-select",
+                  },
+                }}
+                sx={{ minWidth: 220 }}
               >
-                <Box component="span" sx={{ display: "inline-flex" }}>
-                  <TextField
-                    select
-                    size="small"
-                    label="Balancing strategy"
-                    value={strategy}
-                    disabled={
-                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
-                    }
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      const match = strategyOptions.find((o) => o.id === next);
-                      handlePolicyPatch(
-                        { strategy: next },
-                        `Balancing set to ${match?.label || next}`,
-                      );
-                    }}
-                    SelectProps={{
-                      inputProps: {
-                        "aria-label": "Balancing strategy",
-                        "data-testid": "pool-strategy-select",
-                      },
-                    }}
-                    sx={{ minWidth: 220 }}
-                  >
-                    {strategyOptions.map((opt) => (
-                      <MenuItem key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Box>
-              </Tooltip>
+                {strategyOptions.map((opt) => (
+                  <MenuItem key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Stack>
 
-            <Tooltip
-              title={
-                POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
-              }
-            >
-              <Box component="span" sx={{ display: "inline-flex" }}>
-                <FormControlLabel
-                  sx={{ m: 0 }}
-                  control={
-                    <Switch
-                      size="small"
-                      checked={Boolean(fallbackToByok)}
-                      disabled={
-                        !POOL_POLICY_PUT_AVAILABLE ||
-                        !canEdit ||
-                        isBusy("policy")
-                      }
-                      onChange={(e) =>
-                        handlePolicyPatch(
-                          { fallback_to_byok: e.target.checked },
-                          e.target.checked
-                            ? "BYOK & Credits fallback enabled"
-                            : "BYOK & Credits fallback disabled",
-                        )
-                      }
-                      inputProps={{
-                        "aria-label":
-                          "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
-                        "data-testid": "byok-fallback-toggle",
-                      }}
-                    />
+            <FormControlLabel
+              sx={POLICY_SWITCH_SX}
+              control={
+                <Switch
+                  size="small"
+                  checked={Boolean(fallbackToByok)}
+                  disabled={!canEdit || isBusy("policy")}
+                  onChange={(e) =>
+                    handlePolicyPatch(
+                      { fallback_to_byok: e.target.checked },
+                      e.target.checked
+                        ? "BYOK & Credits fallback enabled"
+                        : "BYOK & Credits fallback disabled",
+                    )
                   }
-                  label={
-                    <Typography variant="s3" color="text.secondary">
-                      Fall back to Providers (BYOK) / Credits when OAuth
-                      accounts hit rate limits
-                    </Typography>
-                  }
+                  inputProps={{
+                    "aria-label":
+                      "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
+                    "data-testid": "byok-fallback-toggle",
+                  }}
                 />
-              </Box>
-            </Tooltip>
+              }
+              label={
+                <Typography variant="s3" color="text.secondary">
+                  Fall back to Providers (BYOK) / Credits when OAuth accounts
+                  hit rate limits
+                </Typography>
+              }
+            />
 
             <FormControlLabel
-              sx={{ m: 0 }}
+              sx={POLICY_SWITCH_SX}
               control={
                 <Switch
                   size="small"
@@ -1023,6 +1002,7 @@ export default function AccountPoolsPanel({
                         onTogglePause={handleTogglePause}
                         onRemove={handleRemove}
                         onViewUsage={onViewUsage}
+                        onTest={openTest}
                         onEditLimits={openLimits}
                         onRefreshOAuth={handleRefreshOAuth}
                         onReconnect={handleReconnect}
@@ -1041,7 +1021,9 @@ export default function AccountPoolsPanel({
                           <TableCell align="right">Actions</TableCell>
                         </TableRow>
                       </TableHead>
-                      <TableBody>
+                      <TableBody
+                        sx={{ "& > tr:last-of-type > td": { borderBottom: 0 } }}
+                      >
                         {group.accounts.map((account) => (
                           <AccountPoolRow
                             key={account.id}
@@ -1053,6 +1035,7 @@ export default function AccountPoolsPanel({
                             onTogglePause={handleTogglePause}
                             onRemove={handleRemove}
                             onViewUsage={onViewUsage}
+                            onTest={openTest}
                             onEditLimits={openLimits}
                             onRefreshOAuth={handleRefreshOAuth}
                             onReconnect={handleReconnect}
@@ -1119,6 +1102,18 @@ export default function AccountPoolsPanel({
                     spacing={1}
                   >
                     <ProviderLogo providerId={prov.id} />
+                    {prov.requiresCustomOAuthClient &&
+                      !hasSavedOAuthClient(
+                        oauthClientConfigs,
+                        prov.oauthProvider,
+                      ) && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label="Requires OAuth app"
+                          data-testid={`requires-oauth-app-${prov.id}`}
+                        />
+                      )}
                   </Stack>
                   <Box>
                     <Typography variant="s1" fontWeight={600} noWrap>
@@ -1225,6 +1220,9 @@ export default function AccountPoolsPanel({
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}
         initialScope={connectPrefill.scope}
+        allowSharedCodex={
+          sharingPolicy?.allow_shared_codex_subscriptions === true
+        }
         defaultStrategy={
           KNOWN_STRATEGIES.has(strategy) ? strategy : "cache_sticky_balanced"
         }
@@ -1235,6 +1233,13 @@ export default function AccountPoolsPanel({
         onClose={() => setClientDialogOpen(false)}
         health={health}
         models={models}
+      />
+
+      <ConnectedAccountTestDialog
+        open={testOpen}
+        onClose={() => setTestOpen(false)}
+        account={testAccount}
+        models={modelsForAccount(testAccount)}
       />
 
       <ClosableDialog
@@ -1293,7 +1298,7 @@ export default function AccountPoolsPanel({
         title="Disconnect subscription"
         content={
           removeTarget
-            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Stored OAuth tokens will be permanently revoked.`
+            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Its stored sign-in is removed here. To end it at the provider too, remove this app's access in your account settings there.`
             : ""
         }
         action={

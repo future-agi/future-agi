@@ -227,7 +227,13 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 // handle replays one batch: classify, skip spans ClickHouse has, insert the
 // rest (in apply mode), and send every line not inserted to the remainder.
 func (r *replayer) handle(ctx context.Context, batch []line) error {
-	cutoff := r.now().Add(-r.opts.maxAge)
+	now := r.now()
+	cutoff := now.Add(-r.opts.maxAge)
+	// Continuous evaluation and live sampling find new spans by _version, the
+	// arrival clock, and have passed the time of the failed insert: a replayed
+	// span arrives now. Read before the existence check, so a version the
+	// collector makes after that check is newer and still wins.
+	arrival := uint64(now.UnixNano())
 	var items []item
 	for _, l := range batch {
 		it, reason := r.classify(l, cutoff)
@@ -257,6 +263,7 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 			if it.pointer {
 				name = "spans_pointer"
 			}
+			it.row["_version"] = arrival
 			groups[name] = append(groups[name], it)
 		}
 	}
@@ -277,7 +284,7 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 	it := item{line: l, table: "spans"}
 	dec := json.NewDecoder(bytes.NewReader(l.raw))
-	dec.UseNumber() // keeps _version and other UInt64 values exact
+	dec.UseNumber() // keeps UInt64 values exact
 	if err := dec.Decode(&it.row); err != nil || it.row == nil || dec.More() {
 		return it, reasonMalformed
 	}
@@ -419,8 +426,9 @@ func dedupe(ids []string) []string {
 	return out
 }
 
-// insert sends one group (spans, spans_pointer or a curated table). In a
-// preview it only counts.
+// insert sends one group (spans, spans_pointer or a curated table), as several
+// inserts when its rows touch more partitions than one may hold (more than 100
+// start_time days for spans). In a preview it only counts.
 func (r *replayer) insert(ctx context.Context, name string, items []item) error {
 	if !r.opts.apply {
 		r.sum.Inserted[name] += int64(len(items))
@@ -431,6 +439,26 @@ func (r *replayer) insert(ctx context.Context, name string, items []item) error 
 	for i, it := range items {
 		rows[i] = it.row
 	}
+	blocks := chwriter.InsertBlocks(table, rows)
+	if blocks == nil {
+		return r.insertBlock(ctx, name, table, strict, items, rows)
+	}
+	for _, block := range blocks {
+		blockItems := make([]item, len(block))
+		blockRows := make([]map[string]any, len(block))
+		for i, at := range block {
+			blockItems[i], blockRows[i] = items[at], rows[at]
+		}
+		if err := r.insertBlock(ctx, name, table, strict, blockItems, blockRows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertBlock sends rows, those of items, as one insert. If it fails, the
+// lines of items go to the remainder.
+func (r *replayer) insertBlock(ctx context.Context, name, table string, strict bool, items []item, rows []map[string]any) error {
 	err := r.ch.insert(ctx, table, rows, strict)
 	if err == nil {
 		r.sum.Inserted[name] += int64(len(items))

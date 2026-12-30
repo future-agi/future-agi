@@ -20,8 +20,14 @@ from datetime import UTC, datetime
 
 import structlog
 
-from ee.usage.services.emitter import get_redis
+from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.entitlements import Entitlements
+
+
+def get_redis():
+    """Return the request-scoped Redis client (kept under this name for cloud overlay tests)."""
+    return get_request_redis()
+
 
 logger = structlog.get_logger(__name__)
 

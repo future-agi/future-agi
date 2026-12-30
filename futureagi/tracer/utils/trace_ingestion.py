@@ -1,11 +1,12 @@
 import base64
+import dataclasses
 import json
 import math
 import re
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -29,6 +30,8 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
     CuratedSession,
+    end_user_carries_hash,
+    end_user_carries_metadata,
 )
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
@@ -755,6 +758,7 @@ def _resolve_end_user_ids(
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []
+    curated_index: dict[tuple, int] = {}
 
     for d in parsed_data_list:
         end_user = d.get("end_user")
@@ -768,7 +772,19 @@ def _resolve_end_user_ids(
             str(project.id),
             user_id_type,
         )
+        user_id_hash = _sanitize_nonfinite_floats(end_user.get("user_id_hash"))
+        metadata = _sanitize_nonfinite_floats(end_user.get("metadata", {}))
         if key in end_user_id_map:
+            # One row per user: a later span's hash / metadata replace the
+            # earlier ones only when it carries them.
+            index = curated_index[key]
+            changes: dict[str, Any] = {}
+            if end_user_carries_hash(user_id_hash):
+                changes["user_id_hash"] = user_id_hash
+            if end_user_carries_metadata(metadata):
+                changes["metadata"] = metadata
+            if changes:
+                curated[index] = dataclasses.replace(curated[index], **changes)
             continue
         eu_id = deterministic_end_user_id(
             project.id,
@@ -777,6 +793,7 @@ def _resolve_end_user_ids(
             user_id_type,
         )
         end_user_id_map[key] = eu_id
+        curated_index[key] = len(curated)
         curated.append(
             CuratedEndUser(
                 project_id=project.id,
@@ -784,8 +801,8 @@ def _resolve_end_user_ids(
                 organization_id=organization_id,
                 user_id=str(end_user["user_id"]),
                 user_id_type=user_id_type,
-                user_id_hash=_sanitize_nonfinite_floats(end_user.get("user_id_hash")),
-                metadata=_sanitize_nonfinite_floats(end_user.get("metadata", {})),
+                user_id_hash=user_id_hash,
+                metadata=metadata,
             )
         )
 
@@ -796,15 +813,23 @@ def _fetch_prompt_versions(
     parsed_data_list: list[dict[str, Any]], organization_id: str
 ) -> dict[tuple, dict]:
     """Fetches all required prompt versions."""
-    prompt_versions_cache: dict[tuple[str, str, str, str], dict[str, str | None]] = {}
-    seen_keys: set[tuple[str, str, str, str]] = set()
+    prompt_versions_cache: dict[
+        tuple[str, str, str, str, str], dict[str, str | None]
+    ] = {}
+    seen_keys: set[tuple[str, str, str, str, str]] = set()
     for d in parsed_data_list:
         prompt_details = d.get("prompt_details")
         span_details = d.get("observation_span", {})
         span_type = span_details.get("observation_type", None)
 
         if prompt_details is not None and span_type == "llm":
-            key = prompt_lookup_key(organization_id, prompt_details)
+            project = d.get("project")
+            workspace = getattr(project, "workspace", None)
+            key = prompt_lookup_key(
+                organization_id,
+                prompt_details,
+                getattr(project, "workspace_id", None),
+            )
             if key is None or key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -813,6 +838,7 @@ def _fetch_prompt_versions(
                 prompt_template_name=prompt_details.get("prompt_template_name"),
                 prompt_template_version=prompt_details.get("prompt_template_version"),
                 prompt_template_label=prompt_details.get("prompt_template_label"),
+                workspace=workspace,
             )
             if prompt_version is not None:
                 prompt_versions_cache[key] = {
@@ -845,7 +871,9 @@ def _parse_span_event(event: dict[str, Any]) -> dict[str, Any]:
     event_time = _safe_unix_nano(event.get("time_unix_nano"))
     dropped = _finite_or_zero(event.get("dropped_attributes_count", 0))
     timestamp = (
-        datetime.fromtimestamp(event_time / 1e9).isoformat() if event_time else None
+        datetime.fromtimestamp(event_time / 1e9, tz=UTC).isoformat()
+        if event_time
+        else None
     )
     return {
         "name": None if _is_nonfinite_float(event_name) else event_name,
@@ -967,7 +995,11 @@ def _link_prompt_version(
     span_type = span_details.get("observation_type", None)
 
     if prompt_details is not None and span_type == "llm":
-        key = prompt_lookup_key(organization_id, prompt_details)
+        key = prompt_lookup_key(
+            organization_id,
+            prompt_details,
+            getattr(parsed_data.get("project"), "workspace_id", None),
+        )
         if key is not None:
             matched = all_prompt_versions.get(key)
             if matched:
@@ -1018,10 +1050,25 @@ def _normalize_trace_tags(raw_tags: Any) -> list[str]:
     return out
 
 
-def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
-    """Merge existing and incoming trace tags preserving order without duplicates."""
-    merged = _normalize_trace_tags(existing)
-    seen = set(merged)
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[Any]:
+    """Merge existing and incoming trace tags preserving order without duplicates.
+
+    An existing ``{"name", "color"}`` object, a tag saved with its colour, is
+    kept as it is and counts as its name.
+    """
+    merged: list[Any] = []
+    seen: set[str] = set()
+    items = existing if isinstance(existing, list) else _normalize_trace_tags(existing)
+    for item in items:
+        named: list[tuple[str, Any]]
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            named = [(item["name"], item)]
+        else:
+            named = [(tag, tag) for tag in _normalize_trace_tags([item])]
+        for name, tag in named:
+            if name not in seen:
+                seen.add(name)
+                merged.append(tag)
     for tag in _normalize_trace_tags(incoming):
         if tag not in seen:
             seen.add(tag)

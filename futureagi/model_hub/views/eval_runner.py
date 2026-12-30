@@ -15,7 +15,7 @@ import structlog
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -26,10 +26,6 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -38,11 +34,22 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.billing import (  # noqa: E402
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    is_code_check,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import log_unreadable_step
+from evaluations.usage_step import (
+    activity_event_id,
+    log_unreadable_step,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -70,6 +77,7 @@ from model_hub.serializers.contracts import (
     DatasetEvalStatsResponseSerializer,
     ModelHubStringResultResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
@@ -77,6 +85,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -95,6 +104,10 @@ from model_hub.utils.eval_version_choices import version_choice_config  # noqa: 
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.evaluation_connections import (  # noqa: E402
     evaluation_connection_budget,
+)
+from model_hub.utils.feedback_run_scope import (  # noqa: E402
+    STARTED_BY_SCHEDULE,
+    feedback_workspace_for_run,
 )
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
@@ -127,6 +140,9 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 _UNSET = object()
+_FEEDBACK_WORKSPACE_UNSET = object()
+# Stop leaves the metric in one of these. A crashed run leaves ERROR as well.
+_STOPPED_METRIC_STATUSES = (StatusType.ERROR.value, StatusType.CANCELLED.value)
 
 
 def _resolve_column_completion_status(column, dataset):
@@ -1122,6 +1138,13 @@ class EvaluationRunner:
     # that measures that message before sending turns them off.
     examples_from_feedback = True
     actor_user_id: str | uuid.UUID | None = None
+    # The scheduled activity that evaluates the rows, and the column that gets the
+    # results. The rows run in threads that do not see the activity, so whoever
+    # starts them sets it. Without it a cell's usage event has no id of its own.
+    usage_scope: tuple[str, str] | None = None
+    usage_column_id: str | uuid.UUID = ""
+    # Set once this run has seen that its evaluation was stopped.
+    _stop_seen: bool = False
 
     def __init__(
         self,
@@ -1142,6 +1165,7 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        feedback_workspace_id=_FEEDBACK_WORKSPACE_UNSET,
         update_metric_status=True,
         use_working_copy=False,
         log_version_lookup_failure=True,
@@ -1183,6 +1207,15 @@ class EvaluationRunner:
         self.source_configs = {} if source_configs is None else source_configs
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        # Keep admitted run scope separate from template-derived display context.
+        # feedback_workspace_id binds feedback only; workspace_id still selects
+        # provider keys and knowledge bases.
+        self._feedback_run_scope = (
+            organization_id,
+            workspace_id
+            if feedback_workspace_id is _FEEDBACK_WORKSPACE_UNSET
+            else feedback_workspace_id,
+        )
         self.actor_user_id = actor_user_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
@@ -1215,9 +1248,67 @@ class EvaluationRunner:
         """
         if self.eval_template is None:
             return []
+        # Dataset runs use the persisted metric/dataset binding, not ambient
+        # workspace context or the (possibly SYSTEM-owned) eval template.
+        run_organization_id, run_workspace_id = getattr(
+            self, "_feedback_run_scope", (None, None)
+        )
+        organization_id = run_organization_id
+        workspace_id = run_workspace_id
+        metric = self.user_eval_metric
+        if self.user_eval_metric_id and metric is None:
+            logger.warning("feedback_retrieval_missing_metric_binding")
+            return []
+        if metric is not None:
+            organization_id = getattr(metric, "organization_id", None)
+            dataset = getattr(metric, "dataset", None)
+            dataset_workspace_id = getattr(dataset, "workspace_id", None)
+            same_org = bool(organization_id) and str(
+                getattr(dataset, "organization_id", None)
+            ) == str(organization_id)
+            # A metric run is scheduled: its stored metric workspace, else the
+            # organization's default workspace. A dataset with no workspace is
+            # bound only to the default workspace; ambient context and run
+            # input never choose the workspace.
+            workspace_id = (
+                feedback_workspace_for_run(
+                    organization_id,
+                    dataset_workspace_id,
+                    started_by=STARTED_BY_SCHEDULE,
+                    workspace_id=getattr(metric, "workspace_id", None),
+                )
+                if same_org
+                else None
+            )
+            if (
+                not same_org
+                or not workspace_id
+                or (
+                    self.dataset is not None
+                    and (
+                        str(self.dataset.organization_id) != str(organization_id)
+                        or str(self.dataset.workspace_id) != str(dataset_workspace_id)
+                    )
+                )
+                or (
+                    run_organization_id
+                    and str(run_organization_id) != str(organization_id)
+                )
+                or (run_workspace_id and str(run_workspace_id) != str(workspace_id))
+                or (
+                    self.user_eval_metric_id
+                    and str(getattr(metric, "id", None))
+                    != str(self.user_eval_metric_id)
+                )
+                or (
+                    self.organization_id
+                    and str(self.organization_id) != str(organization_id)
+                )
+                or (self.workspace_id and str(self.workspace_id) != str(workspace_id))
+            ):
+                logger.warning("feedback_retrieval_invalid_metric_binding")
+                return []
         feedback_ids: list[str] | None = None
-        organization_id = self.organization_id
-        workspace_id = None
         dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
@@ -1245,11 +1336,16 @@ class EvaluationRunner:
             # workspaces also retain the exact vector workspace predicate.
             if dataset.workspace_id and not dataset.workspace.is_default:
                 workspace_id = dataset.workspace_id
+            else:
+                workspace_id = None
         all_examples = FewShotExamples()
         if not organization_id:
             logger.warning(
                 "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
             )
+            return all_examples
+        if feedback_ids is None and not workspace_id:
+            logger.warning("feedback_retrieval_missing_workspace")
             return all_examples
 
         embedding_manager = None
@@ -1360,10 +1456,117 @@ class EvaluationRunner:
                 self.version_number = self._resolved_version.version_number
 
         if update_status:
-            self.user_eval_metric.status = StatusType.RUNNING.value
+            self._mark_metric_running()
+
+    def _mark_metric_running(self):
+        """Set the metric RUNNING, unless the user stopped it while it was queued."""
+        running = StatusType.RUNNING.value
+        not_stopped = (
+            (~models.Q(status__in=_STOPPED_METRIC_STATUSES),)
+            if self._is_dataset_run()
+            else ()
+        )
+        updated = UserEvalMetric.objects.filter(
+            *not_stopped, id=self.user_eval_metric_id
+        ).update(status=running)
+        if updated == 0 and not_stopped:
+            if self._user_requested_stop():
+                # Not raised: the task would retry it. run_prompt returns early.
+                self._stop_seen = True
+                return
+            # A crashed run leaves ERROR too, and its retry has to run.
             UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                status=StatusType.RUNNING.value
+                status=running
             )
+        self.user_eval_metric.status = running
+
+    def _is_dataset_run(self):
+        """True unless this evaluates an experiment's or an optimisation's columns.
+
+        Those runs have their own stop handling and completion rules.
+        """
+        source_configs = getattr(self, "source_configs", None) or {}
+        return not (
+            source_configs.get("experiment_id")
+            or getattr(self, "experiment_dataset", None)
+            or getattr(self, "optimize", None)
+            or getattr(self, "source", None) in ("experiment", "optimization")
+        )
+
+    def _user_requested_stop(self):
+        """True when the metric is stopped now and it was the user who stopped it.
+
+        A crashed run leaves the same ERROR status, so the status alone does not
+        tell a Stop from a run that is about to be retried. The reason matters:
+        a new run also asks the previous one to cancel.
+        """
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        metric_id = getattr(self, "user_eval_metric_id", None)
+        if metric_id is None:
+            return False
+        if not self._is_dataset_run() or not is_user_eval_stopped(metric_id):
+            return False
+        try:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            cancel_request = evaluation_tracker.get_cancel_request(metric_id)
+        except Exception as e:  # noqa: BLE001 - unknown means run, so no retry is lost
+            logger.warning(
+                "evaluation_stop_request_unreadable",
+                eval_id=str(metric_id),
+                error_type=type(e).__name__,
+            )
+            return False
+        return (
+            isinstance(cancel_request, dict)
+            and cancel_request.get("reason") == "user_stopped"
+        )
+
+    def _run_stopped(self):
+        """True once this dataset run's evaluation was stopped or deleted.
+
+        The same check makes _create_cell drop a result, so a row that starts now
+        would be paid for and thrown away. It stays True for this runner: a rerun
+        that sets the metric RUNNING again does not revive the stopped run.
+        """
+        if self._stop_seen:
+            return True
+        if not self._is_dataset_run():
+            return False
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        if not is_user_eval_stopped(getattr(self, "user_eval_metric_id", None)):
+            return False
+        self._stop_seen = True
+        logger.info("evaluation_run_stopped", eval_id=str(self.user_eval_metric_id))
+        # Stop marks the cells that are RUNNING at that moment. This run may have
+        # set some RUNNING just after it.
+        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+        mark_eval_cells_stopped(self.user_eval_metric, reason="Evaluation stopped")
+        return True
+
+    def _write_final_status(self, final_status):
+        """Write the run's end status, unless a status that must stay is there.
+
+        A racing COMPLETED never replaces FAILED, and a dataset run never replaces
+        the status that Stop wrote. The condition is part of the UPDATE, so a Stop
+        that lands just before it still wins.
+        """
+        kept = (
+            [StatusType.FAILED.value]
+            if final_status == StatusType.COMPLETED.value
+            else []
+        )
+        if self._is_dataset_run():
+            kept.extend(_STOPPED_METRIC_STATUSES)
+        filter_args = (~models.Q(status__in=kept),) if kept else ()
+        updated = UserEvalMetric.objects.filter(
+            *filter_args, id=self.user_eval_metric_id
+        ).update(status=final_status)
+        if updated is None or updated:
+            self.user_eval_metric.status = final_status
 
     def _prepare_template(self, template):
         """Return an unsaveable versioned template copy when the rollout switch is on."""
@@ -1737,6 +1940,22 @@ class EvaluationRunner:
             input_type[key] = detect_input_type(value)
         return input_type
 
+    def _cell_usage_event_id(self, row) -> str | None:
+        """The id of the usage event of ``row``'s cell. None unless the task that
+        evaluates the rows is known: see ``usage_scope``."""
+        if self.usage_scope is None:
+            return None
+        return activity_event_id(
+            self.usage_scope,
+            "cell_eval",
+            self.user_eval_metric_id,
+            # A first run makes the column, and its second try finds it.
+            self.replace_column_id
+            or (self.usage_column_id if self.is_only_eval else ""),
+            self.usage_column_id,
+            row.id,
+        )
+
     def _emit_cell_usage(self, eval_instance, api_call_log_row, row):
         """Bill one evaluated cell. Billing never fails the cell, but a lost
         charge is logged."""
@@ -1764,8 +1983,10 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, cost_unknown = eval_llm_cost(
                 eval_cost,
+                eval_instance,
                 model=getattr(self.user_eval_metric, "model", None),
                 eval_id=(
                     str(self.user_eval_metric.id)
@@ -1799,18 +2020,14 @@ class EvaluationRunner:
                 "eval_cost_breakdown",
                 eval_id=str(self.user_eval_metric.id),
                 model=self.user_eval_metric.model,
-                llm_cost=llm_cost,
+                llm_cost=eval_cost.get("total_cost") if own_key else llm_cost,
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
+                **(OWN_KEY_EVENT_PROPERTIES if own_key else {}),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
             emit_org_id = str(
                 self.organization_id
                 or (
@@ -1825,7 +2042,7 @@ class EvaluationRunner:
             except ImportError:
                 BillingEventType = None
 
-            _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            _is_code_eval = is_code_check(self.eval_template, eval_instance)
             column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
@@ -1863,7 +2080,9 @@ class EvaluationRunner:
                 if not _emit_jev_usage(
                     eval_instance,
                     org_id=emit_org_id,
-                    run_id=(
+                    # The cell's own id: a retry of the task logs the call anew.
+                    run_id=self._cell_usage_event_id(row)
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row is not None
                         else f"{self.replace_column_id}:{row.id}"
@@ -1879,19 +2098,25 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        # Every plan counts the evaluation of a row as one run.
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
                         **token_usage_properties(_token_usage),
                     }
-                    # The amount charged is recorded either way (the per-run fee
+                    # The model cost is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if cost_is_unknown(eval_cost):
+                    if cost_unknown:
                         event_props["pricing_source"] = "unknown"
+                    if own_key:
+                        event_props.update(OWN_KEY_EVENT_PROPERTIES)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties=event_props,
+                            **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )
                     )
         except Exception:
@@ -4123,6 +4348,8 @@ class EvaluationRunner:
 
         # Rows the usage limiter declined; the row threads add to it.
         self._usage_declined_row_ids: set[str] = set()
+        self.usage_scope = scheduled_activity()
+        self.usage_column_id = column.id
 
         # Increase max_workers for more parallelism
         success = 0
@@ -4377,12 +4604,12 @@ class EvaluationRunner:
         )
 
     def _stopped_before_call(self, dataset, column, row):
-        """A row still queued when its experiment is stopped is not sent."""
+        """A row still queued when its experiment or eval is stopped is not sent."""
         experiment_id = (getattr(self, "source_configs", None) or {}).get(
             "experiment_id"
         )
         if not experiment_id:
-            return False
+            return self._run_stopped()
         from model_hub.services.experiment_utils import is_experiment_cancelled
 
         if not is_experiment_cancelled(uuid.UUID(str(experiment_id))):
@@ -4443,12 +4670,15 @@ class EvaluationRunner:
     def run_evaluation_for_row(self, row_id):
         """Run evaluation for a specific row.
 
-        Returns True when the usage limiter declined the row, else False.
+        Returns True when the usage limiter declined the row, else False. A row
+        of a stopped evaluation is not evaluated and returns False.
         """
         try:
             close_old_connections()
             # Load the user eval metric and related data
             self.load_user_eval_metric()
+            if self._run_stopped():
+                return False
 
             # Use self.dataset which can be set by caller (e.g., for base evaluations)
             dataset_to_use = (
@@ -4560,11 +4790,10 @@ class EvaluationRunner:
                             f"Error cascading experiment status after eval complete: {cascade_error}"
                         )
 
-                if not self.cancel_event:
+                if not self.cancel_event and not self._run_stopped():
                     # A run whose every row the usage limiter declined, or
                     # whose every eval cell failed, ends FAILED; each cell
-                    # holds the reason. Never let a racing COMPLETED write
-                    # overwrite an already-settled FAILED status.
+                    # holds the reason.
                     final_status = (
                         StatusType.FAILED.value
                         if all_rows_declined
@@ -4575,16 +4804,7 @@ class EvaluationRunner:
                             "evaluation_run_usage_declined",
                             eval_id=str(self.user_eval_metric_id),
                         )
-                    filter_args = (
-                        (~models.Q(status=StatusType.FAILED.value),)
-                        if final_status == StatusType.COMPLETED.value
-                        else ()
-                    )
-                    updated = UserEvalMetric.objects.filter(
-                        *filter_args, id=self.user_eval_metric_id
-                    ).update(status=final_status)
-                    if updated is None or updated:
-                        self.user_eval_metric.status = final_status
+                    self._write_final_status(final_status)
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -4676,6 +4896,8 @@ class EvaluationRunner:
         logger.info(" ----- INSIDE EvaluationRunner : function run_prompt -----")
         try:
             self.load_user_eval_metric()
+            if self._run_stopped():
+                return
 
             from sdk.utils.helpers import _get_api_call_type
 
@@ -4729,7 +4951,7 @@ class EvaluationRunner:
             # writes the terminal metric status once every cell has completed;
             # writing here would mark non-final batches COMPLETED early or
             # overwrite a terminal FAILED status when tasks finish out of order.
-            if not self.cancel_event and row_ids is None:
+            if not self.cancel_event and row_ids is None and not self._run_stopped():
                 # A run whose every row the usage limiter declined, or whose
                 # every eval cell failed, ends FAILED; each cell holds the
                 # reason (for a declined row, the plan message and usage code).
@@ -4754,16 +4976,7 @@ class EvaluationRunner:
                             eval_id=str(self.user_eval_metric_id),
                             declined_rows=declined_rows,
                         )
-                filter_args = (
-                    (~models.Q(status=StatusType.FAILED.value),)
-                    if final_status == StatusType.COMPLETED.value
-                    else ()
-                )
-                updated = UserEvalMetric.objects.filter(
-                    *filter_args, id=self.user_eval_metric_id
-                ).update(status=final_status)
-                if updated is None or updated:
-                    self.user_eval_metric.status = final_status
+                self._write_final_status(final_status)
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
@@ -4773,6 +4986,11 @@ class EvaluationRunner:
                 error_type=type(e).__name__,
                 exception_traceback=sanitized_exception_traceback(e),
             )
+            if self._user_requested_stop():
+                # Raising makes the task retry, and by then the stop request is
+                # cleared: the retry would evaluate the stopped rows.
+                self._run_stopped()
+                return
             self.user_eval_metric.status = StatusType.ERROR.value
             UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                 status=StatusType.ERROR.value
@@ -5962,8 +6180,12 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
-    @swagger_auto_schema(
-        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: DatasetEvalStatsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -5973,6 +6195,10 @@ class DatasetEvalStatsView(APIView):
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # None covers every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all evaluation columns for this dataset
             organization_id = dataset.organization_id
@@ -6022,6 +6248,7 @@ class DatasetEvalStatsView(APIView):
                             template,
                             str(dataset.id),
                             user_eval_metric_ids,
+                            row_ids=row_ids,
                             organization_id=organization_id,
                         ),
                         templates,
@@ -6037,6 +6264,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

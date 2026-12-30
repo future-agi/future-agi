@@ -122,6 +122,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
             <IconButton
               size="small"
               aria-label="Row actions"
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 onRowActions?.(env, e.currentTarget);

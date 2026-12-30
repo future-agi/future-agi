@@ -6,6 +6,7 @@ import {
   QueryCache,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 // The app's own global query/mutation error handler, so these tests exercise
@@ -205,5 +206,42 @@ describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
       await screen.findByText("No default card. Choose one to use for payments."),
     ).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["removed", "Remove card"],
+    ["made the default", "Set default"],
+  ])("reads reload again when a card was %s", async (_how, action) => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: [{ ...MOCK_CARDS.data.result[0], is_default: false }],
+      },
+    });
+    mockPost.mockResolvedValue({});
+    mockDelete.mockResolvedValue({});
+    const readReload = vi.fn().mockResolvedValue({});
+    const Reload = () => {
+      useQuery({ queryKey: ["v2-auto-reload"], queryFn: readReload });
+      useQuery({ queryKey: ["gateway-credits"], queryFn: readReload });
+      return null;
+    };
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(
+      <>
+        <Reload />
+        <PaymentMethods />
+      </>,
+    );
+    await screen.findByText("Visa •••• 4242");
+    expect(readReload).toHaveBeenCalledTimes(2);
+
+    if (action === "Remove card") {
+      await userEvent.click(screen.getByTitle(action));
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    } else {
+      await userEvent.click(screen.getByRole("button", { name: action }));
+    }
+
+    await waitFor(() => expect(readReload).toHaveBeenCalledTimes(4));
   });
 });

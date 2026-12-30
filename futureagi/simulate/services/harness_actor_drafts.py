@@ -6,8 +6,6 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from django.db import transaction
-
 from simulate.models import HostedHarnessJob
 from simulate.services.harness_actor_reads import Cast, cast_view
 from simulate.services.harness_actor_rules import (
@@ -71,7 +69,9 @@ _OWNED_KEYS = ("schema", "actors", "limits", "unresolved")
 
 
 def draft_read(
-    environment: HostedHarnessJob, expected_revision: int | None
+    environment: HostedHarnessJob,
+    expected_revision: int | None,
+    conflict_message: str = "the actors were edited elsewhere since you read them; read them again",
 ) -> tuple[dict[str, DraftRef], dict[str, bytes], dict[str, bytes]]:
     """Both pieces' draft refs and files, refusing `draft_changed` (409) when the caller read an older revision. The
     refs are read before the files, so an edit landing on either piece in between fails the write's check of both."""
@@ -81,11 +81,7 @@ def draft_read(
         expected_revision is not None
         and expected_revision != refs["environment"].revision
     ):
-        raise HostedHarnessError(
-            "draft_changed",
-            "the actors were edited elsewhere since you read them; read them again",
-            status_code=409,
-        )
+        raise HostedHarnessError("draft_changed", conflict_message, status_code=409)
     return refs, sides["environment"], sides["suite"]
 
 
@@ -98,32 +94,16 @@ def written_cast(
 ) -> Cast:
     """Record the environment side of the draft and return the cast as it now reads. Both pieces' refs are checked:
     a scenario saved meanwhile may name an actor this edit removes."""
-    try:
-        written = drafts.record_draft(
-            environment,
-            archives.pack_archive(archives.compose(environment_files, suite_files)),
-            origin="manual",
-            user=user,
-            expected=dict(refs),
-            pieces={"environment"},
-            # Validated against the scenarios: a scenario edit landing meanwhile refuses this one.
-            checked=set(drafts.DRAFT_PIECES),
-        )
-    except HostedHarnessError as exc:
-        if exc.code != "draft_changed":
-            raise
-        raise HostedHarnessError(
-            "draft_changed",
-            "the actors or scenarios were edited elsewhere since you read them; read them again",
-            status_code=409,
-        ) from exc
-    if written is None:
-        raise HostedHarnessError(
-            "drafts_unavailable",
-            "this environment does not keep drafts",
-            status_code=409,
-        )
-    transaction.on_commit(lambda: drafts.retire_chat_runtime(environment))
+    written = drafts.write_manual_draft(
+        environment,
+        archives.pack_archive(archives.compose(environment_files, suite_files)),
+        refs=refs,
+        user=user,
+        pieces={"environment"},
+        # Validated against the scenarios: a scenario edit landing meanwhile refuses this one.
+        checked=set(drafts.DRAFT_PIECES),
+        conflict_message="the actors or scenarios were edited elsewhere since you read them; read them again",
+    )
     draft = written.environment
     return cast_view(
         environment_files,

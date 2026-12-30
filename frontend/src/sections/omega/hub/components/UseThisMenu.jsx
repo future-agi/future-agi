@@ -102,12 +102,15 @@ export default function UseThisMenu({
             data-testid="hub-use-this-menu"
           >
             {targets.flatMap((target) => [
-              <ListSubheader
-                key={`${target.key}-h`}
-                sx={{ lineHeight: "25px", typography: "s3" }}
-              >
-                {target.group}
-              </ListSubheader>,
+              // A heading that only repeats its item is left out.
+              target.group !== target.label && (
+                <ListSubheader
+                  key={`${target.key}-h`}
+                  sx={{ lineHeight: "25px", typography: "s3" }}
+                >
+                  {target.group}
+                </ListSubheader>
+              ),
               target.kind === "copy" ? (
                 <MenuItem
                   key={target.key}

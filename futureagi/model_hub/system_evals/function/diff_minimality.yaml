@@ -1,0 +1,117 @@
+eval_id: 283
+name: diff_minimality
+display_name: "Diff Minimality"
+description: Measures how minimal a code diff is by comparing total changed lines against necessary changed lines. Higher score means fewer unnecessary edits.
+criteria: Evaluates diff minimality as min(1.0, necessary_lines / changed_lines); zero extraneous edits scores 1.0.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Code after edit or JSON dict with code_before/code_after or lines_changed/necessary_lines.
+    expected: Optional reference minimal code_after (or necessary line count).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import difflib
+        import json
+        import math
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num) or num < 0:
+                raise ValueError(f"{label} must be finite and >= 0: {val!r}")
+            return num
+
+        def _count_changed_lines(before_text, after_text):
+            before_lines = before_text.splitlines()
+            after_lines = after_text.splitlines()
+            diff = difflib.unified_diff(before_lines, after_lines, n=0)
+            changed = 0
+            for line in diff:
+                if line.startswith(("+++", "---", "@@")):
+                    continue
+                if line.startswith(("+", "-")):
+                    changed += 1
+            return changed
+
+        payload = output
+        if isinstance(payload, str):
+            stripped = payload.strip()
+            if stripped.startswith("{"):
+                try:
+                    payload = json.loads(stripped)
+                except (json.JSONDecodeError, ValueError):
+                    payload = output
+
+        code_before = kwargs.get("code_before")
+        code_after = kwargs.get("code_after")
+        necessary = kwargs.get("necessary_lines")
+        changed = kwargs.get("lines_changed")
+
+        if isinstance(payload, dict):
+            if code_before is None:
+                code_before = payload.get("code_before")
+            if code_after is None:
+                code_after = payload.get("code_after")
+            if necessary is None:
+                necessary = payload.get("necessary_lines")
+            if changed is None:
+                changed = payload.get("lines_changed")
+        elif code_after is None and isinstance(payload, str) and payload.strip():
+            code_after = payload
+
+        if changed is not None:
+            changed_val = _num(changed, "lines_changed")
+        elif isinstance(code_before, str) and isinstance(code_after, str):
+            changed_val = float(_count_changed_lines(code_before, code_after))
+        else:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): provide code_before/code_after or lines_changed",
+            }
+
+        if necessary is not None:
+            nec_val = _num(necessary, "necessary_lines")
+        elif (
+            isinstance(code_before, str)
+            and isinstance(expected, str)
+            and expected.strip()
+        ):
+            nec_val = float(_count_changed_lines(code_before, expected))
+        else:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): provide necessary_lines or expected reference code",
+            }
+
+        if changed_val == 0:
+            score = 1.0 if nec_val == 0 else 0.0
+        else:
+            score = min(1.0, nec_val / changed_val)
+        score = round(max(0.0, min(1.0, score)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Diff minimality: {int(changed_val)} changed line(s) vs "
+                f"{int(nec_val)} necessary (score {score:.4f})"
+            ),
+        }

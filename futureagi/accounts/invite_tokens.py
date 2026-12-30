@@ -1,6 +1,7 @@
 """Tokens for invitation links."""
 
 import json
+import uuid
 
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
@@ -10,6 +11,7 @@ from django.utils.http import base36_to_int
 from tfc.constants.levels import INVITE_VALIDITY_DAYS
 
 INVITE_TOKEN_TIMEOUT_SECONDS = INVITE_VALIDITY_DAYS * 24 * 60 * 60
+FROM_ELSEWHERE = "elsewhere-"
 
 
 class InviteTokenGenerator(PasswordResetTokenGenerator):
@@ -38,19 +40,57 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
         generator.key_salt = self.key_salt + json.dumps(grant, sort_keys=True)
         return generator
 
+    def make_token_from_elsewhere(self, user, offer):
+        """The token that an organization other than the account's home mails.
+
+        It names its own offer and lasts as long as that is pending. What the
+        home organization does to end its own links leaves it alone.
+        """
+        generator = _ElsewhereTokenGenerator(self.key_salt, offer)
+        return f"{FROM_ELSEWHERE}{offer.pk.hex}-{generator.make_token(user)}"
+
+    def offer_from_elsewhere(self, user, token):
+        """The pending offer that such a token names, or None.
+
+        It does not check the token: ``check_token`` does.
+        """
+        from accounts.models.organization_invite import OrganizationInvite
+
+        if not token.startswith(FROM_ELSEWHERE):
+            return None
+        named = token.removeprefix(FROM_ELSEWHERE).partition("-")[0]
+        try:
+            offer_id = uuid.UUID(hex=named)
+        except ValueError:
+            return None
+        return (
+            OrganizationInvite.pending_for(user)
+            .filter(pk=offer_id)
+            .exclude(organization_id=user.organization_id)
+            .first()
+        )
+
+    def _check_token_from_elsewhere(self, user, token):
+        offer = self.offer_from_elsewhere(user, token)
+        if offer is None:
+            return False
+        raw_token = token.removeprefix(FROM_ELSEWHERE).partition("-")[2]
+        return _ElsewhereTokenGenerator(self.key_salt, offer)._check_token(
+            user, raw_token
+        )
+
     def check_token(self, user, token, *, offer=None):
         if not (user and token):
             return False
+        if token.startswith(FROM_ELSEWHERE):
+            return self._check_token_from_elsewhere(user, token)
         if token.startswith(("offer-", "mail-")):
             from accounts.models.organization_invite import OrganizationInvite
 
             if offer is None:
                 offer = (
                     OrganizationInvite.pending_for(user)
-                    .filter(
-                        organization_id=user.organization_id,
-                        target_email=user.email,
-                    )
+                    .filter(organization_id=user.organization_id)
                     .first()
                 )
             if offer is None:
@@ -87,6 +127,20 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
             return False
 
         return True
+
+
+class _ElsewhereTokenGenerator(InviteTokenGenerator):
+    """Leaves out the random value that stands in for a password until the
+    account is used: the home organization replaces it to end its own links."""
+
+    def __init__(self, key_salt, offer):
+        super().__init__()
+        self.key_salt = key_salt + json.dumps(
+            [FROM_ELSEWHERE, str(offer.pk), str(offer.organization_id)]
+        )
+
+    def _make_hash_value(self, user, timestamp):
+        return f"{user.pk}{user.last_login}{timestamp}{user.email}"
 
 
 invite_token_generator = InviteTokenGenerator()

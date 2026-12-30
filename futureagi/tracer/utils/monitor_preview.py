@@ -7,11 +7,10 @@ silently replaced by a shorter baseline or by today's threshold.
 
 import math
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from django.utils import timezone
 
-import tracer.utils.monitor as _monitor_utils
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
@@ -21,17 +20,19 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_read_budget_error,
 )
-from tracer.utils.monitor import MONITOR_CH_SETTINGS, _compare
-from tracer.utils.monitor_earlier_rule import get_interval_kind
+from tracer.utils.monitor import (
+    MONITOR_CH_SETTINGS,
+    _compare,
+    get_baseline_bucket_seconds,
+    get_interval_kind,
+    percentage_change_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_CH_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
     _build_monitor_graph_ch_builder,
     start_monitor_graph_deadline,
 )
-
-baseline_periods: Any = getattr(_monitor_utils, "baseline_periods", None)
-uses_earlier_rule: Any = getattr(_monitor_utils, "uses_earlier_rule", None)
 
 MAX_PREVIEW_DAYS = 7
 MAX_PREVIEW_BUCKETS = 168
@@ -196,45 +197,25 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                 if not 0 < lookback <= _PREVIEW_MINUTES or history_start < read_start:
                     ready = False
                 elif ready:
-                    earlier = bool(uses_earlier_rule and uses_earlier_rule(monitor))
-                    if earlier:
-                        query = cast(Any, builder).build_earlier_band_query(
-                            monitor.metric_type,
-                            history_start,
-                            history_end,
-                            interval_kind=get_interval_kind(monitor),
-                        )
-                    else:
-                        periods = (
-                            baseline_periods(monitor, history_end - history_start)
-                            if baseline_periods is not None
-                            else None
-                        )
-                        query = builder.build_historical_stats_query(
-                            monitor.metric_type,
-                            history_start,
-                            history_end,
-                            periods=periods,
-                        )
+                    query = builder.build_historical_stats_query(
+                        monitor.metric_type,
+                        history_start,
+                        history_end,
+                        interval_kind=get_interval_kind(monitor),
+                        bucket_seconds=get_baseline_bucket_seconds(monitor),
+                    )
                     stats = execute(query)
                     mean = stats[0].get("mean") if stats else None
-                    stddev = stats[0].get("stddev") if stats else None
-                    ready = _finite(mean) and (not earlier or _finite(stddev))
+                    ready = _finite(mean)
                     if ready and mean is not None:
                         sign = 1 if monitor.threshold_operator == "greater_than" else -1
                         if monitor.critical_threshold_value is not None:
-                            percent = monitor.critical_threshold_value / 100
-                            critical = (
-                                mean + sign * float(stddev) * (1 + percent)
-                                if earlier and stddev is not None
-                                else mean * (1 + sign * percent)
+                            critical = percentage_change_threshold(
+                                float(mean), monitor.critical_threshold_value, sign
                             )
                         if monitor.warning_threshold_value is not None:
-                            percent = monitor.warning_threshold_value / 100
-                            warning = (
-                                mean + sign * float(stddev) * (1 + percent)
-                                if earlier and stddev is not None
-                                else mean * (1 + sign * percent)
+                            warning = percentage_change_threshold(
+                                float(mean), monitor.warning_threshold_value, sign
                             )
 
             # A non-finite derived band is unknown, not a healthy interval.

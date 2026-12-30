@@ -3,8 +3,9 @@
 The units of the last 7 days that fit no topic of a lens (its "Other" pool)
 are clustered. A cluster becomes a ``TopicReviewItem`` for a person to add,
 merge or ignore when it is large enough (at least max(20, 1% of the week's
-units)) and it grew against the 7 days before: an exact conditional binomial
-test of this week's count against last week's (the Poisson rate test), with
+units that the lens's question applies to, ``assign.taking_part``)) and it
+grew against the 7 days before: an exact conditional binomial test of this
+week's count against last week's (the Poisson rate test), with
 Benjamini-Hochberg q below 0.1 across the lens's clusters.
 
 A suggestion a person ignored keeps its centroid and holds back any group
@@ -29,10 +30,12 @@ from typing import Any
 
 import numpy as np
 import structlog
+from django.db import transaction
 from django.utils import timezone
 
-from ee.agenthub.topics import embed
-from tracer.services.topics import store
+from ee.agenthub.topics import assign, embed
+from ee.agenthub.topics.naming import is_leftover, is_word_list
+from tracer.services.topics import night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -51,8 +54,6 @@ QUOTES_KEPT = 2
 QUOTE_CHARS = 200
 KEYWORDS = 3
 LANGUAGE_CHARS = 40
-MIXED = "mixed"
-OPEN_STATUSES = ("active", "candidate")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]*", re.I)
 _STOP = frozenset(
     "a an and are as at be but by can did do does for from had has have he her "
@@ -98,10 +99,12 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens, window=window).filter(
-        topic__isnull=True,
+        night.unsorted(project, lens),
         fact__embed_model=model,
         fact__embeddings__has_key=lens,
     )
+    # "No shortfall" is an answer thousands give, and no group of theirs.
+    rows = assign.taking_part(rows, lens)
     total = rows.count()
     if not total:
         return [], 1.0
@@ -111,16 +114,22 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
             "order_hash", "unit_id"
         )[:MAX_POOL]
     kept = []
+    seen = 0
     for row in rows.iterator(chunk_size=500):
         fact = row.fact
         if fact is None:
+            continue
+        seen += 1
+        reading = (fact.lens_readings or {}).get(lens) or {}
+        answer = str(reading.get("answer") or "")
+        if not assign.takes_part(lens, answer, bool(fact.failure_present)):
             continue
         vector = _unit((fact.embeddings or {}).get(lens))
         if vector is not None:
             kept.append((fact, vector))
     if not kept:
         return [], 1.0
-    return kept, max(1.0, total / len(kept))
+    return kept, max(1.0, total / seen)
 
 
 def binomial_p(k1: int, k0: int) -> float:
@@ -286,7 +295,7 @@ def _nearest_topic(project, lens: str, centre: np.ndarray, model: str):
     best = None
     for row in centroids:
         topic = row.topic
-        if topic is None or topic.deleted or topic.status not in OPEN_STATUSES:
+        if topic is None or not night.is_sorted_into(topic):
             continue
         if (row.embed_model or "") != model:
             continue
@@ -308,13 +317,15 @@ def _close(item, centre: np.ndarray) -> bool:
     )
 
 
-def _name(inside, outside, context: str, model_allowed: bool) -> tuple[str, str]:
+def _name(
+    inside, outside, context: str, model_allowed: bool, spend=None
+) -> tuple[str, str]:
     if not model_allowed:
         return keyword_name(inside, outside), ""
     from ee.agenthub.insights.llm import Spend
     from ee.agenthub.topics import naming
 
-    spend = Spend()
+    spend = spend or Spend()
     name, description, _ = naming.name_group(
         inside, outside, context=context, spend=spend
     )
@@ -322,8 +333,73 @@ def _name(inside, outside, context: str, model_allowed: bool) -> tuple[str, str]
     return name, description
 
 
+def _store_item(
+    project,
+    lens: str,
+    members: list,
+    prior: list,
+    fields: dict,
+    *,
+    item_id=None,
+    **named,
+):
+    """Stores the suggestion found in ``members`` (nearest first; ``prior``
+    holds last week's near it): the open item ``item_id``, or a new one with
+    ``named``. Returns it, or None when nothing was stored.
+
+    The run loaded the units and the open items before it asked a model for
+    names, and either may have changed since. So the project is taken first,
+    as a removal takes it: a unit removed meanwhile is no longer quoted or
+    counted as one the item was found in, and an item a person has decided is
+    left as it is. Only what the run found is written."""
+    from tracer.models.topics import TopicReviewItem, TopicReviewState
+
+    with transaction.atomic():
+        store.lock_project(project)
+        ids = [fact.pk for fact in (*members, *prior)]
+        live = set(store.facts(project).filter(pk__in=ids).values_list("pk", flat=True))
+        members = [fact for fact in members if fact.pk in live]
+        if not members:
+            return None
+        first_seen = min(
+            (f.started_at for f in members if f.started_at is not None), default=None
+        )
+        fields = {**fields, "quotes": _quotes(members)}
+        if item_id is None:
+            item = TopicReviewItem.objects.create(
+                project=project,
+                lens=lens,
+                first_seen=first_seen,
+                state=TopicReviewState.OPEN,
+                **fields,
+                **named,
+            )
+        else:
+            still_open = (
+                TopicReviewItem.no_workspace_objects.select_for_update()
+                .filter(pk=item_id, state=TopicReviewState.OPEN)
+                .first()
+            )
+            if still_open is None:
+                return None
+            item = still_open
+            if first_seen is not None and (
+                item.first_seen is None or first_seen < item.first_seen
+            ):
+                fields["first_seen"] = first_seen
+            for key, value in fields.items():
+                setattr(item, key, value)
+            item.save(update_fields=[*fields, "updated_at"])
+        # The units it was found in, this week's and last week's near it:
+        # adding or merging it takes exactly these (``store.mark_suggestion``).
+        found_in = [pk for pk in ids if pk in live]
+        store.mark_suggestion(project, lens, found_in, item.id)
+    return item
+
+
 def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     """C5 for one lens: the review items written or updated tonight."""
+    from ee.agenthub.insights.llm import Spend
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig, TopicReviewItem, TopicReviewState
 
@@ -334,7 +410,10 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     now = timezone.now()
     week = (now - WEEK, now)
     prior = (now - 2 * WEEK, now - WEEK)
-    week_total = store.assignments(project, lens, window=week).count()
+    rows = store.assignments(project, lens, window=week)
+    in_none = night.unsorted(project, lens)
+    unsorted = assign.taking_part(rows.filter(in_none), lens)
+    week_total = rows.exclude(in_none).count() + unsorted.count()
     threshold = max(MIN_GROUP, math.ceil(MIN_SHARE * week_total))
     basic = bool(getattr(config, "basic_only", False))
     model_allowed = model_allowed and not basic
@@ -347,6 +426,8 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     if len(pool) * scale < threshold:
         return []
     facts = [fact for fact, _ in pool]
+    from ee.agenthub.topics import billing
+
     matrix = np.stack([vector for _, vector in pool])
 
     from ee.agenthub.insights import clustering
@@ -362,6 +443,16 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
 
     floor = _min_sim(model)
     prior_pool, prior_scale = _pool(project, lens, prior, model)
+    if model_allowed:
+        try:
+            model_allowed = not billing.cap_reached(
+                project.organization, project, n_units=min(len(facts), 50)
+            )
+        except billing.CreditCheckUnavailable:
+            logger.warning(
+                "topics_emerging_credit_check_unavailable", project_id=str(project.id)
+            )
+            model_allowed = False
     # Last week's unsorted units, each given to the nearest cluster when it
     # is close enough: the growth test's k0 and the first week of the bars.
     prior_members: list[list] = [[] for _ in clusters]
@@ -388,6 +479,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         ).exclude(centroid=[])
     )
     written = []
+    total_spend = Spend()
     for cluster in clusters:
         k1, k0, centre = cluster["k1"], cluster["k0"], cluster["centre"]
         if k1 < threshold or k1 <= k0 or cluster["q"] >= Q_THRESHOLD:
@@ -422,15 +514,11 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
                 + [(fact, prior_scale) for fact in cluster["prior"]],
                 now,
             ),
-            "quotes": _quotes(ordered),
             "centroid": [float(x) for x in centre],
             "embed_model": model,
             "centroid_ref": f"{model}:{_stable(centre.round(6).tolist())[:12]}",
             "merge_suggestion": _nearest_topic(project, lens, centre, model),
         }
-        first_seen = min(
-            (f.started_at for f in ordered if f.started_at is not None), default=None
-        )
         existing = next(
             (
                 item
@@ -439,37 +527,42 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ),
             None,
         )
-        # The units it was found in, this week's and last week's near it:
-        # adding or merging it takes exactly these (``store.mark_suggestion``).
-        member_ids = [f.id for f in ordered] + [f.id for f in cluster["prior"]]
-        if existing is not None:
-            for key, value in fields.items():
-                setattr(existing, key, value)
-            if first_seen is not None and (
-                existing.first_seen is None or first_seen < existing.first_seen
-            ):
-                existing.first_seen = first_seen
-            existing.save()
-            store.mark_suggestion(lens, member_ids, existing.id)
-            written.append(existing)
-            continue
         context = context_for(lens, config, ordered)
-        name, description = _name(inside, outside, context, model_allowed)
-        name = " ".join(str(name or "").split())[:255]
-        if not name or name.lower() == MIXED:
+        if existing is not None:
+            # One named by its words, when the model could not name it, is
+            # named again on the first night it can.
+            if model_allowed and is_word_list(
+                existing.proposed_name, existing.description
+            ):
+                name, description = _name(
+                    inside, outside, context, model_allowed, total_spend
+                )
+                name = " ".join(str(name or "").split())[:255]
+                if name and not is_leftover(name) and not is_word_list(name):
+                    fields.update(proposed_name=name, description=description or "")
+            item = _store_item(
+                project, lens, ordered, cluster["prior"], fields, item_id=existing.id
+            )
+            if item is not None:
+                decided[decided.index(existing)] = item
+                written.append(item)
             continue
-        item = TopicReviewItem.objects.create(
-            project=project,
-            lens=lens,
+        name, description = _name(inside, outside, context, model_allowed, total_spend)
+        name = " ".join(str(name or "").split())[:255]
+        if not name or is_leftover(name):
+            continue
+        item = _store_item(
+            project,
+            lens,
+            ordered,
+            cluster["prior"],
+            fields,
             proposed_name=name,
             description=description or "",
-            first_seen=first_seen,
-            state=TopicReviewState.OPEN,
-            **fields,
         )
-        store.mark_suggestion(lens, member_ids, item.id)
-        decided.append(item)
-        written.append(item)
+        if item is not None:
+            decided.append(item)
+            written.append(item)
     logger.info(
         "topics_emerging",
         project_id=str(project.id),
@@ -477,4 +570,14 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         clusters=len(clusters),
         written=len(written),
     )
+    if total_spend.cost_usd > 0:
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            min(len(facts) + len(prior_pool), 50),
+            total_spend,
+            f"emerging:{project.id}:{lens}:{week[0].date().isoformat()}",
+        )
     return written

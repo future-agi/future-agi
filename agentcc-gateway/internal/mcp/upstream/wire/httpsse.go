@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -24,6 +27,15 @@ var (
 	ErrSessionGone = errors.New("the upstream's HTTP+SSE session is gone (HTTP 404)")
 )
 
+// StatusError is an answer with an HTTP status that is not the one it should
+// have. Text can hold words of the server.
+type StatusError struct {
+	Status int
+	Text   string
+}
+
+func (e *StatusError) Error() string { return e.Text }
+
 // Session is one 2024-11-05 HTTP+SSE session: a GET stream whose first
 // event names the message endpoint (same origin as the stream's URL), each
 // request POSTed there, and every answer read from the stream.
@@ -37,10 +49,11 @@ type Session struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu      sync.Mutex
-	pending map[string]chan []byte
-	dead    error
-	closed  atomic.Bool
+	mu       sync.Mutex
+	pending  map[string]chan []byte
+	dead     error
+	closed   atomic.Bool
+	maxBytes int64
 }
 
 // SessionOptions configure OpenSession.
@@ -82,7 +95,7 @@ func OpenSession(ctx context.Context, o SessionOptions) (*Session, error) {
 	if resp.StatusCode != http.StatusOK || !IsEventStream(resp.Header) {
 		resp.Body.Close()
 		cancel()
-		return nil, fmt.Errorf("HTTP+SSE stream: http %d, Content-Type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+		return nil, &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("HTTP+SSE stream: http %d, Content-Type %q", resp.StatusCode, resp.Header.Get("Content-Type"))}
 	}
 	events := NewReader(resp.Body, contentpolicy.ByteLimit(o.MaxBytes))
 	first, err := events.Next()
@@ -103,7 +116,7 @@ func OpenSession(ctx context.Context, o SessionOptions) (*Session, error) {
 	}
 	s := &Session{
 		client: o.Client, endpoint: endpoint, header: o.Header.Clone(),
-		onMessage: o.OnMessage, onDead: o.OnDead,
+		onMessage: o.OnMessage, onDead: o.OnDead, maxBytes: o.MaxBytes,
 		cancel: cancel, done: make(chan struct{}), pending: map[string]chan []byte{},
 	}
 	go s.read(resp.Body, events)
@@ -121,10 +134,34 @@ func sameOrigin(stream, endpoint string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("HTTP+SSE endpoint %q: %w", endpoint, err)
 	}
-	if u.Scheme != base.Scheme || u.Host != base.Host {
+	// Endpoint URLs must use http or https and must never carry userinfo.
+	scheme := strings.ToLower(u.Scheme)
+	if u.User != nil || (scheme != "http" && scheme != "https") {
+		return "", fmt.Errorf("HTTP+SSE endpoint must use http or https without userinfo")
+	}
+	if normalizedOrigin(u) != normalizedOrigin(base) {
 		return "", fmt.Errorf("HTTP+SSE endpoint on another origin (%s)", u.Host)
 	}
 	return u.String(), nil
+}
+
+func IsJSON(h http.Header) bool {
+	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	return err == nil && (mt == "application/json" || strings.HasSuffix(mt, "+json"))
+}
+
+func normalizedOrigin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else if scheme == "http" {
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 func (s *Session) read(body io.ReadCloser, events *Reader) {
@@ -198,6 +235,22 @@ func (s *Session) stop(cause error) {
 // Send POSTs one message to the endpoint, with header added (and the
 // session's credential unless a per-call one replaces it, withCredential
 // false), and for a request (id set) waits for its answer on the stream.
+//
+// readJSONBody deliberately reads one byte past the ceiling. A plain
+// io.LimitReader(max) would silently return a truncated JSON document, which
+// can be accepted as a different message by downstream code.
+func readJSONBody(r io.Reader, max int64) ([]byte, error) {
+	max = contentpolicy.ByteLimit(max)
+	raw, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > max {
+		return nil, fmt.Errorf("%w: JSON body exceeds %d bytes", ErrTooLarge, max)
+	}
+	return raw, nil
+}
+
 func (s *Session) Send(ctx context.Context, id json.RawMessage, body []byte, header http.Header, withCredential bool) ([]byte, error) {
 	var ch chan []byte
 	key := string(bytes.TrimSpace(id))
@@ -235,13 +288,30 @@ func (s *Session) Send(ctx context.Context, id json.RawMessage, body []byte, hea
 		resp.Body.Close()
 		return nil, limited
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
-	resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	if resp.StatusCode == http.StatusNotFound {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
+		resp.Body.Close()
 		return nil, ErrSessionGone
-	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("HTTP+SSE message endpoint: http %d", resp.StatusCode)
+	}
+	if resp.StatusCode/100 != 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
+		resp.Body.Close()
+		return nil, &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("HTTP+SSE message endpoint: http %d", resp.StatusCode)}
+	}
+	if ch != nil && resp.StatusCode == http.StatusOK && IsJSON(resp.Header) {
+		raw, readErr := readJSONBody(resp.Body, s.maxBytes)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			return raw, nil
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
+		resp.Body.Close()
+	}
+	switch {
 	case ch == nil:
 		return nil, nil
 	}

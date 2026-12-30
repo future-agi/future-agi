@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf
+version: 1.0.0
+name: html-pdf.com
+description: Turn HTML or a public URL into a PDF from Claude, ChatGPT, Cursor or any MCP client.
+vendor:
+  name: html-pdf.com
+  domains:
+  - html-pdf.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://html-pdf.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://html-pdf.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

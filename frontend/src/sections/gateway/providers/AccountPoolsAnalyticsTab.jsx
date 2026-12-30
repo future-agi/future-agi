@@ -17,6 +17,7 @@ import TableRow from "@mui/material/TableRow";
 import { CustomTabs } from "src/components/tabs/tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { enqueueSnackbar } from "notistack";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
@@ -32,7 +33,12 @@ import {
   buildGatewayLogsHref,
   useAccountPoolAnalytics,
 } from "./hooks/useAccountPoolAnalytics";
-import { extractPoolError, useAccountPools } from "./hooks/useAccountPools";
+import {
+  extractPoolError,
+  useAccountPools,
+  useRefreshPoolUsage,
+} from "./hooks/useAccountPools";
+import LiveQuotaSummaryPanel from "./LiveQuotaSummaryPanel";
 
 const NUM_SX = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -56,6 +62,9 @@ function formatPercent(value) {
   const n = Number(value || 0);
   return `${n.toFixed(1)}%`;
 }
+
+const cachedPercent = (cached, total) =>
+  Number(total) > 0 ? (Number(cached || 0) / Number(total)) * 100 : 0;
 
 function formatLastUsed(value) {
   if (!value) return "—";
@@ -115,10 +124,12 @@ function aggregateAccountFilter(row, selectedAccountId, allAccountIdsCsv) {
   return allAccountIdsCsv;
 }
 
+// The rows carry the names of the server's answer
+// (AccountPoolsAnalyticsResponse in api_contracts/openapi/swagger.json).
 function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
   const labelHeader =
     kind === "user" ? "User" : kind === "api_key" ? "API key" : "Account";
-  const topHeader = kind === "account" ? "Top model" : "Top account / model";
+  const detailHeader = kind === "account" ? "Top model" : "Accounts";
 
   return (
     <TableContainer sx={{ overflowX: "auto" }}>
@@ -130,7 +141,7 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
             <TableCell align="right">Tokens (Cached %)</TableCell>
             <TableCell align="right">Cost</TableCell>
             <TableCell align="right">Errors</TableCell>
-            <TableCell>{topHeader}</TableCell>
+            <TableCell>{detailHeader}</TableCell>
             <TableCell>Last used</TableCell>
             <TableCell align="right">Logs</TableCell>
           </TableRow>
@@ -158,63 +169,40 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                     : row.account_pool_id || row.id || String(idx);
               const primaryLabel =
                 kind === "user"
-                  ? row.display_name ||
-                    row.user_label ||
+                  ? row.name ||
                     row.email ||
-                    row.user_email ||
                     (row.user_id === "unattributed"
                       ? "Unattributed"
                       : "Workspace member")
                   : kind === "api_key"
-                    ? row.key_name ||
-                      row.api_key_name ||
-                      row.key_label ||
+                    ? row.name ||
                       row.key_prefix ||
                       (row.api_key_id === "unattributed"
                         ? "Unattributed"
                         : "API key")
-                    : row.label || row.account_label || "Connected account";
-              const userEmail = row.email || row.user_email;
+                    : row.label || "Connected account";
+              const addition = kind === "user" ? row.email : row.key_prefix;
               const secondaryLabel =
-                kind === "user"
-                  ? userEmail && userEmail !== primaryLabel
-                    ? userEmail
+                kind !== "account"
+                  ? addition && addition !== primaryLabel
+                    ? addition
                     : ""
-                  : kind === "api_key"
-                    ? row.key_prefix || ""
-                    : [
-                        row.provider,
-                        row.scope === "workspace_pool"
-                          ? "Team shared"
-                          : row.scope === "personal"
-                            ? "Personal"
-                            : row.scope,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ");
+                  : [
+                      row.provider,
+                      row.scope === "workspace_pool" ||
+                      row.scope === "workspace"
+                        ? "Team shared"
+                        : row.scope === "personal"
+                          ? "Personal"
+                          : row.scope,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
 
-              const totalTokens = Number(row.tokens ?? row.total_tokens ?? 0);
-              const cachedTokens = Number(row.cached_tokens ?? 0);
-              const cachePct =
-                row.cache_hit_rate != null
-                  ? Number(row.cache_hit_rate)
-                  : totalTokens > 0
-                    ? (cachedTokens / totalTokens) * 100
-                    : 0;
-              const errors = Number(row.error_count ?? row.errors ?? 0);
-              const reqs = Number(row.requests ?? row.total_requests ?? 0);
-              const errorRate =
-                row.error_rate != null
-                  ? Number(row.error_rate)
-                  : reqs > 0
-                    ? (errors / reqs) * 100
-                    : 0;
-              const topDetail =
+              const detail =
                 kind === "account"
                   ? row.top_model || "—"
-                  : [row.top_account_label || row.top_account, row.top_model]
-                      .filter(Boolean)
-                      .join(" · ") || "—";
+                  : Number(row.account_count ?? 0).toLocaleString();
 
               // Requests with no user or key have nothing to filter logs by.
               const unattributed =
@@ -257,25 +245,30 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                     </Box>
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {formatCompact(reqs)}
+                    {formatCompact(row.requests)}
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {formatCompact(totalTokens)} ({formatPercent(cachePct)})
+                    {formatCompact(row.tokens)} (
+                    {formatPercent(
+                      cachedPercent(row.cached_tokens, row.tokens),
+                    )}
+                    )
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {formatUsd(row.total_cost_usd ?? row.cost_usd ?? 0)}
+                    {formatUsd(row.cost_usd)}
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {errors.toLocaleString()} ({formatPercent(errorRate)})
+                    {Number(row.error_count ?? 0).toLocaleString()} (
+                    {formatPercent(row.error_rate_pct)})
                   </TableCell>
                   <TableCell>
                     <Typography typography="s2" color="text.secondary" noWrap>
-                      {topDetail}
+                      {detail}
                     </Typography>
                   </TableCell>
                   <TableCell sx={NUM_SX}>
                     <Typography typography="s3" color="text.secondary" noWrap>
-                      {formatLastUsed(row.last_used_at || row.last_used)}
+                      {formatLastUsed(row.last_used_at)}
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
@@ -309,7 +302,10 @@ AttributionTable.propTypes = {
   allAccountIdsCsv: PropTypes.string,
 };
 
-function RecentLogsTable({ logs, selectedAccountId }) {
+function RecentLogsTable({ logs, users, apiKeys, selectedAccountId }) {
+  // A call names its user and key by id; the tables beside it know the names.
+  const userNames = new Map(users.map((row) => [row.user_id, row.name]));
+  const keyNames = new Map(apiKeys.map((row) => [row.api_key_id, row.name]));
   return (
     <TableContainer sx={{ overflowX: "auto" }}>
       <Table size="small" data-testid="account-analytics-table-recent">
@@ -359,9 +355,7 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                 >
                   <TableCell sx={NUM_SX}>
                     <Typography typography="s3" color="text.secondary" noWrap>
-                      {formatLastUsed(
-                        entry.started_at || entry.created_at || entry.timestamp,
-                      )}
+                      {formatLastUsed(entry.timestamp)}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -377,19 +371,12 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   <TableCell>
                     <Typography typography="s3" color="text.secondary" noWrap>
                       {[
-                        entry.user_label ||
-                          entry.user_email ||
-                          (entry.user_id === "unattributed"
-                            ? "Unattributed"
-                            : entry.user_id
-                              ? "Workspace member"
-                              : null),
-                        entry.api_key_name ||
-                          (entry.api_key_id === "unattributed"
-                            ? "Unattributed"
-                            : entry.api_key_id
-                              ? "API key"
-                              : null),
+                        entry.user_id
+                          ? userNames.get(entry.user_id) || "Workspace member"
+                          : null,
+                        entry.api_key_id
+                          ? keyNames.get(entry.api_key_id) || "API key"
+                          : null,
                       ]
                         .filter(Boolean)
                         .join(" · ") || "—"}
@@ -399,7 +386,7 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                     {formatCompact(entry.total_tokens ?? 0)}
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {formatUsd(entry.cost_usd ?? entry.total_cost_usd ?? 0)}
+                    {formatUsd(entry.cost_usd)}
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
                     {entry.latency_ms != null
@@ -442,6 +429,8 @@ function RecentLogsTable({ logs, selectedAccountId }) {
 
 RecentLogsTable.propTypes = {
   logs: PropTypes.arrayOf(PropTypes.object).isRequired,
+  users: PropTypes.arrayOf(PropTypes.object).isRequired,
+  apiKeys: PropTypes.arrayOf(PropTypes.object).isRequired,
   selectedAccountId: PropTypes.string,
 };
 
@@ -454,6 +443,8 @@ export default function AccountPoolsAnalyticsTab({
   const [subTab, setSubTab] = useState("user");
 
   const poolsQuery = useAccountPools();
+  const refreshUsage = useRefreshPoolUsage();
+  const [refreshingLimits, setRefreshingLimits] = useState(false);
   const analyticsQuery = useAccountPoolAnalytics({
     range,
     scope,
@@ -506,6 +497,31 @@ export default function AccountPoolsAnalyticsTab({
         .join(","),
     [data?.by_account],
   );
+
+  // API keys are listed under Providers; this page is about sign-ins.
+  const limitAccounts = (
+    Array.isArray(poolsQuery.data?.accounts) ? poolsQuery.data.accounts : []
+  ).filter(
+    (account) =>
+      account?.id &&
+      account.auth_type !== "api_key" &&
+      (!selectedAccountId || String(account.id) === selectedAccountId),
+  );
+
+  const handleRefreshLimits = async () => {
+    setRefreshingLimits(true);
+    const results = await Promise.allSettled(
+      limitAccounts.map((account) => refreshUsage.mutateAsync(account.id)),
+    );
+    setRefreshingLimits(false);
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed) {
+      enqueueSnackbar(
+        `Limits of ${failed} of ${results.length} accounts could not be refreshed`,
+        { variant: "warning" },
+      );
+    }
+  };
 
   const openLogsHref = buildGatewayLogsHref({
     accountPoolId: selectedAccountId || undefined,
@@ -605,6 +621,12 @@ export default function AccountPoolsAnalyticsTab({
         </Stack>
       </Stack>
 
+      <LiveQuotaSummaryPanel
+        accounts={limitAccounts}
+        refreshing={refreshingLimits}
+        onRefreshUsage={handleRefreshLimits}
+      />
+
       {/* Error state */}
       {analyticsQuery.isError && (
         <Alert
@@ -661,14 +683,14 @@ export default function AccountPoolsAnalyticsTab({
                   testId: "account-analytics-kpi-requests",
                   label: "Total requests",
                   value: formatCompact(summary?.total_requests ?? 0),
-                  hint: `${(summary?.error_count ?? 0).toLocaleString()} errors (${formatPercent(summary?.error_rate ?? 0)}) · ${Math.round(summary?.avg_latency_ms ?? 0)} ms avg`,
+                  hint: `${(summary?.error_count ?? 0).toLocaleString()} errors (${formatPercent(summary?.error_rate_pct)}) · ${Math.round(summary?.avg_latency_ms ?? 0)} ms avg`,
                 },
                 {
                   key: "tokens",
                   testId: "account-analytics-kpi-tokens",
                   label: "Tokens and cache hit",
                   value: formatCompact(summary?.total_tokens ?? 0),
-                  hint: `${formatCompact(summary?.cached_tokens ?? 0)} cached · ${formatPercent(summary?.cache_hit_rate ?? 0)} cache hit`,
+                  hint: `${formatCompact(summary?.cached_tokens ?? 0)} cached · ${formatPercent(cachedPercent(summary?.cached_tokens, summary?.total_tokens))} cache hit`,
                 },
                 {
                   key: "cost",
@@ -770,6 +792,8 @@ export default function AccountPoolsAnalyticsTab({
               {subTab === "recent" && (
                 <RecentLogsTable
                   logs={data?.recent_logs || []}
+                  users={data?.by_user || []}
+                  apiKeys={data?.by_api_key || []}
                   selectedAccountId={selectedAccountId}
                 />
               )}

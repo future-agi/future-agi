@@ -2145,6 +2145,28 @@ class TestABrowserAgentRunsOnlyWithSites:
 
         assert run.agent_version_id == a2.id
 
+    def test_a_browser_agent_runs_where_the_environment_uses_local_world(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "pk-browser-local-world", storage)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **environment.payload,
+                "metadata": {
+                    **(environment.payload.get("metadata") or {}),
+                    "surface_works_by": "page",
+                    "browser_local_world": True,
+                },
+            }
+        )
+        environment.refresh_from_db()
+
+        with _reads_as_browser(environment.agent_version_id):
+            run = _create(environment)
+
+        assert run.agent_version_id == environment.agent_version_id
+        assert run.payload["metadata"]["browser_local_world"] is True
+
     def test_a_chat_agent_runs_where_the_environment_names_sites(
         self, user, workspace, storage
     ):

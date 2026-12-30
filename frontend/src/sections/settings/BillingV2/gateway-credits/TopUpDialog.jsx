@@ -47,7 +47,7 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
           else setError("The payment page could not be opened. Try again.");
         },
         onError: (err) => {
-          const status = err?.response?.status ?? err?.status;
+          const status = err?.statusCode;
           const serverMessage =
             typeof err?.result === "string"
               ? err.result
@@ -78,8 +78,9 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
       <DialogTitle id={titleId}>Add credits</DialogTitle>
       <DialogContent>
         <Typography typography="s1" color="text.secondary" sx={{ mb: 2 }}>
-          Future AGI credits pay for credit-eligible catalog models through the
-          AI Gateway. Select Continue to payment to request a checkout page.
+          Credits pay for Future AGI models through the AI Gateway, and for
+          platform usage above your monthly commitment when the month closes.
+          Select Continue to payment to request a checkout page.
         </Typography>
         <Stack
           direction="row"

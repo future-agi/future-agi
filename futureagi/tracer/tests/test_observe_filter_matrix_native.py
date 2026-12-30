@@ -22,6 +22,7 @@ from tracer.tests.test_observe_filter_matrix import (
     END,
     INVENTORY,
     PROJECT,
+    SESSION,
     _drop_legacy_ch_spans_mvs,  # noqa: F401 -- disable integration DDL
     _ensure_test_score_tenant_column,  # noqa: F401 -- disable integration DDL
     _offline_only,  # noqa: F401 -- enforce the same no-network fixture
@@ -96,6 +97,8 @@ def test_catalog_key_reaches_typed_membership_or_explicit_boundary_rejection(
         "array": ("contains", ["matrix-tag"]),
         "datetime": ("greater_than", (END - timedelta(days=days)).isoformat()),
     }[kind]
+    if col_type == "SYSTEM_METRIC" and name == "session":
+        value = SESSION
     time_filter = {
         "column_id": "created_at",
         "filter_config": {

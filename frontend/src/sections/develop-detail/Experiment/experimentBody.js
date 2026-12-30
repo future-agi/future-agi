@@ -45,10 +45,11 @@ export function experimentBody(
         ? data?.userEvalMetrics?.map(withoutExperimentExecutionPin)
         : data?.userEvalMetrics,
   };
-  // L5 G3: a create always says its reference column (null = None, so
-  // reference evals read `Skipped · no reference column`).
-  if (!isEditing) body.column_id = data?.columnId ?? null;
-  else if (data?.columnId) body.column_id = data.columnId;
+  // L5 G3: a create always says its reference column (null = None).
+  // An edit says None too (a form that holds no choice says nothing): left out,
+  // the stored column would stay although the save succeeds.
+  if (!isEditing || raw?.columnId !== undefined)
+    body.column_id = data?.columnId ?? null;
   // IT-R5 G1 P1: the try the wizard simulated is the run's first result.
   const seed = !isEditing
     ? (raw?.promptConfig ?? [])

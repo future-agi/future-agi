@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lyxar
+version: 1.0.0
+name: Lyxar
+description: 'How teams and AI agents work together: who does what, under what rules. Tasks, decisions and plans.'
+vendor:
+  name: Lyxar
+  domains:
+  - lyxar.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.lyxar.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.lyxar.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

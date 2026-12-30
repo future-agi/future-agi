@@ -10,8 +10,10 @@ import {
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatUtcBucketTimestamp,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
@@ -34,6 +36,7 @@ import {
   getYAxisRangeWarning,
   getAutoYAxisBounds,
   getFittedYAxisBounds,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   getSeriesAxisKey,
@@ -47,7 +50,9 @@ import {
   resolveVisibleSeries,
   seriesHasDataPoints,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "../widgetUtils";
+import { buildWidgetTable } from "../widgetExportFormat";
 import { ALL_AGGREGATIONS } from "../constants";
 
 describe("axis config contract", () => {
@@ -394,6 +399,38 @@ describe("getDashboardMetricSeriesState", () => {
     query_sampled: false,
     series: [{ name: "total", data: [point] }],
   };
+
+  it("carries the API's breakdown cap onto every series of the metric", () => {
+    // series_shown differs from the series count, so it is read, not counted.
+    const series = Array.from({ length: 3 }, (_, i) => ({
+      name: `user-${i}`,
+      data: [{ ...point, value: i + 1 }],
+    }));
+    const state = getDashboardMetricSeriesState([
+      {
+        ...completeMetric,
+        aggregation: "count",
+        series,
+        series_total: 150,
+        series_truncated: true,
+        series_shown: 100,
+      },
+    ]);
+    expect(state.series).toHaveLength(3);
+    for (const entry of state.series) {
+      expect(entry).toMatchObject({
+        seriesTotal: 150,
+        seriesTruncated: true,
+        seriesShown: 100,
+      });
+    }
+
+    const plain = getDashboardMetricSeriesState([completeMetric]);
+    expect(plain.series[0]).toMatchObject({
+      seriesTotal: null,
+      seriesTruncated: false,
+    });
+  });
 
   it("fails sampled and degraded metrics closed", () => {
     const degradedMetric = {
@@ -815,6 +852,38 @@ describe("groupPieSeries", () => {
         ],
       },
     ]);
+  });
+
+  it("marks a capped metric's group with the API's counts and leaves Other unchanged", () => {
+    // 100 returned series: 5 null, 20 zero, 75 positive.
+    const ys = Array.from({ length: 100 }, (_, i) => {
+      if (i < 5) return null;
+      if (i < 25) return 0;
+      return i;
+    });
+    const series = ys.map((y, i) =>
+      s(0, "Traces", "count", "", `user-${i}`, [y]),
+    );
+    const truncated = series.map((entry) => ({
+      ...entry,
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    }));
+
+    const [group] = groupPieSeries(truncated);
+    expect(group).toMatchObject({
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    });
+    expect(group.slices.at(-1).name).toBe("Other (66)");
+
+    const [plain] = groupPieSeries(series);
+    expect(plain).not.toHaveProperty("seriesTruncated");
+    expect(plain).not.toHaveProperty("seriesTotal");
+    expect(plain).not.toHaveProperty("seriesShown");
+    expect(plain.slices.at(-1).name).toBe("Other (66)");
   });
 
   it("keeps metrics separate even when they share a name but differ by aggregation", () => {
@@ -2393,6 +2462,94 @@ describe("buildHorizontalBarRows", () => {
     expect(maxVal).toBe(100);
   });
 
+  it("sizes a bar by the series' whole-window aggregate value when present", () => {
+    const traceCount = {
+      key: "traces",
+      name: "Traces",
+      metricName: "Traces",
+      aggregation: "count_distinct",
+      data: [
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+      ],
+    };
+    expect(buildHorizontalBarRows([traceCount]).maxVal).toBe(2);
+    expect(
+      buildHorizontalBarRows([{ ...traceCount, aggregateValue: 6 }]).maxVal,
+    ).toBe(6);
+  });
+
+  it("shows one whole-window value on the card, pie slice and bar from one response", () => {
+    const buckets = (value) =>
+      ["2026-07-09", "2026-07-10", "2026-07-11"].map((day) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value,
+      }));
+    const { series } = getDashboardMetricSeriesState([
+      {
+        name: "Traces",
+        aggregation: "count_distinct",
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        series: [
+          { name: "gpt", data: buckets(2), aggregate_value: 6 },
+          { name: "claude", data: buckets(1), aggregate_value: 3 },
+        ],
+      },
+    ]);
+    const bucketMeans = series.map((s) =>
+      getSeriesScalar(s.data, s.aggregation),
+    );
+    expect(bucketMeans).toEqual([2, 1]);
+
+    // The helper the cards and sorts call (their render sites are covered in
+    // WidgetChart.test.jsx and WidgetEditorAggregateValue.test.jsx).
+    expect(
+      series.map((s) =>
+        getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
+      ),
+    ).toEqual([6, 3]);
+    // Agg column of the preview table, CSV export and copy.
+    const { rows } = buildWidgetTable({
+      previewSeries: series,
+      aggColumnLabel: "Unique count",
+      isDistributionChart: false,
+      formatBucket: (x) => x,
+      getSeriesScalar,
+    });
+    expect(rows.map((r) => r[1])).toEqual([6, 3]);
+    // Pie slices.
+    expect(groupPieSeries(series)[0].slices).toEqual([
+      { name: "gpt", value: 6 },
+      { name: "claude", value: 3 },
+    ]);
+    // Horizontal bars.
+    expect(buildHorizontalBarRows(series).rows.map((r) => r.total)).toEqual([
+      6, 3,
+    ]);
+  });
+
+  it("picks the default visible series in the API's ranked order, without re-ranking", () => {
+    // The API sent each metric's series largest first. Later series carry
+    // larger values and sums, which a frontend re-rank would promote.
+    const at = (metricIndex, value) => ({
+      metricIndex,
+      aggregation: "count_distinct",
+      data: [{ x: 0, y: value }],
+      aggregateValue: value,
+    });
+    const series = [at(0, 1), at(0, 50), at(0, 90), at(1, 2), at(1, 80)];
+    // Each metric's next series in turn: metric 0 #1, metric 1 #1, metric 0 #2.
+    expect([...getTopSeriesIndices(series, 3)]).toEqual([0, 3, 1]);
+    // A single metric keeps plain response order (dataset reads too).
+    const single = [at(0, 1), at(0, 50), at(0, 90)].map(
+      ({ metricIndex: _m, ...s }) => ({ ...s, aggregateValue: undefined }),
+    );
+    expect([...getTopSeriesIndices(single, 2)]).toEqual([0, 1]);
+  });
+
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
     const ungrouped = [
       {
@@ -2418,5 +2575,90 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[0].total).toBe(1000);
     expect(rows[0].segments).toHaveLength(2);
     expect(maxVal).toBe(1000);
+  });
+});
+
+describe("formatUtcBucketTimestamp", () => {
+  const utcMidnight = Date.UTC(2026, 11, 15, 0, 0, 0);
+
+  it("formats UTC bucket timestamps without local-timezone date drift", () => {
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d")).toBe("Dec 15");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM dd, yyyy")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "yyyy-MM-dd")).toBe(
+      "2026-12-15",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM yyyy")).toBe("Dec 2026");
+    expect(formatUtcBucketTimestamp(utcMidnight, "HH:mm")).toBe("00:00");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d, HH:mm")).toBe(
+      "Dec 15, 00:00",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "'W'w MMM d")).toBe(
+      "W51 Dec 15",
+    );
+  });
+
+  it("accepts ISO strings and returns empty string for invalid values", () => {
+    expect(
+      formatUtcBucketTimestamp("2026-12-15T00:00:00+00:00", "MMM dd, yyyy"),
+    ).toBe("Dec 15, 2026");
+    expect(formatUtcBucketTimestamp(null, "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("", "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("not-a-date", "MMM d")).toBe("");
+  });
+});
+
+describe("getTableDateFormat", () => {
+  it("maps each granularity to its expected table/header date pattern", () => {
+    expect(getTableDateFormat("minute")).toBe("HH:mm");
+    expect(getTableDateFormat("hour")).toBe("MMM d, HH:mm");
+    expect(getTableDateFormat("week")).toBe("'W'w MMM d");
+    expect(getTableDateFormat("month")).toBe("MMM yyyy");
+    expect(getTableDateFormat("day")).toBe("MMM d");
+    expect(getTableDateFormat(undefined)).toBe("MMM d");
+  });
+});
+
+describe("getBucketDateFormat", () => {
+  it("distinguishes hourly and minute buckets in tooltip and export variants", () => {
+    const t0 = Date.UTC(2026, 11, 23, 9, 0, 0);
+    const t1 = Date.UTC(2026, 11, 23, 10, 0, 0);
+
+    const hourTooltipFmt = getBucketDateFormat("hour");
+    expect(formatUtcBucketTimestamp(t0, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 09:00",
+    );
+    expect(formatUtcBucketTimestamp(t1, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 10:00",
+    );
+
+    const minExportFmt = getBucketDateFormat("minute", { variant: "export" });
+    expect(formatUtcBucketTimestamp(t0, minExportFmt)).toBe("2026-12-23 09:00");
+    expect(formatUtcBucketTimestamp(t1, minExportFmt)).toBe("2026-12-23 10:00");
+
+    expect(getBucketDateFormat("day")).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("day", { variant: "export" })).toBe(
+      "yyyy-MM-dd",
+    );
+    expect(getBucketDateFormat("month")).toBe("MMM yyyy");
+    expect(getBucketDateFormat("month", { variant: "export" })).toBe("yyyy-MM");
+    expect(formatUtcBucketTimestamp(t0, "yyyy-MM")).toBe("2026-12");
+  });
+
+  it("maps compact table formats and normalizes missing/uppercase granularity", () => {
+    expect(getBucketDateFormat("minute", { variant: "compact" })).toBe("HH:mm");
+    expect(getBucketDateFormat("hour", { variant: "compact" })).toBe(
+      "MMM d, HH:mm",
+    );
+    expect(getBucketDateFormat("week", { variant: "compact" })).toBe(
+      "'W'w MMM d",
+    );
+    expect(getBucketDateFormat("month", { variant: "compact" })).toBe(
+      "MMM yyyy",
+    );
+    expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
+    expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
   });
 });

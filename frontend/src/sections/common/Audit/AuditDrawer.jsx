@@ -117,9 +117,7 @@ function EntryRow({ entry }) {
   const displaySentence = entry.action_label
     ? sentenceOf(entry)
     : `${entry.actor?.name ?? "Someone"} ${formatOrgAuditAction(entry.action).toLowerCase()}`;
-  const normalizedLabel = String(
-    entry.action_label || entry.action || "",
-  )
+  const normalizedLabel = String(entry.action_label || entry.action || "")
     .trim()
     .toLowerCase();
   const normalizedSummary = String(entry.summary || "")
@@ -156,7 +154,11 @@ function EntryRow({ entry }) {
         }}
       >
         <Iconify
-          icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
           width={13}
           sx={{ opacity: rows.length ? 0.7 : 0 }}
         />
@@ -274,7 +276,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
       );
     }
   }, [isAuthDenied]);
-  const pages = isAuthDenied ? [] : (data?.pages?.map((p) => p.data) ?? []);
+  const pages = isAuthDenied ? [] : data?.pages?.map((p) => p.data) ?? [];
   const first = pages[0];
   const incomplete = first?.coverage?.complete === false;
   if (
@@ -468,6 +470,13 @@ export default function AuditDrawer({ open, onClose, scope, title }) {
       // Above Dataset settings (a modal), which opens it.
       sx={{ zIndex: (t) => t.zIndex.modal + 1 }}
       PaperProps={{ sx: { width: AUDIT_DRAWER_WIDTH, maxWidth: "100vw" } }}
+      // Keep the page visible behind it, like the dataset side drawers.
+      ModalProps={{
+        BackdropProps: {
+          "data-testid": "audit-drawer-backdrop",
+          style: { backgroundColor: "transparent" },
+        },
+      }}
     >
       <AuditLogPanel
         scope={scope}

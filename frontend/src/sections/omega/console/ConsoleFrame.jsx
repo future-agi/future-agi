@@ -15,25 +15,31 @@ import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
+  keepConsoleInbox,
   readConsoleInbox,
   reportConsoleInbox,
   useConsoleInbox,
 } from "src/sections/omega/shell/console-inbox";
 import { maybeNotifyInbox } from "src/sections/omega/shell/console-notify";
 
+import { explainConsoleNoHello } from "./console-answer";
 import { useConsoleChrome } from "./console-chrome-link";
 import {
   CONSOLE_BASE_PATH,
+  CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_NO_KEY_TIMEOUT_MS,
   CONSOLE_ROUTE_MODE,
+  CONSOLE_SLOW_AFTER_MS,
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import { CONSOLE_LABEL, SIGN_IN_LABEL, consoleGateCopy } from "./console-copy";
+import ConsoleReauthNotice from "./ConsoleReauthNotice";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
+import { useConsoleReauth } from "./use-console-reauth";
 import { useHostNavigateMessages } from "./use-host-navigate";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
@@ -91,22 +97,63 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
-  const copy = useMemo(() => {
+  const { onStatusChange: keyStatusChange, forgetFailure } = key;
+  const needsReauth = key.mintFailure === MINT_STATE.REAUTH;
+  const [opening, setOpening] = useState(0);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  // An open Console asks for its next key in place and keeps what the person
+  // typed. One that never opened is loaded afresh.
+  const onConfirmed = useCallback(() => {
+    forgetFailure();
+    if (!connected) setOpening((n) => n + 1);
+  }, [connected, forgetFailure]);
+  const reauth = useConsoleReauth({
+    needed: needsReauth,
+    open: connected,
+    stepUpOpen,
+    mintAssertion: mintAssertion || fallbackMinter,
+    onConfirmed,
+  });
+  const words = useMemo(() => {
     // The no-answer panel names, for an admin, where this frame looked for
     // the Console.
-    const words = consoleGateCopy(key.mintFailure, { src, admin });
+    const gate = consoleGateCopy(key.mintFailure, { src, admin });
     // Waiting for the Console to confirm its key is still part of opening it,
     // so the pending panel keeps the same words.
-    return { ...words, checking: words.connecting };
+    return { ...gate, checking: gate.connecting };
   }, [key.mintFailure, src, admin]);
+  // Reconnect brings no key back while the person has to act first.
+  let nextStep = null;
+  if (needsReauth) nextStep = reauth.action;
+  else if (key.mintFailure === MINT_STATE.SIGNED_OUT)
+    nextStep = { label: SIGN_IN_LABEL, onClick: reauth.signIn };
+  const copy = nextStep
+    ? {
+        ...words,
+        needsKey: needsReauth ? reauth.copy : words.needsKey,
+        action: (shown) =>
+          shown === EMBED_STATUS.needsKey ? nextStep : undefined,
+      }
+    : words;
 
-  const { onStatusChange: keyStatusChange } = key;
   const onStatusChange = useCallback(
     (next) => {
       setStatus(next);
       keyStatusChange(next);
     },
     [keyStatusChange],
+  );
+
+  const { report } = telemetry;
+  const onTelemetry = useCallback(
+    (message) => {
+      // The Console's own step-up renews the same sign-in.
+      if (message?.kind === "reauth" && message.state === "done") {
+        forgetFailure();
+      }
+      report(message);
+    },
+    [report, forgetFailure],
   );
 
   const onBadge = useCallback((count) => {
@@ -131,14 +178,20 @@ export default function ConsoleFrame({
     setFrameShown(connected);
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
+  // The count in the tab's title holds for as long as the Console is open.
+  useEffect(() => (connected ? keepConsoleInbox() : undefined), [connected]);
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
-  const viewerRefused = key.mintFailure === MINT_STATE.VIEWER;
+  const viewerRefused =
+    key.mintFailure === MINT_STATE.VIEWER ||
+    key.mintFailure === MINT_STATE.OPERATOR
+      ? key.mintFailure
+      : null;
   const noWorkspaceRefused = key.mintFailure === MINT_STATE.NO_WORKSPACE;
   const [workspaceRetried, setWorkspaceRetried] = useState(false);
   useEffect(() => {
-    if (viewerRefused) onViewerRefused?.();
+    if (viewerRefused) onViewerRefused?.(viewerRefused);
   }, [viewerRefused, onViewerRefused]);
   useEffect(() => {
     if (noWorkspaceRefused) {
@@ -151,6 +204,9 @@ export default function ConsoleFrame({
     [mintAssertion],
   );
 
+  // Written at once (defer={false} below): Helmet's default waits for the next
+  // animation frame, and a browser draws none in a tab that is behind another
+  // one, which is where this count is read.
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
 
@@ -161,7 +217,7 @@ export default function ConsoleFrame({
         data-state="no-workspace"
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
-        <Helmet>
+        <Helmet defer={false}>
           <title>{title}</title>
         </Helmet>
         <ConsoleViewerPanel
@@ -191,10 +247,14 @@ export default function ConsoleFrame({
         minHeight: 0,
       }}
     >
-      <Helmet>
+      <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
+      {needsReauth && connected ? (
+        <ConsoleReauthNotice text={reauth.copy.notice} action={reauth.action} />
+      ) : null}
       <EmbeddedSurface
+        key={opening}
         src={src}
         expectedOrigin={expectedOrigin || undefined}
         getToken={key.getToken}
@@ -208,6 +268,13 @@ export default function ConsoleFrame({
         // "open it directly" link (an empty string turns it off).
         openHref=""
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
+        // A slow line or a busy server is a wait, not a broken installation:
+        // the panel says so and keeps going. A frame left with an error page
+        // is loaded once more, and so is one that found no Console, when the
+        // Console is back.
+        keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
+        explainNoHello={explainConsoleNoHello}
+        slowAfterMs={CONSOLE_SLOW_AFTER_MS}
         // Handing the key over proves nothing: the Console may turn it down
         // or never answer. It is connected only once its gate says "ready";
         // until then the panel stays pending, then shows why it is not.
@@ -217,11 +284,13 @@ export default function ConsoleFrame({
         // Console, and an in-place reload is a new document to confirm.
         requireDoc
         onStatusChange={onStatusChange}
-        onTelemetry={telemetry.report}
+        onTelemetry={onTelemetry}
         onBadge={onBadge}
+        onStepUpOpenChange={setStepUpOpen}
         allow={frame.allow}
         sandbox={frame.sandbox}
       />
+      {reauth.dialog}
     </Box>
   );
 }

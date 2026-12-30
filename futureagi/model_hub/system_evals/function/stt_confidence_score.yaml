@@ -1,0 +1,154 @@
+eval_id: 253
+name: stt_confidence_score
+display_name: "STT Confidence Score"
+description: Computes mean speech-to-text token or segment confidence in [0, 1] from pre-extracted ASR confidences or an audio file via local voice models.
+criteria: Measures mean ASR recognition confidence across tokens or segments; higher confidence indicates clearer transcription.
+eval_tags:
+- Voice
+- Audio
+- Hybrid
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.7
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Audio path, ASR result JSON/dict with words/segments/confidences, or precomputed stt_confidence.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _finite(val):
+            if isinstance(val, bool) or val is None:
+                return None
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if text.startswith("{") or text.startswith("["):
+                    try:
+                        return json.loads(text)
+                    except (json.JSONDecodeError, ValueError):
+                        return val
+            return val
+
+        def _from_records(records):
+            values = []
+            for item in records:
+                if isinstance(item, dict):
+                    raw = (
+                        item.get("confidence")
+                        if item.get("confidence") is not None
+                        else item.get("probability")
+                    )
+                    if raw is None and item.get("avg_logprob") is not None:
+                        lp = _finite(item.get("avg_logprob"))
+                        if lp is not None:
+                            clamped = _clamp01(math.exp(min(lp, 0.0)))
+                            if clamped is not None:
+                                values.append(clamped)
+                        continue
+                    clamped = _clamp01(raw)
+                    if clamped is not None:
+                        values.append(clamped)
+                else:
+                    clamped = _clamp01(item)
+                    if clamped is not None:
+                        values.append(clamped)
+            return values
+
+        payload = _load_json(output)
+        direct = _clamp01(kwargs.get("stt_confidence"))
+        if direct is None and isinstance(payload, dict):
+            direct = _clamp01(
+                payload.get("stt_confidence")
+                if payload.get("stt_confidence") is not None
+                else payload.get("confidence")
+            )
+        if direct is not None:
+            score = round(direct, 4)
+            return {
+                "score": score,
+                "reason": f"STT confidence: {score:.4f}",
+            }
+
+        values = []
+        for candidate in (
+            kwargs.get("words"),
+            kwargs.get("segments"),
+            kwargs.get("confidences"),
+            payload.get("words") if isinstance(payload, dict) else None,
+            payload.get("segments") if isinstance(payload, dict) else None,
+            payload.get("confidences") if isinstance(payload, dict) else None,
+            payload if isinstance(payload, list) else None,
+        ):
+            if isinstance(candidate, list) and candidate:
+                values = _from_records(candidate)
+                if values:
+                    break
+
+        if values:
+            score = round(sum(values) / len(values), 4)
+            return {
+                "score": score,
+                "reason": f"STT confidence: {score:.4f} (across {len(values)} items)",
+            }
+
+        audio_path = kwargs.get("audio_path")
+        if not audio_path and isinstance(payload, dict):
+            audio_path = payload.get("audio_path")
+        if not audio_path and isinstance(output, str) and output.strip():
+            audio_path = output.strip()
+
+        if not audio_path:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): audio_path or ASR confidence data is required",
+            }
+
+        try:
+            from fi.evals.local.voice.stt import compute_stt_confidence
+        except ImportError:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": (
+                    "Skipped (N/A): local voice STT model package is not installed "
+                    "and no precomputed ASR confidences were provided"
+                ),
+            }
+
+        res = compute_stt_confidence(audio_path=str(audio_path))
+        raw_score = res.score if hasattr(res, "score") else res
+        clamped = _clamp01(raw_score)
+        if clamped is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): STT model returned a non-finite confidence",
+            }
+        score = round(clamped, 4)
+        return {
+            "score": score,
+            "reason": f"STT confidence: {score:.4f}",
+        }

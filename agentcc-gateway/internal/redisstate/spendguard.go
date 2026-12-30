@@ -27,21 +27,31 @@ const spendGuardAlertTTL = time.Hour
 // (sg:{<org>}:alerted) and the auto-pause (mc:{<org>}:paused). Every one
 // shares the org's hash tag.
 // The EE budget enforcer's pause:<org>:managed_spend is read as EE writes
-// it, without a hash tag, so it is read on its own before the script.
+// it, without a hash tag, so it is read on its own before the script. Where EE
+// writes to another Redis than this one, ReadSpendPauseWith reads it there.
 //
 // A bucket counts what each admitted request holds (its worst-case estimate)
 // until the request settles, then what it was billed; so the windows count
 // in-flight spend at its worst case. Production keys have no prefix; tests
 // isolate theirs with one.
 type SpendGuardStore struct {
-	client *Client
-	prefix string
+	client      *Client
+	prefix      string
+	spendPaused func(ctx context.Context, org string) (bool, error)
 }
 
 // NewSpendGuardStore returns the store over client. A nil client is never
 // available: every operation returns billing.ErrUnavailable.
 func NewSpendGuardStore(client *Client, prefix string) *SpendGuardStore {
 	return &SpendGuardStore{client: client, prefix: prefix}
+}
+
+// ReadSpendPauseWith makes the store ask read whether EE has paused an org's
+// spend, instead of looking in its own Redis. read ends on its own deadline. A
+// failure of it is billing.ErrUnavailable and does not count against the
+// circuit breaker of the store's Redis. Call it before the first admission.
+func (s *SpendGuardStore) ReadSpendPauseWith(read func(ctx context.Context, org string) (bool, error)) {
+	s.spendPaused = read
 }
 
 // SpendGuardLimits are the caps an admission is checked against, in micros;
@@ -119,13 +129,15 @@ func (s *SpendGuardStore) totalSpendPauseKey(org string) string {
 	return s.prefix + "pause:" + org + ":total_spend"
 }
 
-// run executes fn through the client's circuit breaker on its own timeout.
-// Any failure is billing.ErrUnavailable: managed billing fails closed.
+// run executes fn through the client's circuit breaker on its own timeout,
+// not the request's: a caller's short deadline must not count as a Redis
+// failure against the breaker every store shares. Any failure is
+// billing.ErrUnavailable: managed billing fails closed.
 func (s *SpendGuardStore) run(ctx context.Context, fn func(ctx context.Context, rdb redis.UniversalClient) error) error {
 	if s.client == nil || !s.client.Available() {
 		return billing.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, managedOpTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managedOpTimeout)
 	defer cancel()
 	if err := s.client.Do(func(rdb redis.UniversalClient) error { return fn(ctx, rdb) }); err != nil {
 		return fmt.Errorf("%w: %v", billing.ErrUnavailable, err)
@@ -147,15 +159,21 @@ func (s *SpendGuardStore) Admit(ctx context.Context, a SpendGuardAdmission) (Spe
 		return SpendGuardVerdict{}, errNoHoldID
 	}
 	base := s.base(a.Org)
+	var budgetPaused int64
+	if s.spendPaused != nil {
+		paused, err := s.spendPaused(context.WithoutCancel(ctx), a.Org)
+		if err != nil {
+			return SpendGuardVerdict{}, fmt.Errorf("%w: spend pause: %v", billing.ErrUnavailable, err)
+		}
+		if paused {
+			budgetPaused = 1
+		}
+	}
 	var reply []any
 	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
-		budgetPaused, err := rdb.Exists(ctx, s.budgetPauseKey(a.Org)).Result()
-		if err != nil {
-			return err
-		}
-		if budgetPaused == 0 {
-			budgetPaused, err = rdb.Exists(ctx, s.totalSpendPauseKey(a.Org)).Result()
-			if err != nil {
+		var err error
+		if s.spendPaused == nil {
+			if budgetPaused, err = s.ownSpendPause(ctx, rdb, a.Org); err != nil {
 				return err
 			}
 		}
@@ -169,6 +187,16 @@ func (s *SpendGuardStore) Admit(ctx context.Context, a SpendGuardAdmission) (Spe
 		return SpendGuardVerdict{}, err
 	}
 	return parseVerdict(reply)
+}
+
+// ownSpendPause is 1 when the store's own Redis holds one of EE's spend pauses
+// for the org.
+func (s *SpendGuardStore) ownSpendPause(ctx context.Context, rdb redis.UniversalClient, org string) (int64, error) {
+	paused, err := rdb.Exists(ctx, s.budgetPauseKey(org)).Result()
+	if err != nil || paused != 0 {
+		return paused, err
+	}
+	return rdb.Exists(ctx, s.totalSpendPauseKey(org)).Result()
 }
 
 // parseVerdict reads the admission script's reply: {outcome} or, for a cap,

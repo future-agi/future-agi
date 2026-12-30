@@ -1,0 +1,55 @@
+name: Omega Hub Seeds CI
+
+# The disclosures of the Official entries (futureagi/omega_hub/seeds) against the
+# code they were written from: public future-agi/omega at the commit that the
+# seed file names. A changed fingerprint, an entry without a disclosure and a
+# disclosure without an entry fail. A move to a newer Omega commit therefore
+# passes only when each changed entry has a new fingerprint, and the review of
+# that pull request is where its text is read against the code.
+on:
+  pull_request:
+    paths:
+      - "futureagi/omega_hub/official_seed.py"
+      - "futureagi/omega_hub/seeds/**"
+      - ".github/workflows/omega-hub-seeds-ci.yml"
+  push:
+    branches: [main, dev]
+    paths:
+      - "futureagi/omega_hub/official_seed.py"
+      - "futureagi/omega_hub/seeds/**"
+      - ".github/workflows/omega-hub-seeds-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    omega-hub-seeds-ci-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  seeds:
+    name: Official disclosures match their code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Export the Omega commit that the seeds name
+        run: |
+          set -euo pipefail
+          commit="$(jq -er '.writtenFrom.commit | select(test("^[0-9a-f]{40}$"))' \
+            futureagi/omega_hub/seeds/official-disclosures.json)"
+          echo "Omega commit: $commit"
+          mkdir -p "$RUNNER_TEMP/omega-src"
+          curl -fsSL --retry 3 "https://codeload.github.com/future-agi/omega/tar.gz/${commit}" \
+            | tar -xz -C "$RUNNER_TEMP/omega-src" --strip-components=1
+
+      - name: Compare the seeds with it
+        run: python3 -I futureagi/omega_hub/official_seed.py "$RUNNER_TEMP/omega-src"

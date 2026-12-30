@@ -4,7 +4,11 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import (
+    WorkspaceMembership,
+    admitted_seat_level,
+    effective_seat_level,
+)
 from tfc.constants.levels import Level
 from tracer.models.project import Project
 
@@ -20,7 +24,21 @@ class Actor:
     workspace_id: UUID
 
 
+@dataclass(frozen=True)
+class Access:
+    project: Project
+    can_write: bool
+    # A workspace admin (or org Admin/Owner) may manage project-shared queries.
+    manages_shared: bool
+
+
 def authorize(actor: Actor, project_id: UUID | None, *, write: bool = False) -> Project:
+    return authorize_access(actor, project_id, write=write).project
+
+
+def authorize_access(
+    actor: Actor, project_id: UUID | None, *, write: bool = False
+) -> Access:
     if not all((actor.user_id, actor.organization_id, actor.workspace_id, project_id)):
         raise AccessDenied("An active organization and workspace are required.")
     org = OrganizationMembership.no_workspace_objects.filter(
@@ -35,16 +53,20 @@ def authorize(actor: Actor, project_id: UUID | None, *, write: bool = False) -> 
     # admins outrank missing or stale workspace rows; reads never create a row.
     if org.level_or_legacy >= Level.ADMIN:
         workspace_level = Level.get_default_ws_level(org.level_or_legacy)
+        admin_level = workspace_level
     else:
         membership = WorkspaceMembership.no_workspace_objects.filter(
             user_id=actor.user_id, workspace_id=actor.workspace_id, is_active=True
         ).first()
         if membership is None:
             raise AccessDenied("Project not available.")
-        workspace_level = membership.level_or_legacy
-    required = Level.MEMBER if write else Level.VIEWER
+        workspace_level = effective_seat_level(membership)
+        # Only a real Workspace Admin seat, not org role text, admits as admin.
+        admin_level = admitted_seat_level(membership)
     # An organization viewer cannot gain write access from a stale workspace role.
-    if min(org.level_or_legacy, workspace_level) < required:
+    level = min(org.level_or_legacy, workspace_level)
+    can_write = level >= Level.MEMBER
+    if not (can_write if write else level >= Level.VIEWER):
         raise AccessDenied("Your role does not allow this action.")
     project = Project.no_workspace_objects.filter(
         id=project_id,
@@ -57,7 +79,11 @@ def authorize(actor: Actor, project_id: UUID | None, *, write: bool = False) -> 
     ).first()
     if project is None:
         raise AccessDenied("Project not available.")
-    return project
+    return Access(
+        project=project,
+        can_write=can_write,
+        manages_shared=can_write and admin_level >= Level.WORKSPACE_ADMIN,
+    )
 
 
 def authorization_fingerprint(actor: Actor):
@@ -70,10 +96,16 @@ def authorization_fingerprint(actor: Actor):
     def describe(row):
         if row is None:
             return None
+        effective = (
+            effective_seat_level(row)
+            if isinstance(row, WorkspaceMembership)
+            else row.level_or_legacy
+        )
         return [
             str(row.id),
             row.level,
-            row.level_or_legacy,
+            row.role,
+            effective,
             bool(row.is_active),
             row.updated_at.isoformat() if row.updated_at else None,
         ]

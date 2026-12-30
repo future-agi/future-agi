@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: instagram
+version: 1.0.0
+name: Instadata — Instagram Data API
+description: 'Public Instagram data via MCP: profiles, posts, reels, ads, transcripts. metered/1k credits; 25.'
+vendor:
+  name: Instadata — Instagram Data API
+  domains:
+  - instadata.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://instadata.dev/mcp/?utm_source=mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://instadata.dev/mcp/?utm_source=mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

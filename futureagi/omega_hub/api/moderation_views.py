@@ -18,7 +18,15 @@ from omega_hub.models import (
     Publisher,
     Report,
 )
-from omega_hub.services import blocklist, community, moderation, moves
+from omega_hub.services import (
+    blocklist,
+    community,
+    find_publishers,
+    moderation,
+    moves,
+    names,
+    waiting,
+)
 
 
 def _entry(handle, name) -> Entry:
@@ -45,9 +53,12 @@ def _entry_state(entry: Entry) -> dict:
 class ReviewReportsView(MaintainerView):
     def get(self, request):
         status = request.query_params.get("status") or "open"
-        rows = Report.objects.select_related(
-            "entry__publisher", "version", "reporter"
-        ).filter(status=status)
+        rows = list(
+            Report.objects.select_related(
+                "entry__publisher", "version", "reporter"
+            ).filter(status=status)
+        )
+        asked = waiting.asked_at(r.pk for r in rows)
         return Response(
             [
                 {
@@ -61,6 +72,9 @@ class ReviewReportsView(MaintainerView):
                     "status": r.status,
                     "createdAt": r.created_at.isoformat(),
                     "resolution": r.resolution or None,
+                    "publisherAskedAt": asked[str(r.pk)].isoformat()
+                    if str(r.pk) in asked
+                    else None,
                 }
                 for r in rows
             ]
@@ -83,11 +97,15 @@ class ReportResolveView(MaintainerView):
             reason=data.get("reason"),
             version=data.get("version"),
         )
+        entry = Entry.objects.select_related("publisher").get(pk=report.entry_id)
         return Response(
             {
                 "id": str(report.pk),
                 "status": report.status,
                 "resolution": report.resolution,
+                # A restore leaves an entry off the Hub that its publisher had unlisted.
+                "entryStatus": entry.status,
+                "publisherDeleted": entry.publisher.erased_at is not None,
             }
         )
 
@@ -104,7 +122,14 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
-            entry = moderation.restore_entry(user, entry, data.get("note"))
+            named = data.get("blockedVersions")
+            entry = moderation.restore_entry(
+                user,
+                entry,
+                data.get("note"),
+                removed_at=data.get("removedAt"),
+                blocked_versions=named if isinstance(named, list) else None,
+            )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
         elif self.hub_action == "rerank":
@@ -152,13 +177,18 @@ class PublisherRenameView(MaintainerView):
         )
 
 
-def _block_row(row: BlockedDigest) -> dict:
+def _block_row(row: BlockedDigest, versions: dict | None = None) -> dict:
+    """`versions`: blocklist.versions_of these rows."""
+    if versions is None:
+        versions = blocklist.versions_of([row])
+    version = versions.get(row.pk)
+    entry = version.entry if version is not None else row.entry
     return {
         "id": str(row.pk),
         "digest": row.digest,
         "bundleSha256": row.bundle_sha256,
-        "entry": row.entry.ref if row.entry is not None else None,
-        "version": row.version.version if row.version is not None else None,
+        "entry": entry.ref if entry is not None else None,
+        "version": version.version if version is not None else None,
         "category": row.category,
         "note": row.note,
         "addedBy": row.added_by.email if row.added_by is not None else None,
@@ -170,27 +200,30 @@ def _block_row(row: BlockedDigest) -> dict:
 @workspace_read_only
 class ReviewBlocklistView(MaintainerView):
     def get(self, request):
-        rows = BlockedDigest.objects.select_related(
-            "entry__publisher", "version", "added_by"
-        ).all()
-        return Response([_block_row(row) for row in rows])
+        rows = list(
+            BlockedDigest.objects.select_related(
+                "entry__publisher", "version__entry__publisher", "added_by"
+            )
+        )
+        versions = blocklist.versions_of(rows)
+        return Response([_block_row(row, versions) for row in rows])
 
     def post(self, request):
         data = body(request)
-        row = blocklist.add_bare(
+        row, off = moderation.block_files(
             request.user,
             digest=data.get("digest"),
             bundle_sha256=data.get("bundleSha256"),
             category=data.get("category"),
             note=data.get("note"),
         )
-        return Response(_block_row(row), status=201)
+        return Response({**_block_row(row), "takenOff": off}, status=201)
 
 
 @workspace_read_only
 class BlocklistLiftView(MaintainerView):
     def post(self, request, block_id):
-        return Response(_block_row(blocklist.lift(request.user, block_id)))
+        return Response(_block_row(moderation.lift_block(request.user, block_id)))
 
 
 @workspace_read_only
@@ -204,7 +237,12 @@ class AppealsView(MaintainerView):
             outcome=data.get("outcome"),
             note=data.get("note"),
         )
-        return Response({"id": str(event.pk), "action": event.action}, status=201)
+        target = community.appealed(event.target_type, event.target_id)
+        if data.get("outcome") != "granted":
+            target["nextStep"] = None
+        return Response(
+            {"id": str(event.pk), "action": event.action, **target}, status=201
+        )
 
 
 @workspace_read_only
@@ -215,6 +253,18 @@ class MaintainerYankView(MaintainerView):
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         found = moderation.yank_version(
             request.user, found, body(request).get("reason"), by_maintainer=True
+        )
+        return Response({"version": found.version, "status": found.status})
+
+
+@workspace_read_only
+class MaintainerUnyankView(MaintainerView):
+    def post(self, request, publisher, name, version):
+        found = _entry(publisher, name).versions.filter(version=version).first()
+        if found is None:
+            raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+        found = moderation.unyank_version(
+            request.user, found, body(request).get("note")
         )
         return Response({"version": found.version, "status": found.status})
 
@@ -262,12 +312,52 @@ class ReviewPickView(MaintainerView):
 
 class ReviewPublishersView(MaintainerView):
     def get(self, request):
+        """By handle. `q` finds publishers by handle or name; `limit` ends the list there."""
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
-        return Response(
-            [{**owned(p), "verificationRequest": p.verification_request} for p in rows]
-        )
+        limit = request.query_params.get("limit")
+        if limit is not None:
+            if not limit.isdecimal() or len(limit) > 9 or int(limit) < 1:
+                raise HubError(
+                    "OMEGA_HUB_INVALID", 400, "limit is a whole number above 0"
+                )
+            limit = int(limit)
+        rows = find_publishers.find(rows, request.query_params.get("q") or "", limit)
+        if limit:
+            rows = rows[:limit]
+        return Response([self._row(p) for p in rows])
+
+    @staticmethod
+    def _row(publisher) -> dict:
+        removed = moderation.removed_by_suspension(publisher)
+        versions = blocklist.blocked_versions(removed)
+        blocked = {v.entry_id for v in versions if v.yanked_at is None}
+        called = {e.pk: moderation.called(e, publisher) for e in removed}
+        names = [(called[entry.pk], entry.pk in blocked) for entry in removed]
+        gone = moderation.files_may_be_gone(publisher)
+        back = [e for e in removed if e.pk not in blocked and not gone]
+        stay = [e for e in removed if e not in back]
+        yanked = [v for v in versions if v.entry_id not in blocked and not gone]
+        return {
+            **owned(publisher),
+            "verificationRequest": publisher.verification_request,
+            # What an unsuspend can bring back, and what it no longer can.
+            "removedBySuspension": [n for n, off in names if not off and not gone],
+            "blockedFromComingBack": [n for n, off in names if off and not gone],
+            "tooLateToBringBack": [n for n, _ in names if gone],
+            "waitingElsewhere": [
+                e.ref for e in moderation.waiting_elsewhere(publisher)
+            ],
+            # What else a maintainer has to know before the end: yanked versions that stay off
+            # with blocked files, and entries elsewhere that only waited for this suspension:
+            # when what can come back does, and when it is left removed.
+            "blockedYankedVersions": [
+                f"{called[v.entry_id]} {v.version}" for v in yanked
+            ],
+            "freeAfterThis": blocklist.freed_by(removed),
+            "freeIfLeftRemoved": blocklist.freed_by(stay),
+        }
 
 
 @workspace_read_only
@@ -276,9 +366,10 @@ class PublisherActionView(MaintainerView):
     hub_action = ""
 
     def post(self, request, handle):
+        data = body(request)
         publisher, note, user = (
             community.publisher_by_handle(handle),
-            body(request).get("note"),
+            data.get("note"),
             request.user,
         )
         if self.hub_action in ("verify", "unverify"):
@@ -288,7 +379,14 @@ class PublisherActionView(MaintainerView):
         elif self.hub_action == "suspend":
             publisher = moderation.suspend_publisher(user, publisher, note)
         elif self.hub_action == "unsuspend":
-            publisher = moderation.unsuspend_publisher(user, publisher, note)
+            choice, shown = data.get("restoreEntries"), data.get("shownEntries")
+            publisher = moderation.unsuspend_publisher(
+                user,
+                publisher,
+                note,
+                restore_entries=choice if isinstance(choice, bool) else None,
+                shown=shown if isinstance(shown, list) else None,
+            )
         return Response(owned(publisher))
 
 
@@ -296,17 +394,21 @@ class AuditView(MaintainerView):
     def get(self, request):
         rows = AuditEvent.objects.select_related("actor").all()
         params = request.query_params
+        if any("\x00" in value for value in params.values()):
+            raise HubError("OMEGA_HUB_INVALID", 400, "a filter has a zero character")
         for param, field in (
             ("targetType", "target_type"),
             ("targetId", "target_id"),
-            ("action", "action"),
+            ("action", "action__icontains"),
         ):
             if params.get(param):
                 rows = rows.filter(**{field: params[param]})
-        return paginate(
-            request,
-            list(rows[:2000]),
-            lambda chunk: [
+        if params.get("about", "").strip():
+            rows = rows.filter(names.audited(params["about"]))
+
+        def render(chunk):
+            about = names.of_events(chunk)
+            return [
                 {
                     "id": str(e.pk),
                     "at": e.at.isoformat(),
@@ -316,8 +418,10 @@ class AuditView(MaintainerView):
                     "action": e.action,
                     "targetType": e.target_type,
                     "targetId": e.target_id,
+                    "about": about[e.pk],
                     "data": e.data,
                 }
                 for e in chunk
-            ],
-        )
+            ]
+
+        return paginate(request, list(rows[:2000]), render)

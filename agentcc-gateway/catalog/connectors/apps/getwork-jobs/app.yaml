@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getwork-jobs
+version: 1.0.0
+name: getwork.dev
+description: 'Search developer jobs read straight from employers'' hiring systems: stack, level, remote, salary.'
+vendor:
+  name: getwork.dev
+  domains:
+  - getwork.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://getwork.dev/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getwork.dev/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

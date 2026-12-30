@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -137,13 +138,22 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.applyOrgPrivacyOverrides(orgCfg, rc)
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, nil, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(r.Context(), rc, refusal))
+		return
+	}
 
 	var session *speech.Session
 	var upstream *websocket.Conn
 	var speechPolicy *guardrails.RealtimePolicy
-	dialCtx, cancel := context.WithTimeout(r.Context(), speechDialTimeout)
-	defer cancel()
-	err := h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	// Bound the plugin pipeline (and any shared Redis budget hold) by
+	// speechMaxSession rather than the HTTP request timeout middleware or
+	// the 10-second vendor dial timeout; apply speechDialTimeout only to the
+	// upstream WebSocket dial itself. The session starts after the dial, so its
+	// checks get that much longer than it.
+	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechDialTimeout+speechMaxSession)
+	defer sessionCancel()
+	err := h.engine.Process(sessionCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		relayer, providerID, isOrgProvider, err := h.resolveSpeechRelayProvider(ctx, rc, orgID, orgCfg, vendor)
 		if err != nil {
 			return err
@@ -193,7 +203,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return &models.APIError{Status: http.StatusForbidden, Type: models.ErrTypeGuardrail,
 				Code: "realtime_guardrail_unsupported", Message: "configured blocking guardrails cannot inspect this speech protocol; use a supported text direction"}
 		}
-		conn, resp, err := speechDialerFor(openedSession).DialContext(ctx, openedSession.URL, openedSession.Header)
+		dialCtx, dialCancel := context.WithTimeout(r.Context(), speechDialTimeout)
+		defer dialCancel()
+		conn, resp, err := speechDialerFor(openedSession).DialContext(dialCtx, openedSession.URL, openedSession.Header)
 		if err != nil {
 			return speechDialErrorFor(rc, resp, err, isOrgProvider)
 		}
@@ -223,7 +235,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	session.AdmitModel = func(model string) error {
 		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
-			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
+			if admitErr := h.engine.AdmitModel(sessionCtx, rc, model); admitErr != nil {
 				err = admitErr
 			}
 		}
@@ -234,6 +246,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
+	if stop := models.ServerStop(r.Context()); stop != nil {
+		defer context.AfterFunc(stop, func() {
+			relaySession.Close("server_shutdown")
+			sessionCancel()
+		})()
+	}
 	relayConfig := realtime.RelayConfig{
 		PingInterval:   30 * time.Second,
 		PongTimeout:    10 * time.Second,
@@ -243,7 +261,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return session.ClientMessage(messageType == websocket.BinaryMessage, data)
 		},
 	}
-	inspector := realtime.NewSpeechGuardrails(r.Context(), speechPolicy, vendor)
+	inspector := realtime.NewSpeechGuardrails(sessionCtx, speechPolicy, vendor)
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}
@@ -273,7 +291,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if voice := session.Voice(); voice != "" {
 		rc.SetMetadata("voice", voice)
 	}
-	rc.SetMetadata("close_reason", relaySession.CloseReason)
+	rc.SetMetadata("close_reason", relaySession.Reason())
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 
@@ -294,7 +312,7 @@ func (h *Handlers) resolveSpeechRelayProvider(
 	if !orgOnly || platformSpeechKey(rc) {
 		if relayer, providerID, ok := h.platformSpeechProvider(vendor); ok {
 			rc.Provider = providerID
-			if err := h.admitSpeechProvider(ctx, rc, providerID); err != nil {
+			if err := h.admitSpeechProvider(ctx, rc, orgCfg, providerID); err != nil {
 				return nil, "", false, err
 			}
 			return relayer, providerID, false, nil
@@ -313,7 +331,7 @@ func (h *Handlers) resolveSpeechRelayProvider(
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		candidates := h.orgSpeechProviderCandidates(orgCfg, vendor)
 		if len(candidates) > 0 {
-			selectedID, err := h.selectAllowedOrgSpeechProvider(ctx, rc, candidates)
+			selectedID, err := h.selectAllowedOrgSpeechProvider(ctx, rc, orgCfg, candidates)
 			if err != nil {
 				rc.Provider = candidates[0]
 				return nil, "", false, err
@@ -365,12 +383,19 @@ func (h *Handlers) platformSpeechProvider(vendor string) (providers.SpeechRelayP
 	return relayer, provider.ID(), true
 }
 
-func (h *Handlers) admitSpeechProvider(ctx context.Context, rc *models.RequestContext, providerID string) error {
-	if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowed), providerID) {
+// admitSpeechProvider holds a session to the key's rules on providerID, then to
+// the org's.
+func (h *Handlers) admitSpeechProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID string) error {
+	if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !authpkg.MatchesPatternCSV(allowed, providerID) {
 		return models.ErrForbidden("API key does not have access to provider: " + providerID)
 	}
 	if err := h.engine.AdmitProvider(ctx, rc, providerID); err != nil {
 		return err
+	}
+	// The org's own provider is not built yet. The rules read the instance only
+	// to tell an aggregator, which no speech vendor is.
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, providerID, rc.Model, nil); apiErr != nil {
+		return apiErr
 	}
 	return nil
 }
@@ -420,10 +445,10 @@ func orgProviderIDs(orgCfg *tenant.OrgConfig) (servable, unservable []string) {
 	return servable, unservable
 }
 
-func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *models.RequestContext, candidates []string) (string, error) {
+func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, candidates []string) (string, error) {
 	var firstRefusal error
 	for _, candidateID := range candidates {
-		err := h.admitSpeechProvider(ctx, rc, candidateID)
+		err := h.admitSpeechProvider(ctx, rc, orgCfg, candidateID)
 		if err == nil {
 			return candidateID, nil
 		}

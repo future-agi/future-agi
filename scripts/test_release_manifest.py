@@ -360,5 +360,62 @@ class ReleaseManifestTests(unittest.TestCase):
                 _assert_rejected_bundle(self, b, repo, tip, tree, bnd, name)
 
 
+def _candidate(**changes: object) -> dict[str, object]:
+    fa, ee = "a" * 40, "b" * 40
+    images = [
+        {"name": name, "digest": "sha256:" + str(i) * 64}
+        for i, name in enumerate(("deploy-host", "console", "edge"), start=1)
+    ]
+    return {
+        "fa_revision": fa,
+        "ee_revision": ee,
+        "ee_ci": {"commit": ee, "status": "passed"},
+        "smoke": {"status": "passed"},
+        "images": images,
+        **changes,
+    }
+
+
+class CandidateSetTests(unittest.TestCase):
+    def test_a_complete_set_is_attested_as_evidence_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp) / "set.json", Path(tmp) / "out" / "att.json"
+            source.write_text(json.dumps(_candidate()), encoding="utf-8")
+            res = _cli("--candidate-set", str(source), "--attestation", str(out))
+            self.assertEqual(res.returncode, 0, res.stderr)
+            written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [i["name"] for i in written["images"]], ["deploy-host", "console", "edge"]
+        )
+        self.assertIs(written["promotion"], False)
+
+    def test_what_is_missing_or_wrong_is_refused(self) -> None:
+        images = _candidate()["images"]
+        assert isinstance(images, list)
+        for says, changes in {
+            "missing candidate image": {"images": images[:2]},
+            "duplicate candidate image": {"images": [*images, images[0]]},
+            "unknown candidate image": {"images": [*images, {"name": "other"}]},
+            "invalid edge digest": {
+                "images": [*images[:2], {"name": "edge", "digest": "latest"}]
+            },
+            "does not match expected digest": {
+                "digests": {"console": "sha256:" + "f" * 64}
+            },
+            "EE CI result is for": {"ee_ci": {"commit": "c" * 40, "status": "passed"}},
+            "EE CI is not passing": {"ee_ci": {"commit": "b" * 40, "status": "failed"}},
+            "smoke is not passing": {"smoke": {"status": "failed"}},
+            "requires smoke result": {"smoke": None},
+            "fa_revision differs": {
+                "images": [*images[:2], {**images[2], "fa_revision": "d" * 40}]
+            },
+        }.items():
+            with (
+                self.subTest(says),
+                self.assertRaisesRegex(rm.ManifestError, says),
+            ):
+                rm.verify_candidate_set(_candidate(**changes))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ from model_hub.serializers.experiments import (
     PromptModelParamsSerializer,
 )
 from model_hub.serializers.prompt_template import (
+    PROMPT_NAME_MAX_LENGTH,
     PromptHistoryExecutionSerializer,
     PromptTemplateSerializer,
 )
@@ -57,6 +58,13 @@ class PromptRunRequestSerializer(serializers.Serializer):
     )
     is_sdk = serializers.BooleanField(required=False)
     run_index = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+
+    def validate_name(self, value):
+        if isinstance(value, str) and len(value) > PROMPT_NAME_MAX_LENGTH:
+            raise serializers.ValidationError(
+                f"Ensure this field has no more than {PROMPT_NAME_MAX_LENGTH} characters."
+            )
+        return value
 
     def validate_is_run(self, value):
         if value is None or value is False:
@@ -114,7 +122,10 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
         child=JsonValueField(), required=True, allow_empty=False
     )
     name = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, default=""
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
     )
     is_draft = serializers.BooleanField(required=False, default=True)
     # The view stores both values as given, so keep them open JSON objects
@@ -130,6 +141,24 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     prompt_folder = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+    def validate_name(self, value):
+        if isinstance(value, str) and len(value) > PROMPT_NAME_MAX_LENGTH:
+            raise serializers.ValidationError(
+                f"Ensure this field has no more than {PROMPT_NAME_MAX_LENGTH} characters."
+            )
+        return value
+
+    def validate(self, attrs):
+        # An omitted or empty name asks for an automatic one. The field strips
+        # spaces, so a name made of spaces only shows in the data as sent.
+        sent = self.initial_data.get("name")
+        if isinstance(sent, str) and sent and not sent.strip():
+            raise serializers.ValidationError(
+                {"name": serializers.CharField.default_error_messages["blank"]},
+                code="blank",
+            )
+        return attrs
 
 
 class PromptCreateDraftResultSerializer(PromptHistoryExecutionSerializer):

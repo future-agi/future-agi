@@ -60,5 +60,50 @@ describe("notificationPayload", () => {
     expect(payload.notification_emails).toEqual([]);
     expect(payload.webhook_url).toBe("https://hooks.example/alerts");
     expect(payload.slack_webhook_url).toBe("");
+    expect(payload.pagerduty_routing_key).toBe("");
+    expect(payload.dynatrace_environment_url).toBe("");
+    expect(payload.dynatrace_api_token).toBe("");
+  });
+
+  it("emits pagerduty_routing_key and clears other channels for PagerDuty alerts", () => {
+    const payload = notificationPayload(
+      {
+        method: "pagerduty",
+        pagerduty: { routingKey: "  EXAMPLE-pd-routing-key  ", configured: false },
+      },
+      email(["oncall@example.com"]),
+      true,
+    );
+
+    expect(payload.notification_emails).toEqual([]);
+    expect(payload.slack_webhook_url).toBe("");
+    expect(payload.webhook_url).toBe("");
+    expect(payload.pagerduty_routing_key).toBe("EXAMPLE-pd-routing-key");
+    expect(payload.dynatrace_environment_url).toBe("");
+    expect(payload.dynatrace_api_token).toBe("");
+  });
+
+  it("emits Dynatrace URL and token and clears other channels for Dynatrace alerts", () => {
+    const payload = notificationPayload(
+      {
+        method: "dynatrace",
+        dynatrace: {
+          environmentUrl: "https://abc12345.live.dynatrace.com",
+          apiToken: "EXAMPLE-dynatrace-token",
+          configured: false,
+        },
+      },
+      email(["oncall@example.com"]),
+      false,
+    );
+
+    expect(payload.notification_emails).toEqual([]);
+    expect(payload.slack_webhook_url).toBe("");
+    expect(payload.webhook_url).toBe("");
+    expect(payload.pagerduty_routing_key).toBe("");
+    expect(payload.dynatrace_environment_url).toBe(
+      "https://abc12345.live.dynatrace.com",
+    );
+    expect(payload.dynatrace_api_token).toBe("EXAMPLE-dynatrace-token");
   });
 });

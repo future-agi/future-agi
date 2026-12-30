@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: temp-mail
+version: 1.0.0
+name: SecondInbox Temp Mail
+description: 'Temp mail for AI assistants: create disposable email inboxes, check for new emails and read them.'
+vendor:
+  name: SecondInbox Temp Mail
+  domains:
+  - secondinbox.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://secondinbox.com/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secondinbox.com/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -114,8 +114,13 @@ def _create_rl_session(lock, **fields: Any) -> RlSession:
 
 
 def test_close_session_keeps_ephemeral_key_on_revoke_failure_and_revokes_on_retry(
-    lock, fake_gateway
+    lock, fake_gateway, monkeypatch
 ):
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_resolve_platform_org_id",
+        lambda: "00000000-0000-4000-8000-00000000f100",
+    )
     session = _create_rl_session(lock)
     simulator_env: dict[str, str] = {
         "AGENTCC_BASE_URL": "https://gateway.example",

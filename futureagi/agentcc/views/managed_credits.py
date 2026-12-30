@@ -13,7 +13,8 @@ refund require a staff user's JWT or the gateway admin token as a bearer,
 never an org API key or a session cookie.
 
 Each enterprise capability is imported at one boundary: ``_ledger`` (the
-ledger service, ``ee.usage``) and ``_checkout`` (cloud billing).
+ledger service, ``ee.usage``), ``_checkout`` (cloud billing) and
+``_cloud_reload`` (what cloud billing knows about auto-reload).
 ``CHECKOUT_MODULE`` is the one interface checkout reaches cloud billing
 through: ``create_session(org, user, amount_usd, success_url, cancel_url)``
 returns ``{"url", "session_id"}`` (``checkout_url`` is read too) for a hosted
@@ -43,7 +44,8 @@ setting BILLING_LEDGER_ACCEPT_LIVE accepts live money.
 import csv
 import importlib
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import wraps
@@ -70,6 +72,7 @@ from rest_framework.views import APIView, set_rollback
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
+from accounts.permissions import RefusesMcpKey
 from agentcc.auto_reload_terms import (
     AUTO_RELOAD_CONSENT_TERMS,
     AUTO_RELOAD_CONSENT_VERSION,
@@ -122,6 +125,7 @@ from agentcc.services.auto_reload_consent import (
 from agentcc.services.gateway_admin import credits as gateway_credits
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.managed_credit_entries import credit_entries, credit_entries_page
+from tfc.ee_gating import wallet_after_current_month
 from tfc.logging.checkout_format import SESSION_ID as CHECKOUT_SESSION_ID
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -129,13 +133,19 @@ from tfc.utils.general_methods import GeneralMethods
 if TYPE_CHECKING:
 
     class _AccountLike(Protocol):
+        organization: Organization
         version: int
         settled_spend_micros: int
         autoreload_disabled_reason: str
         autoreload_enabled: bool
         low_balance_threshold_micros: int | None
+        low_balance_alert_enabled: bool
+        low_balance_default_micros: int | None
         autoreload_threshold_micros: int | None
         autoreload_amount_micros: int | None
+        autoreload_payment_method_id: str
+        autoreload_daily_count_cap: int | None
+        autoreload_daily_amount_cap_micros: int | None
 
     class _EntryLike(Protocol):
         amount_micros: int
@@ -146,36 +156,33 @@ logger = structlog.get_logger(__name__)
 LEDGER_MODULE = "ee.usage.services.managed_credits"
 BALANCE_CACHE_MODULE = "ee.usage.services.balance_cache"
 CHECKOUT_MODULE = "ee.cloud.billing.managed_credits_checkout"
+RELOAD_MODULE = "ee.cloud.billing.managed_reload_settings"
 # The usage event type of a managed call's spend (the ledger's admission check).
 MANAGED_SPEND_EVENT_TYPE = "gateway_managed_spend"
 CURRENCY = "USD"
 
 
-# Nothing in this build runs a managed-credit auto-reload: no caller starts
-# one and cloud billing has no reload adapter. So the settings save refuses
-# turning it on, before writing anything, and every summary reports it as not
-# available, instead of taking an agreement to charges that cannot happen.
-# Stored settings and consent receipts are kept exactly as they are.
+# A reload charges a saved card with nobody present, so it runs only where an
+# operator has turned it on. Everywhere else no reload runs: the settings save
+# refuses turning it on, before writing anything, and every summary reports it
+# as not available, instead of taking an agreement to charges that cannot
+# happen. Stored settings and consent receipts are kept exactly as they are.
 def _default_auto_reload_available() -> bool:
-    """Resolve whether automatic managed-credit reloads are enabled.
+    """Resolve whether automatic reloads are enabled: off unless turned on.
 
     Checks ``settings.AUTO_RELOAD_AVAILABLE`` first, then env
-    ``BILLING_V2_AUTO_RELOAD_ENABLED``, and otherwise returns True only when
-    the Cloud auto-topup runner module is installed (fail-closed otherwise).
+    ``BILLING_V2_AUTO_RELOAD_ENABLED``. Unset or blank means off, also where
+    the Cloud auto-topup runner is installed.
     """
     override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
     if override is not None:
         return bool(override)
-    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
-    if env_raw is not None and env_raw.strip() != "":
-        return env_raw.strip().lower() in ("1", "true", "yes", "on")
-    try:
-        importlib.import_module("ee.cloud.billing.managed_auto_topup")
-        return True
-    except ImportError:
-        return False
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or ""
+    return env_raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+# Read once at import by cloud billing's sweep, so a change of the environment
+# variable takes effect when the pod restarts.
 AUTO_RELOAD_AVAILABLE: bool = _default_auto_reload_available()
 AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
 AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
@@ -275,6 +282,32 @@ def _checkout() -> ModuleType:
         raise BillingUnavailable("Credit purchase") from None
 
 
+def _cloud_reload() -> ModuleType | None:
+    """Cloud billing's answers about auto-reload, or None where cloud billing is
+    missing or older than they are: RELOAD_MODULE. ``stop_older_reload`` came
+    last."""
+    try:
+        module = importlib.import_module(RELOAD_MODULE)
+    except ImportError:
+        return None
+    return module if hasattr(module, "stop_older_reload") else None
+
+
+def _idle_reload_reason(org: Organization) -> str:
+    """Why cloud billing would charge nothing for a reload that is on, or "".
+    A failure here never hides the balance or the settings."""
+    try:
+        reload = _cloud_reload()
+        return str(reload.refusal(org)) if reload else ""
+    except Exception as exc:  # noqa: BLE001 - a missing reason must not hide the balance
+        logger.warning(
+            "managed_credits_reload_reason_unavailable",
+            org_id=str(org.pk),
+            exception_type=type(exc).__name__,
+        )
+        return ""
+
+
 def _balance_exhausted(org: Organization) -> bool:
     """The ledger's own admission answer for managed spend: True once the
     org's balance is at or below zero (``balance_cache.admission_refusal``,
@@ -293,6 +326,16 @@ def _billing_available() -> bool:
     except BillingUnavailable:
         return False
     return True
+
+
+def _credits_can_be_bought() -> bool:
+    """Whether a top-up could start here: cloud billing is installed, a Stripe
+    credential is set, and POST checkout/ would not refuse it."""
+    return (
+        _billing_available()
+        and bool(getattr(django_settings, "STRIPE_SECRET_KEY", None))
+        and not checkout_verification.live_checkout_refused()
+    )
 
 
 def _checkout_session(session: object) -> dict:
@@ -475,9 +518,17 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
         # Retain the saved preference, but never imply an unbound legacy receipt
         # or changed payment method is charge-ready. GET does not mint consent.
         disabled_reason = "auto_reload_consent_required"
+    elif account and account.autoreload_enabled and not disabled_reason:
+        # On and agreed to, but cloud billing would still charge nothing.
+        disabled_reason = _idle_reload_reason(account.organization)
     return {
         "low_balance_threshold_usd": usd(
             account.low_balance_threshold_micros if account else None
+        ),
+        "low_balance_alert_enabled": account is None
+        or account.low_balance_alert_enabled,
+        "low_balance_default_usd": usd(
+            account.low_balance_default_micros if account else None
         ),
         "auto_reload": {
             "enabled": bool(account and account.autoreload_enabled),
@@ -486,6 +537,13 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
             ),
             "amount_usd": usd(account.autoreload_amount_micros if account else None),
             "disabled_reason": disabled_reason,
+            "payment_method_id": account.autoreload_payment_method_id
+            if account
+            else "",
+            "daily_count_cap": account.autoreload_daily_count_cap if account else None,
+            "daily_amount_cap_usd": usd(
+                account.autoreload_daily_amount_cap_micros if account else None
+            ),
             "consent_version": AUTO_RELOAD_CONSENT_VERSION,
             "consent_terms": AUTO_RELOAD_CONSENT_TERMS,
         },
@@ -529,13 +587,20 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         pending = usd(max(state["spent_micros"] - balance.settled_spend_micros, 0))
     settings = _settings(account, _min_topup_usd(config))
     managed_enabled = _managed_models(config).get("enabled") is True
-    billing_avail = _billing_available()
+    # The wallet stays visible where credits cannot be bought.
     wallet_enabled = bool(
         managed_enabled
-        or billing_avail
+        or _billing_available()
         or balance.credit_total_micros > 0
         or balance.balance_micros > 0
     )
+    freeze = ledger.freeze_reason(org)
+    available_micros = balance.balance_micros
+    exhausted = _balance_exhausted(org)
+    adjusted = wallet_after_current_month(org, available_micros, frozen=bool(freeze))
+    if adjusted is not None:
+        available_micros, month_exhausted = adjusted
+        exhausted = bool(exhausted or month_exhausted)
     return {
         # The gateway answered its credits route (even if its account is syncing):
         # some provider is managed: true. 404 managed_models_disabled, the
@@ -545,17 +610,19 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         "wallet_enabled": wallet_enabled,
         "granted_usd": usd(balance.credit_total_micros),
         "settled_spend_usd": usd(balance.settled_spend_micros),
-        "available_usd": usd(balance.balance_micros),
-        "balance_exhausted": _balance_exhausted(org),
-        "freeze_reason": ledger.freeze_reason(org),
+        "available_usd": usd(available_micros),
+        "balance_exhausted": exhausted,
+        "freeze_reason": freeze,
         "gateway": gateway,
         "gateway_warning": warning,
         "pending_settlement_usd": pending,
         "min_topup_usd": settings["min_topup_usd"],
         "low_balance_threshold_usd": settings["low_balance_threshold_usd"],
+        "low_balance_alert_enabled": settings["low_balance_alert_enabled"],
+        "low_balance_default_usd": settings["low_balance_default_usd"],
         "auto_reload": settings["auto_reload"],
         "last_reconciled_at": account.last_reconciled_at if account else None,
-        "billing_available": billing_avail,
+        "billing_available": _credits_can_be_bought(),
         "currency": CURRENCY,
     }
 
@@ -590,6 +657,24 @@ def credit_statement(
         # spend is negative: the largest first
         .order_by("billed", "model", "usage_estimated")
     )
+    usage_debit_agg = during.filter(kind=ledger.Kind.USAGE_DEBIT).aggregate(
+        count=Count("id"),
+        total=Sum("amount_micros"),
+    )
+    usage_debit_micros = usage_debit_agg["total"] or 0
+    usage_debit_count = usage_debit_agg["count"] or 0
+    accounted = (
+        sum(credits.values())
+        + sum(line["billed"] for line in spend)
+        + usage_debit_micros
+    )
+    other_micros = change - accounted
+    usage = (
+        during.filter(kind=ledger.Kind.USAGE_DEBIT)
+        .values_list("dimension")
+        .annotate(total=Sum("amount_micros"))
+        .order_by("total", "dimension")
+    )
     return {
         "month": f"{year:04d}-{month:02d}",
         "currency": CURRENCY,
@@ -604,11 +689,17 @@ def credit_statement(
             }
             for line in spend
         ],
+        "platform_usage_usd": usd(-usage_debit_micros),
+        "platform_usage_count": usage_debit_count,
+        "other_adjustments_usd": usd(other_micros),
+        "usage_by_dimension": [(dimension, usd(total)) for dimension, total in usage],
         "closing_balance": usd(opening + change),
     }
 
 
 def statement_csv_rows(statement: dict) -> list[list]:
+    """Spend and platform usage have a minus, so all lines before the closing
+    balance add up to it."""
     rows = [["opening_balance", "", "", statement["opening_balance"], ""]]
     for kind, amount in statement["credits_by_kind"].items():
         rows.append(["credit", kind, "", amount, ""])
@@ -618,10 +709,26 @@ def statement_csv_rows(statement: dict) -> list[list]:
                 "spend",
                 line["model"],
                 line["count"],
-                line["spend_usd"],
+                -line["spend_usd"],
                 "true" if line["estimated"] else "false",
             ]
         )
+    platform_usage = statement.get("platform_usage_usd")
+    if platform_usage and Decimal(str(platform_usage)) != Decimal("0"):
+        rows.append(
+            [
+                "platform_usage",
+                "platform_usage",
+                statement.get("platform_usage_count") or "",
+                platform_usage,
+                "",
+            ]
+        )
+    other_adj = statement.get("other_adjustments_usd")
+    if other_adj and Decimal(str(other_adj)) != Decimal("0"):
+        rows.append(["other_adjustments", "", "", other_adj, ""])
+    for dimension, amount in statement.get("usage_by_dimension", []):
+        rows.append(["usage_debit", dimension, "", amount, ""])
     rows.append(["closing_balance", "", "", statement["closing_balance"], ""])
     return [[csv_cell(cell) for cell in row] for row in rows]
 
@@ -713,6 +820,21 @@ def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> N
 # --- writes (HTTP-free) ---------------------------------------------------------------
 
 
+def _stored_reload_card(account: "_AccountLike | None") -> str:
+    return account.autoreload_payment_method_id if account else ""
+
+
+@contextmanager
+def _refused_in_words(reload: ModuleType) -> Iterator[None]:
+    """Cloud billing's refusals of an enabled save are written for the customer."""
+    try:
+        yield
+    except reload.NotPossible as exc:
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST, exc.code, str(exc)
+        ) from exc
+
+
 def save_settings(
     ledger: ModuleType,
     org: Organization,
@@ -729,6 +851,10 @@ def save_settings(
     retaining all historical receipts. No legacy row is presumed to have agreed.
     While this build runs no auto-reload, an enabled save is refused before any
     write: no account, setting or receipt changes.
+
+    Cloud billing decides about the card and the amounts by the rules of its own
+    form, and gives the daily limits without which no reload charges. A reload
+    that is on moves to another card only when the request names that card.
     """
     auto = data["auto_reload"]
     if auto["enabled"] and not is_auto_reload_available():
@@ -750,21 +876,60 @@ def save_settings(
     fields = {
         "low_balance_threshold_micros": micros(data["low_balance_threshold_usd"]),
         "autoreload_enabled": auto["enabled"],
-        "autoreload_threshold_micros": micros(auto.get("threshold_usd")),
-        "autoreload_amount_micros": micros(auto.get("amount_usd")),
         "updated_at": timezone.now(),
     }
+    alert_enabled = data.get("low_balance_alert_enabled")
+    if alert_enabled is None and data["low_balance_threshold_usd"] is not None:
+        # A client that knows no on/off field still asks for a mail at a level.
+        # Its null says nothing about on or off, so it never undoes "off".
+        alert_enabled = True
+    if alert_enabled is not None:
+        fields["low_balance_alert_enabled"] = alert_enabled
+    reload = _cloud_reload()
+    payment_method = shown = ""
+    card_before = None
+    if reload and auto["enabled"]:
+        with _refused_in_words(reload):
+            reload.check_amounts(auto["threshold_usd"], auto["amount_usd"])
+            # This asks the payment provider, so before the row is locked.
+            shown = auto.get("payment_method_id") or ""
+            card_before = _stored_reload_card(ledger.get_account(org))
+            payment_method = reload.payment_method(org, shown) or ""
     accounts = ledger.ManagedCreditAccount.objects
     with transaction.atomic():
         _, created = accounts.get_or_create(organization=org)
         # The claim path locks this same row. Never expose enabled settings
         # before their receipt commits, or race a disable with a new claim.
         account = accounts.select_for_update().get(organization=org)
+        if reload and auto["enabled"] and not shown:
+            # Another save may have agreed to another card since.
+            if _stored_reload_card(account) != card_before:
+                raise ManagedCreditsApiError(
+                    status.HTTP_400_BAD_REQUEST,
+                    "payment_method_changed",
+                    "The card for automatic reload has changed since this page was "
+                    "loaded. Load it again and accept the authorization for the "
+                    "card shown then.",
+                )
         if auto["enabled"]:
             accepted_at = timezone.now()
+            amount = micros(auto["amount_usd"])
+            fields.update(
+                autoreload_threshold_micros=micros(auto["threshold_usd"]),
+                autoreload_amount_micros=amount,
+            )
+            if reload:
+                with _refused_in_words(reload):
+                    count, amount_cap = reload.daily_limits(account, amount)
+                fields.update(
+                    autoreload_payment_method_id=payment_method,
+                    autoreload_daily_count_cap=count,
+                    autoreload_daily_amount_cap_micros=amount_cap,
+                )
+                account.autoreload_payment_method_id = payment_method
             account.autoreload_enabled = True
             account.autoreload_threshold_micros = fields["autoreload_threshold_micros"]
-            account.autoreload_amount_micros = fields["autoreload_amount_micros"]
+            account.autoreload_amount_micros = amount
             account.autoreload_consent_version = auto["consent_version"]
             account.autoreload_consent_at = accepted_at
             try:
@@ -785,7 +950,16 @@ def save_settings(
             )
         else:
             fields.update(autoreload_consent_version="", autoreload_consent_at=None)
+            # What the request leaves out stays for the next time.
+            if auto.get("threshold_usd") is not None:
+                fields["autoreload_threshold_micros"] = micros(auto["threshold_usd"])
+            if auto.get("amount_usd") is not None:
+                fields["autoreload_amount_micros"] = micros(auto["amount_usd"])
         accounts.filter(pk=account.pk).update(**fields)
+        if reload:
+            # Cloud billing's older wallet has a reload of its own. On or off,
+            # this one replaces it.
+            reload.stop_older_reload(org)
     if created and opted_in:
         # GET / reads a version-0 account with no spend as in step with the
         # gateway's zeros, so it would never push the account made here.
@@ -997,6 +1171,7 @@ class _ManagedCreditsView(APIView):
 
 
 class _CsvExportView(_ManagedCreditsView):
+    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin, RefusesMcpKey]
     renderer_classes = [JSONRenderer, CsvRenderer]
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -1324,22 +1499,37 @@ class ManagedCreditGrantView(_StaffView):
 
         Returns 201 when written, or 200 when the idempotency key repeats an
         earlier grant of the same amount. Debt is repaid first, then any
-        remainder becomes promotional credit; debt_repaid_usd reports the
-        repayment recorded on this entry (also on an idempotent replay).
+        remainder fills the requested bucket (promo, commit, or topup);
+        debt_repaid_usd reports the repayment recorded on this entry (also on
+        an idempotent replay).
         """
         data = request.validated_data
         org = self._target(data.get("org_id"))
         ledger = _ledger()
         amount = micros(data["amount_usd"])
+        bucket_name = data.get("bucket", "promo")
+        expires_at = data.get("expires_at")
         try:
-            entry, created = ledger.grant(
-                org,
-                amount,
-                idempotency_key=data["idempotency_key"],
-                actor=self._actor(),
-                note=data["note"],
-                staff_authorized=True,
-            )
+            if bucket_name == "topup":
+                entry, created = ledger.adjust(
+                    org,
+                    amount,
+                    idempotency_key=data["idempotency_key"],
+                    reason=data["note"],
+                    actor=self._actor(),
+                    bucket=ledger.Bucket.PURCHASED,
+                )
+            else:
+                entry, created = ledger.grant(
+                    org,
+                    amount,
+                    idempotency_key=data["idempotency_key"],
+                    actor=self._actor(),
+                    note=data["note"],
+                    bucket=ledger.Bucket(bucket_name),
+                    expires_at=expires_at,
+                    staff_authorized=True,
+                )
         except ledger.ManagedCreditError as exc:
             raise _ledger_refusal(ledger, exc) from None
         _replay_must_match(entry, created, amount)  # type: ignore[arg-type]

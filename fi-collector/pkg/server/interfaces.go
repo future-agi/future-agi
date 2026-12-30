@@ -29,6 +29,17 @@ type ClaimingUsageEmitter interface {
 	EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
 }
 
+// WorkspaceUsageEmitter is implemented by *auth.UsageEmitter: the events of
+// EmitIngestion and EmitIngestionClaimed, which also name the workspace of the
+// key that sent the traces. Kept optional so UsageEmitter test doubles compile
+// unchanged; the assertion below keeps the real emitter from losing it.
+type WorkspaceUsageEmitter interface {
+	EmitIngestionFor(owner auth.UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string)
+	EmitIngestionClaimedFor(owner auth.UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
+}
+
+var _ WorkspaceUsageEmitter = (*auth.UsageEmitter)(nil)
+
 // BillingModeResolver resolves an org's tracing billing mode at request time
 // (implemented by *auth.UsageEmitter). known is false when the mode could
 // not be read.
@@ -56,6 +67,13 @@ type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult
 }
 
+// DeletedTraceLookup reports which trace IDs of a project already have a
+// tombstoned span in ClickHouse so re-ingested spans for deleted traces stay
+// hidden. Implemented by *chwriter.Writer.
+type DeletedTraceLookup interface {
+	DeletedTraces(ctx context.Context, projectID string, traceIDs []string) (map[string]bool, error)
+}
+
 // IngestMeter is implemented by *auth.Metering so pre-body and post-decode
 // admission enforce quota and pause flags on the dimension the organization
 // bills and pauses on ("storage" by default, or "tracing_events" in events mode).
@@ -69,6 +87,16 @@ type IngestMeter interface {
 type IngestBytesMeter interface {
 	CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) auth.CheckResult
 }
+
+// IngestBytesReserver is implemented by *auth.Metering: CheckIngestBytes that
+// also holds the admitted bytes against the cap until the request's usage is
+// counted. Kept optional so Metering test doubles compile unchanged; the
+// assertion below keeps the real one from losing it.
+type IngestBytesReserver interface {
+	ReserveIngestBytes(ctx context.Context, orgID string, payloadBytes int64) (auth.CheckResult, *auth.IngestReservation)
+}
+
+var _ IngestBytesReserver = (*auth.Metering)(nil)
 
 // PropertyCatalogWriter receives canonical rows plus authenticated tenant
 // scope out-of-band. It must not require workspace metadata to be persisted in

@@ -42,6 +42,7 @@ from tfc.views.health import (
     LangfuseCompatTracesView,
 )
 from tfc.views.host_update_status import HostUpdateStatusView
+from tfc.views.metrics import backend_metrics
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
 from tracer.views.clickhouse_health import ClickHouseHealthView
@@ -154,6 +155,7 @@ urlpatterns = [
     path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
     path("", include("agentcc.urls_mcp_wellknown")),
+    path("", include("agentcc.urls_hosted_connect_public")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
     path("webhooks/ops/", include("webhooks.ops_urls")),
@@ -174,6 +176,9 @@ urlpatterns = [
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
     path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
+    # Prometheus scrapes /metrics with no trailing slash. Closed unless
+    # METRICS_AUTH_TOKEN is set; a plain view, so it is not in the API schema.
+    re_path(r"^metrics/?$", backend_metrics, name="backend-metrics"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),

@@ -1,6 +1,7 @@
 import PersonalKeySnippet, {
   PersonalKeyControl,
 } from "src/sections/keys/view/PersonalKeySnippet";
+import { usePersonalKeyText } from "src/components/personal-key-snippet-context";
 import { Box, Skeleton } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
@@ -13,6 +14,7 @@ import axios, { endpoints } from "src/utils/axios";
 
 const SDkComponentVoiceTestRun = ({ agentType }) => {
   const { testId } = useParams();
+  const withPersonalKey = usePersonalKeyText();
   const { data: codeData, isLoading } = useQuery({
     queryKey: ["test-run-sdk-component-voice", testId],
     queryFn: () => axios.get(endpoints.runTests.getVoiceSDKCode(testId)),
@@ -26,7 +28,7 @@ const SDkComponentVoiceTestRun = ({ agentType }) => {
   };
 
   const getCodeBySection = (section) => {
-    return cleanCode(codeData?.[section]);
+    return withPersonalKey(cleanCode(codeData?.[section]));
   };
   if (isLoading) {
     return <Skeleton height={900} width={600} />;

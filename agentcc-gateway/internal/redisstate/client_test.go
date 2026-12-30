@@ -9,6 +9,11 @@ import (
 // Circuit breaker unit tests (no Redis needed)
 // ---------------------------------------------------------------------------
 
+func (cb *circuitBreaker) allow() bool {
+	_, ok := cb.take()
+	return ok
+}
+
 func TestCircuitBreaker_StartsClosedAllowsRequests(t *testing.T) {
 	cb := newCircuitBreaker(3, 10*time.Second)
 	if !cb.allow() {
@@ -143,5 +148,38 @@ func TestNewResilientClient_BootOutageStartsOpenAndFailsClosed(t *testing.T) {
 	}
 	if err := client.Ping(t.Context()); err == nil {
 		t.Fatal("expected Ping to fail closed while circuit breaker is open")
+	}
+}
+
+func TestCircuitBreaker_ConcurrentFailuresDoNotBackoffInitialCooldown(t *testing.T) {
+	cb := newCircuitBreaker(3, time.Second)
+	cb.recordFailure()
+	cb.recordFailure()
+	cb.recordFailure()
+	opened := cb.openedAt.Load()
+	cb.recordFailure()
+	cb.recordFailure()
+	if got := cb.cooldown; got != time.Second {
+		t.Fatalf("cooldown after concurrent failures = %s, want 1s", got)
+	}
+	if cb.openedAt.Load() != opened {
+		t.Fatal("concurrent failures changed the opening time")
+	}
+}
+
+func TestCircuitBreaker_ProbeFailureBacksOffAndKeepsExplicitCooldown(t *testing.T) {
+	cb := newCircuitBreaker(1, 45*time.Second)
+	cb.recordFailure()
+	cb.openedAt.Store(time.Now().Add(-time.Minute).UnixNano())
+	probe, ok := cb.take()
+	if !ok || probe == 0 {
+		t.Fatal("breaker did not allow a half-open probe")
+	}
+	cb.recordFailure(probe)
+	if cb.cooldown != 45*time.Second {
+		t.Fatalf("probe backoff clamped explicit cooldown to %s", cb.cooldown)
+	}
+	if cb.openedAt.Load() != probe {
+		t.Fatal("probe failure changed the probe opening time")
 	}
 }

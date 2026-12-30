@@ -30,6 +30,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -119,6 +120,7 @@ from simulate.services.run_results_v3 import (
     OUTCOME_LABELS,
     build_call_rows,
     build_evaluation_catalog,
+    call_scenario_name,
     function_calls,
     receipt_sub_goal_names,
 )
@@ -586,6 +588,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
+    pass_threshold = serializers.FloatField(
+        allow_null=True,
+        help_text="The score, 0-1, it had to reach; null when it is not judged by one.",
+    )
     subject = serializers.CharField(required=False)
     subject_kind = serializers.ChoiceField(
         choices=get_args(SubjectKind), required=False
@@ -660,7 +669,8 @@ class RunCallSerializer(serializers.Serializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     execution_status = serializers.CharField()
@@ -1110,7 +1120,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
@@ -2244,6 +2255,9 @@ def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
             "agent_name",
         ),
         "scenario": _obj_stamp(scenario, "name", "description"),
+        "scenario_name": call_scenario_name(
+            call, source_scenario or getattr(call, "hosted_registration", None)
+        ),
         "source_scenario": _obj_stamp(source_scenario, "name", "persona"),
         "hosted_registration": _obj_stamp(getattr(call, "hosted_registration", None)),
         "scenario_graph": _scenario_graph_stamp(scenario_id),
@@ -2578,7 +2592,7 @@ def _csv_rows(
                 _escape_csv_cell(value)
                 for value in [
                     row["id"],
-                    row.get("source_scenario_key") or row["scenario"],
+                    row["scenario"],
                     row.get("trial_index"),
                     rollup["result"] if rollup else None,
                     rollup["trials_passed"] if rollup else None,
@@ -2636,7 +2650,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
 
 
 class RunExportV3View(APIView):
-    permission_classes = [IsAuthenticated]
+    # Streams goals, ideal outcomes and transcripts after the response exists.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,

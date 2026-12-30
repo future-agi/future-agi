@@ -7,6 +7,11 @@ export const MAX_QUESTION_LENGTH = 2000;
 export const MAX_CATEGORIES = 10;
 export const MAX_QUESTIONS = 5;
 
+// The question becomes part of the Jev template source, so template syntax
+// in it would be read as variables or Jinja tags. Same marks as
+// futureagi/simulate/services/ask_engine.py: TEMPLATE_MARKS.
+const TEMPLATE_SYNTAX = /\{\{|\}\}|\{%|%\}|\{#|#\}/;
+
 export const ANSWER_TYPES = {
   YES_NO: "yes_no",
   CATEGORY: "category",
@@ -195,12 +200,21 @@ export const answerLabels = ({ answerType, categories }) =>
 // choice criteria). Labels without one are left for Jev to read literally.
 export const MAX_DEFINITION_LENGTH = 2000;
 
+export const readDefinition = (definitions, label) => {
+  if (!definitions || typeof definitions !== "object") return "";
+  if (!Object.prototype.hasOwnProperty.call(definitions, label)) return "";
+  const value = definitions[label];
+  return value == null ? "" : `${value}`;
+};
+
 export const cleanDefinitions = (definitions = {}, labels = []) =>
   Object.fromEntries(
     labels
       .map((label) => [
         label,
-        `${definitions?.[label] ?? ""}`.trim().slice(0, MAX_DEFINITION_LENGTH),
+        readDefinition(definitions, label)
+          .trim()
+          .slice(0, MAX_DEFINITION_LENGTH),
       ])
       .filter(([, definition]) => definition),
   );
@@ -219,7 +233,7 @@ export function uniqueQuestionDrafts(questions) {
       text.toLowerCase(),
       question.answerType,
       labels,
-      labels.map((label) => definitions[label] || ""),
+      labels.map((label) => readDefinition(definitions, label)),
     ]);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -235,6 +249,8 @@ export function validateInstantEval(
   if (!text) return `Write the question Jev should answer for each ${noun}.`;
   if (text.length > MAX_QUESTION_LENGTH)
     return `Keep the question under ${MAX_QUESTION_LENGTH} characters.`;
+  if (TEMPLATE_SYNTAX.test(text))
+    return "A question can't contain {{ }}, {% %} or {# #}.";
   if (answerType === ANSWER_TYPES.CATEGORY) {
     const labels = cleanCategories(categories);
     if (labels.length < 2) return "Add at least two categories.";

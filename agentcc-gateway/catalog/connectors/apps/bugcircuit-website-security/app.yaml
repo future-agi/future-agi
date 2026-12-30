@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bugcircuit-website-security
+version: 1.0.0
+name: Bug Circuit Website Security
+description: Free passive website security checks, end-of-life dates, exploited flaws and pentest prices.
+vendor:
+  name: Bug Circuit Website Security
+  domains:
+  - bugcircuit.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://bugcircuit.com/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bugcircuit.com/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

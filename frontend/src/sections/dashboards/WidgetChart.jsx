@@ -13,12 +13,13 @@ import ChartLegend from "./ChartLegend";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { useDashboardQuery } from "src/hooks/useDashboards";
-import { format } from "date-fns";
 import {
   escapeHtml,
+  formatUtcBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
+  getBucketDateFormat,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
   getPlottedChartSeries,
@@ -34,6 +35,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   resolveWidgetAxisPlan,
   groupPieSeries,
@@ -370,7 +372,7 @@ export default function WidgetChart({
               refreshRequestId,
             });
             const snapshot = getDashboardSnapshot(response, querySignature);
-            const { isRefreshing, refreshFailed } =
+            const { isRefreshing, refreshFailed, isQueued } =
               getAggregationRefreshState(response);
             const readState = getExactAggregationReadState(response);
             pollingController.recordSuccess();
@@ -388,6 +390,11 @@ export default function WidgetChart({
                 pollingPaused: false,
               });
               refreshWasQueued = true;
+              if (isQueued) {
+                // Open the window first so the note is not cleared by start().
+                pollingController.start();
+                pollingController.noteQueued();
+              }
               schedulePoll();
               return;
             }
@@ -512,16 +519,7 @@ export default function WidgetChart({
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    const ranked = series
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(series, MAX_CHART_SERIES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, savedVisibleKey]);
 
@@ -858,7 +856,11 @@ export default function WidgetChart({
               configMetric.derived_run_id
                 ? configMetric
                 : null;
-            const value = getSeriesScalar(s.data, s.aggregation);
+            const value = getSeriesScalar(
+              s.data,
+              s.aggregation,
+              s.aggregateValue,
+            );
             const cellConfig = s.unit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(s.unit) }
               : leftAxisFormatConfig;
@@ -948,17 +950,10 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const granLabel = (queryConfig?.granularity || "day").toLowerCase();
-    const dateFmt =
-      granLabel === "minute"
-        ? "HH:mm"
-        : granLabel === "hour"
-          ? "MMM d, HH:mm"
-          : granLabel === "month"
-            ? "MMM yyyy"
-            : granLabel === "week"
-              ? "'W'w MMM d"
-              : "MMM d";
+    const dateFmt = getBucketDateFormat(
+      result?.granularity || queryConfig?.granularity,
+      { variant: "compact" },
+    );
 
     return (
       <Box
@@ -1098,7 +1093,7 @@ export default function WidgetChart({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {format(new Date(pt.x), dateFmt)}
+                    {formatUtcBucketTimestamp(pt.x, dateFmt)}
                   </td>
                   {series.map((s, si) => {
                     const val = s.data[ri]?.y;
@@ -1515,7 +1510,7 @@ export default function WidgetChart({
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        datetimeUTC: false,
+        datetimeUTC: true,
         ...(!isHorizontal && {
           datetimeFormatter: {
             year: "MMMM",
@@ -1656,7 +1651,11 @@ export default function WidgetChart({
           theme: theme.palette.mode,
           style: { fontSize: "11px" },
           x: {
-            format: "MMM dd, yyyy",
+            formatter: (val) =>
+              formatUtcBucketTimestamp(
+                val,
+                getBucketDateFormat(result?.granularity),
+              ),
           },
           y: {
             formatter: (val, { seriesIndex, dataPointIndex, w } = {}) => {
@@ -1666,7 +1665,10 @@ export default function WidgetChart({
               const cfg = seriesUnit
                 ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }
                 : leftAxisFormatConfig;
-              return makeFormatter(cfg)(val);
+              return escapeHtml(String(makeFormatter(cfg)(val) ?? ""));
+            },
+            title: {
+              formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
             },
           },
         }
@@ -1683,7 +1685,12 @@ export default function WidgetChart({
             const prevVal =
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
-            const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
+            const dateStr = ts
+              ? formatUtcBucketTimestamp(
+                  ts,
+                  getBucketDateFormat(result?.granularity),
+                )
+              : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;
             const perSeriesCfg = seriesUnit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }

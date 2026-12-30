@@ -59,6 +59,7 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
             "resource_type",
             "resource_id",
             "token",
+            "token_revision",
             "access_type",
             "is_active",
             "expires_at",
@@ -97,6 +98,17 @@ class SharedLinkCreateSerializer(serializers.Serializer):
         default=list,
         help_text="Emails to grant access to (for restricted links).",
     )
+    project_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if (
+            attrs.get("project_id")
+            and attrs["resource_type"] != ResourceType.TRACE.value
+        ):
+            raise serializers.ValidationError(
+                {"project_id": "Only trace links take a project."}
+            )
+        return attrs
 
 
 class SharedLinkUpdateSerializer(serializers.Serializer):
@@ -122,6 +134,7 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
             "resource_type",
             "resource_id",
             "token",
+            "token_revision",
             "access_type",
             "is_active",
             "expires_at",
@@ -156,6 +169,9 @@ class SharedLinkResolvedTraceSerializer(serializers.Serializer):
 
 class SharedLinkResolvedSummarySerializer(serializers.Serializer):
     total_spans = serializers.IntegerField(required=False)
+    total_duration_ms = serializers.FloatField(required=False, allow_null=True)
+    total_tokens = serializers.IntegerField(required=False, allow_null=True)
+    total_cost = serializers.FloatField(required=False, allow_null=True)
 
 
 class SharedLinkResolvedDataSerializer(serializers.Serializer):
@@ -168,11 +184,6 @@ class SharedLinkResolvedDataSerializer(serializers.Serializer):
     name = serializers.CharField(required=False)
     trace_type = serializers.CharField(required=False)
     model_type = serializers.CharField(required=False)
-    metadata = serializers.JSONField(required=False, allow_null=True)
-    config = serializers.JSONField(required=False, allow_null=True)
-    session_config = serializers.JSONField(required=False, allow_null=True)
-    tags = serializers.JSONField(required=False, allow_null=True)
-    organization = serializers.CharField(required=False)
     url_path = serializers.CharField(required=False)
     description = serializers.CharField(required=False, allow_blank=True)
     workspace = serializers.CharField(required=False)

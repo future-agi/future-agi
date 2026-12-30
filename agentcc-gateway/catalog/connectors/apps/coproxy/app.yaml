@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: coproxy
+version: 1.0.0
+name: CoProxy
+description: Buy, manage and monitor residential, mobile and datacenter proxies on your CoProxy account.
+vendor:
+  name: CoProxy
+  domains:
+  - coproxy.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://coproxy.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://coproxy.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

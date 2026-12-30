@@ -45,7 +45,7 @@ var registry = func() contract {
 	return r
 }()
 
-var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "llm.request.type", "openinference.span.kind"}
+var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "traceloop.span.kind", "llm.request.type", "openinference.span.kind"}
 
 func ProfileFor(scope pcommon.InstrumentationScope) *Profile {
 	for i := range registry.Profiles {
@@ -113,6 +113,9 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 			attrs.PutStr("session.id", session)
 		}
 	}
+	// A Langfuse span is qualified by its own langfuse.* namespace, not by
+	// scope, and only fills keys the profile pass above left absent.
+	normalizeLangfuse(attrs)
 	if !NonAdditive(attrs) {
 		return
 	}

@@ -144,7 +144,7 @@ func TestInternalKeyProviderListDecisionsSpeechScheduledAndFailover(t *testing.T
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				rc := &models.RequestContext{Metadata: tc.meta}
-				err := h.admitSpeechProvider(context.Background(), rc, "deepgram")
+				err := h.admitSpeechProvider(context.Background(), rc, nil, "deepgram")
 				if (err != nil) != tc.wantDeny {
 					t.Fatalf("admitSpeechProvider = %v, wantDeny=%v", err, tc.wantDeny)
 				}

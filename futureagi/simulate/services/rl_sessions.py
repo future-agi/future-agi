@@ -40,6 +40,7 @@ import uuid
 from collections.abc import (
     AsyncIterator,
     Callable,
+    Collection,
     Iterable,
     Iterator,
     Mapping,
@@ -48,7 +49,7 @@ from collections.abc import (
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
@@ -199,6 +200,9 @@ _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
 }
+# Set in a session's failure when its boot failed before the sandbox was asked to serve the
+# customer's environment. Read by billing only; a trainer is shown the code and message.
+_FAILED_BEFORE_SERVE = "before_serve"
 
 
 def _session_ttl_seconds() -> int:
@@ -227,7 +231,7 @@ _LOG_MAX_BYTES = 256 * 1024
 _MAX_MOVES = 500
 
 
-def _bound_environment_id(request):
+def bound_environment_id(request):
     """The one environment an RL trainer key is limited to, or None for an unbound key."""
     key = getattr(request, "org_api_key", None)
     if key is not None and key.type == "rl_trainer":
@@ -244,7 +248,7 @@ def rl_scope(request, queryset, environment: str):
     scoped = scope_jobs(
         queryset.filter(organization=request_organization(request)), request
     )
-    bound = _bound_environment_id(request)
+    bound = bound_environment_id(request)
     if bound is not None:
         scoped = scoped.filter(**{environment: bound})
     return scoped
@@ -734,6 +738,7 @@ def ready_suites(
     *,
     environment_name_filter: str | None = None,
     suite_name_filter: str | None = None,
+    suite_ids: Collection[Any] | None = None,
     include_withheld: bool = False,
 ):
     """The ready (system) suite releases any allowed organization may train on straight from
@@ -753,6 +758,11 @@ def ready_suites(
         filters["environment__name"] = environment_name_filter
     if suite_name_filter is not None:
         filters["name"] = suite_name_filter
+    if suite_ids is not None:
+        wanted = list(suite_ids)
+        if not wanted:
+            return
+        filters["id__in"] = wanted
 
     suites = (
         HarnessSuiteRelease.no_workspace_objects.filter(**filters)
@@ -817,7 +827,7 @@ def _ready_suite(request, env_name: str):
     limited to one of the organization's environments reaches no ready one. When
     ``RL_BYO_CORPORA`` is enabled, also resolves the caller's own acknowledged BYO corpus."""
     if (
-        _bound_environment_id(request) is not None
+        bound_environment_id(request) is not None
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
@@ -869,7 +879,7 @@ def list_environments(request) -> list[str]:
         if name not in own and _listed(lock):
             own.add(name)
     ready: set[str] = set()
-    if _bound_environment_id(request) is None:
+    if bound_environment_id(request) is None:
         ready = {ready_name(suite) for suite in ready_suites()}
         if getattr(settings, "RL_BYO_CORPORA", False):
             from simulate.services import rl_corpora
@@ -2611,7 +2621,9 @@ def _finalize_deleted_sandbox(session: RlSession, *, emit_usage: bool = True) ->
     ):
         emit_interrupted_usage(session)
     deleted_at = timezone.now()
-    if getattr(session, "test_evaluation_id", None) is None:
+    # A boot that is tried again has served nobody, and the session has one runtime charge:
+    # it belongs to the sandbox that ends the session.
+    if emit_usage and getattr(session, "test_evaluation_id", None) is None:
         _emit_rl_sandbox_runtime_events(session, deleted_at=deleted_at)
     _revoke_rl_ephemeral_gateway_key(session.id)
     _revoke_metering_key(session.id)
@@ -2929,6 +2941,7 @@ def boot(session_id) -> None:
     from simulate.models import SandboxSlot
     from simulate.services.sandbox_admission import release_acquiring_slot
 
+    session = None
     try:
         try:
             provider = hosted_sandbox.get_sandbox_provider()
@@ -2999,11 +3012,15 @@ def boot(session_id) -> None:
             )
             if not isinstance(exc, HostedHarnessError):
                 logger.exception("rl_session_boot_failed", session_id=str(session_id))
+            failure: dict[str, Any] = {"code": public.code, "message": public.message}
+            # Of the last try: each has its own sandbox, and its own `session` object.
+            if not getattr(session, "asked_to_serve", False):
+                failure[_FAILED_BEFORE_SERVE] = True
             RlSession.no_workspace_objects.filter(
                 id=session_id, state=RlSession.State.STARTING
             ).update(
                 state=RlSession.State.FAILED,
-                failure={"code": public.code, "message": public.message},
+                failure=failure,
                 ended_at=timezone.now(),
             )
             _delete_sandbox(session_id)
@@ -3413,6 +3430,8 @@ def _boot(
                 "width": int(vp.get("width", 1280)),
                 "height": int(vp.get("height", 800)),
             }
+    # For `boot`, on this object only: a failure from here on can be the environment's own.
+    session.asked_to_serve = True  # type: ignore[attr-defined]
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -3854,6 +3873,9 @@ def relay(
         content,
         status=upstream.status_code,
     )
+    # A response replaced or dropped before its body is iterated still releases the
+    # upstream connection when Django closes it; closing twice is harmless.
+    cast(Any, response)._resource_closers.append(upstream.close)
     apply_relayed_response_headers(response, upstream.headers)
     return response
 
@@ -4575,12 +4597,26 @@ _VOICE_RL_REFUSAL = (
 _UNLOCKED_RL_REFUSAL = "This environment has no active lock; lock it to train on it."
 
 
-_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
+# v2: the cached value carries the refusal's code before its message.
+_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:v2:"
 _LOCK_REFUSAL_SECONDS = 60
 
 
-def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
-    """Cached ``rl_built.refusal`` message for a built lock, or None.
+# The access tab's code for each refusal; one it has no code for reads "other".
+_UNAVAILABLE_REASONS = {
+    "environment_live_site": "live_site",
+    "environment_cua_uncertified": "cua_uncertified",
+    "environment_not_built": "not_built",
+    "environment_compose_unsupported": "compose_unsupported",
+}
+
+
+def _reason_code(refusal: HostedHarnessError) -> str:
+    return _UNAVAILABLE_REASONS.get(refusal.code, "other")
+
+
+def _cached_built_refusal(lock: HarnessLockedVersion) -> tuple[str, str] | None:
+    """Cached ``rl_built.refusal`` (reason code, message) for a built lock, or None.
 
     Caches ``""`` for allowed locks, retryable refusals, and failed reads so
     polling avoids hitting storage repeatedly.
@@ -4588,7 +4624,8 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
     key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
     cached = cache.get(key)
     if cached is not None:
-        return cached or None
+        code, _, message = cached.partition("\n")
+        return (code, message) if cached else None
     try:
         refusal = rl_built.refusal(lock)
     except Exception:
@@ -4602,17 +4639,21 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
     if refusal is not None and refusal.retryable:
         cache.set(key, "", _LOCK_REFUSAL_SECONDS)
         return None
-    message = refusal.message if refusal is not None else ""
-    cache.set(key, message, _LOCK_REFUSAL_SECONDS)
-    return message or None
+    if refusal is None:
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    found = (_reason_code(refusal), refusal.message)
+    cache.set(key, "\n".join(found), _LOCK_REFUSAL_SECONDS)
+    return found
 
 
 def rl_availability(
     environment: HostedHarnessJob,
     lock: HarnessLockedVersion | None,
     cua_refusal: Any,
-) -> tuple[bool, str | None]:
-    """Whether trainer sessions can run on ``environment``, and a plain reason when not.
+) -> tuple[bool, str | None, str | None]:
+    """Whether trainer sessions can run on ``environment``, and when not, a plain reason and
+    its code.
 
     Checks voice modality, CUA refusal, active lock presence, and (for active
     built locks, matching ``_built_locks`` / ``_built_playable``) cached
@@ -4624,15 +4665,15 @@ def rl_availability(
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if _resolve_scenario_modality(environment, {}) == "voice":
-        return False, _VOICE_RL_REFUSAL
+        return False, _VOICE_RL_REFUSAL, "voice"
     if cua_refusal is not None:
-        return False, cua_refusal.message
+        return False, cua_refusal.message, _reason_code(cua_refusal)
     if lock is None:
-        return False, _UNLOCKED_RL_REFUSAL
+        return False, _UNLOCKED_RL_REFUSAL, "not_locked"
     if rl_built.is_built(lock):
-        if (reason := _cached_built_refusal(lock)) is not None:
-            return False, reason
-    return True, None
+        if (found := _cached_built_refusal(lock)) is not None:
+            return False, found[1], found[0]
+    return True, None, None
 
 
 def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
@@ -4691,7 +4732,7 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 _RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
-_RL_GATEWAY_KEY_IDS: dict[str, str] = {}
+_RL_GATEWAY_KEY_IDS: dict[str, dict[str, str] | str] = {}
 _SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
 
 
@@ -4717,31 +4758,81 @@ def _rl_gateway_run_id(session_id: Any) -> str:
     return f"rl-session-{session_id}"
 
 
-def _remember_rl_gateway_key_id(session_id: Any, key_id: str) -> None:
+def _current_platform_org_id() -> str:
+    try:
+        org = rl_gateway_metering.platform_org()
+    except Exception as exc:  # noqa: BLE001 - non-DB tests or transient DB lookup failures fall back safely
+        logger.warning(
+            "rl_platform_org_lookup_failed",
+            error_type=type(exc).__name__,
+        )
+        return ""
+    return str(getattr(org, "id", "") or "").strip()
+
+
+def _parse_rl_gateway_key_record(raw: Any) -> tuple[str | None, str | None]:
+    if isinstance(raw, str):
+        key_id = raw.strip()
+        return (key_id or None), None
+    if isinstance(raw, Mapping):
+        key_id = str(raw.get("key_id") or "").strip()
+        org_id = str(raw.get("organization_id") or "").strip()
+        return (key_id or None), (org_id or None)
+    return None, None
+
+
+def _rl_gateway_key_org_cache_key(sid: str) -> str:
+    return f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}:org"
+
+
+def _remember_rl_gateway_key_id(
+    session_id: Any, key_id: str, *, organization_id: Any = None
+) -> None:
     sid = str(session_id)
-    _RL_GATEWAY_KEY_IDS[sid] = key_id
+    resolved_org_id = str(organization_id or "").strip()
+    record: dict[str, str] = {"key_id": key_id}
+    if resolved_org_id:
+        record["organization_id"] = resolved_org_id
+    _RL_GATEWAY_KEY_IDS[sid] = record
     try:
         cache.set(
             f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
             key_id,
             timeout=MAX_SESSION_SECONDS + 3600,
         )
+        if resolved_org_id:
+            cache.set(
+                _rl_gateway_key_org_cache_key(sid),
+                resolved_org_id,
+                timeout=MAX_SESSION_SECONDS + 3600,
+            )
+        else:
+            cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
 
 
-def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+def _lookup_rl_gateway_key(session_id: Any) -> tuple[str | None, str | None]:
     sid = str(session_id)
-    key_id = _RL_GATEWAY_KEY_IDS.get(sid)
+    key_id, org_id = _parse_rl_gateway_key_record(_RL_GATEWAY_KEY_IDS.get(sid))
     if key_id:
-        return key_id
+        return key_id, org_id
     try:
         cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
-        if isinstance(cached, str) and cached.strip():
-            return cached.strip()
+        key_id, org_id = _parse_rl_gateway_key_record(cached)
+        if key_id:
+            if not org_id:
+                cached_org = cache.get(_rl_gateway_key_org_cache_key(sid))
+                if isinstance(cached_org, str) and cached_org.strip():
+                    org_id = cached_org.strip()
+            return key_id, org_id
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
-    return None
+    return None, None
+
+
+def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+    return _lookup_rl_gateway_key(session_id)[0]
 
 
 def _forget_rl_gateway_key_id(session_id: Any) -> None:
@@ -4749,6 +4840,7 @@ def _forget_rl_gateway_key_id(session_id: Any) -> None:
     _RL_GATEWAY_KEY_IDS.pop(sid, None)
     try:
         cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+        cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
 
@@ -4792,39 +4884,39 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
 def _bind_rl_ephemeral_gateway_key(
     session: RlSession, simulator_env: dict[str, str]
 ) -> str | None:
-    """Mint a per-session ephemeral AgentCC key scoped to all simulator/harness/judge
-    models and stamped with customer org_id + user_id metadata so control-plane
-    gateways accept the key and log_ingestion resolves logs to session.organization."""
+    """Mint a per-session ephemeral AgentCC key owned by the platform org,
+    scoped to all simulator/harness/judge models, with customer org/workspace
+    metadata attached for fairness bucketing and audit."""
     simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
     if not (
         simulator_env.get("AGENTCC_BASE_URL")
         or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
     ):
         return None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     org_id = str(session.organization_id or "").strip()
     workspace_id = getattr(session, "workspace_id", None)
-    user_id = str(getattr(session, "created_by_id", None) or org_id).strip()
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
         models=_rl_ephemeral_allowed_models(simulator_env),
-        organization_id=org_id,
-        workspace_id=workspace_id,
-        user_id=user_id,
+        customer_organization_id=org_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=_session_ttl_seconds(),
-        extra_metadata={
-            "org_id": org_id,
-            "user_id": user_id,
-            "rl_session_id": str(session.id),
-        },
+        extra_metadata={"rl_session_id": str(session.id)},
     )
     if ephemeral is None:
         return None
     simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
     if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
         simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
-    _remember_rl_gateway_key_id(session.id, ephemeral.key_id)
+    key_org_id = (
+        str(getattr(ephemeral, "organization_id", "") or "").strip()
+        or _current_platform_org_id()
+    )
+    _remember_rl_gateway_key_id(
+        session.id, ephemeral.key_id, organization_id=key_org_id
+    )
     return ephemeral.key_id
 
 
@@ -4918,23 +5010,48 @@ def _is_server_platform_failure(session: RlSession) -> bool:
 def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
     """Read authoritative platform-side gateway metering for an RL session.
 
-    When a per-session ephemeral key was minted, matches ``AgentccRequestLog``
-    strictly on the platform-owned ``api_key_id`` so sandbox code cannot evade
-    attribution by altering the client ``x-agentcc-session-id`` header.
+    When a per-session ephemeral key was minted, matches strictly on the
+    platform-owned ``api_key_id`` via ``rl_gateway_metering.metered_tokens``
+    (covering both stored ``AgentccRequestLog`` rows and ZDR-off
+    ``AgentccRequestMetricBucket`` counters) across the platform org (current
+    keys) and ``session.organization`` (pre-deploy in-flight keys) so sandbox
+    code cannot evade attribution by altering ``x-agentcc-session-id``.
     """
-    key_id = _lookup_rl_gateway_key_id(session.id)
-    if key_id:
-        match_q = Q(api_key_id=key_id)
-    else:
-        match_q = Q(session_id=str(session.id))
-
+    key_id, key_org_id = _lookup_rl_gateway_key(session.id)
     from django.core.exceptions import ValidationError
 
     try:
+        if key_id:
+            candidate_org_ids: list[str] = []
+            for raw_org_id in (
+                key_org_id,
+                _current_platform_org_id(),
+                str(session.organization_id or "").strip(),
+            ):
+                if raw_org_id and raw_org_id not in candidate_org_ids:
+                    candidate_org_ids.append(raw_org_id)
+
+            tok_total = 0
+            req_count = 0
+            for org_id in candidate_org_ids:
+                org_tokens, org_requests = rl_gateway_metering.metered_tokens(
+                    key_id, organization_id=org_id
+                )
+                tok_total += org_tokens
+                req_count += org_requests
+            if req_count > 0 or tok_total > 0:
+                return _PlatformGatewayUsage(
+                    request_count=req_count,
+                    total_tokens=tok_total,
+                    key_id=key_id,
+                    source="gateway_ledger",
+                )
+            return _PlatformGatewayUsage(key_id=key_id)
+
         from agentcc.models.request_log import AgentccRequestLog
 
         agg = AgentccRequestLog.no_workspace_objects.filter(
-            match_q,
+            session_id=str(session.id),
             organization_id=session.organization_id,
             deleted=False,
         ).aggregate(
@@ -5202,8 +5319,8 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "ok": True,
         "bound_environment_id": (
-            str(_bound_environment_id(request))
-            if _bound_environment_id(request)
+            str(bound_environment_id(request))
+            if bound_environment_id(request)
             else None
         ),
         "environments": list_environments(request),
@@ -5223,6 +5340,13 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     return body
 
 
+def reward_version(session: RlSession) -> str | None:
+    """The definition that scored this attempt's reward."""
+    return (session.grading or {}).get("reward_definition") or (
+        session.release or {}
+    ).get("reward_version")
+
+
 def session_view(session: RlSession) -> dict[str, Any]:
     """What the trainer and the user read back about one session. The grading block is the
     one the trainer already received; no hidden check or test answer is ever stored."""
@@ -5232,8 +5356,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "task": session.task or None,
         "split": session.split or "train",
         "release": session.release,
-        "reward_version": grading.get("reward_definition")
-        or (session.release or {}).get("reward_version"),
+        "reward_version": reward_version(session),
         "weighted_reward_definition": session.weighted_reward or None,
         "status": session.outcome,
         "ended": grading.get("ended"),
@@ -5380,7 +5503,7 @@ def rl_access(
         .first()
     )
     cua_refusal = rl_built.cua_rl_refusal(environment)
-    available, reason = rl_availability(environment, lock, cua_refusal)
+    available, reason, reason_code = rl_availability(environment, lock, cua_refusal)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
@@ -5389,6 +5512,7 @@ def rl_access(
         "trainer_key": trainer_key_of(environment),
         "rl_available": available,
         "reason": reason,
+        "unavailable_reason": reason_code,
         "sessions": [],
     }
     if lock is None:
@@ -5510,18 +5634,49 @@ def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
     return vcpu_f, ram_f
 
 
+def _platform_failed_to_boot(session: RlSession) -> bool:
+    """Whether the boot failed before the customer's environment was asked to serve, so
+    the environment cannot be the cause. A start that hangs or is refused is billed."""
+    failure = getattr(session, "failure", None)
+    return isinstance(failure, Mapping) and bool(failure.get(_FAILED_BEFORE_SERVE))
+
+
+def _sandbox_started_at(session: RlSession) -> datetime | None:
+    """When the session's present sandbox was made: its slot took the sandbox's id then.
+    Without a slot, when the boot was claimed, which includes any wait for capacity."""
+    from simulate.models import SandboxSlot
+
+    created_at = None
+    if isinstance(session, RlSession) and session.provider_ref:
+        created_at = (
+            SandboxSlot.no_workspace_objects.filter(
+                kind=SandboxSlot.Kind.RL_SESSION,
+                owner_id=str(session.id),
+                provider_ref=session.provider_ref,
+                acquired_at__isnull=False,
+            )
+            .order_by("acquired_at")
+            .values_list("acquired_at", flat=True)
+            .first()
+        )
+    return (
+        created_at
+        or getattr(session, "boot_started_at", None)
+        or getattr(session, "created_at", None)
+    )
+
+
 def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> int:
     """OME-1601: Emit one sandbox_vcpu_seconds and one sandbox_ram_gib_seconds
-    UsageEvent per RL training session for its allocated shape from boot to delete.
+    UsageEvent per RL training session for its allocated shape, from the creation of its
+    sandbox to the delete. None when the platform failed to boot it.
     """
     if is_oss():
         return 0
     org_id = getattr(session, "organization_id", None)
-    if not org_id:
+    if not org_id or _platform_failed_to_boot(session):
         return 0
-    start_ts = getattr(session, "boot_started_at", None) or getattr(
-        session, "created_at", None
-    )
+    start_ts = _sandbox_started_at(session)
     end_ts = (
         deleted_at or getattr(session, "sandbox_deleted_at", None) or timezone.now()
     )

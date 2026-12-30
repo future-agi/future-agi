@@ -45,12 +45,16 @@ def captured_script_events(monkeypatch, organization, workspace):
         def __init__(self, *args, **kwargs):
             self.llm = SimpleNamespace(cost={"total_cost": 0.01}, token_usage={})
 
+        def model_costs(self):
+            return [("cases", self.llm.cost, self.llm.token_usage)]
+
         def run(self, **kwargs):
             return None, dataset
 
     class FakeGraphGenerator:
         def __init__(self, **kwargs):
-            pass
+            llm = SimpleNamespace(cost={"total_cost": 0.01}, token_usage={})
+            self.sda = SimpleNamespace(llm=llm)
 
         def generate_graph(self, *, save_to_db):
             return SimpleNamespace(id="test-graph")

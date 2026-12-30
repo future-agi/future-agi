@@ -1,6 +1,7 @@
 """billing-ledger-read-v1 views (phase 2a): balance, entries, usage, invoices.
 
-All GET, JSON unless ``format=csv``, never a Stripe call. Roles (contract
+All GET, JSON unless ``format=csv``. The private billing code reads the invoices
+at the payment provider; nothing else asks it. Roles (contract
 section 2): org-wide routes are Owner or Admin (``Level.ADMIN``); the workspace
 routes also admit that workspace's workspace_admin. The org always comes from
 the caller's membership, never from a parameter; a workspace outside the
@@ -129,7 +130,7 @@ class _LedgerReadView(APIView):
             return _error(403, "forbidden", "Workspace admin access required.")
         return org, ws
 
-    def _serve(self, request, build, *, workspace_id=None):
+    def _serve(self, request, build, *, workspace_id=None, not_included=None):
         caller = self._caller(request, workspace_id)
         if isinstance(caller, Response):
             return caller
@@ -141,6 +142,7 @@ class _LedgerReadView(APIView):
             params.pop("format")
         try:
             body = build(org, params, ws)
+            missing = not_included(org, params) if not_included else []
         except LedgerQueryError as exc:
             return _error(exc.status, exc.code, exc.message)
         except DatabaseError:
@@ -148,6 +150,8 @@ class _LedgerReadView(APIView):
         if isinstance(body, str):
             response = HttpResponse(body, content_type="text/csv")
             response["Content-Disposition"] = "attachment"
+            if missing:  # the rows have no place for it
+                response["X-Not-Included"] = ", ".join(item["what"] for item in missing)
             return response
         return Response(body)
 
@@ -177,7 +181,9 @@ class UsageView(_LedgerReadView):
     @read_contract("Usage", USAGE_QUERY, csv=True)
     def get(self, request):
         return self._serve(
-            request, lambda org, p, ws: ledger_reads.usage_payload(org, p)
+            request,
+            lambda org, p, ws: ledger_reads.usage_payload(org, p),
+            not_included=ledger_reads.usage_not_included,
         )
 
 
@@ -211,4 +217,5 @@ class WorkspaceUsageView(_LedgerReadView):
             request,
             lambda org, p, ws: ledger_reads.usage_payload(org, p, workspace_id=ws),
             workspace_id=workspace_id,
+            not_included=ledger_reads.usage_not_included,
         )

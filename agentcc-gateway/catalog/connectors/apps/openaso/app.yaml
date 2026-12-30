@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: openaso
+version: 1.0.0
+name: openaso
+description: 'App Store Optimization for AI agents: keyword ranks, suggestions, popularity, competitors, reviews'
+vendor:
+  name: openaso
+  domains:
+  - openaso.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://openaso.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://openaso.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: almanac
+version: 1.0.0
+name: Almanac
+description: Almanac (almanac.io) is shared docs for people and AI agents, made by Almanac Labs, Inc.
+vendor:
+  name: Almanac
+  domains:
+  - almanac.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://almanac.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://almanac.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

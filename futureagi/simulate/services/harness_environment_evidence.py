@@ -10,7 +10,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from simulate.services.hosted_harness_diagnostics import _redact
 
-INTERNAL_TABLES = frozenset({"_alk_tool_trace", "harness_seed_sentinel"})
+
+def is_internal_table(name: str) -> bool:
+    """Whether a store table is harness bookkeeping rather than the agent's world."""
+    unqualified = name.strip().lower().rsplit(".", 1)[-1]
+    return unqualified == "harness_seed_sentinel" or unqualified.startswith("_alk_")
 
 
 def _secret_safe_url(value: str, *, schema: bool = False) -> str:
@@ -181,7 +185,7 @@ class EnvironmentEvidence:
                 tables.append(
                     {
                         **table,
-                        "internal": name in INTERNAL_TABLES,
+                        "internal": is_internal_table(name),
                         "columns": columns,
                     }
                 )

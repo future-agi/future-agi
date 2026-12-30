@@ -1566,7 +1566,7 @@ class TraceErrorAnalysisDB:
                 try:
                     # Check if already embedded
                     if self._embedding_exists_for_detail(
-                        detail.id, clusterer.table_name
+                        detail.id, clusterer.table_name, project_id=analysis.project_id
                     ):
                         logger.debug(
                             f"Embedding already exists for error detail {detail.id}"
@@ -1630,9 +1630,13 @@ class TraceErrorAnalysisDB:
             return 0
 
     def _embedding_exists_for_detail(
-        self, error_detail_id: str, table_name: str
+        self, error_detail_id: str, table_name: str, *, project_id: Any
     ) -> bool:
-        """Check if embedding already exists for an error detail"""
+        """Check if embedding already exists for an error detail.
+
+        The embeddings are stored under ``eval_id = project_id``, the first
+        column of the table's sorting key. Without it the check scans every
+        project's embeddings."""
         try:
             from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 
@@ -1642,13 +1646,17 @@ class TraceErrorAnalysisDB:
                 query = f"""
                     SELECT 1
                     FROM {table_name}
-                    WHERE deleted = 0
+                    WHERE eval_id = %(project_id)s
+                    AND deleted = 0
                     AND metadata.value[indexOf(metadata.key, 'error_detail_pk')] = %(detail_id)s
                     LIMIT 1
                 """
                 result = db.execute_read(
                     query,
-                    {"detail_id": str(error_detail_id)},
+                    {
+                        "project_id": str(project_id),
+                        "detail_id": str(error_detail_id),
+                    },
                     max_result_rows=1,
                 )
                 return len(result) > 0

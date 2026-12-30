@@ -25,6 +25,7 @@ import {
   offeredWebhookEvents,
   onlyUnproduced,
 } from "./webhookEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const HTTP_WARNING =
   "This URL uses HTTP, so payloads with your organization's event data travel unencrypted. Use an HTTPS URL.";
@@ -230,7 +231,7 @@ const CreateEditWebhookDialog = ({
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>{isEdit ? "Edit webhook" : "Create webhook"}</DialogTitle>
@@ -303,6 +304,9 @@ const CreateEditWebhookDialog = ({
           <Box>
             <Typography typography="s1" fontWeight={500} sx={{ mb: 0.5 }}>
               Events
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
             </Typography>
             <Stack>
               {offered.map((event) => (

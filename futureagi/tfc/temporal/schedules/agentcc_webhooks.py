@@ -7,19 +7,36 @@ from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = structlog.get_logger(__name__)
 
+# The events of one webhook that one schedule run sends at most; the rest wait for
+# the next run.
+WEBHOOK_EVENTS_PER_RUN = 500
 
-@temporal_activity(time_limit=120, queue="default")
+
+@temporal_activity(time_limit=120, queue="default", max_retries=0)
 def deliver_agentcc_webhook_events_activity():
     """Deliver due pending gateway outbound webhook events."""
-    from agentcc.services.webhook_delivery import deliver_webhook_events
+    from agentcc.services.webhook_delivery import (
+        RUN_SEND_SECONDS,
+        deliver_webhook_events,
+    )
 
-    result = deliver_webhook_events(limit=100)
+    result = deliver_webhook_events(
+        limit=WEBHOOK_EVENTS_PER_RUN, max_seconds=RUN_SEND_SECONDS
+    )
     logger.info(
         "agentcc_webhook_delivery_activity_completed",
         delivered=result.get("delivered", 0),
         failed=result.get("failed", 0),
     )
     return result
+
+
+@temporal_activity(time_limit=120, queue="default", max_retries=0)
+def deliver_agentcc_webhook_event_activity(event_id):
+    """Deliver one webhook event now (started by the console's Try again)."""
+    from agentcc.services.webhook_delivery import deliver_webhook_events
+
+    return deliver_webhook_events(event_ids=[event_id], limit=1)
 
 
 @temporal_activity(time_limit=300, queue="default")

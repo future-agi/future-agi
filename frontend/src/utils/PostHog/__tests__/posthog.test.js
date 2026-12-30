@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   environment: "test",
+  posthogKey: "phc_test",
   posthog: {
     init: vi.fn(),
+    capture: vi.fn(),
     identify: vi.fn(),
     group: vi.fn(),
     getGroups: vi.fn(),
@@ -20,7 +22,9 @@ vi.mock("src/config-global", () => ({
   get CURRENT_ENVIRONMENT() {
     return mocks.environment;
   },
-  POSTHOG_KEY: "phc_test",
+  get POSTHOG_KEY() {
+    return mocks.posthogKey;
+  },
   POSTHOG_HOST: "https://posthog.example.test",
 }));
 vi.mock("src/utils/logger", () => ({ default: mocks.logger }));
@@ -37,9 +41,91 @@ const organizationGroupCalls = () =>
 
 beforeEach(() => {
   vi.resetModules();
+  mocks.environment = "test";
+  mocks.posthogKey = "phc_test";
   Object.values(mocks.posthog).forEach((fn) => fn.mockReset());
   mocks.logger.debug.mockReset();
   mocks.logger.error.mockReset();
+});
+
+describe("PostHog event initialization", () => {
+  it("does not capture before initialization or when no key is configured", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+
+    mocks.posthogKey = "";
+    initPostHog();
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  const outcomes = [
+    ["login_failed", { reason_code: "recaptcha_not_ready", status_code: 0 }],
+    ["signup_submitted", { method: "email" }],
+    ["signup_failed", { reason_code: "network_error", status_code: 0 }],
+  ];
+
+  it("does not capture auth outcomes before initialization", async () => {
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("does not initialize or capture auth outcomes without a key", async () => {
+    mocks.posthogKey = "";
+    const { initPostHog } = await import("../posthog");
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    initPostHog();
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("shares one auth outcome id per load and replaces it on a new load", async () => {
+    const capturePage = async () => {
+      vi.resetModules();
+      const { initPostHog, trackPostHogEvent } = await import("../posthog");
+      initPostHog();
+      const { before_send } = mocks.posthog.init.mock.lastCall[1];
+      const ids = outcomes.map(([name, fields]) => {
+        expect(trackPostHogEvent(name, fields)).toBe(true);
+        const id = mocks.posthog.capture.mock.lastCall[1].distinct_id;
+        expect(before_send({ event: name, properties: fields }).properties.distinct_id).toBe(id);
+        return id;
+      });
+      expect(new Set(ids).size).toBe(1);
+      return ids[0];
+    };
+    const first = await capturePage();
+    expect(first).toEqual(expect.any(String));
+    expect(await capturePage()).not.toBe(first);
+  });
+
+  it("returns true only when the SDK capture completes without throwing", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    initPostHog();
+    mocks.posthog.capture.mockImplementationOnce(() => {
+      throw new Error("synthetic capture failure");
+    });
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(trackPostHogEvent("api_error")).toBe(true);
+    expect(mocks.posthog.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["production", true],
+    ["local", false],
+  ])("sets respect_dnt for %s to %s", async (environment, expected) => {
+    mocks.environment = environment;
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    expect(mocks.posthog.init).toHaveBeenCalledWith(
+      mocks.posthogKey,
+      expect.objectContaining({ respect_dnt: expected }),
+    );
+  });
 });
 
 describe("PostHog replay route policy", () => {
@@ -740,5 +826,143 @@ describe("PostHog session replay network capture and page titles", () => {
     });
     expect(optHop2.properties.title).toBe("Optimize Detail");
     expect(optHop2.properties.title).not.toContain("Customer Pricing");
+  });
+});
+
+describe("PostHog page URLs on the Skills library", () => {
+  const origin = "https://app.example.test";
+  const libraryUrl = `${origin}/dashboard/skills?tag=support&search=acme-merger-playbook&page=2`;
+  const keptUrl = `${origin}/dashboard/skills?tag=support&page=2`;
+
+  it("drops search from a library page URL through before_send and keeps its other params", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const { before_send } = mocks.posthog.init.mock.lastCall[1];
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: libraryUrl,
+        $pathname: "/dashboard/skills",
+        $referrer: `${origin}/dashboard/skills/?search=acme-merger-playbook`,
+        $host: "app.example.test",
+        distinct_id: "user-1",
+      },
+      $set: { $current_url: libraryUrl },
+      $set_once: {
+        $initial_current_url: "/dashboard/skills?Search=acme-merger-playbook",
+      },
+    };
+
+    const scrubbed = before_send(event);
+
+    expect(scrubbed).toEqual({
+      event: "$pageview",
+      properties: {
+        $current_url: keptUrl,
+        $pathname: "/dashboard/skills",
+        $referrer: `${origin}/dashboard/skills/`,
+        $host: "app.example.test",
+        distinct_id: "user-1",
+      },
+      $set: { $current_url: keptUrl },
+      $set_once: { $initial_current_url: "/dashboard/skills" },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("acme-merger-playbook");
+    // The event PostHog built is not changed in place.
+    expect(event.properties.$current_url).toBe(libraryUrl);
+  });
+
+  it.each([
+    `${origin}/dashboard/skills/contexts?search=policy`,
+    `${origin}/dashboard/skills/skill-1?search=policy`,
+    `${origin}/dashboard/observe?search=policy`,
+    "/dashboard/tracing?search=policy",
+  ])("keeps search on a page outside the library: %s", async (url) => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const event = {
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+      $set: { $current_url: url },
+    };
+
+    expect(scrubLibrarySearchUrl(url)).toBe(url);
+    expect(scrubLibrarySearch(event)).toBe(event);
+  });
+
+  it("leaves an event without URL properties as it was", async () => {
+    const { scrubLibrarySearch } = await import("../posthog");
+    const custom = {
+      event: "skill_opened",
+      properties: { plan: "pro", search: "acme-merger-playbook" },
+    };
+    const bare = { event: "$identify" };
+
+    expect(scrubLibrarySearch(custom)).toBe(custom);
+    expect(custom.properties.search).toBe("acme-merger-playbook");
+    expect(scrubLibrarySearch(bare)).toBe(bare);
+    expect(scrubLibrarySearch(null)).toBeNull();
+  });
+
+  // AuthGuard sends a signed-out visit to the sign-in page with the page's
+  // path and query in returnTo.
+  const signInUrl = (returnTo) =>
+    `${origin}/auth/jwt/login?${new URLSearchParams({ returnTo })}`;
+
+  it("drops a sign-in return URL that carries the library search", async () => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const loginUrl = `${signInUrl("/dashboard/skills?search=acme%20merger-playbook&tag=support")}&utm_source=mail`;
+    const keptLoginUrl = `${origin}/auth/jwt/login?utm_source=mail`;
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: loginUrl,
+        $pathname: "/auth/jwt/login",
+        $session_entry_url: loginUrl,
+        $referrer: "$direct",
+      },
+      $set_once: { $initial_current_url: loginUrl },
+    };
+
+    const scrubbed = scrubLibrarySearch(event);
+
+    expect(scrubbed).toEqual({
+      event: "$pageview",
+      properties: {
+        $current_url: keptLoginUrl,
+        $pathname: "/auth/jwt/login",
+        $session_entry_url: keptLoginUrl,
+        $referrer: "$direct",
+      },
+      $set_once: { $initial_current_url: keptLoginUrl },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("merger-playbook");
+    expect(event.properties.$current_url).toBe(loginUrl);
+    expect(
+      scrubLibrarySearchUrl(
+        "/auth/jwt/login?next=https%3A%2F%2Fapp.example.test%2Fdashboard%2Fskills%2F%3FSearch%3Dacme-merger-playbook",
+      ),
+    ).toBe("/auth/jwt/login");
+  });
+
+  it.each([
+    signInUrl("/dashboard/observe?search=policy"),
+    signInUrl("/dashboard/skills/skill-1?search=policy"),
+    signInUrl("/dashboard/skills?tag=support"),
+  ])("keeps a return URL without library search: %s", async (url) => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const event = {
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+      $set_once: { $initial_current_url: url },
+    };
+
+    expect(scrubLibrarySearchUrl(url)).toBe(url);
+    expect(scrubLibrarySearch(event)).toBe(event);
   });
 });

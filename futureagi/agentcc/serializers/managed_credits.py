@@ -94,6 +94,8 @@ ENTRY_CSV_COLUMNS = (
     "markup_bps",
     "cost_source",
     "stripe_ref",
+    # Added at the end, so that a reader by position keeps its columns.
+    "payment_id",
 )
 STATEMENT_CSV_COLUMNS = (
     "line",
@@ -276,6 +278,17 @@ class ManagedCreditAutoReloadRequestSerializer(serializers.Serializer):
             "version returns 400 auto_reload_consent_outdated. No default is assumed."
         ),
     )
+    payment_method_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        help_text=(
+            "The saved card shown beside the authorization. The save is refused "
+            "with 400 payment_method_changed when another card is the default by "
+            "then. Omitted, a reload that is on keeps its card."
+        ),
+    )
     threshold_usd = UsdField(
         required=False,
         allow_null=True,
@@ -311,9 +324,30 @@ class ManagedCreditAutoReloadRequestSerializer(serializers.Serializer):
 
 class ManagedCreditSettingsRequestSerializer(serializers.Serializer):
     low_balance_threshold_usd = UsdField(
-        allow_null=True, min_value=Decimal(0), max_value=MAX_REQUEST_USD
+        allow_null=True,
+        min_value=Decimal(0),
+        max_value=MAX_REQUEST_USD,
+        help_text="The organization's own alert level. Null uses the default level.",
+    )
+    low_balance_alert_enabled = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "False turns the low-balance email off, and then takes no level. "
+            "When omitted, a level turns the email on and null keeps the saved "
+            "choice."
+        ),
     )
     auto_reload = ManagedCreditAutoReloadRequestSerializer()
+
+    def validate(self, attrs):
+        if (
+            attrs.get("low_balance_alert_enabled") is False
+            and attrs["low_balance_threshold_usd"] is not None
+        ):
+            raise serializers.ValidationError(
+                {"low_balance_threshold_usd": "must be null when the alert is off"}
+            )
+        return attrs
 
 
 class StaffOrgRequestSerializer(serializers.Serializer):
@@ -330,6 +364,29 @@ class ManagedCreditGrantRequestSerializer(StaffOrgRequestSerializer):
     amount_usd = UsdField(min_value=Decimal("0.000001"), max_value=MAX_REQUEST_USD)
     note = serializers.CharField(max_length=2000)
     idempotency_key = serializers.CharField(max_length=128)
+    bucket = serializers.ChoiceField(
+        choices=("promo", "commit", "topup"),
+        required=False,
+        default="promo",
+        help_text=(
+            "Wallet bucket to credit: promo (default), commit (contract commit), "
+            "or topup (purchased/prepaid credit)."
+        ),
+    )
+    expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Optional UTC expiry timestamp for promo or commit credit grants.",
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("bucket") == "topup" and attrs.get("expires_at") is not None:
+            raise serializers.ValidationError(
+                {"expires_at": "Top-up credits cannot have an expiry timestamp."}
+            )
+        return attrs
 
 
 class ManagedCreditAdjustRequestSerializer(StaffOrgRequestSerializer):
@@ -366,6 +423,18 @@ class ManagedCreditRefundRequestSerializer(StaffOrgRequestSerializer):
 
 # --- responses ------------------------------------------------------------------
 
+LOW_BALANCE_THRESHOLD_HELP = (
+    "The organization's own alert level; null when it uses the default level or "
+    "the alert is off."
+)
+LOW_BALANCE_ENABLED_HELP = "False when an admin turned the low-balance email off."
+LOW_BALANCE_DEFAULT_HELP = (
+    "The default alert level: 20% of the last top-up, or of the last credit grant "
+    "when the organization never topped up. Null before the first credit. While "
+    "automatic top-up is on, its email is sent only if the top-up does not come "
+    "in time."
+)
+
 
 class GatewayCreditStateSerializer(serializers.Serializer):
     """The gateway's hot-path credit account in USD."""
@@ -380,6 +449,15 @@ class ManagedCreditAutoReloadSerializer(serializers.Serializer):
     threshold_usd = UsdField(allow_null=True)
     amount_usd = UsdField(allow_null=True)
     disabled_reason = serializers.CharField(allow_blank=True)
+    payment_method_id = serializers.CharField(
+        allow_blank=True, help_text="The card the saved authorization names."
+    )
+    daily_count_cap = serializers.IntegerField(
+        allow_null=True, help_text="The most automatic reloads in one UTC day."
+    )
+    daily_amount_cap_usd = UsdField(
+        allow_null=True, help_text="The most they add together in one UTC day."
+    )
     consent_version = serializers.CharField(read_only=True)
     consent_terms = serializers.CharField(read_only=True)
 
@@ -449,7 +527,15 @@ class ManagedCreditSummarySerializer(serializers.Serializer):
         help_text="Spent at the gateway and not yet settled into the ledger.",
     )
     min_topup_usd = UsdField()
-    low_balance_threshold_usd = UsdField(allow_null=True)
+    low_balance_threshold_usd = UsdField(
+        allow_null=True, help_text=LOW_BALANCE_THRESHOLD_HELP
+    )
+    low_balance_alert_enabled = serializers.BooleanField(
+        help_text=LOW_BALANCE_ENABLED_HELP
+    )
+    low_balance_default_usd = UsdField(
+        allow_null=True, help_text=LOW_BALANCE_DEFAULT_HELP
+    )
     auto_reload = ManagedCreditAutoReloadSerializer()
     last_reconciled_at = serializers.DateTimeField(allow_null=True)
     billing_available = serializers.BooleanField(
@@ -483,6 +569,7 @@ def entry_values(entry) -> dict:
         "markup_bps": entry.markup_bps,
         "cost_source": entry.cost_source,
         "stripe_ref": entry.stripe_ref,
+        "payment_id": entry.stripe_payment_intent_id,
     }
 
 
@@ -522,6 +609,13 @@ class ManagedCreditEntrySerializer(serializers.Serializer):
     )
     cost_source = serializers.CharField(allow_blank=True)
     stripe_ref = serializers.CharField(allow_blank=True)
+    payment_id = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "The card payment behind a top-up, its refund or its dispute, as the "
+            "invoice list names it; empty for every other entry."
+        ),
+    )
 
     def to_representation(self, instance):
         return super().to_representation(entry_values(instance))
@@ -561,6 +655,15 @@ class ManagedCreditStatementSerializer(serializers.Serializer):
     opening_balance = UsdField(help_text="Sum of every entry before the month.")
     credits_by_kind = CreditsByKindSerializer()
     spend_by_model = SpendByModelSerializer(many=True)
+    platform_usage_usd = UsdField(
+        required=False,
+        help_text="Platform usage debited from the credit wallet during the month.",
+    )
+    platform_usage_count = serializers.IntegerField(required=False)
+    other_adjustments_usd = UsdField(
+        required=False,
+        help_text="Net amount of any other ledger entries (expiries, reversals, disputes).",
+    )
     closing_balance = UsdField(
         help_text="opening_balance plus every entry of the month."
     )
@@ -583,7 +686,15 @@ class ManagedCreditCheckoutStatusSerializer(serializers.Serializer):
 
 
 class ManagedCreditSettingsSerializer(serializers.Serializer):
-    low_balance_threshold_usd = UsdField(allow_null=True)
+    low_balance_threshold_usd = UsdField(
+        allow_null=True, help_text=LOW_BALANCE_THRESHOLD_HELP
+    )
+    low_balance_alert_enabled = serializers.BooleanField(
+        help_text=LOW_BALANCE_ENABLED_HELP
+    )
+    low_balance_default_usd = UsdField(
+        allow_null=True, help_text=LOW_BALANCE_DEFAULT_HELP
+    )
     auto_reload = ManagedCreditAutoReloadSerializer()
     min_topup_usd = UsdField()
 

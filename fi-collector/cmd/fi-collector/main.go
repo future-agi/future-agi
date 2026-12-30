@@ -14,7 +14,8 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
-//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, FI_PII_PHONE_MATCHER, ID_TOKEN_SECRET,
+//     FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -143,16 +144,20 @@ func main() {
 
 	priceTable := loadPriceTable(log, os.Getenv("FI_PRICING_JSON"))
 	var pricer *pricing.Pricer
+	var custom *pricing.CustomPricing
 	if priceTable != nil {
-		var custom *pricing.CustomPricing
 		if authenticator != nil && authenticator.PGRead() != nil {
-			custom = pricing.NewCustomPricing(authenticator.PGRead(), 24*time.Hour, log)
+			custom = pricing.NewCustomPricing(authenticator.PGRead(), 10*time.Minute, log)
 		}
 		pricer = pricing.New(priceTable, custom)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if custom != nil && rdb != nil {
+		go custom.WatchInvalidations(ctx, rdb)
+	}
 
 	// Sync a newer price table in the background; boot never waits on it.
 	if pricer != nil {
@@ -168,7 +173,15 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
+	seenRdb, err := seenRedisFrom(cfg.Trajectory, os.Getenv)
+	if err != nil {
+		log.Error("invalid trajectory seen-store Redis configuration", "err", err)
+		os.Exit(1)
+	}
+	if seenRdb != nil {
+		defer seenRdb.Close()
+	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, seenRdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -217,6 +230,7 @@ func main() {
 		}
 		opts = append(opts, server.WithTraceNotifier(traceNotifications))
 	}
+	opts = append(opts, server.WithDeletedTraceLookup(writer))
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only: /healthz and /metrics.
@@ -364,6 +378,16 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	}
 	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
 		c.Writer.TokenFile = v
+	}
+	if v := os.Getenv("FI_CH_CA_CERT_FILE"); v != "" {
+		c.Writer.CACertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_CH_ALLOW_INSECURE_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Writer.AllowInsecureHTTP = b
+		} else {
+			log.Warn("ignoring invalid FI_CH_ALLOW_INSECURE_HTTP", "value", v)
+		}
 	}
 	for _, o := range []struct {
 		env    string
@@ -589,7 +613,9 @@ func degradedReasons(stats chwriter.Stats) []string {
 // healthStatus is the /healthz status code and status: 503 "unhealthy" once
 // more than 100 span batches finished and more than half of them failed, else
 // 200 "ok". Lost rows do not make it 503: that would take the pod out of
-// service during a ClickHouse outage and refuse more data, not less.
+// service during a ClickHouse outage and refuse more data, not less. Callers
+// pass Writer.HealthSnapshot, which excludes batches whose dead-letter writes
+// failed from this readiness ratio while the full Snapshot remains observable.
 func healthStatus(s chwriter.Stats) (int, string) {
 	denom := s.BatchesInserted + s.BatchesFailed
 	if denom > 100 && s.BatchesFailed*2 > denom {
@@ -715,7 +741,7 @@ type authReporter interface {
 
 func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
 	s := w.Snapshot()
-	code, status := healthStatus(s)
+	code, status := healthStatus(w.HealthSnapshot())
 	body := withIngest(healthBody(status, s, router), admission)
 	body["build"] = buildInfo(os.Getenv)
 	body["runtime"] = runtimeInfo()
@@ -747,8 +773,7 @@ func newAdminMux(w *chwriter.Writer, router routingReporter, admission admission
 			writeFullHealthz(rw, w, router, admission, usage)
 			return
 		}
-		s := w.Snapshot()
-		code, status := healthStatus(s)
+		code, status := healthStatus(w.HealthSnapshot())
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})

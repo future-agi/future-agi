@@ -1,12 +1,14 @@
+import hashlib
 import random
-from typing import List, Dict, Any, Optional, Callable  # noqa: UP035
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, List, Optional  # noqa: UP035
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
+from evaluations.usage_step import UsageStep
 from simulate.utils.llm import (
     check_optimizer_credentials,
     reflection_model_for,
@@ -17,7 +19,6 @@ from tfc.utils.evaluation_denials import (
     NothingMeasured,
     raise_if_evaluation_denied,
 )
-
 from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 from .direct_evaluator import ExecutionModelCallFailed
@@ -111,6 +112,12 @@ class SimulationEvaluator(Evaluator):
     2. Eval-config-based: Run configured evaluations in batch
     """
 
+    actor_user_id: str | None = None
+    # The scheduled activity that evaluates one scenario, set by that activity:
+    # the evals run in threads, which cannot see it. Never the activity of a
+    # whole optimisation, which can grade a prompt on a scenario several times.
+    usage_scope: tuple[str, str] | None = None
+
     def __init__(
         self,
         user_eval_configs: Optional[List[Any]] = None,
@@ -128,6 +135,7 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
+        actor_user_id: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -140,6 +148,7 @@ class SimulationEvaluator(Evaluator):
         self.organization = organization
         self.workspace = workspace
         self.eval_source = eval_source
+        self.actor_user_id = str(actor_user_id) if actor_user_id is not None else None
         self._eval_template_cache: Dict[str, Any] = {}
         # Track initial prompt to decide when to use existing transcripts
         # Existing transcripts are only valid for the initial prompt, not mutated ones
@@ -615,6 +624,7 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
+            actor_user_id=getattr(self, "actor_user_id", None),
         )
 
         # Serialize scenarios
@@ -738,6 +748,23 @@ class SimulationEvaluator(Evaluator):
                 eval_refusals[idx] = refused
 
         return eval_scores, eval_reasons, eval_refusals
+
+    def _usage_step(
+        self, eval_config, agent_prompt: str, scenario: dict[str, Any]
+    ) -> UsageStep | None:
+        """The step one eval of a scenario evaluates, so a retry of the scenario
+        bills it once. None when no scenario activity runs it."""
+        if self.usage_scope is None:
+            return None
+        return {
+            "evaluated": (
+                "prompt_optimiser_scenario",
+                scenario.get("call_execution_id"),
+                hashlib.sha256((agent_prompt or "").encode()).hexdigest(),
+            ),
+            "run": self.usage_scope,
+            "evaluator": ("simulate_eval_config", eval_config.id),
+        }
 
     def _run_eval_with_config(
         self, eval_config, transcript: str, agent_prompt: str, scenario: Dict[str, Any]
@@ -900,6 +927,9 @@ class SimulationEvaluator(Evaluator):
                         model = getattr(eval_config, "model", None) or getattr(
                             eval_template_for_runner, "model", None
                         )
+                    usage_step = self._usage_step(eval_config, agent_prompt, scenario)
+                    if usage_step is not None:
+                        run_kwargs["usage_step"] = usage_step
                     from simulate.models.eval_config import resolve_eval_config_kb_id
 
                     kb_id = resolve_eval_config_kb_id(eval_config)
@@ -920,6 +950,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        actor_user_id=getattr(self, "actor_user_id", None),
                         on_evaluator=evaluators_run.append,
                         **run_kwargs,
                     )
@@ -1014,6 +1045,16 @@ class SimulationEvaluator(Evaluator):
             # A stored config never sets who an agent evaluator's tools run as.
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                organization = getattr(self, "organization", None)
+                workspace = getattr(self, "workspace", None)
+                actor_user_id = getattr(self, "actor_user_id", None)
+                if organization is not None:
+                    config["organization_id"] = str(organization.id)
+                if workspace is not None:
+                    config["workspace_id"] = str(workspace.id)
+                if actor_user_id is not None:
+                    config["user_id"] = actor_user_id
 
             # Some evals expect specific config keys
             try:
@@ -1287,6 +1328,7 @@ class FixYourAgent:
         api_key_provider: str | None = None,
         execution_api_key: str | dict | None = None,
         execution_api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1423,6 +1465,7 @@ class FixYourAgent:
                 max_parallel_evals=sample_size,
                 api_key=resolved_exec_api_key,
                 api_key_provider=resolved_exec_provider,
+                actor_user_id=actor_user_id,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1439,6 +1482,7 @@ class FixYourAgent:
                 workspace=workspace,
                 eval_source=eval_source,
                 use_temporal_evaluation=use_temporal_evaluation,
+                actor_user_id=actor_user_id,
             )
 
         # 3. Create the data mapper
@@ -1762,6 +1806,7 @@ class FixYourAgent:
         api_key_provider: str | None = None,
         execution_api_key: str | dict | None = None,
         execution_api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1934,4 +1979,5 @@ class FixYourAgent:
             api_key_provider=api_key_provider,
             execution_api_key=execution_api_key,
             execution_api_key_provider=execution_api_key_provider,
+            actor_user_id=actor_user_id,
         )

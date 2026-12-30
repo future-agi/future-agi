@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
@@ -15,25 +17,91 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+const (
+	defaultDeprecationWarnWindow = 10 * time.Minute
+	maxDeprecationWarnEntries    = 4096
+)
+
+type deprecationWarnKey struct {
+	orgID string
+	model string
+}
+
 // Plugin validates requests against model capabilities and limits
 // before they reach the provider: the gateway's model database, with the
 // request's org's Model Database overrides on top (SetTenantStore).
 type Plugin struct {
-	modelDB     func() *modeldb.ModelDB
-	enabled     bool
-	tenantStore *tenant.Store
+	modelDB        func() *modeldb.ModelDB
+	enabled        bool
+	tenantStore    *tenant.Store
+	warnMu         sync.RWMutex
+	warnLastLogged map[deprecationWarnKey]time.Time
+	warnWindow     time.Duration
+	maxWarnEntries int
+	now            func() time.Time
 }
 
 // New creates a new validation plugin.
 func New(enabled bool, modelDBGetter func() *modeldb.ModelDB) *Plugin {
 	return &Plugin{
-		modelDB: modelDBGetter,
-		enabled: enabled,
+		modelDB:        modelDBGetter,
+		enabled:        enabled,
+		warnWindow:     defaultDeprecationWarnWindow,
+		maxWarnEntries: maxDeprecationWarnEntries,
+		now:            time.Now,
 	}
 }
 
+// shouldWarnDeprecation rate-limits deprecation warnings to at most once per
+// (org, model) within warnWindow using a bounded map so high-RPS traffic to a
+// deprecated model does not saturate logging or grow memory without bound.
+func (p *Plugin) shouldWarnDeprecation(orgID, model string) bool {
+	window := p.warnWindow
+	if window <= 0 {
+		window = defaultDeprecationWarnWindow
+	}
+	nowFn := p.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	key := deprecationWarnKey{orgID: orgID, model: model}
+
+	p.warnMu.RLock()
+	last, seen := p.warnLastLogged[key]
+	p.warnMu.RUnlock()
+	if seen && now.Sub(last) < window {
+		return false
+	}
+
+	p.warnMu.Lock()
+	defer p.warnMu.Unlock()
+	if p.warnLastLogged == nil {
+		p.warnLastLogged = make(map[deprecationWarnKey]time.Time)
+	}
+	if last, seen = p.warnLastLogged[key]; seen && now.Sub(last) < window {
+		return false
+	}
+	limit := p.maxWarnEntries
+	if limit <= 0 {
+		limit = maxDeprecationWarnEntries
+	}
+	if len(p.warnLastLogged) >= limit {
+		for k, ts := range p.warnLastLogged {
+			if now.Sub(ts) >= window {
+				delete(p.warnLastLogged, k)
+			}
+		}
+		if len(p.warnLastLogged) >= limit {
+			clear(p.warnLastLogged)
+		}
+	}
+	p.warnLastLogged[key] = now
+	return true
+}
+
 func (p *Plugin) Name() string  { return "validation" }
-func (p *Plugin) Priority() int { return 70 } // After auth (20) + guardrails (34), before rate limit (80).
+func (p *Plugin) Priority() int { return 70 } // After cache (37), rate limit (38), and budget (40).
 
 // ProcessRequest validates the request against model capabilities.
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -68,14 +136,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		orgInputLimit = orgdb.MaxInputTokens(ov) > 0
 	}
 
-	// Check deprecation — warn but don't block.
+	// Check deprecation — always attach metadata, rate-limit log warnings.
 	if info.DeprecationDate != "" {
 		rc.Metadata["model_deprecated"] = info.DeprecationDate
-		slog.Warn("model is deprecated",
-			"model", rc.Model,
-			"deprecation_date", info.DeprecationDate,
-			"request_id", rc.RequestID,
-		)
+		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+		if p.shouldWarnDeprecation(orgID, rc.Model) {
+			slog.Warn("model is deprecated",
+				"org_id", orgID,
+				"model", rc.Model,
+				"deprecation_date", info.DeprecationDate,
+				"request_id", rc.RequestID,
+			)
+		}
 	}
 
 	// Skip capability check for non-chat requests (embeddings, images, etc.)
@@ -154,7 +226,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pi
 // content is handled via the old char-count path.
 func estimateTokens(req *models.ChatCompletionRequest) int {
 	totalBytes := 0
-	for _, msg := range req.Messages {
+	for _, msg := range req.RequiredMessages() {
 		if len(msg.Content) > 0 {
 			totalBytes += estimateContentBytes(msg.Content)
 		}
@@ -166,6 +238,7 @@ func estimateTokens(req *models.ChatCompletionRequest) int {
 		toolBytes, _ := json.Marshal(req.Tools)
 		totalBytes += len(toolBytes)
 	}
+	totalBytes += len(req.Extra["functions"])
 	return totalBytes / 4
 }
 

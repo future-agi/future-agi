@@ -116,7 +116,9 @@ export default function SandboxRateBadge({
               ${OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour}/vCPU-h · $
               {OMEGA_SANDBOX_RATES.ramUsdPerGibHour}/GiB-h
             </StatusPill>
-            <StatusPill tone="success">$0 on failed_infra</StatusPill>
+            <StatusPill tone="success">
+              No charge if our system fails
+            </StatusPill>
           </Box>
           <Typography typography="s3" color="text.secondary" sx={tabular}>
             Save {refCompare.savingsVsModalPct}% vs Modal ($
@@ -224,7 +226,7 @@ export default function SandboxRateBadge({
             /vCPU-h, ${OMEGA_SANDBOX_RATES.ramUsdPerGibHour}/GiB-h)
           </Typography>
         </Box>
-        <StatusPill tone="success">$0 on failed_infra</StatusPill>
+        <StatusPill tone="success">No charge if our system fails</StatusPill>
       </Box>
       <Box
         sx={{

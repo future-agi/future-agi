@@ -188,6 +188,41 @@ func TestConfigureConnectorTriggerControlPlaneFailsSafelyWhenDisabledOrUnconfigu
 	}
 }
 
+// loadTenants does the first load from a control plane that has no organization yet.
+func loadTenants(t *testing.T, tenants *tenant.Store) {
+	t.Helper()
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":true,"result":{}}`))
+	}))
+	defer controlPlane.Close()
+	if err := tenant.SyncFromControlPlane(context.Background(), controlPlane.URL, "token", tenants); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With a control plane, no trigger work begins before its settings are loaded.
+func TestConnectorTriggerWorkWaitsForTheControlPlane(t *testing.T) {
+	redisClient, prefix := testRedisClientForTriggers(t)
+	for _, url := range []string{"", "http://control-plane.invalid"} {
+		cfg := config.DefaultConfig()
+		cfg.MCP.Enabled = true
+		cfg.MCP.StateKeys = []string{strings.Repeat("k", 32)}
+		cfg.Redis.Prefix = prefix
+		cfg.ControlPlane.URL = url
+		d := &wiringDeps{cfg: cfg, redis: redisClient, tenantStore: tenant.NewStore()}
+		if err := configureConnectorTriggerControlPlane(d); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.triggerControlPlane.Organizations(context.Background()); (err != nil) != (url != "") {
+			t.Errorf("control plane %q: %v", url, err)
+		}
+		loadTenants(t, d.tenantStore)
+		if _, err := d.triggerControlPlane.Organizations(context.Background()); err != nil {
+			t.Errorf("control plane %q, after the load: %v", url, err)
+		}
+	}
+}
+
 type captureTriggerSender struct {
 	mu          sync.Mutex
 	destination string
@@ -213,6 +248,7 @@ func (s *captureTriggerSender) Send(_ context.Context, destination, subscription
 func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 	redisClient, prefix := testRedisClientForTriggers(t)
 	tenants := tenant.NewStore()
+	loadTenants(t, tenants)
 	enabled := true
 	if err := tenants.Set("org-a", &tenant.OrgConfig{
 		MCP: &tenant.MCPOrgConfig{
@@ -340,6 +376,20 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 	})
 	if code != http.StatusNotFound {
 		t.Fatalf("GET trigger-events for unknown org-b = %d, want 404", code)
+	}
+
+	// The list of all apps names the org's own connections, not the personal one, and is empty for org-b, which has none.
+	code, body = doHTTPRequest(t, http.MethodGet, baseURL+"/-/orgs/org-a/connectors/-/trigger-events", "", map[string]string{
+		"Authorization": "Bearer " + trigAdminToken,
+	})
+	if code != http.StatusOK || !strings.Contains(body, `"connectorId":"gh","title":"GitHub"`) || strings.Contains(body, "gh-personal") {
+		t.Fatalf("GET trigger-events of all apps = %d %s", code, body)
+	}
+	code, body = doHTTPRequest(t, http.MethodGet, baseURL+"/-/orgs/org-b/connectors/-/trigger-events", "", map[string]string{
+		"Authorization": "Bearer " + adminToken,
+	})
+	if code != http.StatusOK || strings.TrimSpace(body) != "[]" {
+		t.Fatalf("GET trigger-events of all apps for unknown org-b = %d %s", code, body)
 	}
 
 	// 2. Personal connector refused with spoofed X-User-Id, accepted with signed actor token.
@@ -532,6 +582,7 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) {
 	redisClient, prefix := testRedisClientForTriggers(t)
 	tenants := tenant.NewStore()
+	loadTenants(t, tenants)
 	enabled := true
 	if err := tenants.Set("org-gmail", &tenant.OrgConfig{
 		MCP: &tenant.MCPOrgConfig{
@@ -693,6 +744,8 @@ func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewHTTPPollControlPlane failed: %v", err)
 	}
+	// The background poller may have sent one before its cancel.
+	pollTargetsBefore := pollTargetsCalls.Load()
 	targets, err := pollCP.PollTargets(testCtx)
 	if err != nil || len(targets) != 1 {
 		t.Fatalf("PollTargets = (%d, %v), want 1 target", len(targets), err)
@@ -763,8 +816,8 @@ func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) 
 	if code != http.StatusOK || !strings.Contains(body, `"delivered"`) || !strings.Contains(body, `"trig-prod-wiring-7701"`) {
 		t.Fatalf("GET deliveries = %d %s, want 200 with delivered receipt & runId", code, body)
 	}
-	if pollTargetsCalls.Load() != 1 || tokenCalls.Load() < 2 {
-		t.Fatalf("unexpected internal control plane calls: pollTargets=%d token=%d", pollTargetsCalls.Load(), tokenCalls.Load())
+	if polled := pollTargetsCalls.Load() - pollTargetsBefore; polled != 1 || tokenCalls.Load() < 2 {
+		t.Fatalf("unexpected internal control plane calls: pollTargets=%d token=%d", polled, tokenCalls.Load())
 	}
 }
 

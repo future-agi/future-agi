@@ -57,14 +57,26 @@
 // can nest before it is too deep to read is set by the JavaScript engine, not
 // by Python's limits.
 
+import type { Exchange, Message, SessionFacts } from "./screenTypes";
+
 export interface SessionTraceRow {
   trace_id: string;
   input?: unknown;
   output?: unknown;
+  /** The sides of which only a shortened preview was sent. */
+  content_unavailable?: string[] | null;
   system_metrics?: {
     start_time?: string | null;
     total_latency_ms?: number | null;
+    total_cost?: number | null;
+    total_tokens?: number | null;
+    user_id?: string | number | null;
   } | null;
+  evals_metrics?: Record<string, unknown> | null;
+  tool_count?: number | null;
+  failed_tool_count?: number | null;
+  failed_tools?: string[] | null;
+  run_failed?: boolean | null;
 }
 
 export type TurnRole = "user" | "agent";
@@ -224,7 +236,7 @@ function firstTextField(
 function userContent(message: Record<string, unknown>): string {
   const content = message.content;
   return content === null || content === undefined
-    ? (partsText(message.parts) ?? "")
+    ? partsText(message.parts) ?? ""
     : contentText(content);
 }
 
@@ -286,7 +298,7 @@ function asMessage(item: unknown): AgentMessage | null {
       ? typeof kwargs.type === "string"
         ? kwargs.type
         : `<${jsonText(kwargs.type)}>`
-      : (LANGCHAIN_CLASSES.get(name) ?? "");
+      : LANGCHAIN_CLASSES.get(name) ?? "";
     named = mapClass(named);
     if (named === "chat" && typeof kwargs.role === "string") {
       named = kwargs.role;
@@ -441,7 +453,10 @@ function holdingOf(root: JsonNode): Holding {
       }
       continue;
     }
-    holding.set(node, children.some((child) => held(child, holding)));
+    holding.set(
+      node,
+      children.some((child) => held(child, holding)),
+    );
   }
   return holding;
 }
@@ -536,13 +551,52 @@ export function readableText(value: string): string {
     .trim();
 }
 
+const TEXT_PARTS = new Set(["text", "input_text", "output_text"]);
+// A part that is a picture or a sound, by its type or by its MIME type, also
+// where it was written into a string.
+const IMAGE_PART =
+  /\\?"(?:type\\?"\s*:\s*\\?"(?:image_url|input_image|image)|mime_?[tT]ype\\?"\s*:\s*\\?"image\/)/;
+const AUDIO_PART =
+  /\\?"(?:type\\?"\s*:\s*\\?"(?:input_audio|audio)|mime_?[tT]ype\\?"\s*:\s*\\?"audio\/)/;
+
+// The content parts of a chat message as text, as the backend's `_parts_text`
+// (ee/agenthub/insights/units.py): the words of its text parts, and "[image]"
+// or "[audio]" for the others. Null when the text is no list of parts, or
+// holds one that is none of these: it is then shown as it was written.
+export function contentPartsText(text: string): string | null {
+  if (text.trimStart()[0] !== "[") return null;
+  const parts = parseJSON(text);
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!isRecord(part)) return null;
+    if (
+      TEXT_PARTS.has(textOrNone(part.type)) &&
+      typeof part.text === "string"
+    ) {
+      out.push(part.text);
+      continue;
+    }
+    const written = jsonText(part);
+    if (IMAGE_PART.test(written)) out.push("[image]");
+    else if (AUDIO_PART.test(written)) out.push("[audio]");
+    else return null;
+  }
+  return out.join(" ");
+}
+
+// One side of a trace as people read it.
+function sideText(text: string): string {
+  return readableText(contentPartsText(text) || text);
+}
+
 export function buildConversation(rows: SessionTraceRow[]): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   rows.forEach((row, traceIndex) => {
     const startedAt = row.system_metrics?.start_time ?? null;
     const pairs: [TurnRole, string][] = [
-      ["user", readableText(userText(row.input))],
-      ["agent", readableText(agentText(row.output))],
+      ["user", sideText(userText(row.input))],
+      ["agent", sideText(agentText(row.output))],
     ];
     for (const [role, text] of pairs) {
       if (!text) continue;
@@ -557,6 +611,203 @@ export function buildConversation(rows: SessionTraceRow[]): ConversationTurn[] {
     }
   });
   return turns;
+}
+
+// ---- A row as one turn of the conversation (screenTypes' Exchange) ----
+
+const CALL_INPUT = /^\s*\{\s*"transcript"\s*:\s*\[/;
+const CALL_ROLES: Record<string, Message["role"]> = {
+  user: "user",
+  agent: "agent",
+  assistant: "agent",
+};
+
+const listOf = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter(isRecord) : [];
+const spoken = (value: unknown): string =>
+  readableText(value === null || value === undefined ? "" : String(value))
+    .split(/\s+/)
+    .join(" ");
+
+// A recorded call as an import sends it (ElevenLabs, Bland): all of it as the
+// trace's input, in JSON, and no output. Rule for rule the backend's
+// `_recorded_call` and `_call_steps`: null for any other trace, one that was
+// given a transcript to work on included, for that one has an output, and one
+// whose messages keep their words under another name.
+export function recordedCall(
+  input: unknown,
+  output: unknown,
+): Message[] | null {
+  const written = asText(input);
+  if (!CALL_INPUT.test(written)) return null;
+  if (/[\p{L}\p{N}_]/u.test(asText(output))) return null;
+  const sent = parseJSON(written);
+  if (!isRecord(sent) || Object.keys(sent).join() !== "transcript") return null;
+  const said = sent.transcript;
+  if (!Array.isArray(said) || said.length === 0) return null;
+  const held = said.every(
+    (one) =>
+      isRecord(one) &&
+      has(one, "role") &&
+      (has(one, "message") ||
+        isTruthy(one.tool_calls) ||
+        isTruthy(one.tool_results)),
+  );
+  if (!held) return null;
+  const lines = said as Record<string, unknown>[];
+  // What a tool returned may come with a later message.
+  const returned = new Map(
+    lines
+      .flatMap((one) => listOf(one.tool_results))
+      .map((result) => [String(result.request_id), result]),
+  );
+  return lines.flatMap((one) => {
+    const role = CALL_ROLES[String(one.role).toLowerCase()] ?? "other";
+    const text = spoken(one.message);
+    const tools = listOf(one.tool_calls).map((made): Message => {
+      const result = returned.get(String(made.request_id));
+      const name = spoken(made.tool_name) || "tool";
+      const failed = isTruthy(result?.is_error);
+      const got = asText(result?.result_value);
+      const error = failed ? asText(result?.raw_error_message) : "";
+      return {
+        role: "tool",
+        text: got || error,
+        tool: {
+          name,
+          kind: "tool",
+          failed,
+          input: asText(made.params_as_json),
+          result: got,
+          error,
+        },
+      };
+    });
+    return [...(text ? [{ role, text }] : []), ...tools];
+  });
+}
+
+function readNumber(value: unknown): number | null {
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+// The backend sends 0 for a cost, a count or a length nobody recorded.
+const recorded = (value: unknown): number | null => {
+  const number = readNumber(value);
+  return number !== null && number > 0 ? number : null;
+};
+
+/** What the session query, or a row of the list of sessions, says of a session
+ * as a whole. The two call the number of its traces differently. */
+export interface SessionSummary {
+  /** The ID the customer's app sent. */
+  session_name?: string | null;
+  start_time?: string | null;
+  /** In seconds. */
+  duration?: number | null;
+  total_cost?: number | null;
+  total_tokens?: number | null;
+  total_traces?: number | null;
+  total_traces_count?: number | null;
+  /** How many eval results the whole session has: in the first page of its
+   * words, null where they could not be counted. */
+  total_evals?: number | null;
+  user_id?: string | null;
+}
+
+/** Its facts: what was not recorded is null. */
+export function factsOf(
+  summary: SessionSummary | null | undefined,
+  observed = false,
+): SessionFacts | null {
+  if (!summary) return null;
+  const seconds = recorded(summary.duration);
+  return {
+    startedAt: summary.start_time ?? null,
+    durationMs: seconds === null ? null : seconds * 1000,
+    traces: recorded(summary.total_traces ?? summary.total_traces_count),
+    // Of the requests that were seen a cost of 0 is known to be 0.
+    cost: observed
+      ? readNumber(summary.total_cost)
+      : recorded(summary.total_cost),
+    tokens: recorded(summary.total_tokens),
+    userId: summary.user_id || null,
+    name: summary.session_name || undefined,
+    observed,
+  };
+}
+
+// One eval's result in a word. The session query sends `score` as a 0-100
+// number (a yes or no arrives as a pass rate), or null with `error: true` or a
+// lifecycle `status`; other reads send "Passed", "Failed" or a choice.
+function evalResult(metric: Record<string, unknown>): string {
+  if (metric.error === true) return "Error";
+  const { score } = metric;
+  if (typeof score === "boolean") return score ? "Pass" : "Fail";
+  const number = readNumber(score);
+  if (number !== null) return `${Number(number.toFixed(2))}%`;
+  if (typeof score === "string" && score.trim()) return score.trim();
+  if (Array.isArray(score) && score.length > 0) {
+    return score.map(String).join(", ");
+  }
+  const choices = isRecord(score) ? score.choices ?? score.choice : null;
+  if (Array.isArray(choices) && choices.length > 0) {
+    return choices.map(String).join(", ");
+  }
+  if (typeof choices === "string" && choices.trim()) return choices.trim();
+  const status = textOrNone(metric.status);
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : "No score";
+}
+
+const SIDES = ["input", "output"] as const;
+
+/** A row of the session query as one turn, `index` its place in the session.
+ * What the server did not send is null, never 0 and never "none". */
+export function exchangeOf(row: SessionTraceRow, index: number): Exchange {
+  const metrics = row.system_metrics ?? {};
+  const user = metrics.user_id;
+  const call = recordedCall(row.input, row.output);
+  const messages: Message[] =
+    call ??
+    buildConversation([row]).map(({ role, text }): Message => ({ role, text }));
+  const calls = call?.filter((message) => message.tool);
+  const failed = calls?.filter((message) => message.tool?.failed);
+  return {
+    traceId: row.trace_id,
+    index,
+    startedAt: metrics.start_time ?? null,
+    latencyMs: recorded(metrics.total_latency_ms),
+    cost: recorded(metrics.total_cost),
+    tokens: recorded(metrics.total_tokens),
+    userId: user === null || user === undefined ? null : String(user) || null,
+    evals: Object.entries(row.evals_metrics ?? {}).flatMap(([key, metric]) =>
+      isRecord(metric)
+        ? [
+            {
+              name: textOrNone(metric.name).trim() || key,
+              result: evalResult(metric),
+            },
+          ]
+        : [],
+    ),
+    unavailable: SIDES.filter((side) =>
+      row.content_unavailable?.includes(side),
+    ),
+    toolCount: calls?.length || (row.tool_count ?? null),
+    failedToolCount: calls?.length
+      ? failed?.length ?? 0
+      : row.failed_tool_count ?? null,
+    failedTools: failed?.length
+      ? [...new Set(failed.map((message) => message.tool?.name ?? ""))].slice(
+          0,
+          3,
+        )
+      : row.failed_tools ?? [],
+    failure: row.run_failed ? "" : null,
+    messages,
+  };
 }
 
 export interface TimelineBar {
@@ -590,7 +841,12 @@ function readLatency(value: unknown): number | null {
   return Number.isFinite(latency) ? Math.max(0, latency) : null;
 }
 
-export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
+/** `whole`: when the session began and ended, as far as that is known. With
+ * it a trace keeps its place while others are still on their way. */
+export function buildTimeline(
+  rows: Pick<SessionTraceRow, "trace_id" | "system_metrics">[],
+  whole: { start: number; end: number } | null = null,
+): SessionTimeline {
   const timed = rows
     .map((row, traceIndex) => {
       const startedAt = row.system_metrics?.start_time ?? null;
@@ -611,8 +867,14 @@ export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
   const omitted = rows.length - timed.length;
   if (timed.length === 0) return { bars: [], lanes: 0, omitted };
 
-  const first = Math.min(...timed.map((entry) => entry.start));
-  const last = Math.max(...timed.map((entry) => entry.start + entry.latency));
+  const first = Math.min(
+    ...timed.map((entry) => entry.start),
+    whole?.start ?? Infinity,
+  );
+  const last = Math.max(
+    ...timed.map((entry) => entry.start + entry.latency),
+    whole?.end ?? -Infinity,
+  );
   const total = Math.max(last - first, 1);
 
   const ordered = [...timed].sort(
@@ -650,39 +912,4 @@ export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
   });
   bars.sort((a, b) => a.traceIndex - b.traceIndex);
   return { bars, lanes: laneEnds.length, omitted };
-}
-
-export interface SearchMatch {
-  turnKey: string;
-  // Character offsets into the turn's text, end exclusive.
-  start: number;
-  end: number;
-}
-
-// Case-insensitive matches of `query` across turns, in reading order.
-// Whitespace-only queries match nothing; matches never overlap.
-export function searchTurns(
-  turns: ConversationTurn[],
-  query: string,
-): SearchMatch[] {
-  const needle = query.trim();
-  if (!needle) return [];
-  // Matching on the original text keeps offsets exact: lower-casing first can
-  // change a string's length (e.g. "İ"), which would shift every offset.
-  const pattern = new RegExp(
-    needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    "giu",
-  );
-  const matches: SearchMatch[] = [];
-  for (const turn of turns) {
-    for (const found of turn.text.matchAll(pattern)) {
-      const start = found.index ?? 0;
-      matches.push({
-        turnKey: turn.key,
-        start,
-        end: start + found[0].length,
-      });
-    }
-  }
-  return matches;
 }

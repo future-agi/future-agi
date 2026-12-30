@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -140,8 +141,57 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 	}
 }
 
+// A missing key and a broken connection in one read: the first answer says
+// "nothing there", so the second must not be lost behind it.
+func TestQuotaPlugin_ConnectionLostBeforeThePauseIsRead(t *testing.T) {
+	for _, lost := range []string{"pause:org-1:gateway_requests", "pause:org-1:total_spend"} {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+		client.AddHook(brokenAt(lost))
+		t.Cleanup(func() { _ = client.Close() })
+		result := New(client, true).ProcessRequest(context.Background(), &models.RequestContext{
+			Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"},
+		})
+		if result.Error == nil || result.Error.Code != "budget_state_unavailable" {
+			t.Errorf("%s was not read: %+v, want budget_state_unavailable", lost, result.Error)
+		}
+	}
+}
+
+// brokenAt answers "nothing there" for every key but one, whose read fails.
+type brokenAt string
+
+func (brokenAt) DialHook(next redis.DialHook) redis.DialHook          { return next }
+func (brokenAt) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+func (b brokenAt) ProcessPipelineHook(redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(_ context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			cmd.SetErr(redis.Nil)
+			if cmd.Args()[1] == string(b) {
+				cmd.SetErr(errors.New("connection reset"))
+			}
+		}
+		return redis.Nil
+	}
+}
+
+func TestQuotaPlugin_NoPublishedLimitIsNoLimit(t *testing.T) {
+	for name, store := range map[string]fakeRedisHook{
+		"expired while idle": {"usage:org-idle:gateway_requests:lifetime": "100001"},
+		"unreadable":         {"usage:org-idle:gateway_requests:lifetime": "100001", "quota:org-idle:gateway_requests": "n/a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := New(newFakeRedis(t, store), true)
+			rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-idle"}}
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("got %+v, want the request to pass", res.Error)
+			}
+		})
+	}
+}
+
 // fakeQuotaRedis answers the plugin's pipelined GETs from a map.
 type fakeQuotaRedis struct {
+	redis.Scripter
 	kv map[string]string
 }
 
@@ -210,5 +260,162 @@ func TestQuotaHonorsLifetimeCounterAndZeroFloatAllowance(t *testing.T) {
 	res3 := p.ProcessRequest(context.Background(), rc)
 	if res3.Error == nil || res3.Error.Code != "usage_paused" {
 		t.Fatalf("expected usage_paused when pause:{org}:total_spend=1, got %+v", res3)
+	}
+}
+
+func TestSpendPaused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key  string
+		want bool
+	}{
+		"credit budget":       {"pause:org-1:managed_spend", true},
+		"monthly spend limit": {"pause:org-1:total_spend", true},
+		"another budget":      {"pause:org-1:gateway_requests", false},
+		"another org":         {"pause:org-2:managed_spend", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := New(newFakeRedis(t, fakeRedisHook{tc.key: "2026-12"}), true).SpendPaused(context.Background(), "org-1")
+			if got != tc.want || err != nil {
+				t.Fatalf("SpendPaused = %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTotalSpendPauses(t *testing.T) {
+	pauses := TotalSpendPauses(context.Background(), newFakeRedis(t, fakeRedisHook{
+		"pause:org-1:total_spend":      "2026-12",
+		"pause:org-2:managed_spend":    "2026-12",
+		"pause:org-3:gateway_requests": "2026-12",
+		"pause:org-4:total_spend":      "1",
+	}), []string{"org-1", "org-2", "org-3", "org-4", "org-5"})
+	for i, want := range []string{"2026-12", "", "", "1", ""} {
+		if pauses[i].Month != want || pauses[i].Err != nil {
+			t.Errorf("org-%d: %+v, want %q", i+1, pauses[i], want)
+		}
+	}
+
+	one := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	one.AddHook(brokenAt("pause:org-2:total_spend"))
+	none := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _, _ = one.Close(), none.Close() })
+	for name, tc := range map[string]struct {
+		client *redis.Client
+		failed []bool
+	}{
+		"one was not read": {one, []bool{false, true, false}},
+		"no server":        {none, []bool{true, true, true}},
+	} {
+		for i, pause := range TotalSpendPauses(context.Background(), tc.client, []string{"org-1", "org-2", "org-3"}) {
+			if pause.Month != "" || (pause.Err != nil) != tc.failed[i] {
+				t.Errorf("%s: org-%d: %+v, want an error: %t", name, i+1, pause, tc.failed[i])
+			}
+		}
+	}
+}
+
+// "Not paused" is only said after both pauses were read.
+func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
+	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend"} {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+		client.AddHook(brokenAt(lost))
+		t.Cleanup(func() { _ = client.Close() })
+		if paused, err := New(client, true).SpendPaused(context.Background(), "org-1"); err == nil {
+			t.Errorf("%s was not read: SpendPaused = %v without an error", lost, paused)
+		}
+	}
+	for retries := range 3 {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: retries, MinRetryBackoff: time.Microsecond, MaxRetryBackoff: time.Microsecond})
+		t.Cleanup(func() { _ = client.Close() })
+		if paused, err := New(client, true).SpendPaused(context.Background(), "org-1"); err == nil {
+			t.Errorf("no server, %d retries: SpendPaused = %v without an error", retries, paused)
+		}
+	}
+}
+
+type resilientQuotaRunner struct {
+	rdb         redis.UniversalClient
+	runErr      error
+	callbackErr error
+	calls       int
+}
+
+func (r *resilientQuotaRunner) Run(fn func(redis.UniversalClient) error) error {
+	r.calls++
+	if r.runErr != nil {
+		return r.runErr
+	}
+	r.callbackErr = fn(r.rdb)
+	return r.callbackErr
+}
+
+func (r *resilientQuotaRunner) Redis() redis.UniversalClient { return r.rdb }
+
+func TestQuotaPluginResilientOpenCircuitReturns503(t *testing.T) {
+	runner := &resilientQuotaRunner{
+		rdb:    newFakeRedis(t, nil),
+		runErr: redisstate.ErrCircuitOpen,
+	}
+	plugin := NewResilient(runner, true)
+	result := plugin.ProcessRequest(context.Background(), &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-open"},
+	})
+	if result.Error == nil || result.Error.Status != http.StatusServiceUnavailable || result.Error.Code != "budget_state_unavailable" {
+		t.Fatalf("open circuit result = %+v, want 503 budget_state_unavailable", result.Error)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("runner calls = %d, want 1", runner.calls)
+	}
+}
+
+func TestQuotaPluginResilientTurnWaitDoesNotEnterBreaker(t *testing.T) {
+	runner := &resilientQuotaRunner{rdb: newFakeRedis(t, nil)}
+	plugin := NewResilient(runner, true)
+	plugin.WaitForTurn(func(context.Context) (func(), error) {
+		return nil, errors.New("no local turn")
+	})
+	result := plugin.ProcessRequest(context.Background(), &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-turn"},
+	})
+	if result.Error == nil || result.Error.Status != http.StatusServiceUnavailable || result.Error.Code != "budget_state_unavailable" {
+		t.Fatalf("turn wait result = %+v, want 503 budget_state_unavailable", result.Error)
+	}
+	if runner.calls != 0 {
+		t.Fatalf("runner calls = %d, want 0 after a local turn refusal", runner.calls)
+	}
+}
+
+func TestQuotaPluginResilientCallerContextDoesNotTripBreaker(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+	}{
+		{name: "cancel", ctx: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, func() {}
+		}},
+		{name: "deadline", ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			runner := &resilientQuotaRunner{rdb: newFakeRedis(t, nil)}
+			plugin := NewResilient(runner, true)
+			result := plugin.ProcessRequest(ctx, &models.RequestContext{
+				Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-caller"},
+			})
+			if result.Error == nil || result.Error.Code != models.ErrEndedBeforeCall(ctx).Code {
+				t.Fatalf("caller context result = %+v, want %s", result.Error, models.ErrEndedBeforeCall(ctx).Code)
+			}
+			if runner.calls != 1 {
+				t.Fatalf("runner calls = %d, want 1", runner.calls)
+			}
+			if runner.callbackErr != nil {
+				t.Fatalf("callback error = %v, want nil so caller cancellation does not trip breaker", runner.callbackErr)
+			}
+		})
 	}
 }

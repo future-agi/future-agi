@@ -21,6 +21,18 @@ class DevelopDatasetMessageResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class DatasetDetailsResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField())
+
+
+class DatasetDetailsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetDetailsResultSerializer()
+
+
 class DatasetCopyResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     dataset_id = serializers.UUIDField()
@@ -107,6 +119,10 @@ class DatasetTableMetadataSerializer(serializers.Serializer):
     experiment_id = serializers.UUIDField(required=False)
     experiment_name = serializers.CharField(required=False)
     total_rows = serializers.IntegerField(required=False)
+    expected_rows = serializers.IntegerField(
+        required=False,
+        help_text="How many rows there will be, only while more are on their way.",
+    )
     total_pages = serializers.IntegerField(required=False)
     page_size = serializers.IntegerField(
         required=False, help_text="Row limit used for this page."

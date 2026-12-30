@@ -1,4 +1,9 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { isCachedMCPRuntimeOff, useMCPRuntimeOff } from "./useMCPRuntimeOff";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -88,10 +93,12 @@ async function postForResult(url, body) {
 
 export function useUpdateMCPServer() {
   return useGatewayConfigWrite(
-    ({ gatewayId, serverId, config }) =>
+    ({ gatewayId, serverId, config, addOnly = false }) =>
       postForResult(endpoints.gateway.updateMcpServer(gatewayId), {
         server_id: serverId,
         config,
+        // A new server: Django refuses it when the ID is in use.
+        ...(addOnly ? { add_only: true } : {}),
       }),
     refreshMCPServers,
   );
@@ -104,6 +111,7 @@ export function useRemoveMCPServer() {
         server_id: serverId,
       }),
     refreshMCPServers,
+    { errorToast: "Could not remove the server. Try again." },
   );
 }
 
@@ -133,7 +141,7 @@ export function useUpdateMCPGuardrails() {
     ({ gatewayId, config, base }) =>
       postForResult(endpoints.gateway.updateMcpGuardrails(gatewayId), {
         config,
-        base,
+        ...(base !== undefined ? { base } : {}),
       }).catch(rethrowGuardrailsChanged),
     (queryClient) => refreshGatewayConfig(queryClient, ["agentcc-mcp-status"]),
   );
@@ -159,8 +167,16 @@ export function useMCPPrompts(gatewayId, options) {
   );
 }
 
+const TOOL_RUN_KEY = ["mcp-tool-run"];
+
+// `isPending` is true while any run waits for its answer: a runner that is
+// closed and opened again must not send a second one.
 export function useTestMCPTool({ meta } = {}) {
-  return useMutation({
+  const running = useIsMutating({ mutationKey: TOOL_RUN_KEY }) > 0;
+  const run = useMutation({
+    mutationKey: TOOL_RUN_KEY,
+    // Offline, a run fails now. It is never kept and sent later.
+    networkMode: "always",
     meta,
     mutationFn: async ({ gatewayId, name, arguments: args }) => {
       const { data } = await axios.post(
@@ -170,6 +186,7 @@ export function useTestMCPTool({ meta } = {}) {
       return data.result;
     },
   });
+  return { ...run, isPending: run.isPending || running };
 }
 
 export function useReadMCPResource({ meta } = {}) {

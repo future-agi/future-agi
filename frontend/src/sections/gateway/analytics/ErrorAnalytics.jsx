@@ -13,6 +13,7 @@ import useCardLayout from "../components/useCardLayout";
 import EventTime from "../components/EventTime";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import GroupByToggle from "./GroupByToggle";
 import { EMPTY } from "../utils/formatters";
@@ -26,6 +27,7 @@ import { monoSeriesColors } from "src/theme/data-colors";
 import { TOP_SERIES, colorsForNames } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
 import { categoryLabel } from "../logs/enforcement";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -248,6 +250,7 @@ function buildBreakdownBarOptions(theme, categories) {
     },
     tooltip: {
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: { formatter: (val) => (val != null ? val.toLocaleString() : "0") },
     },
     grid: {
@@ -401,6 +404,18 @@ const ErrorAnalytics = ({
       setGroupBy(newValue);
     }
   };
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_errors,
+          noun: "error",
+          groupBy,
+          // Only the groups with the most errors are listed.
+          groupName: breakdown.some((item) => item.name === API_UNKNOWN_GROUP)
+            ? groupLabel(groupBy, API_UNKNOWN_GROUP)
+            : null,
+        });
 
   return (
     <AnalyticsQueryState
@@ -443,6 +458,12 @@ const ErrorAnalytics = ({
           />
         </Box>
       </Box>
+
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
 
       <Box
         sx={{

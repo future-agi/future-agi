@@ -119,6 +119,7 @@ import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderb
 import { visibleRuns } from "src/sections/develop-detail/ExperimentTab/attemptsModel";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
   rerunAllBody,
   rerunChangedBody,
   rerunFailedBody,
@@ -150,6 +151,10 @@ const finishHttpFailed = (action) => {
 };
 const isHttpFailedTarget = (run) =>
   run.source === "http" || runKindOf(run) === "http";
+
+// How long an experiment may still read Running after its last run ended,
+// with the reads of its status that take place meanwhile.
+const SETTLE_MS = 10_000;
 
 /**
  * What Stop says when what it would stop ended while its confirm was open
@@ -465,14 +470,44 @@ const ExperimentRow = () => {
   const rerunReasonId = `rerun-paused-${experimentId}`;
   const canResumeLater = runControl === "on";
   // An experiment running with no active run to name (made before runs were
-  // recorded, or running work no run row shows) still spends: while it
-  // runs, Stop cancels it whole with the empty-body stop, as production's
-  // Stop does, whatever the run-control setting. Running and Queued are the
-  // states that stop accepts.
+  // recorded, or running work no run row shows, such as an evaluation of
+  // finished runs) still spends: while it runs, Stop cancels it whole with
+  // the empty-body stop, as production's Stop does, whatever the run-control
+  // setting. Running and Queued are the states that stop accepts.
+  const isGoing = ["Running", "Queued"].includes(
+    getRunStatus(experiment?.status).key,
+  );
+  const hasActiveRun = activeRuns.length > 0;
+  // When its last run finishes, the experiment itself reads finished a few
+  // seconds later: Stop is not offered meanwhile. If it still runs after
+  // that, or runs again, there is something to stop.
+  const [settlingId, setSettlingId] = useState(null);
+  const readId = useRef(null);
+  const isRead = Boolean(experiment);
+  const endedAt = Math.max(...runs.map((r) => Date.parse(r.completed_at)));
+  useEffect(() => {
+    if (!isRead) return undefined;
+    const isFirstRead = readId.current !== experimentId;
+    readId.current = experimentId;
+    if (hasActiveRun || !isGoing) {
+      setSettlingId(hasActiveRun ? experimentId : null);
+      return undefined;
+    }
+    // Opened just after the last run ended. A run without its end, or with
+    // one still to come by this clock, is no reason to hide Stop.
+    const age = Date.now() - endedAt;
+    if (isFirstRead && age >= 0 && age < SETTLE_MS) setSettlingId(experimentId);
+    const timer = setTimeout(() => setSettlingId(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [experimentId, isRead, hasActiveRun, isGoing, endedAt]);
+  const justFinished =
+    settlingId === experimentId &&
+    runs.length > 0 &&
+    runs.every((r) =>
+      ["Completed", "PartialCompleted", "Failed"].includes(getRunStatus(r).key),
+    );
   const wholeStopOnly =
-    activeRuns.length === 0 &&
-    (retryStop ||
-      ["Running", "Queued"].includes(getRunStatus(experiment?.status).key));
+    !hasActiveRun && (retryStop || (isGoing && !justFinished));
   const failedRuns = rerunHere.here.filter(
     (r) => (r.progress?.errors ?? 0) > 0,
   );
@@ -631,13 +666,18 @@ const ExperimentRow = () => {
         ? call.mutate({
             url: endpoints.develop.experiment.rerun,
             body: { experiment_ids: [experimentId] },
-            done: `Re-running #${experiment?.ordinal}`,
+            done: `Re-running ${experimentLabel(experiment ?? undefined)}`,
             from: rerunHere.here,
           })
         : call.mutate({
             url: endpoints.develop.experiment.reRunExperimentCell(experimentId),
             body: { source_ids: rerunHere.here.map((r) => r.run_id) },
-            done: `Re-running ${rerunHere.here.map((r) => r.label).join(", ")}`,
+            done: `Re-running ${
+              rerunHere.here
+                .map((r) => r.label ?? r.name)
+                .filter(Boolean)
+                .join(", ") || fmtCount(rerunHere.here.length, "run")
+            }`,
             from: rerunHere.here,
           });
   // IT-R3 G6 P2: `Failed rows only` re-runs the runs with rows that failed a
@@ -1620,7 +1660,7 @@ const ExperimentRow = () => {
         // "Resume later" is promised only once the server said it resumes
         // single runs.
         body={`So far about ${confirmProgress.done} of ${fmtCount(confirmProgress.total, rowNoun)} are done; every ${rowNoun} done when you stop is kept.${canResumeLater ? " You can resume the others later." : ""}`}
-        items={confirmRuns.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={confirmRuns.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Stop run"
         cancelLabel="Keep running"
         danger
@@ -1668,7 +1708,7 @@ const ExperimentRow = () => {
           .filter(Boolean)
           .join(" ")}
         items={shownFailedTargets.map((r) =>
-          `${r.label} ${r.name ?? ""}`.trim(),
+          `${r.label ?? ""} ${r.name ?? ""}`.trim(),
         )}
         confirmLabel={
           httpFailedConfirm?.unconfirmed
@@ -1715,7 +1755,7 @@ const ExperimentRow = () => {
           rowNoun,
           runs: changedItem.runs,
         })}
-        items={changedItem.runs.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={changedItem.runs.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Rerun"
         confirmDisabled={Boolean(rerunBlocked)}
         cancelLabel="Keep results"
@@ -1728,7 +1768,7 @@ const ExperimentRow = () => {
       />
       <ConfirmDialog
         open={confirm?.kind === "rerun"}
-        title={`Re-run experiment #${experiment?.ordinal ?? ""}?`}
+        title={`Re-run ${experimentLabel(experiment ?? undefined)}?`}
         body={
           rerunHere.allHere
             ? rerunAllBody({ rowNoun, allLine, runs: rerunHere.here })

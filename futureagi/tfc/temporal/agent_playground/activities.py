@@ -48,7 +48,29 @@ from tfc.temporal.common.heartbeat import Heartbeater
 # =============================================================================
 
 
-def _analyze_graph_sync(graph_version_id: str) -> dict:
+def _fail_run_at_setup(graph_execution_id: str, error: str) -> None:
+    """Record a run that ends before its first node as FAILED.
+
+    The workflow returns without finalizing such a run, which would otherwise
+    stay pending for good.
+    """
+    from agent_playground.models import GraphExecution
+    from agent_playground.models.choices import GraphExecutionStatus
+
+    try:
+        GraphExecution.no_workspace_objects.filter(
+            id=UUID(graph_execution_id),
+            status__in=(GraphExecutionStatus.PENDING, GraphExecutionStatus.RUNNING),
+        ).update(
+            status=GraphExecutionStatus.FAILED,
+            completed_at=timezone.now(),
+            error_message=error,
+        )
+    except (DatabaseError, ValueError):
+        activity.logger.exception("Failed to record failed run %s", graph_execution_id)
+
+
+def _analyze_graph_sync(graph_version_id: str, graph_execution_id: str = "") -> dict:
     """Synchronous implementation of analyze_graph."""
     close_old_connections()
 
@@ -76,6 +98,8 @@ def _analyze_graph_sync(graph_version_id: str) -> dict:
         }
     except Exception as e:
         activity.logger.exception(f"Failed to analyze graph {graph_version_id}: {e}")
+        if graph_execution_id:
+            _fail_run_at_setup(graph_execution_id, str(e))
         return {
             "graph_version_id": graph_version_id,
             "node_ids": [],
@@ -275,6 +299,7 @@ def _inject_inputs_sync(
         }
     except Exception as e:
         activity.logger.exception(f"Failed to inject inputs: {e}")
+        _fail_run_at_setup(graph_execution_id, str(e))
         return {
             "graph_execution_id": graph_execution_id,
             "all_valid": False,
@@ -944,7 +969,7 @@ def _collect_outputs_sync(
 async def analyze_graph_activity(input: AnalyzeGraphInput) -> AnalyzeGraphOutput:
     """Analyze a graph version and build its topology."""
     result = await otel_sync_to_async(_analyze_graph_sync, thread_sensitive=False)(
-        input.graph_version_id
+        input.graph_version_id, input.graph_execution_id
     )
     return AnalyzeGraphOutput(**result)
 

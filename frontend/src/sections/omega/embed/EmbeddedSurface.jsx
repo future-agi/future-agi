@@ -1,4 +1,4 @@
-import React, { useContext, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
@@ -92,8 +92,12 @@ function SurfaceFrame({
   onStatusChange,
   onTelemetry,
   onBadge,
+  onStepUpOpenChange,
   helloTimeoutMs,
   noKeyTimeoutMs,
+  keyCheckTimeoutMs,
+  explainNoHello,
+  slowAfterMs,
   requireGate = false,
   requireDoc = false,
   allow = FRAME_ALLOW,
@@ -119,11 +123,17 @@ function SurfaceFrame({
   // The Console's step-up request is answered with a top-level dialog here,
   // never inside the frame (requireDoc surfaces only).
   const reauth = useReauthPrompt();
+  const stepUpOpen = Boolean(reauth.dialog);
+  useEffect(() => {
+    if (!stepUpOpen) return undefined;
+    onStepUpOpenChange?.(true);
+    return () => onStepUpOpenChange?.(false);
+  }, [stepUpOpen, onStepUpOpenChange]);
 
   const themeMode = themeOverride || muiTheme.palette.mode;
   const modelsLoader =
     getModels === undefined ? (requireDoc ? loadHostModels : null) : getModels;
-  const { status, diagnosis, attempt, retry, onFrameLoad } = useEmbedSession({
+  const session = useEmbedSession({
     frameRef,
     frameSrc,
     expectedOrigin: origin,
@@ -141,9 +151,13 @@ function SurfaceFrame({
     onBadge,
     helloTimeoutMs,
     noKeyTimeoutMs,
+    keyCheckTimeoutMs,
+    explainNoHello,
+    slowAfterMs,
     requireGate,
     requireDoc,
   });
+  const { status, diagnosis, attempt, slow, retry, onFrameLoad } = session;
 
   const direct = useMemo(() => openHref ?? directHref(src), [openHref, src]);
   const connected = status === EMBED_STATUS.connected;
@@ -189,6 +203,7 @@ function SurfaceFrame({
       <EmbedGateOverlay
         status={status}
         diagnosis={diagnosis}
+        slow={slow}
         label={label}
         copy={copy}
         openHref={direct}
@@ -237,9 +252,23 @@ EmbeddedSurface.propTypes = {
   onTelemetry: PropTypes.func,
   /** Receives each embed.badge Inbox count (CP P15). */
   onBadge: PropTypes.func,
+  /** Told when the step-up dialog for the frame's request opens and closes. */
+  onStepUpOpenChange: PropTypes.func,
   helloTimeoutMs: PropTypes.number,
   /** How long the child may take to report its gate when its word decides. */
   noKeyTimeoutMs: PropTypes.number,
+  /** The same for a key handed over, when the child needs longer to check it. */
+  keyCheckTimeoutMs: PropTypes.number,
+  /**
+   * Asked when no hello came in time: ({src, loaded, waitedMs, frame,
+   * loadedAgain}) => STILL_LOADING to keep waiting, LOAD_AGAIN to load the frame
+   * once more (once until it has worked for a minute), a DIAGNOSIS cause, or undefined for the
+   * shared diagnosis. While that is shown it is asked again without a frame:
+   * LOAD_AGAIN then says that the page is back.
+   */
+  explainNoHello: PropTypes.func,
+  /** When a wait counts as slow; the panel then shows `copy.slow`. Off without it. */
+  slowAfterMs: PropTypes.number,
   /**
    * Connected only once the child's gate says "ready"; a key handed over is
    * "checking" until then, and "needs-key" if no gate comes in time. Studio

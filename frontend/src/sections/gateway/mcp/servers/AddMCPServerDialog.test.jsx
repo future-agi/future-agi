@@ -252,12 +252,16 @@ describe("AddMCPServerDialog", () => {
       gatewayId: "default",
       serverId: "github",
       config: { transport: "http", url: "http://mcp:8080/mcp" },
+      addOnly: true,
     });
   });
 
   it("does not offer a stdio transport", () => {
     open();
-    expect(screen.queryByLabelText(/Transport/)).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Transport/ }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Streamable HTTP (2025-03-26)", "Legacy HTTP+SSE (2024-11-05)"]);
     expect(screen.queryByLabelText(/Command/)).toBeNull();
   });
 
@@ -481,5 +485,68 @@ describe("AddMCPServerDialog", () => {
         "You do not have permission to perform this action.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("transport, timeout and forwarded headers", () => {
+  const type = (label, value) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const saved = () => mockMutate.mock.calls[0][0].config;
+  const openAdvanced = () =>
+    fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+
+  it("adds an SSE server with a timeout and forwarded headers", async () => {
+    open();
+    type(/^Server ID/, "legacy");
+    type(/^URL/, "https://mcp.example.com/sse");
+    fireEvent.change(screen.getByTestId("mcp-server-transport-select"), {
+      target: { value: "sse" },
+    });
+    openAdvanced();
+    type("Timeout (ms)", "30000");
+    type("Forwarded headers", "X-Tenant-Id, X-Request-Id,");
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    expect(saved()).toEqual({
+      transport: "sse",
+      url: "https://mcp.example.com/sse",
+      timeout_ms: 30000,
+      forward_headers: ["X-Tenant-Id", "X-Request-Id"],
+    });
+  });
+
+  it.each([
+    ["Timeout (ms)", "soon", /whole number of milliseconds/],
+    ["Timeout (ms)", "0", /whole number of milliseconds/],
+    ["Forwarded headers", "X-Ok, Authorization", /"Authorization" cannot/],
+    ["Forwarded headers", "X Bad", /"X Bad" cannot/],
+  ])("refuses %s %s", (label, value, message) => {
+    open();
+    type(/^Server ID/, "crm");
+    type(/^URL/, "https://mcp.example.com/mcp");
+    openAdvanced();
+    type(label, value);
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(mockMutate).not.toHaveBeenCalled();
+  });
+
+  it("clears a value stored under the other spelling instead of sending it back", () => {
+    open({
+      editServer: {
+        serverId: "remote",
+        config: {
+          url: "https://mcp.example.com/mcp",
+          timeoutMs: 9000,
+          forwardHeaders: ["x-tenant"],
+        },
+      },
+    });
+    type("Timeout (ms)", "");
+    type("Forwarded headers", "");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(saved()).toEqual({
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+    });
   });
 });

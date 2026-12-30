@@ -685,7 +685,7 @@ def kept_users_by_answer(view: RunView) -> dict:
     minute for a live one."""
     key = (
         f"ie-users-by-answer:v2:{view.task_id}:{view.rows_version}:"
-        f"{view.run_created}:{','.join(view.config_ids)}"
+        f"{view.run_created}:{int(view.live)}:{','.join(view.config_ids)}"
     )
     kept = cache.get(key)
     if kept is None:
@@ -971,7 +971,7 @@ def topic_targets(project_id: str) -> dict[str, tuple[str, str]]:
     """``{topic id: (group key, name)}`` for every topic of the lens: a
     merged topic as its live target, a hidden, merged or deleted one as
     Other."""
-    from tracer.models.topics import Topic, TopicStatus
+    from tracer.models.topics import Topic
     from tracer.services.topics import store
 
     merged = store.merge_map(project_id, TOPIC_LENS)
@@ -984,11 +984,7 @@ def topic_targets(project_id: str) -> dict[str, tuple[str, str]]:
     out: dict[str, tuple[str, str]] = {}
     for topic_id in topics:
         target = topics.get(merged.get(topic_id, topic_id))
-        if (
-            target is None
-            or target.deleted
-            or target.status in (TopicStatus.HIDDEN, TopicStatus.MERGED)
-        ):
+        if target is None or store.reads_as_other(target):
             out[topic_id] = (OTHER_TOPIC, OTHER_TOPIC_LABEL)
         else:
             out[topic_id] = (str(target.pk), target.name)

@@ -30,7 +30,8 @@ hostname (nsjail's UTS namespace names it NSJAIL) and whether /proc/self exists
 (nsjail's PID namespace) and ``process.cwd() === "/tmp"``. With a token set the
 server never uses the fallback.
 
-Opt-in (builds an image, needs Docker):
+Opt-in (builds an image, needs Docker); .github/workflows/code-executor-image-ci.yml
+runs it on the image it has built:
 
     FA_EXECUTOR_HARDENED_IMAGE_TEST=1 python -m unittest deploy/tests/test_code_executor_hardened_image.py -v
 

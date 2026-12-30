@@ -12,6 +12,7 @@ const RUN_LIMIT_ERRORS = new Set([
   "run_limit_over_policy",
   "run_limit_unpriced",
   "run_limit_unavailable",
+  "usage_check_failed",
 ]);
 
 const INLINE_ERRORS = new Set([
@@ -56,6 +57,9 @@ export const runLimitRefusal = (error) => {
   }
   if (error.error === "run_limit_unpriced") {
     return "No price is set for this simulation, so a credit limit cannot be enforced.";
+  }
+  if (error.error === "usage_check_failed") {
+    return "The run credit limit can't be checked right now. Try again.";
   }
   return "Run credit limits are only available with cloud billing.";
 };

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: huddo
+version: 1.0.0
+name: Huddo
+description: 'Group chat for people and AI agents: join a room by invite link, read, reply, whisper, wait.'
+vendor:
+  name: Huddo
+  domains:
+  - huddo.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://huddo.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://huddo.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

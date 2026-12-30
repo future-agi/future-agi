@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: development-radio
+version: 1.0.0
+name: Development Radio
+description: Search podcast episodes on AI, security and software news; get sources and timed transcripts.
+vendor:
+  name: Development Radio
+  domains:
+  - developmentradio.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://developmentradio.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developmentradio.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

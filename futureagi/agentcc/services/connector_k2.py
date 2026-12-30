@@ -25,6 +25,7 @@ logger = structlog.get_logger(__name__)
 
 RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_RUNTIME_URL"
 REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
+ALLOW_INSECURE_RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL"
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
@@ -54,23 +55,53 @@ class Pilot:
     authorize_params: tuple[tuple[str, str], ...]
 
 
+def _allow_insecure_runtime_url() -> bool:
+    """Return True only when internal-dev plain-HTTP runtime URLs are explicitly enabled."""
+    val = getattr(settings, ALLOW_INSECURE_RUNTIME_URL_ENV, None)
+    if val is None:
+        val = os.environ.get(ALLOW_INSECURE_RUNTIME_URL_ENV, "")
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in {"1", "true", "yes"}
+
+
 def runtime_url() -> str | None:
-    """Return the configured connectors runtime base URL if valid, else None."""
+    """Return the configured connectors runtime base URL if valid, else None.
+
+    Stays HTTPS-strict (plus loopback) by default. Plain ``http://`` operator
+    addresses (such as internal Docker Compose ``http://agentcc-connectors:8090``)
+    are accepted only when ``AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL`` is
+    explicitly truthy.
+    """
     raw = getattr(settings, RUNTIME_URL_ENV, None) or os.environ.get(
         RUNTIME_URL_ENV, ""
     )
+    base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
+    if base.startswith("http://") and _allow_insecure_runtime_url():
+        address = base.removeprefix("http://")
+        return base if mcp_safe_fetch.is_operator_address(address) else None
     return _normalize_base_url(raw)
 
 
 def rest_runtime_url() -> str | None:
-    """Return the configured REST connectors runtime base URL if valid, else None."""
-    raw = (
-        getattr(settings, REST_RUNTIME_URL_ENV, None)
-        or os.environ.get(REST_RUNTIME_URL_ENV, "")
-        or runtime_url()
-        or ""
+    """Return the configured REST connectors runtime base URL if valid, else None.
+
+    Plain http is the operator's own runtime inside the deployment, so its
+    ``host:port`` meets the gateway's rule for that address. ``runtime_url``,
+    where people sign in, stays strict."""
+    raw = next(
+        (
+            value
+            for name in (REST_RUNTIME_URL_ENV, RUNTIME_URL_ENV)
+            if (value := getattr(settings, name, None) or os.environ.get(name, ""))
+        ),
+        "",
     )
-    return _normalize_base_url(raw)
+    base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
+    if not base.startswith("http://"):
+        return _normalize_base_url(raw)
+    address = base.removeprefix("http://")
+    return base if mcp_safe_fetch.is_operator_address(address) else None
 
 
 def _normalize_base_url(raw: object) -> str | None:
@@ -264,15 +295,39 @@ from agentcc.services import microsoft_connect_gate as microsoft  # noqa: E402
 logger = structlog.get_logger(__name__)
 
 PILOT_GROUPS = {
-    "google_drive": "google",
     "gmail": "google",
+    "google_drive": "google",
+    "google-drive": "google",
     "google_calendar": "google",
+    "google-calendar": "google",
     "google_docs": "google",
+    "google-docs": "google",
     "google_sheets": "google",
+    "google-sheets": "google",
+    "google_slides": "google",
+    "google-slides": "google",
+    "google_meet": "google",
+    "google-meet": "google",
+    "google_bigquery": "google",
+    "google-bigquery": "google",
+    "google_analytics": "google",
+    "google-analytics": "google",
+    "google_tasks": "google",
+    "google-tasks": "google",
     "microsoft_teams": "microsoft",
+    "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
+    "microsoft-outlook": "microsoft",
     "microsoft_onedrive": "microsoft",
+    "microsoft-onedrive": "microsoft",
     "microsoft_sharepoint": "microsoft",
+    "microsoft-sharepoint": "microsoft",
+    "microsoft_excel": "microsoft",
+    "microsoft-excel": "microsoft",
+    "microsoft_entra": "microsoft",
+    "microsoft-entra": "microsoft",
+    "microsoft_entra_id": "microsoft",
+    "microsoft-entra-id": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
@@ -305,7 +360,7 @@ def pilot_provider(entry) -> bool:
 
 # The pilot apps that may be served with FutureAGI's platform client.
 PLATFORM_CLIENT_APPS = frozenset(
-    app for app, group in PILOT_GROUPS.items() if group == "google"
+    app for app, group in PILOT_GROUPS.items() if group in ("google", "microsoft")
 )
 
 
@@ -325,15 +380,22 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client: only a Google pilot record that declares the platform source does.
-    Microsoft's pilots stay on the organization's own client, whatever their
-    record declares."""
+    client. Google pilots require ``platform`` in ``clientSources``; Microsoft
+    pilots require the Microsoft connect gate + lifted platform client policy
+    and must not declare an org-only ``clientSources`` list."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
-    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
-        connect_clients.PLATFORM in _client_sources(record)
-    )
+    if not isinstance(record, Mapping):
+        return False
+    app = record.get("app")
+    if app not in PLATFORM_CLIENT_APPS:
+        return False
+    if microsoft.blocked(record, app_id=app) or not microsoft.platform_allowed(
+        record, app_id=app
+    ):
+        return False
+    return connect_clients.PLATFORM in _client_sources(record)
 
 
 def gateway_admits(record) -> bool:

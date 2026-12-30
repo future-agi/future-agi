@@ -86,7 +86,9 @@ vi.mock("src/components/data-table", () => ({
             type="checkbox"
             onChange={() =>
               onRowSelectionChange(
-                Object.fromEntries(data.map((row) => [idOf(row), true] as const)),
+                Object.fromEntries(
+                  data.map((row) => [idOf(row), true] as const),
+                ),
               )
             }
           />
@@ -201,6 +203,19 @@ beforeEach(() => {
 });
 
 describe("AgentListView bulk delete", () => {
+  it("reloads the list once after a delete", async () => {
+    renderAgentList([AGENT_A, AGENT_B]);
+    fireEvent.click(await screen.findByLabelText("Agent A"));
+    openDeleteDialog();
+    const loadsBeforeDelete = mocks.get.mock.calls.length;
+
+    server.graphs = [AGENT_B];
+    confirmDelete();
+
+    await waitFor(() => expect(screen.queryByLabelText("Agent A")).toBeNull());
+    expect(mocks.get).toHaveBeenCalledTimes(loadsBeforeDelete + 1);
+  });
+
   it("deletes only the selected agent when a new agent appears at the top before confirm", async () => {
     const queryClient = renderAgentList([AGENT_A, AGENT_B]);
     fireEvent.click(await screen.findByLabelText("Agent A"));

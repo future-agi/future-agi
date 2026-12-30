@@ -41,7 +41,10 @@ from simulate.services.harness_failure_attribution import (
     REASON_ATTRIBUTION,
     Attribution,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    still_stopping_error,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1354,11 +1357,9 @@ def answer_build_question(
             )
         is_parked = locked_job.state == HostedHarnessJob.State.PARKED
         if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
         payload = dict(locked_job.payload or {})
         previous_payload = dict(payload)
@@ -1578,11 +1579,9 @@ def answer_build_secret(
 
         is_parked = locked_job.state == HostedHarnessJob.State.PARKED
         if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
 
         previous_payload = dict(payload)
@@ -1948,7 +1947,10 @@ def activate_pending_agent_version(job: HostedHarnessJob) -> bool:
         return False
 
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import preflight_agent_version
+    from simulate.services.harness_agent_versions import (
+        mirror_default_status,
+        preflight_agent_version,
+    )
 
     with transaction.atomic():
         runtime = (
@@ -1986,6 +1988,7 @@ def activate_pending_agent_version(job: HostedHarnessJob) -> bool:
         if locked.agent_version_id != version.id:
             locked.agent_version = version
             update_fields.append("agent_version")
+            mirror_default_status(version)
         locked.save(update_fields=update_fields)
 
     job.agent_version_id = locked.agent_version_id

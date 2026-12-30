@@ -76,6 +76,13 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.cache_after_commit import cache_after_commit
+from accounts.services.credentials_since_invite import (
+    INVITE_PASSWORD_SET_AT,
+    PASSWORD_RESET_AT,
+    send_password_changed_notice,
+    stamp_config,
+)
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.password_reset import (
     PasswordResetUnavailable,
@@ -94,6 +101,7 @@ from accounts.utils import (
     EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
+    check_signup_values,
     first_signup,
     invite_resend_skip_event,
     mark_invite_acceptance_reporting_pending,
@@ -561,7 +569,9 @@ def _login_payload(user):
         org and org.is_new and membership and is_owner_membership(membership)
     )
 
-    return {**issue_tokens(user), "new_org": new_org}
+    # This sign-up set the password, where one was given.
+    tokens = issue_tokens(user, interactive=user.has_usable_password())
+    return {**tokens, "new_org": new_org}
 
 
 _UNIFORM_OPEN_SIGNUP_MESSAGE = (
@@ -608,6 +618,21 @@ def _is_sos_access_session(request) -> bool:
 
 CHANGE_PASSWORD_MAX_ATTEMPTS = 5
 CHANGE_PASSWORD_WINDOW_SECONDS = 15 * 60
+
+
+PASSWORD_NOT_CHANGED = (
+    "Your password was not changed. Please try again in a few minutes."
+)
+INVITATION_NOT_ACCEPTED = (
+    "The invitation was not accepted. Please open the link again in a few minutes."
+)
+
+
+def _forget_tokens(refresh_ids, access_ids):
+    """The steps that drop retired tokens from the cache."""
+    keys = [f"refresh_token_{pk}" for pk in refresh_ids]
+    keys += [f"access_token_{pk}" for pk in access_ids]
+    return [partial(cache.delete, key) for key in keys]
 
 
 def _change_password_attempt_key(user_id) -> str:
@@ -738,11 +763,49 @@ def user_signup(request):
             if refused is not None:
                 return refused
 
+        # Only the listed fields reach account creation.
+        if oss_mode:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "password",
+            }
+        else:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "allow_email",
+            }
+
+        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
+
+        # A refusal follows from the submitted values alone. The address is
+        # looked up only once they pass.
+        try:
+            check_signup_values(sanitized_data)
+        except Exception:
+            # No account was created, so this signup does not count.
+            _refund_signup_slots(reserved_slots)
+            raise
+
+        # An account is stored under the normalized form of its address, so an
+        # internationalized domain is looked up in both spellings.
+        stored_email = User.objects.normalize_email(email)
+
         # An existing account reserves its mailbox, including a legacy spelling.
         # Return a uniform response without confirming account existence.
-        if User.objects.using("default").filter(email__iexact=email).exists():
+        if (
+            User.objects.using("default")
+            .filter(Q(email__iexact=email) | Q(email__iexact=stored_email))
+            .exists()
+        ):
             uniform_response = oss_open_mode or not oss_mode
-            if not uniform_response:
+            if uniform_response:
+                # Hash once, as creating an account does.
+                make_password(sanitized_data.get("password") or None)
+            else:
                 _refund_signup_slots(reserved_slots)
             logger.info(
                 "signup_rejected",
@@ -762,24 +825,6 @@ def user_signup(request):
             return _gm.bad_request(
                 "Unable to complete sign-up with the provided details."
             )
-
-        # Allowlist fields to prevent hidden-parameter attacks
-        if oss_mode:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "password",
-            }
-        else:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "allow_email",
-            }
-
-        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
             # Off OSS the password is emailed, never set here, so only the
@@ -1033,10 +1078,20 @@ def user_logout(request):
 
             close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
 
-        for rid in retired_access_ids:
-            cache.delete(f"access_token_{rid}")
-        for rid in retired_refresh_ids:
-            cache.delete(f"refresh_token_{rid}")
+        # The tokens are retired in the database, and a cached sign-in is always
+        # checked there. A cache failure (including read-only replicas) does not
+        # undo the sign-out.
+        cache_after_commit(
+            "logout",
+            *(
+                partial(cache.delete, f"access_token_{rid}")
+                for rid in retired_access_ids
+            ),
+            *(
+                partial(cache.delete, f"refresh_token_{rid}")
+                for rid in retired_refresh_ids
+            ),
+        )
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
@@ -1356,6 +1411,7 @@ def initiate_password_reset(request):
 def reset_password_confirm(request, uidb64, token):
     new_password = request.validated_data.get("new_password")
     repeat_password = request.validated_data.get("repeat_password")
+    saved = False
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
@@ -1467,6 +1523,9 @@ def reset_password_confirm(request, uidb64, token):
 
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
+            # A completed reset shows the account's owner reads its mail; after
+            # an invite-link password it unlocks the review of what was made.
+            user.config = stamp_config(user.config, PASSWORD_RESET_AT)
             user.save()
 
             # A new password ends every existing session. Refresh credentials
@@ -1500,28 +1559,30 @@ def reset_password_confirm(request, uidb64, token):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits. Always invalidate open
-        # challenges even if cache cleanup raises.
-        try:
-            clear_account_limits(user)
+        saved = True
+        cache_after_commit(
+            "password_reset",
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            # Verification attempts counted before the reset no longer count
+            # against the account's second-factor limits.
+            partial(clear_account_limits, user),
             # It also clears the account's sign-in count and block, and those of
             # this peer for the account, so the owner signs in with the new
             # password at once, from this peer as from any other.
-            cache.delete_many(
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            # A sign-in that passed the old password and still waits for its
-            # second factor cannot finish now (marked again, after the commit).
-            invalidate_challenges(user)
+                ],
+            ),
+        )
+        # Lists, by name and time, what the account made since an invite-link
+        # password, if anything. Best effort: never fails the reset.
+        send_password_changed_notice(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1532,6 +1593,11 @@ def reset_password_confirm(request, uidb64, token):
     except (ValueError, TypeError):
         # Invalid UUID format or type error
         return _gm.bad_request("Invalid reset link.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("password_reset_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception as e:
         # Check if it's a base64 decoding error
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
@@ -1603,6 +1669,7 @@ def change_password(request):
             },
         )
 
+    saved = False
     try:
         with transaction.atomic():
             user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
@@ -1658,27 +1725,28 @@ def change_password(request):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-            tokens = issue_tokens(user, accept_invites=False)
+            # The current password was checked above.
+            tokens = issue_tokens(user, accept_invites=False, interactive=True)
 
             transaction.on_commit(
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        cache.delete(attempt_key)
-        try:
-            clear_account_limits(user)
-            cache.delete_many(
+        saved = True
+        cache_after_commit(
+            "password_change",
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            partial(cache.delete, attempt_key),
+            partial(clear_account_limits, user),
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            invalidate_challenges(user)
+                ],
+            ),
+        )
 
         return _gm.success_response(
             {
@@ -1689,6 +1757,11 @@ def change_password(request):
         )
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("password_change_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception:
         logger.exception("Error during password change")
         return _gm.internal_server_error_response("An unexpected error occurred.")
@@ -1722,6 +1795,7 @@ def accept_invitation_mail(request, uidb64, token):
     POST — set the user's password, activate the account, accept the invite,
            and return JWT tokens for auto-login.
     """
+    saved = False
     try:
         uid = force_str(urlsafe_base64_decode(uidb64))
         user = User.objects.select_related("organization").get(pk=uid)
@@ -1747,8 +1821,11 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         from accounts.models.organization_invite import OrganizationInvite
 
-        org = user.organization
-        if not org:
+        # A link from another organization than the account's home accepts the
+        # invitation it names; every other link accepts the home's own.
+        named_offer = invite_token_generator.offer_from_elsewhere(user, token)
+        org = named_offer.organization if named_offer else user.organization
+        if org is None or not user.organization:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
@@ -1774,7 +1851,6 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
         org_name = org.display_name if org.display_name else org.name
 
         # ------------------------------------------------------------------
@@ -1819,13 +1895,14 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            invite = (
-                OrganizationInvite.pending_for(user)
-                .select_for_update()
-                .filter(organization_id=user.organization_id)
-                .first()
-            )
-            if invite is None or org is None or user.organization_id != org.pk:
+            offers = OrganizationInvite.pending_for(user).select_for_update()
+            if named_offer is not None:
+                invite = offers.filter(pk=named_offer.pk).first()
+            elif user.organization_id == org.pk:
+                invite = offers.filter(organization_id=org.pk).first()
+            else:
+                invite = None
+            if invite is None:
                 return _gm.bad_request("This invitation has been cancelled or expired.")
             if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
@@ -1861,7 +1938,20 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                new_home = user.organization_id != org.pk
+                if new_home:
+                    # The organization joined first becomes the account's home.
+                    user.organization = org
+                    user.organization_role = Level.to_org_string(invite.level)
+                # Whoever opened the link chose this password. What the account
+                # makes from here on is offered for review once the address's
+                # owner completes a password reset.
+                user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
+                if new_home:
+                    # That save drops the inviter of the former home.
+                    user.invited_by_id = invite.invited_by_id
+                    user.save(update_fields=["invited_by"])
                 activated_password = True
 
                 retired_refresh_ids = list(
@@ -1894,8 +1984,12 @@ def accept_invitation_mail(request, uidb64, token):
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
-            tokens = issue_tokens(user, accept_invites=False)
+            # An invitee who was already active typed no password here.
+            tokens = issue_tokens(
+                user, accept_invites=False, interactive=activated_password
+            )
 
+        saved = True
         if is_new_invitee:
             try:
                 schedule_invite_acceptance_reporting(user)
@@ -1906,17 +2000,11 @@ def accept_invitation_mail(request, uidb64, token):
                 )
 
         if activated_password:
-            try:
-                for refresh_id in retired_refresh_ids:
-                    cache.delete(f"refresh_token_{refresh_id}")
-                for access_id in retired_access_ids:
-                    cache.delete(f"access_token_{access_id}")
-                invalidate_challenges(user)
-            except (OSError, RuntimeError):
-                logger.warning(
-                    "invite_password_set_cache_cleanup_failed",
-                    user_id=str(user.pk),
-                )
+            cache_after_commit(
+                "invite_accept",
+                partial(invalidate_challenges, user),
+                *_forget_tokens(retired_refresh_ids, retired_access_ids),
+            )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1942,6 +2030,13 @@ def accept_invitation_mail(request, uidb64, token):
         User.DoesNotExist,
     ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("invite_accept_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An error occurred while processing the invitation."
+            if saved
+            else INVITATION_NOT_ACCEPTED
+        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -2322,6 +2417,7 @@ def update_user(request):
         lock_member_role_rows,
         locked_org_level,
     )
+    from tfc.utils.audit import log_audit
     from tfc.utils.error_codes import get_error_message
     from tracer.services.derived_metrics.pg_response_hooks import (
         cooperative_pg_response_writer,
@@ -2330,6 +2426,7 @@ def update_user(request):
     _gm = GeneralMethods()
     data = request.validated_data
     current_org = getattr(request, "organization", None) or request.user.organization
+    role_changes: dict[str, object] | None = None
 
     try:
         user = User.objects.get(
@@ -2347,7 +2444,7 @@ def update_user(request):
             actor_id=request.user.pk,
             target_user_id=user.pk,
             lock_invites=False,
-            lock_seats=False,
+            lock_seats="organization_role" in data,
             include_owner_rows="organization_role" in data,
         )
         if not locked.active_by_id.get(request.user.pk):
@@ -2383,6 +2480,10 @@ def update_user(request):
             ):
                 return _gm.bad_request("Cannot demote the last owner.")
 
+            # The level this change replaces, read under the locks.
+            user.refresh_from_db(fields=["organization_role"])
+            old_level = locked_org_level(user, current_org, locked.org_memberships)
+
             # ``user`` is looked up in this organization above, so
             # User.organization_role here describes this organization.
             user.organization_role = data["organization_role"]
@@ -2396,11 +2497,45 @@ def update_user(request):
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
             if new_level is not None:
-                OrganizationMembership.objects.filter(
+                updated = OrganizationMembership.objects.filter(
                     user=user,
                     organization=user.organization,
                     is_active=True,
                 ).update(level=new_level, role=Level.to_org_string(new_level))
+                # An account with no membership row holds its role in the legacy
+                # field. A deactivated member's row, seats and level stay as is.
+                if updated or not any(
+                    row.user_id == user.pk for row in locked.org_memberships
+                ):
+                    role_changes = {"org_level": {"old": old_level, "new": new_level}}
+                    # Leaving Admin/Owner lowers each of the member's seats in
+                    # this organization to at most the new role's workspace
+                    # level, as the other role endpoints do. The locked seats
+                    # belong to this organization only.
+                    seat_level = Level.get_default_ws_level(new_level)
+                    seats_to_lower = [
+                        seat
+                        for seat in locked.workspace_seats
+                        if old_level >= Level.ADMIN > new_level
+                        and seat.user_id == user.pk
+                        and seat.level_or_legacy > seat_level
+                    ]
+                    for seat in seats_to_lower:
+                        seat.level = seat_level
+                        seat.role = Level.to_ws_role(seat_level)
+                        seat.save(update_fields=["level", "role", "updated_at"])
+                    if seats_to_lower:
+                        role_changes["lowered_workspaces"] = len(seats_to_lower)
+
+    if role_changes is not None:
+        log_audit(
+            organization=current_org,
+            action="member.role_updated",
+            scope="organization",
+            target_id=user.pk,
+            changes=role_changes,
+            actor=request.user,
+        )
 
     return _gm.success_response("User updated successfully.")
 

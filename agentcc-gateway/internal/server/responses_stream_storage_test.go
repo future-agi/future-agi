@@ -1,10 +1,14 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const storedStreamResponse = `{"id":"resp_stream_stored","object":"response","status":"completed","model":"gpt-4o","output":[{"type":"message","id":"msg_stored","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hi","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2},"metadata":{"fixture":"stream-storage"}}`
@@ -91,6 +95,71 @@ func TestResponsesStream_StoredResponseLifecycle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// leavingClient is a client that goes away when the last event of its stream is
+// written: it has read that event, or the write fails.
+type leavingClient struct {
+	*httptest.ResponseRecorder
+	leave     context.CancelFunc
+	readsLast bool
+}
+
+func (c *leavingClient) Write(p []byte) (int, error) {
+	if !strings.Contains(string(p), "response.completed") {
+		return c.ResponseRecorder.Write(p)
+	}
+	c.leave()
+	if !c.readsLast {
+		return 0, errors.New("the client is gone")
+	}
+	return c.ResponseRecorder.Write(p)
+}
+
+func streamFor(ctx context.Context, g *postBlockGateway, client http.ResponseWriter) {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4o","input":"hi","stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+postBlockKey)
+	req.Header.Set("Content-Type", "application/json")
+	g.srv.httpServer.Handler.ServeHTTP(client, req)
+}
+
+// A client can leave once it has seen the last event, and the connection can
+// break right before. The answer is whole by then, and GET must have it.
+func TestResponsesStream_StoresTheWholeAnswerOfAClientThatLeft(t *testing.T) {
+	for name, readsLast := range map[string]bool{"after the last event": true, "before the last event": false} {
+		t.Run(name, func(t *testing.T) {
+			g := newStoredStreamGateway(t, "response.completed", storedStreamResponse, false)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			streamFor(ctx, g, &leavingClient{ResponseRecorder: httptest.NewRecorder(), leave: leave, readsLast: readsLast})
+			got := objCall(t, g.srv, http.MethodGet, "/v1/responses/resp_stream_stored", postBlockKey, "", nil)
+			if got.Code != http.StatusOK || got.Body.String() != storedStreamResponse {
+				t.Errorf("GET = %d %s, want the whole response", got.Code, got.Body.String())
+			}
+		})
+	}
+}
+
+// The checks on the answer still run when the client has left, and one that they
+// refuse is not stored.
+func TestResponsesStream_DoesNotStoreARefusedAnswerOfAClientThatLeft(t *testing.T) {
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	g := newPostBlockGateway(t, postBlockSetup{staticRule: answerBlockRule, upstream: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", storedStreamResponse)
+		w.(http.Flusher).Flush()
+		time.Sleep(50 * time.Millisecond) // the gateway reads it and waits for more
+		leave()
+		<-r.Context().Done()
+	}})
+	streamFor(ctx, g, httptest.NewRecorder())
+	if got := objCall(t, g.srv, http.MethodGet, "/v1/responses/resp_stream_stored", postBlockKey, "", nil); got.Code != http.StatusNotFound {
+		t.Errorf("GET of a refused answer = %d %s, want 404", got.Code, got.Body.String())
 	}
 }
 

@@ -9,7 +9,7 @@ export const DISTRIBUTION_CHART_TYPE = "distribution";
 export const DISTRIBUTION_QUERY_MODE = "distribution";
 
 const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
-const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+export const TRACE_METRIC_SOURCES = new Set(["traces", "both", "all"]);
 
 export const isDistributionQuery = (queryConfig) =>
   queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
@@ -22,7 +22,7 @@ export const isDistributionMetric = (metric) => {
   ).toUpperCase();
   return (
     ["eval_metric", "evalMetric"].includes(type) &&
-    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    TRACE_METRIC_SOURCES.has(metric?.source || "traces") &&
     DISTRIBUTION_OUTPUT_TYPES.has(outputType)
   );
 };
@@ -184,6 +184,10 @@ export const getDashboardMetricSeriesState = (
         metricName: metric.name,
         aggregation: metric.aggregation,
         aggregateValue: metricSeries.aggregate_value,
+        // The API caps breakdowns and reports the pre-cap count per metric.
+        seriesTotal: metric.series_total ?? null,
+        seriesTruncated: metric.series_truncated === true,
+        seriesShown: metric.series_shown,
         unit: UNIT_LESS_AGGREGATIONS.has(metric.aggregation)
           ? ""
           : metric.unit ?? "",
@@ -599,6 +603,11 @@ export const groupPieSeries = (series = []) => {
         unit: s.unit ?? "",
         hasValues: false,
         slices: [],
+        ...(s.seriesTruncated && {
+          seriesTruncated: true,
+          seriesTotal: s.seriesTotal,
+          seriesShown: s.seriesShown,
+        }),
       });
     }
     const group = byMetric.get(s.metricIndex);
@@ -1284,31 +1293,29 @@ export const getVisibleIndices = (series = [], visibleSeries = null) => {
   return visibleSeries === null ? all : all.filter((i) => visibleSeries.has(i));
 };
 
-// A series ranks by its exact full-period value. Summing its bucket points
-// ranks an average or percentile by how many buckets it spans: a series at 50
-// over two buckets outranked one at 99 over one. A series without a finite
-// period value (dataset and simulation reads) ranks by its summed points.
-const getSeriesRankValue = (s) => {
-  if (s?.aggregateValue != null) {
-    const value = Number(s.aggregateValue);
-    if (Number.isFinite(value)) return value;
-  }
-  return (s?.data || []).reduce((sum, pt) => sum + (pt.y || 0), 0);
-};
-
 /**
- * The default visible set when a chart has more series than it shows: the
- * original indices of the `limit` highest-ranked series, in rank order. Ties
- * keep response order.
+ * The default visible set when a chart has more series than it shows. The API
+ * owns the ranking (it sends each metric's series largest first, a group-by's
+ * Other last; see rank_series in the dashboard query builder), so this
+ * keeps response order and ranks nothing itself: it takes each metric's next
+ * series in turn until `limit`, so one metric's breakdown cannot crowd out the
+ * others. Returns the original indices in that order.
  */
-export const getTopSeriesIndices = (series = [], limit = 10) =>
-  new Set(
+export const getTopSeriesIndices = (series = [], limit = 10) => {
+  const nextPosition = new Map();
+  return new Set(
     series
-      .map((s, i) => ({ i, rank: getSeriesRankValue(s) }))
-      .sort((a, b) => b.rank - a.rank || a.i - b.i)
+      .map((s, i) => {
+        const metric = s?.metricIndex ?? 0;
+        const position = nextPosition.get(metric) ?? 0;
+        nextPosition.set(metric, position + 1);
+        return { i, metric, position };
+      })
+      .sort((a, b) => a.position - b.position || a.metric - b.metric)
       .slice(0, limit)
       .map((r) => r.i),
   );
+};
 
 // Resolve a saved key list to the current series' indices. null => all visible.
 //
@@ -1358,7 +1365,7 @@ export const resolveSavedSelection = (savedKeys, series) => {
  */
 export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {}) {
   const entries = (Array.isArray(chartSeries) ? chartSeries : []).map((s, index) => {
-    const value = getSeriesScalar(s?.data, s?.aggregation);
+    const value = getSeriesScalar(s?.data, s?.aggregation, s?.aggregateValue);
     const numericValue = value == null ? 0 : value;
     const name = s?.name || "";
     const metricName = s?.metricName || name;
@@ -1435,4 +1442,110 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
     1,
   );
   return { rows, maxVal };
+}
+
+const UTC_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function padTwo(n) {
+  return String(n).padStart(2, "0");
+}
+
+const BUCKET_DATE_FORMATS = {
+  tooltip: {
+    minute: "MMM d, yyyy HH:mm",
+    hour: "MMM d, yyyy HH:mm",
+    month: "MMM yyyy",
+    default: "MMM dd, yyyy",
+  },
+  export: {
+    minute: "yyyy-MM-dd HH:mm",
+    hour: "yyyy-MM-dd HH:mm",
+    month: "yyyy-MM",
+    default: "yyyy-MM-dd",
+  },
+  compact: {
+    minute: "HH:mm",
+    hour: "MMM d, HH:mm",
+    week: "'W'w MMM d",
+    month: "MMM yyyy",
+    default: "MMM d",
+  },
+};
+
+export function getBucketDateFormat(granularity, { variant = "tooltip" } = {}) {
+  const formats = BUCKET_DATE_FORMATS[variant] ?? BUCKET_DATE_FORMATS.tooltip;
+  const g = String(granularity || "day").toLowerCase();
+  return formats[g] ?? formats.default;
+}
+
+/**
+ * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
+ * calendar components so chart tooltips, tables, and exports match the
+ * backend's UTC bucket boundaries in every browser timezone.
+ */
+export function formatUtcBucketTimestamp(value, pattern) {
+  if (value == null || value === "") return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const year = date.getUTCFullYear();
+  const monthIdx = date.getUTCMonth();
+  const monthName = UTC_MONTH_NAMES[monthIdx];
+  const day = date.getUTCDate();
+  const hours = padTwo(date.getUTCHours());
+  const minutes = padTwo(date.getUTCMinutes());
+
+  switch (pattern) {
+    case "HH:mm":
+      return `${hours}:${minutes}`;
+    case "MMM d, HH:mm":
+      return `${monthName} ${day}, ${hours}:${minutes}`;
+    case "MMM d, yyyy HH:mm":
+      return `${monthName} ${day}, ${year} ${hours}:${minutes}`;
+    case "MMM yyyy":
+      return `${monthName} ${year}`;
+    case "MMM d":
+      return `${monthName} ${day}`;
+    case "MMM dd, yyyy":
+      return `${monthName} ${padTwo(day)}, ${year}`;
+    case "yyyy-MM":
+      return `${year}-${padTwo(monthIdx + 1)}`;
+    case "yyyy-MM-dd":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)}`;
+    case "yyyy-MM-dd HH:mm":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)} ${hours}:${minutes}`;
+    case "'W'w MMM d": {
+      const jan1 = Date.UTC(year, 0, 1);
+      const jan1Day = new Date(jan1).getUTCDay();
+      const dayOfYear = Math.floor(
+        (Date.UTC(year, monthIdx, day) - jan1) / 86400000,
+      );
+      const week = Math.floor((dayOfYear + jan1Day) / 7) + 1;
+      return `W${week} ${monthName} ${day}`;
+    }
+    default:
+      return `${monthName} ${day}`;
+  }
+}
+
+export function getTableDateFormat(granularity) {
+  const gran = (granularity || "day").toLowerCase();
+  if (gran === "minute") return "HH:mm";
+  if (gran === "hour") return "MMM d, HH:mm";
+  if (gran === "month") return "MMM yyyy";
+  if (gran === "week") return "'W'w MMM d";
+  return "MMM d";
 }

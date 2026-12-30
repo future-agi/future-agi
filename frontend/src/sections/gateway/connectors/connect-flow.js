@@ -99,6 +99,25 @@ export function authorizeTarget(url, apiBase = HOST_API) {
   return null;
 }
 
+// Where a sign-in leads, from the address authorizeTarget returned: the host of
+// the `page` where the person signs in, and of the `server` that gets the access,
+// which the API names there (RFC 8707 "resource"); "" when it names none. Said
+// before the person leaves for that page.
+export function signInHosts(target) {
+  const url = new URL(target);
+  let server = "";
+  try {
+    server = new URL(url.searchParams.get("resource")).hostname;
+  } catch {
+    // A sign-in may name no server.
+  }
+  return { page: url.hostname, server };
+}
+
+// What to do when the vendor's page is not about the server named before it.
+export const LEAVE_WARNING =
+  "If the page that opens asks for access to something else, close it.";
+
 // The account modes an org may add a sign-in provider in, each with what it
 // means, each person's own account first.
 const ACCOUNT_MODE_TEXT = {
@@ -140,4 +159,101 @@ export function serverDisconnectTarget(url, serverId, apiBase = HOST_API) {
   const target = connectTarget(url, apiBase);
   const path = `${CONNECT_PREFIX}${encodeURIComponent(serverId)}/`;
   return target && new URL(target).pathname === path ? target : null;
+}
+
+export const QUICK_CONNECT_PREFIX = "/agentcc/connectors/apps/";
+
+// Validates a server-sent 1-click quick-connect URL so the browser only ever
+// posts with credentials to this API's own quick-connect route for this app.
+export function quickConnectTarget(url, appId, apiBase = HOST_API) {
+  if (typeof url !== "string" || url === "" || !appId) return null;
+  let api;
+  let resolved;
+  try {
+    api = new URL(apiBase);
+    resolved =
+      url.startsWith("/") && !url.startsWith("//")
+        ? new URL(url, api.origin)
+        : new URL(url);
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== api.origin) return null;
+  if (resolved.username || resolved.password) return null;
+  const expectedPath = `${QUICK_CONNECT_PREFIX}${encodeURIComponent(appId)}/quick-connect/`;
+  const normalized = resolved.pathname.endsWith("/")
+    ? resolved.pathname
+    : `${resolved.pathname}/`;
+  if (normalized !== expectedPath) return null;
+  return resolved.href;
+}
+
+// Resolves the quick-connect URL for an app: prefers backend-provided
+// `app.quick_connect_url`, and falls back to deriving it from the contracted
+// `connectorAdd(appId)` endpoint so older payloads work without hardcoding raw paths.
+export function deriveQuickConnectUrl(app, connectorAddFn, apiBase = HOST_API) {
+  const appId = app?.id;
+  if (!appId) return null;
+  if (typeof app.quick_connect_url === "string" && app.quick_connect_url) {
+    const validated = quickConnectTarget(app.quick_connect_url, appId, apiBase);
+    if (validated) return validated;
+  }
+  if (typeof connectorAddFn === "function") {
+    const addPath = connectorAddFn(appId);
+    if (typeof addPath === "string" && /\/add\/?$/.test(addPath)) {
+      const candidate = addPath.replace(/\/add\/?$/, "/quick-connect/");
+      return quickConnectTarget(candidate, appId, apiBase);
+    }
+  }
+  return null;
+}
+
+// Validates a managed MCP detail URL so the browser only ever reads this API's
+// own `/agentcc/connectors/apps/<app_id>/managed/` route for this app.
+export function managedMcpTarget(url, appId, apiBase = HOST_API) {
+  if (typeof url !== "string" || url === "" || !appId) return null;
+  let api;
+  let resolved;
+  try {
+    api = new URL(apiBase);
+    resolved =
+      url.startsWith("/") && !url.startsWith("//")
+        ? new URL(url, api.origin)
+        : new URL(url);
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== api.origin) return null;
+  if (resolved.username || resolved.password) return null;
+  const expectedPath = `${QUICK_CONNECT_PREFIX}${encodeURIComponent(appId)}/managed/`;
+  const normalized = resolved.pathname.endsWith("/")
+    ? resolved.pathname
+    : `${resolved.pathname}/`;
+  if (normalized !== expectedPath) return null;
+  return resolved.href;
+}
+
+// Resolves GET /agentcc/connectors/apps/<app_id>/managed/ from contracted endpoints.
+export function deriveManagedMcpUrl(
+  appId,
+  gatewayEndpoints,
+  apiBase = HOST_API,
+) {
+  if (!appId) return null;
+  if (typeof gatewayEndpoints?.connectorManaged === "function") {
+    const validated = managedMcpTarget(
+      gatewayEndpoints.connectorManaged(appId),
+      appId,
+      apiBase,
+    );
+    if (validated) return validated;
+  }
+  if (typeof gatewayEndpoints?.connectorAdd === "function") {
+    const addPath = gatewayEndpoints.connectorAdd(appId);
+    if (typeof addPath === "string" && /\/add\/?$/.test(addPath)) {
+      const candidate = addPath.replace(/\/add\/?$/, "/managed/");
+      return managedMcpTarget(candidate, appId, apiBase);
+    }
+  }
+  return null;
 }

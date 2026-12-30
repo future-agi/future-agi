@@ -80,7 +80,7 @@ class TestDefaultRequestLogStorageMode:
 
     @pytest.mark.parametrize("mode", ["off", "OFF", "zdr", "ZDR"])
     def test_explicit_zdr_off_returns_off_and_skips_storage(self, mode):
-        org = SimpleNamespace(id="org-zdr-1")
+        org = SimpleNamespace(id=str(uuid.uuid4()))
         fake_policy = SimpleNamespace(gateway_log_storage_mode=mode)
         fake_qs = MagicMock()
         fake_qs.only.return_value.first.return_value = fake_policy
@@ -97,6 +97,7 @@ class TestDefaultRequestLogStorageMode:
                 },
             ),
             patch.object(log_ingestion, "_save_request_logs") as save_mock,
+            patch("agentcc.services.request_metrics._take", side_effect=set),
         ):
             assert log_ingestion._gateway_log_storage_mode(org) == "off"
             stored = log_ingestion._ingest_org_logs(
@@ -112,6 +113,7 @@ class TestDefaultRequestLogStorageMode:
             assert stored == 0
             save_mock.assert_not_called()
 
+    @pytest.mark.django_db  # the rows are saved in a transaction
     def test_fresh_org_ingests_and_stores_first_gateway_call(self):
         org = Organization(id=uuid.uuid4(), name="Fresh Test Org")
         fake_qs = MagicMock()
@@ -126,6 +128,7 @@ class TestDefaultRequestLogStorageMode:
             for idx, obj in enumerate(objs, start=1):
                 obj.id = f"log-{idx}"
             saved_objects.extend(objs)
+            return set(), set()
 
         filter_qs = MagicMock()
         filter_qs.values_list.return_value = ["log-1"]
@@ -152,8 +155,8 @@ class TestDefaultRequestLogStorageMode:
             patch.object(log_ingestion, "_save_request_logs", side_effect=fake_save),
             patch.object(
                 log_ingestion.AgentccRequestLog.no_workspace_objects,
-                "filter",
-                return_value=filter_qs,
+                "using",
+                return_value=MagicMock(filter=MagicMock(return_value=filter_qs)),
             ),
             patch.object(log_ingestion, "_dispatch_webhook_events"),
             patch.object(log_ingestion, "_send_email_alerts"),
@@ -481,7 +484,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
             ),
         ):
             policy, synced = view._save_and_push(
-                org, lambda: key_policy, old_scope=None, new_scope="key"
+                org, None, lambda: key_policy, old_scope=None, new_scope="key"
             )
 
         assert policy is key_policy

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: second-shift
+version: 1.0.0
+name: Second Shift
+description: 'Second Shift agent-native MCP server: a machine-readable front door to client leads.'
+vendor:
+  name: Second Shift
+  domains:
+  - secondshiftos.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://secondshiftos.com/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secondshiftos.com/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

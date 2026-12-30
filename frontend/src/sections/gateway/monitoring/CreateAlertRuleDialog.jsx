@@ -12,7 +12,6 @@ import {
   MenuItem,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import { enqueueSnackbar } from "notistack";
 import { useUpdateConfig } from "../providers/hooks/useGatewayConfig";
 import {
   ALERT_METRIC_OPTIONS,
@@ -28,6 +27,7 @@ import {
 import { reportAlertingSaved } from "./alertingModel";
 import NotificationFilters from "../notification-filters/NotificationFilters";
 import { cleanFilters, hasFilters } from "../notification-filters/filterModel";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const CONDITIONS = [">", ">=", "<", "<=", "=="];
 const DUPLICATE_NAME_MESSAGE =
@@ -196,11 +196,7 @@ const CreateAlertRuleDialog = ({
             resetForm();
             onClose();
           },
-          onError: () => {
-            enqueueSnackbar("The alert rule could not be created", {
-              variant: "error",
-            });
-          },
+          // useUpdateConfig toasts a failed save with the server's reason.
           onSettled: finishSaving,
         },
       );
@@ -215,7 +211,7 @@ const CreateAlertRuleDialog = ({
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>{rule ? "Edit alert rule" : "Create alert rule"}</DialogTitle>
@@ -299,7 +295,7 @@ const CreateAlertRuleDialog = ({
               helperText={
                 cooldownInvalid
                   ? "Not a duration: use e.g. 30s, 15m or 1h."
-                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold.`
+                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold. A rule for too little traffic also fires while there is none, at most once per window.`
               }
             />
           </Stack>

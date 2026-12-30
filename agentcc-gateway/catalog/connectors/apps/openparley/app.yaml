@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: openparley
+version: 1.0.0
+name: OpenParley
+description: 'Website feedback for coding agents: read comments left on page elements, reply and resolve them.'
+vendor:
+  name: OpenParley
+  domains:
+  - openparley.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://openparley.dev/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://openparley.dev/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

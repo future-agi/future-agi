@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fast-response-ai
+version: 1.0.0
+name: Fast Response AI
+description: 'Calls, texts and follow-ups from your AI receptionist: catch up, text customers, update contacts.'
+vendor:
+  name: Fast Response AI
+  domains:
+  - fastresponse.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://app.fastresponse.ai/help/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.fastresponse.ai/help/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

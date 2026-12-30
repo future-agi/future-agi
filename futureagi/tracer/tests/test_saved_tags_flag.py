@@ -16,17 +16,26 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
 from clickhouse_driver.errors import ServerException
 
+from accounts.models.organization import Organization
+from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
+from tracer.models.project import Project
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.serializers.trace import TraceSerializer
+from tracer.services import trace_tags
 from tracer.services.clickhouse import filter_value_reads
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.v2 import physical_span_detail_reads, saved_tags_writer
+from tracer.services.clickhouse.v2 import (
+    collector_tombstones,
+    physical_span_detail_reads,
+    saved_tags_writer,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
@@ -40,9 +49,15 @@ from tracer.services.clickhouse.v2.saved_tags_flag import (
 )
 from tracer.services.clickhouse.v2.saved_tags_guard import clear_saved_tags_table_cache
 from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
-from tracer.services.clickhouse.v2.saved_tags_writer import SavedTagsError
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    InvalidTagsError,
+    SavedTagsError,
+)
 from tracer.services.clickhouse.v2.span_reader import CHSpan, CHSpanReader, _ReadScope
 from tracer.services.clickhouse.v2.trace_detail_reads import read_saved_tags
+from tracer.services.public_query import service as public_service
+from tracer.services.public_query.builder import PublicObserveQueryBuilder
+from tracer.tests._simulation_world import _agent
 from tracer.views import observation_span as span_views
 from tracer.views import shared_link as shared_link_views
 from tracer.views import trace as trace_views
@@ -492,13 +507,15 @@ def no_clickhouse_lookup(monkeypatch):
     monkeypatch.setattr(trace_views, "trace_project_in_scope", refuse)
 
 
-def _tag_span(client, span_id, tags):
-    return client.post(SPAN_TAGS_URL, {"span_id": span_id, "tags": tags}, format="json")
+def _tag_span(client, span_id, tags, **body):
+    return client.post(
+        SPAN_TAGS_URL, {"span_id": span_id, "tags": tags, **body}, format="json"
+    )
 
 
-def _tag_trace(client, trace_id, tags):
+def _tag_trace(client, trace_id, tags, **body):
     return client.patch(
-        f"/tracer/trace/{trace_id}/tags/", {"tags": tags}, format="json"
+        f"/tracer/trace/{trace_id}/tags/", {"tags": tags, **body}, format="json"
     )
 
 
@@ -543,6 +560,320 @@ def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
     assert _tag_trace(auth_client, trace.id, [{"name": ""}]).status_code == 400
     assert _tag_trace(auth_client, trace.id, [""]).status_code == 400
     assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_updates_clickhouse_traces_and_scrubs_pii(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    trace_id = str(uuid4())
+    scoped_lookups: list[tuple[str, list[object]]] = []
+    scrub_projects: list[object] = []
+    collector_writes: list[dict] = []
+
+    def fake_scope(lookup_trace_id, project_ids):
+        scoped_project_ids = list(project_ids)
+        scoped_lookups.append((lookup_trace_id, scoped_project_ids))
+        return str(project.id) if project.id in scoped_project_ids else None
+
+    def fake_scrub(rows):
+        scrub_projects.append(rows[0]["project"].id)
+        rows[0]["tags"] = [
+            "[REDACTED_EMAIL_ADDRESS]" if tag == "alice@example.com" else tag
+            for tag in rows[0]["tags"]
+        ]
+
+    def fake_update(*, trace_id, project_ids, tags):
+        collector_writes.append(
+            {"trace_id": trace_id, "project_ids": list(project_ids), "tags": list(tags)}
+        )
+        return {"id": trace_id, "tags": list(tags)}
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_views, "trace_project_in_scope", fake_scope)
+    monkeypatch.setattr(trace_views, "scrub_pii_in_trace_rows", fake_scrub)
+    monkeypatch.setattr(trace_tags, "update_collector_trace_tags", fake_update)
+
+    response = _tag_trace(
+        auth_client,
+        trace_id,
+        [{"name": "qa-1229-bulk-tag", "color": "#7857FC"}, "alice@example.com"],
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["result"] == {
+        "id": trace_id,
+        "tags": ["qa-1229-bulk-tag", "[REDACTED_EMAIL_ADDRESS]"],
+    }
+    assert scoped_lookups == [(trace_id, [project.id])]
+    assert scrub_projects == [project.id]
+    assert collector_writes == [
+        {
+            "trace_id": trace_id,
+            "project_ids": [project.id],
+            "tags": ["qa-1229-bulk-tag", "[REDACTED_EMAIL_ADDRESS]"],
+        }
+    ]
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_not_found_and_ch_disabled_refuse_with_400(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_views, "trace_project_in_scope", lambda *_: None)
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=AssertionError("must not write when not found")),
+    )
+    missing = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert missing.status_code == 400, missing.content
+    assert b"Trace not found" in missing.content
+
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=trace_tags.TraceTagsNotFound),
+    )
+    raced = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert raced.status_code == 400, raced.content
+    assert b"Trace not found" in raced.content
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    monkeypatch.setattr(
+        trace_views,
+        "trace_project_in_scope",
+        MagicMock(side_effect=AssertionError("must not query ClickHouse when off")),
+    )
+    disabled = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert disabled.status_code == 400, disabled.content
+    assert b"Trace not found" in disabled.content
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_clickhouse_errors_return_500_without_leaking_text(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        trace_views,
+        "trace_project_in_scope",
+        MagicMock(side_effect=SavedTagsError("secret-lookup-detail")),
+    )
+    lookup_error = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert lookup_error.status_code == 500, lookup_error.content
+    assert b"secret-lookup-detail" not in lookup_error.content
+
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=RuntimeError("secret-prompt-content")),
+    )
+    write_error = _tag_trace(auth_client, uuid4(), ["tag-a"])
+    assert write_error.status_code == 500, write_error.content
+    assert b"secret-prompt-content" not in write_error.content
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_off_collector_trace_pii_scrub_failure_writes_nothing(
+    flag_off, auth_client, project, writes, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        trace_views, "trace_project_in_scope", lambda *_: str(project.id)
+    )
+    monkeypatch.setattr(
+        trace_views,
+        "scrub_pii_in_trace_rows",
+        MagicMock(side_effect=RuntimeError("pii-scrub-failed")),
+    )
+    monkeypatch.setattr(
+        trace_tags,
+        "update_collector_trace_tags",
+        MagicMock(side_effect=AssertionError("must not write on scrub failure")),
+    )
+
+    response = _tag_trace(auth_client, uuid4(), ["sensitive"])
+    assert response.status_code == 400, response.content
+    assert b"pii-scrub-failed" not in response.content
+    assert writes == []
+
+
+class _LookupClient:
+    """The tenancy lookup's client: ``holders`` are the projects with a live
+    copy, and only those the lookup is scoped to come back."""
+
+    def __init__(self, *holders):
+        self.holders = [str(project.id) for project in holders]
+        self.scopes: list[set[str]] = []
+
+    def query(self, sql, parameters=None, settings=None):
+        assert "SELECT DISTINCT toString(project_id)" in sql
+        self.scopes.append(set(parameters["pids"]))
+        held = [pid for pid in self.holders if pid in parameters["pids"]]
+        return SimpleNamespace(result_rows=[(pid,) for pid in held[:2]])
+
+
+@pytest.fixture
+def collector_edits(monkeypatch):
+    """Record each edit of a ClickHouse ``traces`` row."""
+    edits: list[dict] = []
+
+    def record(*, trace_id, project_ids, tags):
+        edits.append({"project_ids": list(project_ids), "tags": list(tags)})
+        return {"id": trace_id, "tags": list(tags)}
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_tags, "update_collector_trace_tags", record)
+    return edits
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kind", "saved_tags_on"),
+    [("trace", False), ("trace", True), ("span", True)],
+)
+def test_a_collector_id_in_two_projects_is_edited_only_in_the_named_one(
+    settings,
+    auth_client,
+    project,
+    observe_project,
+    writes,
+    collector_edits,
+    monkeypatch,
+    kind,
+    saved_tags_on,
+):
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
+    client = _LookupClient(observe_project, project)
+    monkeypatch.setattr(saved_tags_writer, "_get_client", lambda: client)
+    send = _tag_span if kind == "span" else _tag_trace
+    entity_id = "span_two_projects" if kind == "span" else str(uuid4())
+
+    refused = send(auth_client, entity_id, ["a"])
+
+    assert refused.status_code == 400, refused.content
+    assert b"more than one project" in refused.content
+    assert client.scopes == [{str(project.id), str(observe_project.id)}]
+    assert writes == collector_edits == []
+
+    saved = send(auth_client, entity_id, ["a"], project_id=str(project.id))
+
+    assert saved.status_code == 200, saved.content
+    assert client.scopes[1:] == [{str(project.id)}]
+    if saved_tags_on:
+        assert [write["project_id"] for write in writes] == [project.id]
+        assert collector_edits == []
+    else:
+        assert collector_edits == [{"project_ids": [project.id], "tags": ["a"]}]
+        assert writes == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("saved_tags_on", [False, True])
+def test_a_project_id_that_is_not_a_uuid_is_refused(
+    settings, auth_client, trace, pg_span, writes, no_clickhouse_lookup, saved_tags_on
+):
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
+    for response in (
+        _tag_span(auth_client, pg_span.id, ["a"], project_id="nope"),
+        _tag_trace(auth_client, trace.id, ["a"], project_id="nope"),
+    ):
+        assert response.status_code == 400, response.content
+        assert b"valid UUID" in response.content
+    assert writes == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", ["unknown", "other_organization"])
+@pytest.mark.parametrize("saved_tags_on", [False, True])
+def test_a_project_id_outside_the_callers_scope_is_not_found(
+    settings,
+    auth_client,
+    trace,
+    pg_span,
+    writes,
+    no_clickhouse_lookup,
+    saved_tags_on,
+    named,
+):
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
+    project_id = uuid4()
+    if named == "other_organization":
+        project_id = Project.objects.create(
+            name="Other Org Project",
+            organization=Organization.objects.create(name="Other Organization"),
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        ).id
+    for response in (
+        _tag_span(auth_client, pg_span.id, ["a"], project_id=str(project_id)),
+        _tag_trace(auth_client, trace.id, ["a"], project_id=str(project_id)),
+    ):
+        assert response.status_code == 404, response.content
+        assert response.json()["message"] == "Project not found"
+    pg_span.refresh_from_db()
+    trace.refresh_from_db()
+    assert pg_span.tags == trace.tags == []
+    assert writes == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("saved_tags_on", [False, True])
+def test_project_id_of_a_simulation_project_edits_its_postgres_rows(
+    settings,
+    auth_client,
+    organization,
+    workspace,
+    project,
+    trace,
+    pg_span,
+    writes,
+    saved_tags_on,
+):
+    # The project managers hide a simulation project; its rows stay editable.
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
+    agent = _agent(organization, workspace, "tag agent")
+    Project.with_simulation.filter(pk=project.pk).update(simulation_agent=agent)
+    for response in (
+        _tag_span(auth_client, pg_span.id, ["a"], project_id=str(project.id)),
+        _tag_trace(auth_client, trace.id, ["a"], project_id=str(project.id)),
+    ):
+        assert response.status_code == 200, response.content
+    pg_span.refresh_from_db()
+    trace.refresh_from_db()
+    assert pg_span.tags == trace.tags == ["a"]
+
+
+@pytest.mark.django_db
+def test_flag_off_project_id_must_be_the_postgres_rows_project(
+    flag_off, auth_client, project, observe_project, trace, pg_span, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    for named, status_code, stored in (
+        (observe_project, 400, []),
+        (project, 200, ["a"]),
+    ):
+        body = {"project_id": str(named.id)}
+        for response in (
+            _tag_span(auth_client, pg_span.id, ["a"], **body),
+            _tag_trace(auth_client, trace.id, ["a"], **body),
+        ):
+            assert response.status_code == status_code, response.content
+        pg_span.refresh_from_db()
+        trace.refresh_from_db()
+        assert pg_span.tags == trace.tags == stored
 
 
 @pytest.mark.django_db
@@ -591,3 +922,148 @@ def test_flag_on_refused_tags_are_400_and_write_nothing(
     trace.refresh_from_db()
     assert pg_span.tags == [] and trace.tags == []
     assert writes == []
+
+
+# ── the public API ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def public_reads(monkeypatch):
+    """The public reads' statements: ``traces`` rows and, apart, saved rows."""
+    statements: list[str] = []
+
+    def execute(query, params, deadline=None):
+        statements.append(query)
+        if "saved_tags" in query:
+            return [
+                {
+                    "entity_id": "edited",
+                    "latest_tags": '[{"name": "vip", "color": "#abc"}, "x"]',
+                },
+                {"entity_id": "cleared", "latest_tags": "[]"},
+            ]
+        return [
+            {"trace_id": trace_id, "tags": '["ingested"]'}
+            for trace_id in ("edited", "cleared", "untouched")
+        ]
+
+    monkeypatch.setattr(public_service, "_execute", execute)
+    return statements
+
+
+def _public_tags(entity):
+    builder = PublicObserveQueryBuilder(project_id=PROJECT)
+    ids = ("edited", "cleared", "untouched")
+    if entity == "trace":
+        rows = [{"trace_id": trace_id} for trace_id in ids]
+        tags = public_service._trace_tags(builder, rows, ("tags",))
+        return {trace_id: public_service._tags(tags[trace_id]) for trace_id in ids}
+    rows = [{"id": span_id, "tags": '["ingested"]'} for span_id in ids]
+    rows = public_service._with_saved_run_tags(builder, rows, ("tags",))
+    return {row["id"]: public_service._tags(row["tags"]) for row in rows}
+
+
+@pytest.mark.parametrize("entity", ["trace", "span"])
+def test_public_reads_show_the_names_of_the_saved_tags(flag_on, public_reads, entity):
+    assert _public_tags(entity) == {
+        "edited": ["vip", "x"],
+        "cleared": [],
+        "untouched": ["ingested"],
+    }
+
+
+@pytest.mark.parametrize("entity", ["trace", "span"])
+def test_public_reads_send_no_saved_tags_sql_with_the_flag_off(
+    flag_off, public_reads, entity
+):
+    assert set(map(tuple, _public_tags(entity).values())) == {("ingested",)}
+    assert not any("saved_tags" in statement for statement in public_reads)
+
+
+@pytest.fixture
+def saved_store(monkeypatch):
+    """The saved rows ``tag_traces`` starts from, and the batches it writes."""
+    store = SimpleNamespace(saved={}, batches=[], write_error=None)
+
+    def write(**kwargs):
+        if store.write_error is not None:
+            raise store.write_error
+        store.batches.append(kwargs)
+
+    monkeypatch.setattr(
+        trace_tags,
+        "_saved_trace_tags",
+        lambda project_id, ids: {i: store.saved[i] for i in ids if i in store.saved},
+    )
+    monkeypatch.setattr(trace_tags, "write_saved_tags_batch", write)
+    return store
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_starts_from_the_saved_tags_and_is_saved(
+    flag_on, project, trace, saved_store
+):
+    trace_id = str(trace.id)
+    vip = {"name": "vip", "color": "#abc"}
+    saved_store.saved[trace_id] = [vip]
+
+    result = trace_tags.tag_traces(
+        project, [trace_id], add=["billing"], remove=[], updated_by="user-1"
+    )
+
+    assert result.updated == [trace_id]
+    trace.refresh_from_db()
+    assert trace.tags == [vip, "billing"]
+    [batch] = saved_store.batches
+    assert batch["entity_type"] == "trace"
+    assert batch["tags_by_entity"] == {trace_id: [vip, "billing"]}
+    assert batch["updated_by"] == "user-1"
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_that_cannot_be_saved_fails_and_changes_nothing(
+    flag_on, project, trace, saved_store
+):
+    saved_store.write_error = SavedTagsError("saved tags could not be written")
+
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=["lost"], remove=[])
+
+    assert result.failed == [str(trace.id)] and result.updated == []
+    trace.refresh_from_db()
+    assert trace.tags == []
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_does_not_start_from_an_unread_saved_row(
+    flag_on, project, trace, monkeypatch
+):
+    analytics = MagicMock()
+    analytics.execute_ch_query.side_effect = ServerException("memory", code=241)
+    monkeypatch.setattr(trace_tags, "V2AnalyticsQueryService", lambda: analytics)
+
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=["x"], remove=[])
+
+    assert result.failed == [str(trace.id)]
+    trace.refresh_from_db()
+    assert trace.tags == []
+
+
+def test_public_tag_edit_refuses_a_name_the_saved_tags_refuse(flag_on, saved_store):
+    with pytest.raises(InvalidTagsError):
+        trace_tags.tag_traces(MagicMock(), [TRACE], add=["x" * 101], remove=[])
+    assert saved_store.batches == []
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_is_postgres_only_with_the_flag_off(
+    flag_off, project, trace, monkeypatch
+):
+    for name in ("V2AnalyticsQueryService", "write_saved_tags_batch"):
+        monkeypatch.setattr(trace_tags, name, MagicMock(side_effect=AssertionError))
+
+    long_name = "x" * 101
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=[long_name], remove=[])
+
+    assert result.updated == [str(trace.id)]
+    trace.refresh_from_db()
+    assert trace.tags == [long_name]

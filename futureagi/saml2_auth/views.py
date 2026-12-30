@@ -24,7 +24,10 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    access_token_cache_digest,
+    generate_encrypted_message,
+)
 from accounts.gcp_marketplace_utils import (
     onboarding_open as marketplace_onboarding_open,
 )
@@ -69,6 +72,7 @@ from analytics.utils import (
 )
 from saml2_auth.forms import IDPUploadForm
 from saml2_auth.models import (
+    GitHubIdentityLink,
     MicrosoftIdentityLink,
     SamlLoginAttempt,
     SAMLMetadataModel,
@@ -345,7 +349,10 @@ def _issue_oauth_access_token(user_model, *, auth_origin: str):
         )
         cache.set(
             f"access_token_{str(access_token.id)}",
-            {"token": access_token_encrypted, "user": user_model},
+            {
+                "token_digest": access_token_cache_digest(access_token_encrypted),
+                "user": user_model,
+            },
             timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
         )
     return access_token_encrypted
@@ -1422,6 +1429,16 @@ def resolve_sso_user(
         return user_model, get_started_url, "true"
 
 
+def _github_user_id(github_user: object) -> str | None:
+    """Extract the stable numeric GitHub user id from /user, or None if invalid."""
+    if not isinstance(github_user, dict):
+        return None
+    raw_id = github_user.get("id")
+    if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+        return None
+    return str(raw_id)
+
+
 def _github_email_verified(user_email: str, headers: dict[str, str]) -> bool:
     """True only if GitHub's /user/emails lists this address as verified; fails closed."""
     try:
@@ -1704,55 +1721,101 @@ class GithubCallbackView(APIView):
             # logger.info(f"")
 
             github_user = user_response.json()
+            github_user_id = _github_user_id(github_user)
+            if github_user_id is None:
+                logger.error("GitHub did not provide a valid numeric user id.")
+                raise Exception("GitHub user id not available.")
 
-            # Always read the verified primary email from /user/emails rather
-            # than trusting the profile email field on /user.
-            emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
-            emails_response = requests.get(
-                emails_api_url, headers=user_headers, timeout=10
+            link = (
+                GitHubIdentityLink.objects.select_related("user")
+                .filter(github_user_id=github_user_id)
+                .first()
             )
-            user_email = None
-            email_verified = False
-            if emails_response.status_code == 200:
-                emails = emails_response.json()
-                if isinstance(emails, list):
-                    primary_emails = [
-                        e["email"].strip()
-                        for e in emails
-                        if isinstance(e, dict)
-                        and e.get("primary") is True
-                        and e.get("verified") is True
-                        and isinstance(e.get("email"), str)
-                        and e["email"].strip()
-                    ]
-                    if primary_emails:
-                        user_email = primary_emails[0]
-                        email_verified = True
+            if link is not None:
+                # A linked GitHub user id always signs in as its user,
+                # regardless of later email changes on GitHub.
+                user_model = link.user
+                if not user_model.is_active:
+                    raise OAuthDenied(
+                        "account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE
+                    )
+                if login.onboarding_token:
+                    raise OAuthDenied("account_exists", OAUTH_ACCOUNT_EXISTS_MESSAGE)
+                next_url = default_next_url
+                properties = get_mixpanel_properties(
+                    user=user_model, mode=MixpanelModes.GITHUB.value
+                )
+                track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
+            else:
+                # Always read the verified primary email from /user/emails rather
+                # than trusting the profile email field on /user.
+                emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
+                emails_response = requests.get(
+                    emails_api_url, headers=user_headers, timeout=10
+                )
+                user_email = None
+                email_verified = False
+                if emails_response.status_code == 200:
+                    emails = emails_response.json()
+                    if isinstance(emails, list):
+                        primary_emails = [
+                            e["email"].strip()
+                            for e in emails
+                            if isinstance(e, dict)
+                            and e.get("primary") is True
+                            and e.get("verified") is True
+                            and isinstance(e.get("email"), str)
+                            and e["email"].strip()
+                        ]
+                        if primary_emails:
+                            user_email = primary_emails[0]
+                            email_verified = True
 
-            # Process the user data: create or update a local user
-            if not user_email:
-                logger.error("GitHub did not provide a verified primary email address.")
-                raise Exception("Verified primary email address not available.")
+                # Process the user data: create or update a local user
+                if not user_email:
+                    logger.error(
+                        "GitHub did not provide a verified primary email address."
+                    )
+                    raise Exception("Verified primary email address not available.")
 
-            name = github_user.get("name")
-            if not name:
-                name = github_user.get("login")
+                name = github_user.get("name")
+                if not name:
+                    name = github_user.get("login")
 
-            # if not is_work_email(user_email):
-            #     # return self._gm.bad_request("Email must be a work email")
-            #     raise Exception("Email must be a work email")
+                # A public profile email is unproven; only the waitlist needs the check.
+                if not email_verified and waitlist_active():
+                    email_verified = _github_email_verified(user_email, user_headers)
 
-            # A public profile email is unproven; only the waitlist needs the check.
-            if not email_verified and waitlist_active():
-                email_verified = _github_email_verified(user_email, user_headers)
-
-            user_model, next_url, new_org = resolve_sso_user(
-                user_email,
-                name,
-                login.onboarding_token,
-                MixpanelModes.GITHUB.value,
-                email_verified=email_verified,
-            )
+                with transaction.atomic():
+                    user_model, next_url, new_org = resolve_sso_user(
+                        user_email,
+                        name,
+                        login.onboarding_token,
+                        MixpanelModes.GITHUB.value,
+                        email_verified=email_verified,
+                    )
+                    existing_for_user = GitHubIdentityLink.objects.filter(
+                        user=user_model
+                    ).first()
+                    if (
+                        existing_for_user is not None
+                        and existing_for_user.github_user_id != github_user_id
+                    ):
+                        raise Exception(
+                            "Account is already linked to another GitHub user."
+                        )
+                    link, created = GitHubIdentityLink.objects.get_or_create(
+                        github_user_id=github_user_id,
+                        defaults={"user": user_model},
+                    )
+                    if link.user_id != user_model.id:
+                        raise Exception("GitHub account is linked to another user.")
+                if created:
+                    logger.info(
+                        "oauth_identity_linked",
+                        provider="github",
+                        reason="signup" if new_org == "true" else "verified_email",
+                    )
 
             if user_model.has_2fa_enabled:
                 login_next_url = request.session.pop("login_next_url", None)

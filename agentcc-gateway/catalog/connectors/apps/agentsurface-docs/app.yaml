@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentsurface-docs
+version: 1.0.0
+name: Agent Surface
+description: Search and read the Agent Surface guide to making websites, apps, APIs and CLIs work with AI agents.
+vendor:
+  name: Agent Surface
+  domains:
+  - agentsurface.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agentsurface.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentsurface.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

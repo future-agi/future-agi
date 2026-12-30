@@ -13,6 +13,7 @@ import { formatTime, trimAudio } from "./audioHelper";
 import { useAudioPlayback } from "./context-provider/useAudioPlayback";
 import { getRandomId } from "src/utils/utils";
 import logger from "src/utils/logger";
+import { safePlay } from "src/utils/safePlay";
 import { ShowComponent } from "../show";
 import { palette } from "src/theme/palette";
 
@@ -103,7 +104,7 @@ const CustomAudioPlayer = ({
     (value, isPlaying = false) => {
       const isCurrentPlayer = isPlaying ? true : activePlayer === playerId;
       if (value) {
-        wavesurfer?.current?.play();
+        safePlay(wavesurfer?.current);
       } else {
         wavesurfer?.current?.pause();
       }
@@ -116,7 +117,7 @@ const CustomAudioPlayer = ({
   // Handle global play state changes
   useEffect(() => {
     if (isPlaying) {
-      wavesurfer?.current?.play();
+      safePlay(wavesurfer?.current);
     } else {
       wavesurfer?.current?.pause();
     }

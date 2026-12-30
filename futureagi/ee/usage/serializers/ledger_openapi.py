@@ -187,7 +187,10 @@ INVOICE_QUERY = [
     ),
     _csv_list(
         "kind",
-        "Invoice kinds, comma-separated.",
+        "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the "
+        "fee for the next period is on the same invoice, or one with nothing to bill. plan: a "
+        "purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy "
+        "are not given at present.",
         ["usage", "plan", "topup", "one_off", "legacy"],
     ),
 ]
@@ -198,11 +201,28 @@ class LedgerJSONAutoSchema(ManagementAPIAutoSchema):
         return ["application/json"]
 
 
+# What an answer does not hold yet, for the description that everybody reads.
+NOT_INCLUDED = {
+    "Usage": (
+        "Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from "
+        "an organization's cutover on; until then not_included names it and the address that has it, "
+        "and a CSV document has the header X-Not-Included. "
+    ),
+    "InvoicesPage": (
+        "Invoices are read at the payment provider. When it does not answer, or the billing page's "
+        "list shows something that is not here, not_included names the address of that list. "
+        "Card payments for credits are such a case: they have no invoice. Purchases for the credit "
+        "balance are also read at /usage/ledger/v1/entries/?kind=topup. "
+    ),
+}
+
+
 def read_contract(name, query=(), *, workspace=False, csv=False):
     description = (
         "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. "
-        "No payment-provider request is made. Unknown query parameters are rejected. "
-    )
+        + ("" if name == "InvoicesPage" else "No payment-provider request is made. ")
+        + "Unknown query parameters are rejected. "
+    ) + NOT_INCLUDED.get(name, "")
     if workspace:
         description += "A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. "
     if csv:

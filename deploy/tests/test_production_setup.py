@@ -34,7 +34,7 @@ APPLICATION_SECRETS = (
     "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD", "PEERDB_SERVER_PASSWORD",
     "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
     "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
+    "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "GATEWAY_POOL_MASTER_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
     "GOOGLE_APPLICATION_CREDENTIALS", "CODE_EXECUTOR_API_TOKEN", "FI_COLLECTOR_ADMIN_TOKEN",
@@ -42,7 +42,8 @@ APPLICATION_SECRETS = (
 
 
 RETAINED_PEPPER_LINE = f'FI_API_SECRET_PEPPER="{"p" * 64}"\n'.encode()
-RETAINED_EXECUTOR_TOKEN_LINE = f'CODE_EXECUTOR_API_TOKEN="{"t" * 64}"\n'.encode()
+# With the gateway's key, which setup fills in too when it is missing.
+RETAINED_EXECUTOR_TOKEN_LINE = f'CODE_EXECUTOR_API_TOKEN="{"t" * 64}"\nGATEWAY_POOL_MASTER_KEY="{"g" * 44}"\n'.encode()
 PUBLISHED_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
 PLACEHOLDER_PEPPER = "CHANGEME-api-secret-pepper"
 OLDER_PEPPER = "an-older-operator-pepper-0123456789abcdef"
@@ -739,8 +740,13 @@ else:
         retained = b"# retained\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
         cases = (
             ("neither", b"", {}, ("FI_UI_BIND", "FI_GATEWAY_BIND")),
-            ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {},
+            ("commented", b"# FI_UI_BIND=\n#FI_GATEWAY_BIND=0.0.0.0\n", {},
              ("FI_UI_BIND", "FI_GATEWAY_BIND")),
+            # Empty is every interface (bin/update writes it to keep such a
+            # bind), so the notice about 127.0.0.1 would be wrong.
+            ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {}, ()),
+            ("ui empty", b"FI_UI_BIND=\n", {}, ("FI_GATEWAY_BIND",)),
+            ("ui exported empty", b"", {"FI_UI_BIND": ""}, ("FI_GATEWAY_BIND",)),
             ("ui set", b"FI_UI_BIND=0.0.0.0\n", {}, ("FI_GATEWAY_BIND",)),
             ("ui exported", b"", {"FI_UI_BIND": "0.0.0.0"}, ("FI_GATEWAY_BIND",)),
             ("both set", b"FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=127.0.0.1\n", {}, ()),
@@ -797,6 +803,16 @@ else:
             self.assertIn("FI_GATEWAY_BIND=0.0.0.0", text)
             self.assertIn("deploy/setup.sh", text)
             self.assertIn("DOCKER-USER", text)
+
+    def test_the_guide_names_the_budgets_that_start_again_without_redis(self):
+        installation = (ROOT / "INSTALLATION.md").read_text()
+        note = installation.split("- **Redis requirement for gateway enforcement.**", 1)[1]
+        note = " ".join(note.split("\n- **", 1)[0].split())
+        self.assertIn(
+            "the budgets of an organization, its keys and its users count the recorded spend again",
+            note,
+        )
+        self.assertIn("Team and tag budgets and run budgets start again from zero", note)
 
     def test_existing_configuration_open_to_other_users_is_refused_before_compose(self):
         original = self.write_config(b"# operator-owned retained credentials\n")

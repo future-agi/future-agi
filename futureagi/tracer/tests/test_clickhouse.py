@@ -2869,7 +2869,7 @@ class TestTimeSeriesQueryBuilder:
             filters=[],
             interval="hour",
             start_date=datetime(2026, 9, 1, 10, tzinfo=UTC),
-            end_date=datetime(2026, 9, 1, 16, 30, tzinfo=plus_0530),
+            end_date=datetime(2026, 9, 1, 17, 30, tzinfo=plus_0530),
         )
         rows = [
             {
@@ -3257,7 +3257,7 @@ class TestTimeSeriesQueryBuilder:
             ("total_tokens", "number", 1, True),
             ("name", "text", "root-name", True),
             ("model", "text", "gpt-4", False),
-            ("status", "text", "ok", False),
+            ("status", "text", "ok", True),
             ("span_name", "text", "child-name", False),
         ],
     )
@@ -3299,6 +3299,11 @@ class TestTimeSeriesQueryBuilder:
         query, _ = builder.build()
 
         root_clause = "(parent_span_id IS NULL OR parent_span_id = '')"
+        # The bars count roots, whatever the filter is of.
+        query, bars = query.split(") AS graph_trace_count", 1)
+        query, counted = query.rsplit(f" AND {root_clause}", 1)
+        assert counted == ") > 0"
+        query += bars
         assert (root_clause in query) is expects_root_witness
         assert query.count("FROM spans") == 1
         assert "FROM spans FINAL" not in query
@@ -3805,8 +3810,11 @@ class TestSessionListQueryBuilder:
         count_query, _ = builder.build_count_query()
 
         assert "argMin(input, start_time) AS first_message" in query
-        assert "HAVING first_message ILIKE %(having_" in query
-        assert "%recursion%" in params.values()
+        assert (
+            "HAVING positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(having_"
+        ) in query
+        assert "recursion" in params.values()
         assert "argMin(input, start_time) AS first_message" in count_query
 
     def test_first_message_sort_projects_message_aggregates(self):
@@ -5144,7 +5152,7 @@ class TestBaseQueryBuilder:
         assert result == datetime(2024, 6, 1, 0, 0, 0)
 
     def test_generate_timestamp_range_hourly(self):
-        """_generate_timestamp_range should yield hourly buckets."""
+        """_generate_timestamp_range should yield hourly buckets up to the end."""
         from datetime import datetime
 
         from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -5154,9 +5162,14 @@ class TestBaseQueryBuilder:
         timestamps = list(
             BaseQueryBuilder._generate_timestamp_range(start, end, "hour")
         )
-        assert len(timestamps) == 4  # 10, 11, 12, 13
-        assert timestamps[0] == datetime(2024, 6, 15, 10, 0, 0)
-        assert timestamps[-1] == datetime(2024, 6, 15, 13, 0, 0)
+        assert timestamps == [datetime(2024, 6, 15, hour) for hour in (10, 11, 12)]
+        # A window that ends inside an hour holds that hour; one instant is one.
+        partly = BaseQueryBuilder._generate_timestamp_range(
+            start, end.replace(minute=30), "hour"
+        )
+        assert list(partly)[-1] == end
+        one = BaseQueryBuilder._generate_timestamp_range(start, start, "hour")
+        assert list(one) == [start]
 
     def test_generate_timestamp_range_daily(self):
         """_generate_timestamp_range should yield daily buckets."""
@@ -5167,9 +5180,8 @@ class TestBaseQueryBuilder:
         start = datetime(2024, 6, 10, 0, 0, 0)
         end = datetime(2024, 6, 13, 0, 0, 0)
         timestamps = list(BaseQueryBuilder._generate_timestamp_range(start, end, "day"))
-        assert len(timestamps) == 4  # 10, 11, 12, 13
-        assert timestamps[0] == datetime(2024, 6, 10, 0, 0, 0)
-        assert timestamps[-1] == datetime(2024, 6, 13, 0, 0, 0)
+        # The window ends at the midnight before the 13th begins.
+        assert timestamps == [datetime(2024, 6, day) for day in (10, 11, 12)]
 
 
 # ============================================================================
@@ -6000,11 +6012,10 @@ class TestTraceListQueryBuilderComprehensive:
         assert result["t2"]["label-thumbs"] is False
 
     def test_pivot_annotation_results_null_bool(self):
-        """THUMBS_UP_DOWN with missing value key should coerce to False.
+        """THUMBS_UP_DOWN without an answer is neither thumb.
 
-        The new model_hub_score pivot path treats any non-``up``/``True``
-        value as False (rather than preserving None).  A row with empty
-        value JSON therefore resolves to ``False``.
+        A row with empty value JSON holds no answer: the Annotation scores
+        page does not count it, and the list shows an empty cell for it.
         """
         from tracer.services.clickhouse.query_builders import TraceListQueryBuilder
 
@@ -6017,7 +6028,7 @@ class TestTraceListQueryBuilderComprehensive:
         ]
         label_types = {"label-thumbs": "THUMBS_UP_DOWN"}
         result = TraceListQueryBuilder.pivot_annotation_results(rows, label_types)
-        assert result["t1"]["label-thumbs"] is False
+        assert result == {}
 
     # ------------------------------------------------------------------
     # Eval query and pivoting
@@ -9355,7 +9366,7 @@ class TestMonitorMetricsQueryBuilder:
         assert "sum(total_tokens)" in query
         # Unified event-time window: half-open on start_time.
         assert "start_time >= %(start_time)s AND start_time < %(end_time)s" in query
-        assert "THEN NULL" in query
+        assert "nullIf(sum(total_tokens), 0) AS value" in query
 
     def test_monthly_tokens_spent_query(self):
         """MONTHLY_TOKENS_SPENT uses the shared token branch (trailing window is a param)."""
@@ -9392,11 +9403,13 @@ class TestMonitorMetricsQueryBuilder:
         assert f"ORDER BY eval_scan.{version_column} DESC" in query
         assert "LIMIT 1 BY eval_scan.id" in query
         assert live_predicate in query
-        # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span
-        # membership reads spans FINAL.
+        # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span and
+        # session memberships read spans FINAL, and the session id map its table.
         assert f"{eval_table} FINAL" not in query
         assert "eval_scan FINAL" not in query
-        assert query.count(" FINAL") == 1
+        assert query.count("FROM spans FINAL") == 2
+        assert query.count("FROM trace_session_id_remap FINAL") == 2
+        assert query.count(" FINAL") == 4
         assert params["eval_config_id"] == "eval-cfg-123"
 
     def test_evaluation_metrics_pass_fail_query(self):

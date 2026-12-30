@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secret-pass
+version: 1.0.0
+name: SecretPass
+description: Find great online shopping deals, coupon codes and discounts in the US, UK and Australia.
+vendor:
+  name: SecretPass
+  domains:
+  - secretpass.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://secretpass.com/mcp-api-docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secretpass.com/mcp-api-docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

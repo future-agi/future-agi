@@ -42,8 +42,6 @@ const EMPTY_MESSAGE = "No projects found";
 
 const SORT_FIELD_MAP = {
   name: "name",
-  issues: "issues",
-  last_active: "updated_at",
 };
 
 function getHealthColor(lastActive, theme) {
@@ -103,35 +101,49 @@ const ObserveListView = forwardRef(
     const [pageSize, setPageSize] = useState(
       OBSERVE_PROJECTS_DEFAULT_VIEW.pageSize,
     );
-    const [sorting, setSorting] = useState([{ id: "last_active", desc: true }]);
+    const [sorting, setSorting] = useState([]);
     const [rowSelection, setRowSelection] = useState({});
 
     useImperativeHandle(ref, () => ({
-      clearSelection: () => setRowSelection({}),
+      clearSelection: () => {
+        setRowSelection({});
+        setSelectedRowsData?.([]);
+      },
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
-    const prevSearchRef = useRef(debouncedSearch);
-    useEffect(() => {
-      if (prevSearchRef.current !== debouncedSearch) {
-        prevSearchRef.current = debouncedSearch;
-        setPage(0);
-      }
-    }, [debouncedSearch]);
-
-    const sortBy = sorting[0]
-      ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
-      : "updated_at";
-    const sortOrder = sorting[0]?.desc ? "desc" : "asc";
+    const activeSort = sorting[0];
+    const sortBy = activeSort
+      ? SORT_FIELD_MAP[activeSort.id] ?? OBSERVE_PROJECTS_DEFAULT_VIEW.sortBy
+      : OBSERVE_PROJECTS_DEFAULT_VIEW.sortBy;
+    const sortOrder = activeSort
+      ? activeSort.desc
+        ? "desc"
+        : "asc"
+      : OBSERVE_PROJECTS_DEFAULT_VIEW.sortOrder;
 
     const apiFilters = useMemo(
       () => buildProjectListApiFilters(filters),
       [filters],
     );
 
+    const prevQueryScopeRef = useRef({ debouncedSearch, apiFilters });
+    useEffect(() => {
+      const prev = prevQueryScopeRef.current;
+      if (
+        prev.debouncedSearch !== debouncedSearch ||
+        prev.apiFilters !== apiFilters
+      ) {
+        prevQueryScopeRef.current = { debouncedSearch, apiFilters };
+        setPage(0);
+      }
+    }, [debouncedSearch, apiFilters]);
+
     const {
       data: apiData,
       isLoading,
+      isFetching,
+      isPlaceholderData,
       isError,
       error,
       refetch,
@@ -152,11 +164,30 @@ const ObserveListView = forwardRef(
     const items = apiData?.rows || [];
     const total = apiData?.totalRows ?? 0;
 
+    useEffect(() => {
+      // Only a settled response for this query can bound the current page.
+      if (!apiData || isFetching || isPlaceholderData || isError) return;
+      const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+      if (page > lastPage) {
+        setPage((current) => Math.min(current, lastPage));
+      }
+    }, [
+      apiData,
+      isFetching,
+      isPlaceholderData,
+      isError,
+      total,
+      pageSize,
+      page,
+    ]);
+
     const handleRowSelectionChange = useCallback(
-      (sel) => {
+      (sel, selected) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = Object.keys(sel).filter((k) => sel[k]);
+          const ids = Array.isArray(selected)
+            ? selected.map((row) => row.id)
+            : Object.keys(sel || {}).filter((k) => sel[k]);
           setSelectedRowsData(ids);
         }
       },
@@ -271,10 +302,14 @@ const ObserveListView = forwardRef(
                 </Typography>
               );
             }
-            // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            // Validity-aware fallback: only fall back to updated_at when the
+            // activity query was not confirmed complete (legacy payloads).
             const activityDate = toValidDate(getValue());
             const parsed =
-              activityDate ?? toValidDate(row.original?.updated_at);
+              activityDate ??
+              (row.original.activity_query_complete === true
+                ? null
+                : toValidDate(row.original?.updated_at));
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (
@@ -362,6 +397,13 @@ const ObserveListView = forwardRef(
           sorting={sorting}
           onSortingChange={setSorting}
           rowSelection={rowSelection}
+          selectionScope={[
+            page,
+            pageSize,
+            searchQuery,
+            debouncedSearch,
+            apiFilters,
+          ]}
           onRowSelectionChange={handleRowSelectionChange}
           onRowClick={(row) =>
             navigate(`/dashboard/observe/${row.id}/llm-tracing`)

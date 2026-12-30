@@ -49,10 +49,26 @@ func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 	return PIIScrubEnforce, errors.New("FI_PII_SCRUB must be off or enforce")
 }
 
-// PIIScrubConfig controls redaction for authenticated requests.
+// ParsePIIPhoneMatcher parses FI_PII_PHONE_MATCHER. An unset variable means
+// superset, the matcher that masks every phone shape; parity, which follows
+// the Python scrubber and so masks less, must be named. An unrecognised value
+// is an error, never parity.
+func ParsePIIPhoneMatcher(v string) (piiscrub.PhoneMatcher, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "superset":
+		return piiscrub.PhoneSuperset, nil
+	case "parity":
+		return piiscrub.PhoneParity, nil
+	}
+	return piiscrub.PhoneSuperset, errors.New("FI_PII_PHONE_MATCHER must be superset or parity")
+}
+
+// PIIScrubConfig controls redaction for authenticated requests. The zero
+// PhoneMatcher is the superset.
 type PIIScrubConfig struct {
-	Mode   PIIScrubMode
-	IDKeys piiscrub.IDTokenKeySource // optional; missing keys produce plain entity tokens
+	Mode         PIIScrubMode
+	IDKeys       piiscrub.IDTokenKeySource // optional; missing keys produce plain entity tokens
+	PhoneMatcher piiscrub.PhoneMatcher
 }
 
 // ErrIDTokenSecretRequired is the fixed startup refusal for a deployment that
@@ -80,11 +96,19 @@ func StartupPIIScrubOption(log *slog.Logger, authEnabled bool, getenv func(strin
 	if err != nil {
 		return Option{}, err
 	}
+	phone, err := ParsePIIPhoneMatcher(getenv("FI_PII_PHONE_MATCHER"))
+	if err != nil {
+		return Option{}, err
+	}
 	require, err := parseRequireIDTokenSecret(getenv("FI_REQUIRE_ID_TOKEN_SECRET"))
 	if err != nil {
 		return Option{}, err
 	}
-	cfg := PIIScrubConfig{Mode: mode, IDKeys: piiscrub.NewIDTokenKeySource(getenv("ID_TOKEN_SECRET"))}
+	cfg := PIIScrubConfig{
+		Mode:         mode,
+		IDKeys:       piiscrub.NewIDTokenKeySource(getenv("ID_TOKEN_SECRET")),
+		PhoneMatcher: phone,
+	}
 	if cfg.IDKeys == nil {
 		if require {
 			return Option{}, ErrIDTokenSecretRequired
@@ -98,8 +122,13 @@ func StartupPIIScrubOption(log *slog.Logger, authEnabled bool, getenv func(strin
 	case cfg.Mode == PIIScrubOff:
 		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
 			"pii_scrub", cfg.Mode.String())
+	case cfg.PhoneMatcher == piiscrub.PhoneParity:
+		// Parity follows the Python scrubber, so a number its metadata or
+		// rules reject stays unmasked. Make the choice visible.
+		log.Warn("PII scrub phone matcher is parity (FI_PII_PHONE_MATCHER=parity): phone numbers the Python scrubber would not mask are stored as sent",
+			"pii_scrub", cfg.Mode.String(), "pii_phone_matcher", cfg.PhoneMatcher.String())
 	default:
-		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String(), "pii_phone_matcher", cfg.PhoneMatcher.String())
 	}
 	return WithPIIScrub(cfg), nil
 }
@@ -344,7 +373,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		id := ids[i]
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewProjectCache(budget, id, s.pii.cfg.IDKeys)
+			c = piiscrub.NewProjectCacheWithPhoneMatcher(budget, id, s.pii.cfg.IDKeys, s.pii.cfg.PhoneMatcher)
 			caches[id] = c
 		}
 		st, err := walk(resources.At(i), c)

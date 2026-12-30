@@ -98,7 +98,11 @@ def validate(params) -> tuple[clients.Client, Pending]:
         )
     if not _PKCE_CHALLENGE.fullmatch(challenge):
         raise AuthorizeError("invalid_request", "code_challenge is malformed.")
-    resource = resources.parse(params.get("resource"))
+    raw_resource = params.get("resource")
+    if not raw_resource:
+        bases = config.resource_bases()
+        raw_resource = bases[0] if len(bases) == 1 else None
+    resource = resources.parse(raw_resource)
     if resource is None:
         raise AuthorizeError(
             "invalid_target",

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bot-protection
+version: 1.0.0
+name: Korzen Bot Protection
+description: Ask why Korzen Bot Protection blocked a request, what attacked your site and which AIs read it.
+vendor:
+  name: Korzen Bot Protection
+  domains:
+  - korzen.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://korzen.dev/bot-protection/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://korzen.dev/bot-protection/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

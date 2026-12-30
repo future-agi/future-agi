@@ -80,6 +80,95 @@ describe("trace detail failure states", () => {
     expect(mocks.refetch).toHaveBeenCalledExactlyOnceWith();
   });
 
+  it("shows the span-limit message without a Retry button when the trace exceeds 1,000 spans", () => {
+    const spanLimitMsg =
+      "This trace has more than 1,000 spans, which is more than trace details can open. Filter the span list by this trace ID to see its spans.";
+    mocks.ownTrace.mockReturnValue(
+      failedTrace(503, {
+        error: { statusCode: 503, code: "service_unavailable", result: spanLimitMsg },
+      }),
+    );
+    renderDrawer();
+    expect(screen.getByRole("alert")).toHaveTextContent(spanLimitMsg);
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
+  const partialTrace = (shown, total) => ({
+    isLoading: false,
+    isError: false,
+    refetch: mocks.refetch,
+    data: {
+      trace: { id: "trace-1" },
+      observation_spans: [
+        {
+          observation_span: { id: "root", name: "agent run" },
+          children: [
+            { observation_span: { id: "late-root-child" }, children: [] },
+          ],
+        },
+      ],
+      summary: { total_spans: shown },
+      spans_truncated: true,
+      trace_span_count: total,
+    },
+  });
+
+  it("opens a trace over the limit and says how many spans are left out and where they are", () => {
+    mocks.ownTrace.mockReturnValue(partialTrace(1000, 1503));
+    renderDrawer({ initialSpanId: "late-root-child" });
+    const note = screen.getByRole("note", { name: "Spans not shown" });
+    expect(note).toHaveTextContent("Showing the first 1,000 of 1,503 spans");
+    expect(note).toHaveTextContent(
+      "503 more are not shown, and the totals here leave them out. To see them, filter the span list by trace ID trace-1.",
+    );
+    expect(note).not.toHaveTextContent("The span you opened");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says when the opened span is not among those shown", () => {
+    mocks.ownTrace.mockReturnValue(partialTrace(1000, 1001));
+    renderDrawer({ initialSpanId: "span-1001" });
+    expect(
+      screen.getByRole("note", { name: "Spans not shown" }),
+    ).toHaveTextContent(
+      "1 more is not shown, and the totals here leave it out. To see it, filter the span list by trace ID trace-1. The span you opened is not among those shown.",
+    );
+  });
+
+  it("still opens the trace when the numbers of spans are missing", () => {
+    const partial = partialTrace(1000, 1503);
+    delete partial.data.trace_span_count;
+    delete partial.data.summary;
+    mocks.ownTrace.mockReturnValue(partial);
+    renderDrawer();
+    expect(
+      screen.getByRole("note", { name: "Spans not shown" }),
+    ).toHaveTextContent(
+      "Showing only the first spans of this traceMore are not shown, and the totals here leave them out. To see them, filter the span list by trace ID trace-1.",
+    );
+  });
+
+  it("does not send a shared-link viewer to a span list", () => {
+    mocks.sharedTrace.mockReturnValue(partialTrace(1000, 1503));
+    renderDrawer({ sharedToken: "synthetic-share", readOnly: true });
+    const note = screen.getByRole("note", { name: "Spans not shown" });
+    expect(note).toHaveTextContent("503 more are not shown");
+    expect(note).not.toHaveTextContent("span list");
+  });
+
+  it("shows no such note for a complete trace", () => {
+    const { data, ...rest } = partialTrace(2, 2);
+    delete data.spans_truncated;
+    delete data.trace_span_count;
+    mocks.ownTrace.mockReturnValue({ ...rest, data });
+    renderDrawer();
+    expect(
+      screen.queryByRole("note", { name: "Spans not shown" }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each([
     [401, "Sign in again"],
     [403, "Ask your workspace administrator for access"],
@@ -161,6 +250,7 @@ describe("trace detail failure states", () => {
     });
     rerenderDrawer({ traceId: "trace-2" });
     expect(mocks.ownTrace).toHaveBeenLastCalledWith("trace-2", {
+      acceptPartial: true,
       projectId: "project-1",
       testExecutionId: undefined,
     });

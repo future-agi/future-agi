@@ -369,7 +369,7 @@ class TestAgentccGatewayAPI:
             format="json",
         )
         assert no_mcp.status_code == status.HTTP_400_BAD_REQUEST
-        mock_client.mcp_test_tool.assert_not_called()
+        assert no_mcp.json()["code"] == "mcp_off_for_organization"
 
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_gateway_batch_submit_requires_an_organization(
@@ -1208,7 +1208,7 @@ class TestAgentccAPIKeyAPI:
             {"name": "test-key"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_create_api_key_uses_active_workspace_project(
@@ -1462,7 +1462,9 @@ class TestAgentccAPIKeyAPI:
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.content
+        )
         key.refresh_from_db()
         assert key.deleted is False
         assert key.status == AgentccAPIKey.ACTIVE
@@ -1671,6 +1673,7 @@ class TestAgentccAPIKeyBulkAPI:
             "limits": '{"rpm":10}',
             "tags": '["startup","sync"]',
             "org_id": str(organization.id),
+            "workspace_id": str(workspace.id),
         }
 
 
@@ -1811,18 +1814,18 @@ class TestWebhookAPI:
         ).exists()
 
     def test_webhook_missing_gateway_id(self, api_client):
-        # No ``AGENTCC_WEBHOOK_SECRET`` configured → always 400.
+        # No ``AGENTCC_WEBHOOK_SECRET`` configured → always 503.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
                 {"logs": []},
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_invalid_gateway_id(self, api_client, db):
         # Current webhook view ignores ``gateway_id``; an unknown one still
-        # reaches ingestion path. Without a shared secret it returns 400.
+        # reaches ingestion path. Without a configured secret it returns 503.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
@@ -1832,7 +1835,7 @@ class TestWebhookAPI:
                 },
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_empty_logs(self, api_client, gateway_id):
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", "test-secret"):
@@ -1876,7 +1879,7 @@ class TestWebhookAPI:
                 {"gateway_id": str(gateway_id), "logs": []},
                 format="json",
             )
-            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
             # With correct secret — should succeed
             response = api_client.post(
@@ -2340,10 +2343,12 @@ class TestRequestLogExport:
     def test_export_json(self, auth_client, sample_logs):
         response = auth_client.get("/agentcc/request-logs/export/?export_format=json")
         assert response.status_code == status.HTTP_200_OK
-        assert "ndjson" in response["Content-Type"]
-        content = b"".join(response.streaming_content).decode()
-        lines = [line for line in content.strip().split("\n") if line]
-        assert len(lines) == 4  # 4 data rows (no header in JSON)
+        assert response["Content-Type"] == "application/json"
+        assert "agentcc-logs.json" in response["Content-Disposition"]
+        rows = json.loads(b"".join(response.streaming_content))
+        assert sorted(row["request_id"] for row in rows) == sorted(
+            log.request_id for log in sample_logs
+        )
 
     def test_export_with_filters(self, auth_client, sample_logs):
         response = auth_client.get(

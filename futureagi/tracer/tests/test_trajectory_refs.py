@@ -310,6 +310,28 @@ def test_prefix_of_a_complete_side_checks_the_envelope_checksum():
 # --------------------------------------------------------------------------- #
 # Trace list: first LLM pointers are hydrated with the roots and stripped
 # --------------------------------------------------------------------------- #
+def _compact_side(text, cuts, *, side="in", project_scoped=()):
+    """Envelope template, hash list, and stored items for one side."""
+    gaps, hashes, items = [], [], {}
+    pos = 0
+    for index, (start, end) in enumerate(cuts):
+        gaps.append(text[pos:start])
+        content = text[start:end]
+        digest = payload_checksum(content)
+        scope = th.PROJECT_SCOPE_ID if index in project_scoped else SCOPE
+        hashes.append(("p:" + digest) if index in project_scoped else digest)
+        items[(PROJECT, scope, digest)] = content
+        pos = end
+    gaps.append(text[pos:])
+    template = {
+        "g": gaps,
+        "r": "m" * len(cuts),
+        "il": len(text),
+        "x": payload_checksum(text),
+    }
+    return {side: template}, hashes, items
+
+
 def test_trace_content_rows_hydrate_first_llm_and_strip_pointers():
     from tracer.services.clickhouse.v2.query_builders import trace_list
 
@@ -323,25 +345,170 @@ def test_trace_content_rows_hydrate_first_llm_and_strip_pointers():
         "payload_encoding": "inline",
         "trace_rollup_present": 1,
         "first_llm_input": "[preview]",
-        "first_llm_output": "answer",
+        "last_llm_output": "answer",
         "first_llm_span_id": "llm-1",
         "first_llm_payload_encoding": "items_v1",
         "first_llm_payload_envelope": ref[3],
         "first_llm_item_scope_id": SCOPE,
         "first_llm_input_item_hashes": ref[5],
-        "first_llm_output_item_hashes": [],
         "first_llm_tool_def_hashes": [],
         "first_llm_created_at": OLD,
+        "last_llm_span_id": "llm-1",
+        "last_llm_payload_encoding": "items_v1",
+        "last_llm_payload_envelope": ref[3],
+        "last_llm_item_scope_id": SCOPE,
+        "last_llm_output_item_hashes": [],
+        "last_llm_created_at": OLD,
     }
     trace_list.hydrate_trace_content_rows(
         [row], _Items(stored), state=TrajectoryReadState.READY, surface="test"
     )
     assert not set(trace_list.FIRST_LLM_POINTER_COLUMNS) & set(row)
-    assert row["first_llm_input"] == text and row["first_llm_output"] == "answer"
+    assert row["first_llm_input"] == text and row["last_llm_output"] == "answer"
     page = {"input": "", "output": ""}
     trace_list.apply_trace_rollup(page, row)
     assert page["input"] == text
     assert page[th.CONTENT_STATE_KEY] == {"input": "hydrated", "output": "inline"}
+
+
+def test_trace_content_rows_hydrate_split_first_input_and_last_output_spans():
+    from tracer.services.clickhouse.v2.query_builders import trace_list
+
+    first_in_text, first_in_cuts = _conversation(
+        [{"role": "user", "content": "weather in Tokyo?"}]
+    )
+    first_out_text, first_out_cuts = _conversation(
+        [{"role": "assistant", "content": "tool_call get_weather"}]
+    )
+    last_in_text, last_in_cuts = _conversation(
+        [{"role": "user", "content": "tool_call_response 22C"}]
+    )
+    last_out_text, last_out_cuts = _conversation(
+        [{"role": "assistant", "content": "Tokyo is sunny, 22C."}]
+    )
+    first_in_env, first_in_hashes, first_in_items = _compact_side(
+        first_in_text, first_in_cuts, side="in"
+    )
+    first_out_env, _unused_first_out_hashes, _unused_first_out_items = _compact_side(
+        first_out_text, first_out_cuts, side="out"
+    )
+    last_in_env, _unused_last_in_hashes, _unused_last_in_items = _compact_side(
+        last_in_text, last_in_cuts, side="in"
+    )
+    last_out_env, last_out_hashes, last_out_items = _compact_side(
+        last_out_text, last_out_cuts, side="out"
+    )
+    # Only the needed sides' items exist in the store; touching either unused
+    # side would fail hydration.
+    items = _Items({**first_in_items, **last_out_items})
+    row = {
+        "project_id": PROJECT,
+        "trace_id": "t-adk",
+        "input": "",
+        "output": "",
+        "payload_encoding": "inline",
+        "trace_rollup_present": 1,
+        "first_llm_input": "[in-preview]",
+        "last_llm_output": "[out-preview]",
+        "first_llm_span_id": "llm-1",
+        "first_llm_payload_encoding": "items_v1",
+        "first_llm_payload_envelope": json.dumps(
+            {"v": 2, **first_in_env, **first_out_env}
+        ),
+        "first_llm_item_scope_id": SCOPE,
+        "first_llm_input_item_hashes": first_in_hashes,
+        "first_llm_tool_def_hashes": [],
+        "first_llm_created_at": OLD,
+        "last_llm_span_id": "llm-2",
+        "last_llm_payload_encoding": "items_v1",
+        "last_llm_payload_envelope": json.dumps(
+            {"v": 2, **last_in_env, **last_out_env}
+        ),
+        "last_llm_item_scope_id": SCOPE,
+        "last_llm_output_item_hashes": last_out_hashes,
+        "last_llm_created_at": OLD,
+    }
+    trace_list.hydrate_trace_content_rows(
+        [row], items, state=TrajectoryReadState.READY, surface="test"
+    )
+    assert items.queries == 1
+    assert not set(trace_list.FIRST_LLM_POINTER_COLUMNS) & set(row)
+    assert row["first_llm_input"] == first_in_text
+    assert row["last_llm_output"] == last_out_text
+    page = {"input": "", "output": ""}
+    trace_list.apply_trace_rollup(page, row)
+    assert page["input"] == first_in_text
+    assert page["output"] == last_out_text
+    assert page[th.CONTENT_STATE_KEY] == {
+        "input": "hydrated",
+        "output": "hydrated",
+    }
+
+
+def test_session_detail_rows_hydrate_split_first_and_last_llm_spans():
+    from tracer.services.clickhouse.v2.query_builders import session_detail
+
+    first_in_text, first_in_cuts = _conversation(
+        [{"role": "user", "content": "weather in Tokyo?"}]
+    )
+    first_out_text, first_out_cuts = _conversation(
+        [{"role": "assistant", "content": "tool_call get_weather"}]
+    )
+    last_in_text, last_in_cuts = _conversation(
+        [{"role": "user", "content": "tool_call_response 22C"}]
+    )
+    last_out_text, last_out_cuts = _conversation(
+        [{"role": "assistant", "content": "Tokyo is sunny, 22C."}]
+    )
+    first_in_env, first_in_hashes, first_in_items = _compact_side(
+        first_in_text, first_in_cuts, side="in"
+    )
+    first_out_env, _, _ = _compact_side(first_out_text, first_out_cuts, side="out")
+    last_in_env, _, _ = _compact_side(last_in_text, last_in_cuts, side="in")
+    last_out_env, last_out_hashes, last_out_items = _compact_side(
+        last_out_text, last_out_cuts, side="out"
+    )
+
+    split_row = {
+        "trace_id": "t-adk",
+        "id": "llm-1",
+        "input": "[in-preview]",
+        "output": "[out-preview]",
+        "input_item_hashes": first_in_hashes,
+        "output_item_hashes": last_out_hashes,
+        "tool_def_hashes": [],
+        "item_scope_id": SCOPE,
+        "payload_encoding": "items_v1",
+        "payload_envelope": json.dumps({"v": 2, **first_in_env, **first_out_env}),
+        "created_at": OLD,
+        "output_span_id": "llm-2",
+        "output_item_scope_id": SCOPE,
+        "output_payload_encoding": "items_v1",
+        "output_payload_envelope": json.dumps({"v": 2, **last_in_env, **last_out_env}),
+        "output_created_at": OLD,
+    }
+    missing_out_row = {
+        **split_row,
+        "trace_id": "t-missing-out",
+        "output_item_hashes": ["deadbeef" * 4],
+    }
+    items = _Items({**first_in_items, **last_out_items})
+    session_detail.hydrate_session_detail_rows(
+        [split_row, missing_out_row],
+        items,
+        project_id_fallback=PROJECT,
+        state=TrajectoryReadState.READY,
+        surface="session_detail",
+    )
+    assert items.queries == 1
+    for row in (split_row, missing_out_row):
+        assert not set(session_detail.SESSION_OUTPUT_POINTER_COLUMNS) & set(row)
+    assert split_row["input"] == first_in_text
+    assert split_row["output"] == last_out_text
+    assert th.content_unavailable_sides(split_row) == []
+    assert missing_out_row["input"] == first_in_text
+    assert missing_out_row["output"] == "[out-preview]"
+    assert th.content_unavailable_sides(missing_out_row) == ["output"]
 
 
 def test_trace_rollup_without_pointer_state_is_unchanged():
@@ -353,7 +520,7 @@ def test_trace_rollup_without_pointer_state_is_unchanged():
         {
             "trace_rollup_present": 1,
             "first_llm_input": "in",
-            "first_llm_output": "out",
+            "last_llm_output": "out",
         },
     )
     assert page == {"input": "in", "output": "out"}
@@ -636,7 +803,7 @@ def test_instant_eval_facet_sql_keeps_the_dev_sql_while_not_ready():
         with pinned_read_state(TrajectoryReadState.READY):
             ready = instant_eval_rows._facet_sql(row_type)
         assert "payload_envelope" in ready
-        assert ready.count("substring(if(attrs_string['input.value'] != ''") == 1
+        assert ready.count("substringUTF8(if(attrs_string['input.value'] != ''") == 1
 
 
 class _CapturingAnalytics:
@@ -733,6 +900,12 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
             assert ("throwIf(((project_id = %(pid)s) AND NOT " in sql) is (
                 state is TrajectoryReadState.READY and not compacted
             )
+            # The logical statement filters on the trace scope in PREWHERE.
+            prewhere = "PREWHERE project_id = %(pid)s AND trace_id IN ("
+            assert (prewhere in sql) is logical
+            # Each side's relation is joined once, never repeated as IN sets.
+            assert sql.count("LEFT ANY JOIN") == (2 if logical else 0)
+            assert "lc_code" not in sql
 
 
 def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
@@ -757,22 +930,43 @@ def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
     assert caught.value.code == "logical_content_unavailable"
 
 
+TRACE_SCOPE = trajectory_sql.scope_fragment("trace_id IN %(t)s")
+
+
 def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
     side = trajectory_sql.INPUT_SIDE
     base = trajectory_sql.logical_content_relation_sql(
         side, project_sql="project_id = %(p)s"
     )
     scoped = trajectory_sql.logical_content_relation_sql(
-        side, project_sql="project_id = %(p)s", span_scope_sql="trace_id IN %(t)s"
+        side, project_sql="project_id = %(p)s", span_scope_sql=TRACE_SCOPE
     )
-    assert scoped.count("AND (trace_id IN %(t)s)") == 2
-    assert scoped.replace("\n              AND (trace_id IN %(t)s)", "") == base
-    with pytest.raises(ValueError):
+    encoding = f"payload_encoding = '{trajectory_sql.ENCODING_ITEMS_V1}'"
+    scope = "\n              AND (trace_id IN %(t)s)"
+    # Both span reads test the scope in PREWHERE, before an envelope is read
+    # or a hash array is array-joined.
+    assert scoped.count(f"PREWHERE (project_id = %(p)s) AND {encoding}{scope}\n") == 2
+    # The items read tests the referenced set in PREWHERE too, on the items
+    # key as typed, so the primary key selects only the referenced items.
+    items = "(project_id, scope_id, toString(item_hash)) IN ("
+    items_base = f"PREWHERE project_id = %(p)s\n                WHERE {items}"
+    typed = trajectory_sql._TYPED_ITEM_KEYS_OPEN
+    items_scoped = f"PREWHERE (project_id = %(p)s)\n                AND {typed}"
+    close_base = "\n                )\n                GROUP BY"
+    close_scoped = f"\n                {trajectory_sql._TYPED_ITEM_KEYS_CLOSE}\n"
+    close_scoped += "                GROUP BY"
+    assert typed.startswith("(project_id, scope_id, item_hash) IN (")
+    assert base.count(items_base) == 1 and items_scoped not in base
+    assert scoped.count(items_scoped) == 1 and items_base not in scoped
+    assert scoped.count(close_scoped) == 1 and close_scoped not in base
+    restored = scoped.replace(scope, "").replace(items_scoped, items_base)
+    assert restored.replace(close_scoped, close_base) == base
+    with pytest.raises(ValueError, match="go together"):
         trajectory_sql.logical_text_predicate(
             side,
             lambda e: f"{e} = 'x'",
             project_sql="project_id = %(p)s",
-            span_scope_sql="trace_id IN %(t)s",
+            span_scope_sql=TRACE_SCOPE,
         )
 
 

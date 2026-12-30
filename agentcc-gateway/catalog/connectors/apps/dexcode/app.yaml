@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dexcode
+version: 1.0.0
+name: DexCode
+description: Read your organisation's coding-agent work, and start, steer and approve it, from your own agent.
+vendor:
+  name: DexCode
+  domains:
+  - dexcode.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dexcode.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dexcode.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

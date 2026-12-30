@@ -30,10 +30,11 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import SessionHistory from "src/sections/projects/TracesDrawer/SessionHistory";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
-import { canonicalKeys, formatMs } from "src/utils/utils";
+import { formatMs } from "src/utils/utils";
 import { replayBlockPropsForUrl } from "src/utils/replay-block";
 import SpanTreeTimeline from "src/components/traceDetail/SpanTreeTimeline";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import LeftPanelSplit from "src/components/traceDetail/TraceLeftPanel";
 import DrawerToolbar, {
   ToolbarPill,
@@ -186,6 +187,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useGetTraceDetail(traceId, {
     projectId: pinnedProjectId,
+    acceptPartial: true,
   });
   const projectId = data?.trace?.project || pinnedProjectId;
   const sessionId = data?.trace?.session;
@@ -467,6 +469,8 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
         onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
         onResetView={handleResetView}
       />
+
+      <PartialTraceNotice trace={data} traceId={traceId} spanId={spanId} />
 
       {/* Body: Imagine view OR trace tree / timeline + span detail */}
       <Box
@@ -1179,10 +1183,7 @@ function DatasetRowContent({ content }) {
   const fieldTypes = content?.field_types || {};
   const datasetName = content?.dataset_name;
   const rowOrder = content?.row_order;
-  // canonicalKeys strips legacy camelCase aliases
-  // adds next to any user-authored snake_case column names so a column
-  // like `user_email` doesn't render twice in the annotation panel.
-  const keys = canonicalKeys(fields);
+  const keys = Object.keys(fields);
   const hasAnyData = keys.length > 0;
 
   return (

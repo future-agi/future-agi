@@ -1059,6 +1059,12 @@ class TestSave:
         )
         assert row.number == number == max(_members(s1).values()) + 1
         assert _members(suite)[EXTRA_KEY] == number
+        identities = HarnessSuiteMember.no_workspace_objects.values_list(
+            "scenario_key", "scenario_id"
+        )
+        assert set(identities.filter(suite_version=s1)) == set(
+            identities.filter(suite_version=suite).exclude(scenario_key=EXTRA_KEY)
+        )
         assert [
             one["name"]
             for one in HostedHarnessStageOutput.no_workspace_objects.get(
@@ -2257,6 +2263,27 @@ class TestExtend:
         assert "scenario_extend" not in environment.payload["metadata"]
         assert environment.scenario_count == 2
         assert response.json()["job"]["job_id"] == str(environment.id)
+
+    def test_extend_without_an_authoring_snapshot_is_still_refused(
+        self, user, workspace, storage, auth_client
+    ):
+        """Only a composition's builder works without a snapshot; a versioned
+        environment that lost its own has no workspace for the chat to restore."""
+        environment = _built(user, workspace, "d-extend-no-snapshot")
+        environment.payload["metadata"].pop("authoring_object_key", None)
+        environment.save(update_fields=["payload"])
+        assert drafts.drafts_apply(environment)
+        with patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
+        ):
+            response = self._extend(auth_client, environment)
+
+        assert response.status_code == 409
+        assert response.json()["error"] == "extend_authoring_snapshot_missing"
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=environment, role="user"
+        ).exists()
 
     @pytest.mark.requires_ee
     def test_a_rerun_extend_at_the_plan_limit_saves_nothing(

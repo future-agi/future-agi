@@ -59,6 +59,7 @@ func TestOrgRuleFiltersRouteAlertsToTheirChannel(t *testing.T) {
 	// the billing key.
 	p.ProcessResponse(context.Background(), routedRequest("org-a", "checkout-prod", "checkout",
 		&models.APIError{Status: 403, Code: "model_not_allowed", Message: "refused"}))
+	settle(t, p)
 	if n, m := len(checkout.Bodies()), len(billing.Bodies()); n != 0 || m != 0 {
 		t.Fatalf("a checkout 403 sent %d checkout and %d billing alerts, want 0 and 0", n, m)
 	}
@@ -66,6 +67,7 @@ func TestOrgRuleFiltersRouteAlertsToTheirChannel(t *testing.T) {
 	// A provider's own 500 is the provider class, not 5xx.
 	p.ProcessResponse(context.Background(), routedRequest("org-a", "checkout-prod", "checkout",
 		&models.APIError{Status: 500, ProviderStatus: 500, Message: "upstream"}))
+	settle(t, p)
 	if n := len(checkout.Bodies()); n != 0 {
 		t.Fatalf("a provider error sent %d checkout 5xx alerts, want 0", n)
 	}
@@ -73,6 +75,7 @@ func TestOrgRuleFiltersRouteAlertsToTheirChannel(t *testing.T) {
 	// A checkout 5xx reaches the checkout channel only.
 	p.ProcessResponse(context.Background(), routedRequest("org-a", "checkout-prod", "checkout",
 		&models.APIError{Status: 500, Code: "internal_error", Message: "boom"}))
+	settle(t, p)
 	bodies := checkout.Bodies()
 	if len(bodies) != 1 || len(billing.Bodies()) != 0 {
 		t.Fatalf("a checkout 500 sent %d checkout and %d billing alerts, want 1 and 0", len(bodies), len(billing.Bodies()))
@@ -91,6 +94,7 @@ func TestOrgRuleFiltersRouteAlertsToTheirChannel(t *testing.T) {
 	// checkout rule, with its 0s cooldown and its error still in the window,
 	// fires again on this evaluation; its channel is not the billing one.)
 	p.ProcessResponse(context.Background(), routedRequest("org-a", "billing-prod", "", nil))
+	settle(t, p)
 	if m := len(billing.Bodies()); m != 1 {
 		t.Fatalf("a billing request sent %d billing alerts, want 1", m)
 	}

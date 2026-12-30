@@ -42,7 +42,7 @@ func TestInspectionProjectionCannotHideFromLaterKeyBlock(t *testing.T) {
 				if result.Action != pipeline.ShortCircuit || result.Error == nil {
 					t.Fatalf("projection rewrite hid violation: %+v", result)
 				}
-				if got := string(rc.SelectedGuardrailRequest.Messages[0].Content); got != `"secret"` {
+				if got := string(rc.SelectedGuardrailRequest().Messages[0].Content); got != `"secret"` {
 					t.Fatalf("selected original changed: %s", got)
 				}
 				wantLegacy := `"secret"`

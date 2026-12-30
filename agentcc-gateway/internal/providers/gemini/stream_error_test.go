@@ -94,7 +94,7 @@ func TestStreamChatCompletion_ChunkEventData(t *testing.T) {
 	const body = ": heartbeat\n\n" +
 		`data:{"candidates":[{"content":{"parts":[{"text":"one"}]}}]}` + "\n\n" +
 		`data: {"candidates":` + "\r\nid: 2\r\n" +
-		`data:[{"content":{"parts":[{"text":"two"}]}}]}`
+		`data:[{"content":{"parts":[{"text":"two"}]},"finishReason":"STOP"}]}`
 	chunks, err := readChatStream(t, body)
 	if err != nil || len(chunks) != 2 {
 		t.Fatalf("expected two chunks through EOF, got %d, error %v", len(chunks), err)
@@ -109,9 +109,9 @@ func TestStreamChatCompletion_ChunkEventData(t *testing.T) {
 
 func TestStreamChatCompletion_EventDataLimit(t *testing.T) {
 	// Both fields fit individually. Their joining newline exceeds the limit.
-	field := "data:" + strings.Repeat("x", 1<<19) + "\n"
+	field := "data:" + strings.Repeat("x", maxStreamData/2) + "\n"
 	chunks, err := readChatStream(t, field+field+"\n")
-	if err == nil || !strings.Contains(err.Error(), "exceeds 1 MiB") || len(chunks) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "exceeds 32 MiB") || len(chunks) != 0 {
 		t.Fatalf("expected a size error and no chunks, got %v and %d chunks", err, len(chunks))
 	}
 }

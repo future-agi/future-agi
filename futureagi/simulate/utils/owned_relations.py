@@ -163,7 +163,7 @@ def owned_scenarios(*, organization_id, workspace_id):
 
 
 def owned_call_scenario_map(call_ids, *, caller_tenant=None):
-    """Project scenario id/name for a batch without hydrating scenario objects.
+    """Project scenario id/name for a batch.
 
     The call's own run organization is always the ownership floor. Public readers
     must authorize roots first, then supply (organization_id, workspace_id). Their
@@ -175,6 +175,13 @@ def owned_call_scenario_map(call_ids, *, caller_tenant=None):
     permission to follow a raw scenario FK. Historical same-tenant scenarios
     remain readable; no FK changes.
     """
+    from simulate.services.run_results_v3 import (
+        CALL_ROW_METADATA_KEYS,
+        CALL_ROW_SCENARIO_FIELDS,
+        call_scenario_names,
+    )
+    from simulate.services.run_results_v3_page import JsonbKeySubset
+
     if not call_ids:
         return {}
     run_organization = F("test_execution__run_test__organization_id")
@@ -211,11 +218,18 @@ def owned_call_scenario_map(call_ids, *, caller_tenant=None):
         | (Q(scenario__workspace_id__isnull=True) & default_run)
         | (Q(test_execution__run_test__workspace_id__isnull=True) & default_scenario)
     )
-    return {
-        str(call_id): {"id": str(scenario_id), "name": name}
-        for call_id, scenario_id, name in calls.values_list(
-            "pk", "scenario_id", "scenario__name"
+    rows = list(
+        calls.select_related("scenario")
+        .only(
+            "test_execution_id",
+            *(f"scenario__{field}" for field in CALL_ROW_SCENARIO_FIELDS),
         )
+        .annotate(row_metadata=JsonbKeySubset("call_metadata", CALL_ROW_METADATA_KEYS))
+    )
+    names = call_scenario_names(rows)
+    return {
+        str(call.pk): {"id": str(call.scenario_id), "name": names[str(call.pk)]}
+        for call in rows
     }
 
 

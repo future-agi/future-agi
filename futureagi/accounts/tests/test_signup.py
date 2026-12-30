@@ -2036,12 +2036,18 @@ class TestResetRowsNeverSignIn:
     def test_a_cached_reset_row_is_refused_and_keeps_its_expiry(self, api_client, user):
         from django.core.cache import cache
 
+        from accounts.authentication import access_token_cache_digest
+
         reset_row = self._marked_reset_row(user)
         used_before = reset_row.last_used_at
         token: str = self._purpose_less(user, reset_row)
         cache.set(
             f"access_token_{reset_row.id}",
-            {"token": token, "user": user, "non_saml_v1": True},
+            {
+                "token_digest": access_token_cache_digest(token),
+                "user": user,
+                "non_saml_v1": True,
+            },
             timeout=60,
         )
 

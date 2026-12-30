@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from collections.abc import Callable
 
@@ -5,9 +6,11 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import (
@@ -30,17 +33,25 @@ from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
+from tracer.models.topics import Topic
 from tracer.serializers.dataset import (
     AddToExistingDatasetObserveSerializer,
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
+from tracer.services.bulk_export_topic import (
+    TopicFilterUnavailable,
+    TopicOverCap,
+    resolve_topic_filter_within_cap,
+    topic_too_large_message,
+)
 from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     ReadDeadlineExceeded,
+    is_clickhouse_query_size_error,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -52,6 +63,17 @@ from tracer.services.dataset_sources import (
     DatasetSourceResponseSerializer,
     preview_sources,
     validate_import_mapping,
+)
+from tracer.services.topics.loop import (
+    TOPIC_KEY,
+    open_topic,
+    topic_datasets,
+    topic_ids,
+    topic_reference,
+)
+from tracer.services.topics.observe_filter import (
+    TRACE_LIST_MAX_IDS,
+    window_from_filters,
 )
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -93,10 +115,16 @@ _FILTERED_SELECT_ALL_MAX_PAGES = 10
 _FILTERED_SELECT_ALL_WALL_MS = getattr(
     settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000
 )
+# Reserve a third of the select-all wall for the root-id lookup phase.
+_FILTERED_SELECT_ALL_ROOT_RESERVE_MS = _FILTERED_SELECT_ALL_WALL_MS // 3
 # Trace ids per ClickHouse root-span lookup.
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
 # One answer for a session that is missing, deleted or outside the project.
 _SESSIONS_NOT_FOUND = "Some selected sessions could not be found."
+_MIXED_PROJECT_SELECTION = (
+    "The selected rows belong to more than one project. "
+    "Pick rows from one project and try again."
+)
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -118,6 +146,33 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = queryset.filter(name__icontains=name)
 
         return queryset
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        organization = _request_organization(request)
+        workspace = _request_workspace(request)
+        if workspace is None and not self._no_workspace_read_allowed(request):
+            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+        try:
+            dataset = create_new_dataset(
+                serializer.validated_data["name"],
+                organization,
+                workspace,
+                str(request.user.id),
+            )
+        except DatasetLimitCheckFailed:
+            return dataset_limit_check_failed_response()
+        except DatasetLimitReached as reached:
+            if send_dataset_limit_alert is not None:
+                send_dataset_limit_alert(organization, reached.limit)
+            return dataset_limit_reached_response()
+        except ValueError as e:
+            return self._gm.bad_request(str(e))
+        data = self.get_serializer(dataset).data
+        return Response(
+            data, status=status.HTTP_201_CREATED, headers=self.get_success_headers(data)
+        )
 
     def _export_scope(self, request, organization, workspace):
         """The scope the export worker re-checks before it writes, or None when
@@ -168,18 +223,27 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             new_dataset_name = serializer.validated_data.get("new_dataset_name")
             select_all = serializer.validated_data.get("select_all", False)
             filters = serializer.validated_data.get("filters")
+            list_topic = serializer.validated_data.get("list_topic")
             project = serializer.validated_data.get("project")
             bulk_sync = serializer.validated_data.get("bulk_sync", False)
             source_kind = serializer.validated_data.get("source_kind")
 
             if bulk_sync:
                 validate_import_mapping(mapping_config, new_columns=True)
+            if not select_all:
+                _check_selection_size(trace_ids)
+                _check_selection_size(span_ids)
 
             org = _request_organization(request)
             workspace = _request_workspace(request)
             scope = self._export_scope(request, org, workspace)
             if scope is None:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+            read_deadline = (
+                ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+                if trace_ids and not select_all
+                else None
+            )
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
                     trace_ids,
@@ -187,6 +251,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     org,
                     workspace,
                     session_ids=session_ids,
+                    deadline=read_deadline,
                 )
 
             if not project:
@@ -200,6 +265,11 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             ).exists():
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+            source = serializer.validated_data.get("topic")
+            topic = open_topic(project, source["topic_id"]) if source else None
+            if source and topic is None:
+                raise ValueError("This topic is gone. Reload its page.")
+
             span_id_list = _resolve_selected_span_ids(
                 request,
                 project,
@@ -208,19 +278,51 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 span_ids=span_ids,
                 session_ids=session_ids,
                 filters=filters,
+                list_topic=list_topic,
                 raw_span_ids_for_bulk=bulk_sync,
+                deadline=read_deadline,
             )
-            if bulk_sync and not span_id_list:
-                raise ValueError(SPANS_UNAVAILABLE)
+            if not span_id_list:
+                _assert_dataset_creation_allowed(org)
+                raise ValueError(
+                    SPANS_UNAVAILABLE if bulk_sync else "No rows match the selection."
+                )
 
             with transaction.atomic():
+                metadata = None
+                if topic is not None:
+                    made = _locked_topic_dataset(topic, workspace)
+                    if made is not None:
+                        return self._gm.success_response(
+                            {
+                                "dataset_id": str(made.id),
+                                "dataset_name": made.name,
+                                "status": "existing",
+                                "message": "This topic already has a dataset.",
+                            }
+                        )
+                    # Two topics may share a name, and so what their datasets
+                    # are called.
+                    new_dataset_name = _free_dataset_name(
+                        new_dataset_name, org, workspace
+                    )
+                    metadata = {
+                        TOPIC_KEY: topic_reference(
+                            topic,
+                            filters=source["filters"],
+                            rows=len(span_id_list),
+                        )
+                    }
                 dataset = create_new_dataset(
                     new_dataset_name,
                     org,
                     workspace,
                     str(request.user.id),
+                    metadata=metadata,
                 )
-                column_span_mapping = create_new_columns(dataset, mapping_config)
+                column_span_mapping = create_new_columns(
+                    dataset, mapping_config, input_field="input" if topic else None
+                )
 
                 if bulk_sync:
                     bulk_result = import_spans_bulk(
@@ -308,6 +410,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dataset_id = serializer.validated_data.get("dataset_id")
             select_all = serializer.validated_data.get("select_all", False)
             filters = serializer.validated_data.get("filters")
+            list_topic = serializer.validated_data.get("list_topic")
             project = serializer.validated_data.get("project")
             bulk_sync = serializer.validated_data.get("bulk_sync", False)
             source_kind = serializer.validated_data.get("source_kind")
@@ -319,6 +422,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     validate_import_mapping(mapping_config, new_columns=False)
                 if new_mapping_config:
                     validate_import_mapping(new_mapping_config, new_columns=True)
+            if not select_all:
+                _check_selection_size(trace_ids)
+                _check_selection_size(span_ids)
 
             org = _request_organization(request)
             workspace = _request_workspace(request)
@@ -346,6 +452,11 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             ):
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+            read_deadline = (
+                ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+                if trace_ids and not select_all
+                else None
+            )
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
                     trace_ids,
@@ -353,6 +464,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     org,
                     workspace,
                     session_ids=session_ids,
+                    deadline=read_deadline,
                 )
                 if not project:
                     raise ValueError("Project id cannot be null")
@@ -365,10 +477,14 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 span_ids=span_ids,
                 session_ids=session_ids,
                 filters=filters,
+                list_topic=list_topic,
                 raw_span_ids_for_bulk=bulk_sync,
+                deadline=read_deadline,
             )
-            if bulk_sync and not span_id_list:
-                raise ValueError(SPANS_UNAVAILABLE)
+            if not span_id_list:
+                raise ValueError(
+                    SPANS_UNAVAILABLE if bulk_sync else "No rows match the selection."
+                )
 
             with transaction.atomic():
                 columns_to_span_fields = []
@@ -512,14 +628,23 @@ def _resolve_selected_span_ids(
     span_ids=None,
     session_ids=None,
     filters=None,
+    list_topic: str | None = None,
     raw_span_ids_for_bulk=False,
+    deadline=None,
 ):
     if select_all:
         return _span_ids_for_select_all(
-            request, project, trace_ids, span_ids, filters=filters
+            request,
+            project,
+            trace_ids,
+            span_ids,
+            filters=filters,
+            list_topic=list_topic,
         )
     if trace_ids and len(trace_ids) > 0:
-        return _root_span_ids_for_trace_ids(request, trace_ids, project_id=project)
+        return _root_span_ids_for_trace_ids(
+            request, trace_ids, project_id=project, deadline=deadline
+        )
     if span_ids and len(span_ids) > 0:
         if raw_span_ids_for_bulk:
             return [str(span_id) for span_id in span_ids]
@@ -534,19 +659,76 @@ def _resolve_selected_span_ids(
     raise ValueError("No trace or span ids provided")
 
 
+def _check_selection_size(ids):
+    """Refuse an explicit id list past the row ceiling of a select-all."""
+    if len(ids or ()) > _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES:
+        raise ValueError(
+            "The selection is too large to add at once. Select fewer rows and "
+            "try again."
+        )
+
+
+class SelectionReadTooSlow(ValueError):
+    """Raised when a bounded ClickHouse root-id read exhausts its budget."""
+
+
+def _bounded_root_id_rows(trace_ids, *, project_id=None, org_id=None, deadline=None):
+    """Read ``(root_span_id, project_id)`` rows for ``trace_ids`` in bounded
+    chunks under ``deadline``, mapping read-budget errors to
+    ``SelectionReadTooSlow``."""
+    ids = sorted({str(trace_id) for trace_id in trace_ids})
+    if not ids:
+        return []
+    effective_deadline = deadline or ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    rows: list[tuple[str, str | None]] = []
+    try:
+        with get_reader() as reader:
+            for start in range(0, len(ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
+                chunk = ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
+                rows.extend(
+                    reader.all_root_ids_by_trace_ids(
+                        chunk,
+                        project_id=project_id,
+                        org_id=org_id,
+                        deadline=effective_deadline,
+                    )
+                )
+    except Exception as exc:  # noqa: BLE001
+        if not is_read_budget_error(exc):
+            raise
+        logger.warning(
+            "dataset_trace_root_ids_over_budget",
+            project_id=str(project_id) if project_id else None,
+            trace_count=len(ids),
+            error_type=type(exc).__name__,
+        )
+        raise SelectionReadTooSlow(
+            "The selection took too long to read. Pick fewer traces and try again."
+        ) from exc
+    return rows
+
+
 def _project_id_from_selected_ids(
-    trace_ids, span_ids, organization, workspace, *, session_ids=None
+    trace_ids,
+    span_ids,
+    organization,
+    workspace,
+    *,
+    session_ids=None,
+    deadline=None,
 ):
     if organization is None:
         return None
     if trace_ids:
-        with get_reader() as reader:
-            spans = reader.roots_by_trace_ids(
-                [str(trace_id) for trace_id in trace_ids],
-                org_id=str(organization.id),
-            )
-        return _first_allowed_project_id(
-            [span.project_id for span in spans], organization, workspace
+        rows = _bounded_root_id_rows(
+            trace_ids,
+            org_id=str(organization.id),
+            deadline=deadline,
+        )
+        return _single_allowed_project_id(
+            [project_id for _span_id, project_id in rows],
+            organization,
+            workspace,
         )
 
     if span_ids:
@@ -558,7 +740,7 @@ def _project_id_from_selected_ids(
                 dedup_via_limit_by=True,
                 columns=["project_id"],
             )
-        return _first_allowed_project_id(
+        return _single_allowed_project_id(
             [
                 span["project_id"] if isinstance(span, dict) else span.project_id
                 for span in spans
@@ -584,19 +766,11 @@ def _project_id_from_selected_ids(
     return None
 
 
-def _first_allowed_project_id(project_ids, organization, workspace):
-    ids = [str(project_id) for project_id in project_ids if project_id]
-    if not ids:
-        return None
-    return (
-        Project.no_workspace_objects.filter(
-            workspace_scope_q("workspace", workspace, organization),
-            id__in=ids,
-            organization=organization,
-        )
-        .values_list("id", flat=True)
-        .first()
-    )
+def _single_allowed_project_id(project_ids, organization, workspace):
+    allowed = _allowed_project_id_strings(project_ids, organization, workspace)
+    if len(allowed) > 1:
+        raise ValueError(_MIXED_PROJECT_SELECTION)
+    return next(iter(allowed), None)
 
 
 def _allowed_project_id_strings(project_ids, organization, workspace):
@@ -613,32 +787,29 @@ def _allowed_project_id_strings(project_ids, organization, workspace):
     }
 
 
-def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None):
+def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None, *, deadline=None):
     trace_id_list = [str(trace_id) for trace_id in trace_ids or []]
     if not trace_id_list:
         return []
 
     org = _request_organization(request)
     workspace = _request_workspace(request)
-    with get_reader() as reader:
-        ch_spans = reader.roots_by_trace_ids(
-            trace_id_list,
-            project_id=str(project_id) if project_id else None,
-            org_id=None if project_id else str(org.id),
-        )
+    roots = _bounded_root_id_rows(
+        trace_id_list,
+        project_id=str(project_id) if project_id else None,
+        org_id=None if project_id else str(org.id),
+        deadline=deadline,
+    )
 
     if not project_id:
         allowed_project_ids = _allowed_project_id_strings(
-            [span.project_id for span in ch_spans], org, workspace
+            {root_project_id for _root_id, root_project_id in roots if root_project_id},
+            org,
+            workspace,
         )
-        ch_spans = [
-            span for span in ch_spans if str(span.project_id) in allowed_project_ids
-        ]
+        roots = [root for root in roots if root[1] and root[1] in allowed_project_ids]
 
-    if ch_spans:
-        return [str(span.id) for span in ch_spans]
-
-    return []
+    return [root_id for root_id, _root_project_id in roots]
 
 
 def _span_ids_for_span_ids(request, span_ids, project_id=None):
@@ -775,48 +946,111 @@ def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
     return span_id_list
 
 
-def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=None):
+def _span_ids_for_select_all(
+    request,
+    project_id,
+    trace_ids,
+    span_ids,
+    filters=None,
+    list_topic: str | None = None,
+):
     if not project_id:
         return []
 
     if filters is not None:
         return _span_ids_for_filtered_select_all(
-            request, project_id, filters, trace_ids, span_ids
+            request, project_id, filters, trace_ids, span_ids, list_topic=list_topic
         )
 
     # Legacy payload without ``filters``: every live row in the project minus
     # the exclusions. The grid always sends its filters now, because this path
     # ignores the time window and filters the user's count was taken under.
+    # It keeps the row ceiling and the wall of a filtered select-all. The LIMIT
+    # bounds the ids held here, not the scan, so the server stops that itself.
     org = _request_organization(request)
-    with get_reader() as reader:
-        if trace_ids is not None:
-            ch_span_ids = reader.root_ids_by_project(
-                str(project_id),
-                org_id=str(org.id),
-                exclude_trace_ids=[str(trace_id) for trace_id in trace_ids],
-            )
-        elif span_ids is not None:
-            ch_span_ids = reader.ids_by_project(
-                str(project_id),
-                org_id=str(org.id),
-                exclude_ids=[str(span_id) for span_id in span_ids],
-            )
-        else:
-            ch_span_ids = []
+    row_ceiling = _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES
+    try:
+        with reader_with_server_cap(_FILTERED_SELECT_ALL_WALL_MS, get_reader) as reader:
+            if trace_ids is not None:
+                ch_span_ids = reader.root_ids_by_project(
+                    str(project_id),
+                    org_id=str(org.id),
+                    exclude_trace_ids=[str(trace_id) for trace_id in trace_ids],
+                    limit=row_ceiling + 1,
+                )
+            elif span_ids is not None:
+                ch_span_ids = reader.ids_by_project(
+                    str(project_id),
+                    org_id=str(org.id),
+                    exclude_ids=[str(span_id) for span_id in span_ids],
+                    limit=row_ceiling + 1,
+                )
+            else:
+                ch_span_ids = []
+    except Exception as exc:
+        if is_clickhouse_query_size_error(exc):
+            raise ValueError(
+                "Too many rows are excluded from the selection. Send filters "
+                "that leave them out and try again."
+            ) from exc
+        if not is_read_budget_error(exc):
+            raise
+        logger.warning(
+            "dataset_select_all_read_over_budget",
+            project_id=str(project_id),
+            error_type=type(exc).__name__,
+        )
+        raise ValueError(
+            "The selection took too long to read. Send filters with a time "
+            "range and try again."
+        ) from exc
+    if len(ch_span_ids) > row_ceiling:
+        raise ValueError(
+            "The selection is too large to add at once. Send filters with a "
+            "time range and try again."
+        )
 
     return ch_span_ids
 
 
+def _list_topic_entries(
+    request, project_id, list_topic: str, filters: list[dict]
+) -> list[dict]:
+    """The id-list filter the Trace list appends for its ``topic``: the same
+    window and cap, so the selection holds the traces the grid counted.
+    With Topics off the list ignores its topic, so the selection does too."""
+    from tracer.services.topics.gate import topics_enabled
+
+    if not topics_enabled(request):
+        return []
+    try:
+        return resolve_topic_filter_within_cap(
+            request,
+            str(project_id),
+            list_topic,
+            window_from_filters(filters),
+            TRACE_LIST_MAX_IDS,
+        )
+    except TopicOverCap as exc:
+        raise ValueError(
+            topic_too_large_message(exc.cap, where="list's window", retry="try again")
+        ) from exc
+    except TopicFilterUnavailable as exc:
+        raise ValueError("This topic is not available for this selection.") from exc
+
+
 def _span_ids_for_filtered_select_all(
-    request, project_id, filters, trace_ids, span_ids
+    request, project_id, filters, trace_ids, span_ids, list_topic: str | None = None
 ):
     """Resolve a grid select-all to exactly the rows the grid counted.
 
     ``filters`` is the grid's own list filter payload (time window included);
-    ``trace_ids`` / ``span_ids`` carry the rows deselected under select-all.
-    Trace selections resolve to one root span per trace, so a trace becomes
-    one dataset row. Every page shares one request wall; an empty result is
-    refused here, before the caller creates a dataset.
+    ``list_topic`` is the Trace list's topic, resolved once so every page
+    reads the same ids. ``trace_ids`` / ``span_ids`` carry the rows
+    deselected under select-all. Trace selections resolve to one root span
+    per trace, so a trace becomes one dataset row. Every page shares one
+    request wall; an empty result is refused here, before the caller creates
+    a dataset.
     """
     from model_hub.services.bulk_selection import (
         BulkSelectionAmbiguousIdentity,
@@ -835,6 +1069,11 @@ def _span_ids_for_filtered_select_all(
         exclude_ids = {str(span_id) for span_id in span_ids}
     else:
         raise ValueError("No trace or span ids provided")
+    if list_topic:
+        filters = [
+            *filters,
+            *_list_topic_entries(request, project_id, list_topic, filters),
+        ]
 
     selected_ids: list[str] = []
     seen: set[str] = set()
@@ -843,6 +1082,14 @@ def _span_ids_for_filtered_select_all(
     # page size. Running out of pages is only "too large" when none did.
     every_page_full = True
     deadline = ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    resolve_wall_ms = (
+        _FILTERED_SELECT_ALL_WALL_MS - _FILTERED_SELECT_ALL_ROOT_RESERVE_MS
+    )
+    resolve_deadline = (
+        dataclasses.replace(deadline, total_ms=resolve_wall_ms)
+        if trace_ids is not None
+        else deadline
+    )
     try:
         for _page in range(_FILTERED_SELECT_ALL_MAX_PAGES):
             result = resolver(
@@ -855,7 +1102,7 @@ def _span_ids_for_filtered_select_all(
                 user=request.user,
                 cursor=cursor,
                 resumable=True,
-                deadline=deadline,
+                deadline=resolve_deadline,
             )
             for raw_id in result.ids:
                 selected_id = str(raw_id)
@@ -903,7 +1150,24 @@ def _span_ids_for_filtered_select_all(
         ) from exc
 
     if trace_ids is not None:
-        span_id_list = _first_root_span_id_per_trace(selected_ids, project_id)
+        try:
+            span_id_list = _first_root_span_id_per_trace(
+                selected_ids, project_id, deadline=deadline
+            )
+        except Exception as exc:  # noqa: BLE001
+            if not is_read_budget_error(exc):
+                raise
+            logger.warning(
+                "dataset_select_all_root_ids_over_budget",
+                project_id=str(project_id),
+                trace_count=len(selected_ids),
+                wall_ms=_FILTERED_SELECT_ALL_WALL_MS,
+                error_type=type(exc).__name__,
+            )
+            raise ValueError(
+                "The selection took too long to read. Narrow the filters or the "
+                "time range and try again."
+            ) from exc
     else:
         span_id_list = selected_ids
     if not span_id_list:
@@ -911,24 +1175,65 @@ def _span_ids_for_filtered_select_all(
     return span_id_list
 
 
-def _first_root_span_id_per_trace(trace_ids, project_id):
+def _first_root_span_id_per_trace(trace_ids, project_id, deadline=None):
     """Return one root span id per trace, in ``trace_ids`` order.
 
     A trace with several parentless spans still yields a single row; the
-    earliest root wins (``roots_by_trace_ids`` orders by start_time, id).
+    earliest root wins (``root_ids_by_trace_ids`` orders by start_time, id).
     """
     root_by_trace: dict[str, str] = {}
     with get_reader() as reader:
         for start in range(0, len(trace_ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
             chunk = trace_ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
-            for span in reader.roots_by_trace_ids(chunk, project_id=str(project_id)):
-                root_by_trace.setdefault(str(span.trace_id), str(span.id))
+            roots = reader.root_ids_by_trace_ids(
+                chunk, project_ids=[str(project_id)], deadline=deadline
+            )
+            for trace_id, (span_id, _pid) in roots.items():
+                root_by_trace.setdefault(trace_id, span_id)
     return [
         root_by_trace[trace_id] for trace_id in trace_ids if trace_id in root_by_trace
     ]
 
 
-def create_new_dataset(new_dataset_name, organization, workspace, user_id):
+def _assert_dataset_creation_allowed(organization):
+    if check_if_dataset_creation_is_allowed is not None:
+        # Observe creations are never SDK uploads, so the limit binds them.
+        check = check_if_dataset_creation_is_allowed(organization)
+        if check.outcome == DatasetLimitOutcome.UNVERIFIED:
+            raise DatasetLimitCheckFailed
+        if check.outcome == DatasetLimitOutcome.LIMIT_REACHED:
+            raise DatasetLimitReached(check.limit)
+
+
+def _locked_topic_dataset(topic, workspace):
+    """The dataset the topic already has, or None. Called inside the create
+    transaction, with the topic's row locked first, so two requests at once
+    take turns and the second finds what the first made."""
+    Topic._base_manager.select_for_update(no_key=True, of=("self",)).filter(
+        id=topic.id
+    ).first()
+    ids = topic_ids(topic.project, topic.id)
+    return topic_datasets(topic.project, ids, workspace=workspace).first()
+
+
+def _free_dataset_name(name, organization, workspace):
+    """``name``, or the first of "name (2)", "name (3)"… no dataset here has."""
+    taken = set(
+        Dataset.no_workspace_objects.filter(
+            workspace_scope_q("workspace", workspace, organization),
+            organization=organization,
+            name__startswith=name,
+        ).values_list("name", flat=True)
+    )
+    free, n = name, 2
+    while free in taken:
+        free, n = f"{name} ({n})", n + 1
+    return free
+
+
+def create_new_dataset(
+    new_dataset_name, organization, workspace, user_id, *, metadata=None
+):
     if Dataset.no_workspace_objects.filter(
         workspace_scope_q("workspace", workspace, organization),
         name=new_dataset_name,
@@ -937,13 +1242,7 @@ def create_new_dataset(new_dataset_name, organization, workspace, user_id):
     ).exists():
         raise ValueError(get_error_message("DATASET_EXIST_IN_ORG"))
 
-    if check_if_dataset_creation_is_allowed is not None:
-        # Observe creations are never SDK uploads, so the limit binds them.
-        check = check_if_dataset_creation_is_allowed(organization)
-        if check.outcome == DatasetLimitOutcome.UNVERIFIED:
-            raise DatasetLimitCheckFailed
-        if check.outcome == DatasetLimitOutcome.LIMIT_REACHED:
-            raise DatasetLimitReached(check.limit)
+    _assert_dataset_creation_allowed(organization)
 
     return Dataset.no_workspace_objects.create(
         id=uuid.uuid4(),
@@ -953,16 +1252,19 @@ def create_new_dataset(new_dataset_name, organization, workspace, user_id):
         model_type=ModelTypes.GENERATIVE_LLM.value,
         source=DatasetSourceChoices.OBSERVE.value,
         user_id=user_id,
+        metadata=metadata or {},
     )
 
 
-def create_new_columns(dataset, mapping_config):
+def create_new_columns(dataset, mapping_config, *, input_field=None):
+    """The mapped columns, made where the dataset has none of the name. One that
+    is read from ``input_field`` is marked as the dataset's input."""
     if not isinstance(mapping_config, list):
         raise ValueError("Mapping config must be a list")
 
     columns_to_create = []
     column_order = []
-    column_config = {}
+    column_config: dict[str, dict[str, bool | str | None]] = {}
     new_columns = []
     column_span_mapping = []
     column_span_mapping_dict = {}
@@ -996,6 +1298,8 @@ def create_new_columns(dataset, mapping_config):
             columns_to_create.append(column)
             column_order.append(str(column.id))
             column_config[str(column.id)] = {"is_visible": True, "is_frozen": None}
+            if input_field and span_col_name == input_field:
+                column_config[str(column.id)]["role"] = "input"
             column_span_mapping_dict[new_col_name] = span_col_name
 
     if len(columns_to_create) > 0:

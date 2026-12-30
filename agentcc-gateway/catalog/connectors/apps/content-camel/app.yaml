@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: content-camel
+version: 1.0.0
+name: Content Camel
+description: 'Find, share and track sales content from Claude or ChatGPT: search, prospect pages, who opened.'
+vendor:
+  name: Content Camel
+  domains:
+  - contentcamel.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.contentcamel.io/help/ai-assistants/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.contentcamel.io/help/ai-assistants/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

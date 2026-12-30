@@ -89,7 +89,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -113,11 +113,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -145,12 +141,21 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.Options = optionsFor(provider, models.PictureCall, req.Options, &req.LeftOut)
+	var left []string // of what the caller asked for
+
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := ip.CreateImage(ctx, rc.ImageRequest)
+		asked := rc.ImageRequest
+		resp, notSent, err := sendWithOptions(rc, provider, models.PictureCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
+			sent := *asked
+			sent.Options = asked.Options.Only(names)
+			return ip.CreateImage(ctx, &sent)
+		})
 		if err != nil {
 			return err
 		}
-		rc.ImageResponse = resp
+		recordServedBy(rc, provider)
+		rc.ImageResponse, left = resp, notSent
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
 		// cost plugin's price (implicitAttempt) all read it.
@@ -168,8 +173,16 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	events := rc.ImageRequest.Stream && len(rc.ImageResponse.Data) > 0
+	if rc.ImageRequest.Stream && !events {
+		nameLeftOut(rc, append(left, "stream")) // there is no picture to tell of
+	}
 	h.setAgentccHeaders(w, rc)
+	if events {
+		writeMediaEvents(w, imageEvents(rc.ImageResponse))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.ImageResponse)
+	writeAnswer(ctx, w, rc.ImageResponse)
 }

@@ -307,6 +307,7 @@ def test_server_scoped_oauth_client_requires_active_server_and_beats_group_in_re
         ),
         encoding="utf-8",
     )
+    clients_file.chmod(0o600)
     monkeypatch.setenv(oauth_clients.CLIENTS_FILE_ENV, str(clients_file))
 
     # 1. With no org client, resolves platform client from file

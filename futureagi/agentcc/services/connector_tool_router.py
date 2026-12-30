@@ -25,6 +25,9 @@ from typing import Any
 
 INDEX_PATH = Path(__file__).resolve().parent / "connector_parity_index.json.gz"
 CATALOG_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+CATALOG_BUNDLE_FALLBACK_PATH = (
     Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 )
 
@@ -54,19 +57,27 @@ def _load_catalog_honesty_stats(
     bundle_path: Path = CATALOG_BUNDLE_PATH,
 ) -> dict[str, Any]:
     """Compute honest connector tier, inline tool, and reachability counts from catalog.json."""
-    if not bundle_path.exists():
-        return {
-            "bundle_loaded": False,
-            "app_count": 0,
-            "provider_count": 0,
-            "verified_connector_count": 0,
-            "inline_tool_count": 0,
-            "app_tiers": {},
-            "app_has_host_selector": set(),
-            "rest_served_apps": set(),
-        }
+    target = bundle_path
+    if not target.exists():
+        if target == CATALOG_BUNDLE_PATH and CATALOG_BUNDLE_FALLBACK_PATH.exists():
+            target = CATALOG_BUNDLE_FALLBACK_PATH
+        else:
+            return {
+                "bundle_loaded": False,
+                "app_count": 0,
+                "provider_count": 0,
+                "verified_connector_count": 0,
+                "inline_tool_count": 0,
+                "app_tiers": {},
+                "app_has_host_selector": set(),
+                "rest_served_apps": set(),
+            }
     try:
-        raw = json.loads(bundle_path.read_text(encoding="utf-8"))
+        if target.suffix == ".gz":
+            with gzip.open(target, "rt", encoding="utf-8") as fh:
+                raw = json.load(fh)
+        else:
+            raw = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return {
             "bundle_loaded": False,
@@ -304,7 +315,7 @@ class ConnectorToolRouter:
                 or (bundle_loaded and not rest_served_apps)
             ):
                 # Fail closed if the catalog bundle could not be parsed, and never
-                # offer fabricated REST tools for vendor_mcp-only or unserved REST apps (OME-1433).
+                # offer fabricated REST tools for vendor_mcp-only or unserved REST apps.
                 indexed_tools: list[dict[str, Any]] = []
                 adapter_kind = "mcp-remote"
                 rest_runtime_served = False

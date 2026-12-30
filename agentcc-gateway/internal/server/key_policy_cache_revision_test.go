@@ -88,3 +88,35 @@ func TestOrgReloadCacheBypassFollowsTheServedRevision(t *testing.T) {
 		t.Fatalf("published replacement: status=%d cache=%q monitor=%d", after.Code, after.Header().Get("X-Agentcc-Cache"), monitored.Load())
 	}
 }
+
+// A key-policy change takes effect after the org-check build fails, while the
+// published org checks continue serving their prior revision.
+func TestKeyPolicyChangeAppliesAfterFailedOrgBuild(t *testing.T) {
+	initial := cacheGateSettings(map[string]interface{}{"expression": "request.user == 'never'"})
+	f := newCacheGateFixtureWith(t, initial, func(next guardrails.DynamicFactory) guardrails.DynamicFactory {
+		return func(name string, cfg map[string]interface{}) guardrails.Guardrail {
+			if cfg["fail"] == true {
+				panic("synthetic org build failure")
+			}
+			return next(name, cfg)
+		}
+	})
+	if first := f.send("selected", "allowed", ""); first.Code != http.StatusOK {
+		t.Fatalf("initial status=%d body=%s", first.Code, first.Body.String())
+	}
+
+	changed := cacheGateSettings(map[string]interface{}{"expression": "request.user == 'restricted'"})
+	f.setOrg(&tenant.OrgConfig{
+		Cache: &tenant.CacheConfig{Enabled: true},
+		Guardrails: &tenant.GuardrailConfig{
+			KeyPolicies: changed.KeyPolicies,
+			Checks: map[string]*tenant.GuardrailCheck{
+				"broken": {Enabled: true, Action: "warn", Config: map[string]interface{}{"fail": true}},
+			},
+		},
+	})
+	blocked := f.send("selected", "restricted", "")
+	if blocked.Code != http.StatusForbidden || f.upstream.served() != 1 || f.backend.gets.Load() != 0 {
+		t.Fatalf("failed-build key policy was not applied: status=%d upstream=%d cache_gets=%d body=%s", blocked.Code, f.upstream.served(), f.backend.gets.Load(), blocked.Body.String())
+	}
+}

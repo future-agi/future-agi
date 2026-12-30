@@ -26,6 +26,7 @@ var complexityKeywords = []string{
 	"analyze", "compare", "evaluate", "reason",
 	"step by step", "chain of thought", "think through",
 	"explain why", "prove", "derive", "synthesize", "critique",
+	"hard question", "difficult", "complex", "challenging", "debug", "architect",
 }
 
 // complexityTier is a sorted, compiled tier entry.
@@ -176,11 +177,11 @@ func ScoreComplexity(req *models.ChatCompletionRequest) int {
 
 func complexityScore(req *models.ChatCompletionRequest, weights map[string]float64) int {
 	var totalScore float64
-	totalScore += weights["token_count"] * float64(scoreTokenCount(req.Messages))
+	totalScore += weights["token_count"] * float64(scoreTokenCount(req.RequiredMessages()))
 	totalScore += weights["message_count"] * float64(scoreMessageCount(len(req.Messages)))
 	totalScore += weights["system_prompt_length"] * float64(scoreSystemPrompt(req.Messages))
 	totalScore += weights["tool_count"] * float64(scoreToolCount(len(req.Tools)))
-	totalScore += weights["multimodal"] * float64(scoreMultimodal(req.Messages))
+	totalScore += weights["multimodal"] * float64(scoreMultimodal(req.RequiredMessages()))
 	totalScore += weights["keyword_heuristics"] * float64(scoreKeywords(req.Messages))
 	totalScore += weights["structured_output"] * float64(scoreStructuredOutput(req))
 	totalScore += weights["max_tokens"] * float64(scoreMaxTokens(req.MaxTokens))
@@ -306,11 +307,11 @@ func scoreKeywords(messages []models.Message) int {
 }
 
 func scoreStructuredOutput(req *models.ChatCompletionRequest) int {
-	if req.ResponseFormat == nil {
+	format := req.RequiredFormat()
+	if format == nil {
 		return 0
 	}
-	// ResponseFormat is a struct with Type field.
-	switch req.ResponseFormat.Type {
+	switch format.Type {
 	case "json_schema":
 		return 70
 	case "json_object":

@@ -22,6 +22,11 @@ Callers drop ``omitted`` values exactly like withheld ones and keep the read
 complete: an unverified URL value is left out of the picker, detail snapshot,
 or breakdown, while every other value is still served, instead of failing the
 whole read with a 503, a 400, or an unpublishable snapshot.
+
+A lookup or evidence read that failed or ran out of time (not a read-only lane,
+which is a standing setting) also sets ``errored`` on the verdicts. Exact
+snapshot producers mark their payload degraded on ``errored`` so a transient
+failure is retried instead of being cached as a complete snapshot.
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline, is_time_limit_error
 
 if TYPE_CHECKING:
     from tracer.services.simulation_recordings import (
@@ -49,6 +54,15 @@ logger = structlog.get_logger(__name__)
 DEFAULT_URL_SOURCE_TRACES: int = 16
 # Fallback wall budget when a caller does not supply a ReadDeadline.
 DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
+# Widest time slice one source lookup scans when a caller walks its window.
+_URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
+# Share of what is left of a caller's deadline that one walk of more than one
+# slice may spend (split across the caller's lookups), and that each
+# whole-window attempt before it may spend; the rest stays for the caller's
+# later reads.
+_URL_SLICE_WALK_SHARE: float = 0.5
+# Memo key prefix for a window whose whole-window lookup already overran.
+_WINDOW_OVERRUN = "url_window_overrun"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -99,6 +113,10 @@ class UrlValueVerdicts:
     served: frozenset[str]
     withheld: frozenset[str]
     omitted: frozenset[str]
+    # True when a lookup or evidence read failed or ran out of time, so some
+    # ``omitted`` values were never checked (a retry may serve them). A value
+    # with no source trace, or a read-only lane refusal, leaves it False.
+    errored: bool = False
 
     @property
     def complete(self) -> bool:
@@ -129,9 +147,31 @@ def value_holds_a_url(value: Any) -> bool:
     return False
 
 
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _micros(moment: datetime) -> int:
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    return (aware - _EPOCH) // timedelta(microseconds=1)
+    return (_aware(moment) - _EPOCH) // timedelta(microseconds=1)
+
+
+def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Newest-first slices covering ``[start, end]``, each at most
+    ``_URL_SOURCE_SLICE`` wide, however long the window.
+
+    Bounds are inclusive at microsecond precision (as ``_source_traces`` binds
+    them), so each slice ends 1 µs before the newer one starts: the slices are
+    disjoint and leave no gap. A window no wider than one slice is returned
+    whole.
+    """
+    lower_bound, upper = _aware(start), _aware(end)
+    slices: list[tuple[datetime, datetime]] = []
+    while True:
+        lower = max(lower_bound, upper - _URL_SOURCE_SLICE)
+        slices.append((lower, upper))
+        if lower <= lower_bound:
+            return slices
+        upper = lower - timedelta(microseconds=1)
 
 
 def _source_batches(
@@ -307,6 +347,9 @@ def decide_url_values(
     memo: dict[Any, Any] | None = None,
     source_trace_limit: int = DEFAULT_URL_SOURCE_TRACES,
     value_to_attribute: Mapping[str, Any] | None = None,
+    slice_window: bool = False,
+    lookup_index: int = 0,
+    lookup_count: int = 1,
 ) -> UrlValueVerdicts:
     """Decide which URL-bearing ``values`` have a keeping source trace.
 
@@ -316,6 +359,35 @@ def decide_url_values(
       trace is withheld;
     - ``omitted`` values had no source trace found or could not be verified
       (``complete == False``); callers drop them like withheld values.
+
+    ``errored`` is True when a lookup or evidence read failed or ran out of
+    time; a read-only lane refusal (``TraceEvidenceLaneDeclined``) is a
+    standing setting and leaves it False.
+
+    With ``slice_window`` and both window bounds, the window is still looked
+    up with one statement first, on ``_URL_SLICE_WALK_SHARE`` of what is
+    left of the deadline (whatever ``lookup_count``) when the window is wider
+    than one slice. Only when
+    that statement overruns a per-query read cap (``is_cap_overrun``) or its
+    time limit (``is_time_limit_error``) is the window looked up again in
+    newest-first slices, and the overrun is kept in ``memo`` so a later call
+    for the same window and source walks at once (``_window_slices``:
+    one statement per slice, each at most ``_URL_SOURCE_SLICE`` wide whatever
+    the window length), so each statement scans a smaller range under the
+    same read caps. A value's source traces build up across slices in whole-window
+    order, up to ``source_trace_limit``, and a value stops being looked up
+    once decided. A slice that fails omits only the values still undecided.
+    When the caller passes ``deadline`` and the window spans more than one
+    slice, the slices run on their own budget of ``_URL_SLICE_WALK_SHARE`` of
+    what is left of it, so a long walk leaves time for the caller's later
+    reads; running that budget out omits the values still undecided and sets
+    ``errored``. A caller that runs ``lookup_count`` lookups on one deadline
+    passes each one's ``lookup_index`` so their walks split that budget
+    evenly instead of each taking the share of what the last one left. The
+    all-time pass stays on ``deadline``; when it overruns a read cap after
+    the window was walked, the values left are decided from the window
+    alone, without ``errored``. A single busy 24 h slice can still hit the
+    read caps.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -332,45 +404,150 @@ def decide_url_values(
     limit = max(1, int(source_trace_limit))
 
     passes: list[tuple[datetime | None, datetime | None]]
+    # Slices the whole-window pass (index 0) falls back to on an overrun.
+    fallback_slices: list[tuple[datetime, datetime]] = []
+    overrun_key: tuple[Any, ...] | None = None
     if window_start is not None or window_end is not None:
         passes = [(window_start, window_end)]
+        if slice_window and window_start is not None and window_end is not None:
+            slices = _window_slices(window_start, window_end)
+            if len(slices) > 1:
+                fallback_slices = slices
+                overrun_key = (
+                    _WINDOW_OVERRUN,
+                    projects,
+                    _micros(window_start),
+                    _micros(window_end),
+                    value_sql,
+                    held_sql,
+                    attribute_key,
+                    use_tag_array,
+                )
         if widen_on_miss:
             passes.append((None, None))
     else:
         passes = [(None, None)]
+    # Pass indexes of a multi-slice walk running on its own budget.
+    walk_passes = range(0)
+    # Index of the capped whole-window attempt that may fall back to slices.
+    whole_pass: int | None = None
+    if fallback_slices:
+        if active_memo.get(overrun_key):
+            # An earlier lookup of this window overran: walk it at once.
+            passes[0:1] = fallback_slices
+            if deadline is not None:
+                walk_passes = range(len(fallback_slices))
+        else:
+            whole_pass = 0
+    walk_share = _URL_SLICE_WALK_SHARE / max(
+        1.0, lookup_count - _URL_SLICE_WALK_SHARE * lookup_index
+    )
 
     served: set[str] = set()
     withheld_values: set[str] = set()
     omitted: set[str] = set()
+    errored = False
     todo: list[str] = list(unique_values)
+    # Carried across window slices; the all-time pass starts afresh.
+    acc: dict[str, list[TraceKey]] = {}
+    withheld: set[TraceKey] = set()
+    marked: set[TraceKey] = set()
+    walk_deadline: ReadDeadline | None = None
 
-    for pass_index, (pass_start, pass_end) in enumerate(passes):
-        if not todo:
-            break
+    pass_index = -1
+    while todo and pass_index + 1 < len(passes):
+        pass_index += 1
+        pass_start, pass_end = passes[pass_index]
         is_last_pass = pass_index == len(passes) - 1
+        window_state = (acc, withheld, marked)
+        if pass_start is None and pass_end is None:
+            acc, withheld, marked = {}, set(), set()
         try:
-            sources, resource_marked = _source_traces(
-                todo,
-                projects=projects,
-                value_sql=value_sql,
-                held_sql=held_sql,
-                attribute_key=attribute_key,
-                window_start=pass_start,
-                window_end=pass_end,
-                use_tag_array=use_tag_array,
-                limit=limit,
-                execute=execute,
-                deadline=active_deadline,
-            )
-            withheld = _withheld_traces(
-                sources,
+            pass_deadline = active_deadline
+            lookup_deadline = active_deadline
+            if pass_index in walk_passes:
+                if walk_deadline is None:
+                    walk_ms = active_deadline.remaining_ms() * walk_share
+                    walk_deadline = ReadDeadline.start(
+                        max(1, int(walk_ms)),
+                        enforce_on_server=active_deadline.enforce_on_server,
+                    )
+                pass_deadline = lookup_deadline = walk_deadline
+            elif pass_index == whole_pass:
+                whole_ms = active_deadline.remaining_ms() * _URL_SLICE_WALK_SHARE
+                lookup_deadline = ReadDeadline.start(
+                    max(1, int(whole_ms)),
+                    enforce_on_server=active_deadline.enforce_on_server,
+                )
+            try:
+                sources, resource_marked = _source_traces(
+                    todo,
+                    projects=projects,
+                    value_sql=value_sql,
+                    held_sql=held_sql,
+                    attribute_key=attribute_key,
+                    window_start=pass_start,
+                    window_end=pass_end,
+                    use_tag_array=use_tag_array,
+                    limit=limit,
+                    execute=execute,
+                    deadline=lookup_deadline,
+                )
+            except Exception as exc:
+                if pass_index == whole_pass and (
+                    recordings.is_cap_overrun(exc) or is_time_limit_error(exc)
+                ):
+                    # The whole window read too much or too long: walk it in
+                    # slices instead, and so do later lookups of this window.
+                    logger.info(
+                        "url_value_source_lookup_sliced",
+                        slices=len(fallback_slices),
+                        error_type=type(exc).__name__,
+                    )
+                    active_memo[overrun_key] = True
+                    passes[1:1] = fallback_slices
+                    if deadline is not None:
+                        walk_passes = range(1, 1 + len(fallback_slices))
+                    continue
+                if not (
+                    pass_index > 0
+                    and pass_start is None
+                    and pass_end is None
+                    and overrun_key is not None
+                    and active_memo.get(overrun_key)
+                    and recordings.is_cap_overrun(exc)
+                ):
+                    raise
+                # The window had to be walked, so the all-time read overran
+                # too: no wider verdict, decide from the window instead.
+                logger.info(
+                    "url_value_all_time_lookup_overran",
+                    values=len(todo),
+                    error_type=type(exc).__name__,
+                )
+                acc, withheld, marked = window_state
+                sources, resource_marked = {}, set()
+            # Keys append in returned order after those of newer slices; only
+            # keys new to a value are judged.
+            fresh: dict[str, list[TraceKey]] = {}
+            for value, found in sources.items():
+                keys = acc.setdefault(value, [])
+                for key in found:
+                    if len(keys) >= limit:
+                        break
+                    if key not in keys:
+                        keys.append(key)
+                        fresh.setdefault(value, []).append(key)
+            marked.update(resource_marked)
+            withheld |= _withheld_traces(
+                fresh,
                 attribute_key=attribute_key,
                 value_to_attribute=value_to_attribute,
                 organization=organization,
                 execute=execute,
-                deadline=active_deadline,
+                deadline=pass_deadline,
                 memo=active_memo,
-                resource_marked=resource_marked,
+                resource_marked=marked,
             )
         except Exception as exc:  # noqa: BLE001 - no verdict: values omitted
             logger.warning(
@@ -378,13 +555,14 @@ def decide_url_values(
                 values=len(todo),
                 error_type=type(exc).__name__,
             )
+            errored = not isinstance(exc, recordings.TraceEvidenceLaneDeclined)
             omitted.update(todo)
             todo = []
             break
 
         undecided: list[str] = []
         for value in todo:
-            keys = sources.get(value, [])
+            keys = acc.get(value, [])
             if any(key not in withheld for key in keys):
                 served.add(value)
             elif is_last_pass or len(keys) >= limit:
@@ -399,7 +577,10 @@ def decide_url_values(
     if todo:
         omitted.update(todo)
     return UrlValueVerdicts(
-        frozenset(served), frozenset(withheld_values), frozenset(omitted)
+        frozenset(served),
+        frozenset(withheld_values),
+        frozenset(omitted),
+        errored=errored,
     )
 
 

@@ -1,6 +1,10 @@
 import ipaddress
 import os
 import socket
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -9,12 +13,40 @@ import structlog
 from requests.utils import prepend_scheme_if_needed, select_proxy
 from urllib3.exceptions import LocationValueError
 
-from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    IPClass,
+    _DeadlineHTTPConnection,
+    classify_ip,
+    run_before_deadline,
+)
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
+# Lookups with a deadline have their own threads: names whose DNS never answers
+# must not hold up the process's other guarded fetches.
+_MAX_LOOKUPS = 16
+_RESOLVERS = ThreadPoolExecutor(_MAX_LOOKUPS, thread_name_prefix="outbound-resolver")
+_RESOLVER_SLOTS = threading.BoundedSemaphore(_MAX_LOOKUPS)
+
+BLOCKED_PORTS = {
+    22,
+    25,
+    2375,
+    2376,
+    2379,
+    3306,
+    5432,
+    6379,
+    9000,
+    9200,
+    11211,
+    27017,
+}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
+WEBHOOK_UNRESOLVABLE_URL_ERROR = (
+    "The host name of the webhook URL could not be resolved."
+)
 SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
@@ -58,6 +90,7 @@ def _checked_addresses(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> list[str]:
     """Resolve ``url``'s host once and return its addresses, all of them allowed.
 
@@ -65,7 +98,8 @@ def _checked_addresses(
     link-local, metadata, multicast and unspecified addresses always raise
     ``message``. Private/LAN addresses raise ``private_message`` (or
     ``message``) unless ``allow_private``. A host that does not resolve raises
-    ``message``, or returns no addresses when ``allow_unresolvable``.
+    ``unresolvable_message`` (or ``message``), or returns no addresses when
+    ``allow_unresolvable``.
     """
     parsed = urlparse(url)
     hostname = parsed.hostname
@@ -88,7 +122,7 @@ def _checked_addresses(
     except socket.gaierror:
         if allow_unresolvable:
             return []
-        raise exception_cls(message) from None
+        raise exception_cls(unresolvable_message or message) from None
 
     addresses: list[str] = []
     for _, _, _, _, sockaddr in resolved:
@@ -110,6 +144,7 @@ def _raise_if_unsafe_url(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> None:
     """Raise unless every address ``url``'s host resolves to may be called
     (see ``_checked_addresses``)."""
@@ -120,6 +155,7 @@ def _raise_if_unsafe_url(
         allow_private=allow_private,
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
+        unresolvable_message=unresolvable_message,
     )
 
 
@@ -130,6 +166,7 @@ def ensure_public_http_url(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> None:
     _raise_if_unsafe_url(
         url,
@@ -138,6 +175,7 @@ def ensure_public_http_url(
         allow_private=allow_private,
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
+        unresolvable_message=unresolvable_message,
     )
 
 
@@ -299,8 +337,21 @@ def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
     return urlparse(_normalised_proxy(proxy)).scheme.lower().startswith("socks")
 
 
+def look_up_before_deadline(
+    check: Callable[..., Any], args: tuple[Any, ...], deadline: float
+) -> Any:
+    """``check(*args)``, or TimeoutError at ``deadline`` (a time.monotonic value)."""
+    return run_before_deadline(
+        check, args, deadline, pool=_RESOLVERS, slots=_RESOLVER_SLOTS
+    )
+
+
 def build_ssrf_safe_session(
-    connect_error_message: str, *, allow_private: bool = False
+    connect_error_message: str,
+    *,
+    allow_private: bool = False,
+    deadline: float | None = None,
+    unresolvable_message: str | None = None,
 ) -> http_requests.Session:
     """A session that connects only to an address it has just checked.
 
@@ -316,6 +367,10 @@ def build_ssrf_safe_session(
     IP address, not the name), and a SOCKS proxy connects to it. A plain http
     URL is never handed to a forwarding proxy, which would look the name up
     itself: it connects directly, and a warning names the skipped proxy's host.
+
+    ``deadline`` (a time.monotonic value) ends every request of the session, its
+    lookups and redirect hops included. A request's own timeout does not: it
+    starts again with each byte that arrives.
     """
 
     class _PinnedAddressAdapter(http_requests.adapters.HTTPAdapter):
@@ -330,11 +385,18 @@ def build_ssrf_safe_session(
             )
             host_params: dict[str, Any] = dict(attributes[0])
             pool_kwargs: dict[str, Any] = dict(attributes[1])
-            addresses = _checked_addresses(
+            check = partial(
+                _checked_addresses,
                 request.url or "",
                 connect_error_message,
                 ConnectionError,
                 allow_private=allow_private,
+                unresolvable_message=unresolvable_message,
+            )
+            addresses = (
+                check()
+                if deadline is None
+                else look_up_before_deadline(check, (), deadline)
             )
             if not addresses:
                 raise ConnectionError(connect_error_message)
@@ -350,6 +412,18 @@ def build_ssrf_safe_session(
                 pool_kwargs["server_hostname"] = host
                 pool_kwargs["assert_hostname"] = host
             return host_params, pool_kwargs
+
+        def get_connection_with_tls_context(self, *args: Any, **kwargs: Any) -> Any:
+            pool: Any = super().get_connection_with_tls_context(*args, **kwargs)
+            if deadline is not None and "deadline" not in pool.conn_kw:
+                # On top of the pool's own class, which can be a SOCKS one.
+                pool.ConnectionCls = type(
+                    "DeadlineConnection",
+                    (_DeadlineHTTPConnection, pool.ConnectionCls),
+                    {},
+                )
+                pool.conn_kw["deadline"] = deadline
+            return pool
 
         def send(self, request, **kwargs):
             # Redirect hops are built from the caller's request, so the Host

@@ -4406,7 +4406,7 @@ def test_chat_runs_show_failures_as_the_job_read_shows_them(
     from simulate.tests.test_harness_public_failure_surfaces import (
         POISON_TEXT,
         _assert_clean_for_customer,
-        _assert_present_for_staff,
+        _assert_staff_debug_without_secret,
     )
     from simulate.tests.test_run_failure_attribution import _seal
 
@@ -4462,9 +4462,10 @@ def test_chat_runs_show_failures_as_the_job_read_shows_them(
 
     [staff_row] = conversation_runs(conversation, audience="staff")["runs"]
     staff_detail = conversation_runs(conversation, run_id=str(job.pk), audience="staff")
-    assert staff_row["failure"] == job.failure
-    assert staff_detail["failure"] == job.failure
-    _assert_present_for_staff(staff_detail["calls"][0]["failure"])
+    assert staff_row["failure"] == staff_detail["failure"]
+    assert staff_row["failure"]["code"] == job.failure["code"]
+    _assert_staff_debug_without_secret(staff_row["failure"])
+    _assert_staff_debug_without_secret(staff_detail["calls"][0]["failure"])
 
 
 @pytest.mark.django_db

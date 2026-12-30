@@ -28,7 +28,7 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
-	// ActionRedact replaces matched spans in the request before continuing.
+	// ActionRedact replaces matched spans in the request or response and lets processing continue.
 	ActionRedact
 	// ActionMask is an organization's check that rewrote the request it read
 	// (its type's Masked variant) and lets it through, as ActionLog does.
@@ -118,15 +118,24 @@ type CheckInput struct {
 	// projection of a native pass-through request (such as Gemini structured
 	// parts, generationConfig, safetySettings, and non-standard roles) scanned
 	// alongside Request by secret detection without replacing pass-through
-	// remediation or tool views.
+	// remediation or tool views. A RequestOnlyChecker may get none.
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
-	Response          *models.ChatCompletionResponse // nil for pre-stage
-	Metadata          map[string]string
+	// SentFields is set on a request passed through to the provider: fields that
+	// only a check that rewrites requests reads, and records (secret-detection).
+	SentFields models.SentFields `json:"-"`
+	// Route is set where Request has the model that the caller asked for and it is sent
+	// under another name (routeOf).
+	Route    Route                          `json:"-"`
+	Response *models.ChatCompletionResponse // nil for pre-stage
+	Metadata map[string]string
 
 	// Action is the effective rule action for this invocation. Remediating
 	// guardrails (InputRemediator) redact matched request spans when Action is
 	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
 	Action Action `json:"-"`
+	// RewriteResponse permits an ActionRedact post-stage check to publish its
+	// rewritten response. Direct checks keep their historical read-only behavior.
+	RewriteResponse bool `json:"-"`
 
 	// CallerMetadataKeys names the Metadata entries the caller sent as its own
 	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
@@ -140,8 +149,40 @@ type CheckInput struct {
 	// content. Empty for every other check.
 	Refusals []string
 
+	// MessagesOnly asks a check that rewrites the request for its messages alone:
+	// the run that confirms a rewrite compares nothing else.
+	MessagesOnly bool `json:"-"`
+
+	// Settled, when it is set, takes the result for the messages from a check that
+	// rewrites the request, before the check reads the rest of the request. A
+	// caller whose time limit ends after that goes on with it (settling).
+	Settled func(*CheckResult) `json:"-"`
+
 	// InspectionOnly marks a projection that must not be mutated for wire remediation.
 	InspectionOnly bool
+	// StreamRedact marks a stream whose rewritten projection is delivered to the client.
+	// It remains inspection-only while checks compare against the raw response.
+	StreamRedact bool `json:"-"`
+	// responseProjection shares a masked log copy across post-stage checks.
+	responseProjection **models.ChatCompletionResponse `json:"-"`
+
+	// postDiagnostics holds post-stage framework diagnostics until the
+	// sequential post phase accepts the response; denied ones are discarded.
+	postDiagnostics *postDiagnostics
+}
+
+type responseProjectionKey struct{}
+
+func withResponseProjection(ctx context.Context, slot **models.ChatCompletionResponse) context.Context {
+	return context.WithValue(ctx, responseProjectionKey{}, slot)
+}
+
+func responseProjectionSlot(ctx context.Context) **models.ChatCompletionResponse {
+	if ctx == nil {
+		return nil
+	}
+	slot, _ := ctx.Value(responseProjectionKey{}).(**models.ChatCompletionResponse)
+	return slot
 }
 
 // CheckResult is the output of a guardrail check.
@@ -154,6 +195,7 @@ type CheckResult struct {
 	// FailureAdmitted records an unavailable check admitted by explicit policy.
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	WireRewritten   bool `json:"-"` // the rewrite was written back to the forwarded wire payload
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`
@@ -162,6 +204,21 @@ type CheckResult struct {
 	Action      Action                 // what action to take if triggered
 	Message     string                 // human-readable explanation
 	Details     map[string]interface{} // guardrail-specific metadata
+
+	// Places, set by a check that rewrites the request, is what it found outside
+	// the messages, with a score of its own. It decides about the rewrite of
+	// descriptions and is recorded (recordedResult). It never decides about the
+	// messages or refuses a request.
+	Places *CheckResult `json:"-"`
+
+	// Unread, set by a check that rewrites the request, says that its time ran
+	// out before it had read every place outside the messages. The messages are
+	// done, so the request goes on, and it is recorded (recordedResult).
+	Unread bool `json:"-"`
+
+	// Unlisted, set by a check that passes, says that its rule does not list the model
+	// that routing chose (Route). It is noted in the log (noteUnlisted).
+	Unlisted bool `json:"-"`
 }
 
 // Guardrail is the interface that all guardrail implementations must satisfy.
@@ -227,6 +284,8 @@ type PipelineResult struct {
 	Blocked        bool
 	Warnings       []string
 	Triggered      []TriggeredGuardrail
+	// Unlisted names the rules that passed and do not list the model that routing chose.
+	Unlisted []string
 	// Unapplied names the rule that rewrites the request and did not
 	// finish, so its rewrite was not applied: the block is its refusal
 	// (remediation_unavailable), and its Triggered entry says why.
@@ -261,6 +320,19 @@ func checkResultError(cr *CheckResult) error {
 		return fmt.Errorf("guardrail returned invalid score: %v", cr.Score)
 	}
 	return nil
+}
+
+// RequestOnlyChecker is implemented by checks that never read
+// CheckInput.InspectionRequest. It takes time to make, so it is made only for a check
+// without this mark. A check that wraps another one has the mark only by its own method.
+type RequestOnlyChecker interface {
+	ChecksRequestOnly()
+}
+
+// readsInspectionRequest says whether g may read CheckInput.InspectionRequest.
+func readsInspectionRequest(g Guardrail) bool {
+	_, not := g.(RequestOnlyChecker)
+	return !not
 }
 
 // RequestTextChecker is implemented by checks that inspect only request

@@ -24,7 +24,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from tracer.services.clickhouse.v2 import span_reader, trajectory_hydration
+from tracer.services.clickhouse.v2 import (
+    span_reader,
+    trajectory_hydration,
+    trajectory_sql,
+)
 from tracer.services.clickhouse.v2.span_reader import (
     _FINAL_SKIP_INDEX_SETTINGS,
     CHSpanReader,
@@ -34,6 +38,7 @@ from tracer.services.clickhouse.v2.span_reader import (
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
+    TrajectoryHydrationUnavailable,
     content_unavailable_sides,
 )
 from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
@@ -116,7 +121,12 @@ UNSCOPED_CALLS = {
     "list_root_spans_by_trace_ids": lambda r, **kw: r.list_root_spans_by_trace_ids(
         [TRACE], **kw
     ),
+    "root_trace_ids_matching": lambda r, **kw: r.root_trace_ids_matching(
+        [TRACE], "refund", **kw
+    ),
 }
+# Reads that take one project only (``project_id``), never ``project_ids``.
+PROJECT_ID_ONLY = frozenset({"root_trace_ids_matching"})
 
 
 @pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
@@ -132,7 +142,7 @@ def test_unscoped_trace_reads_raise(method, scope):
     assert client.calls == []  # refused before any SQL
 
 
-@pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
+@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - PROJECT_ID_ONLY))
 def test_empty_project_ids_scope_reads_nothing(method):
     """An empty project set (a tenant with no projects) is a scope that
     admits no row: nothing is read and nothing comes back."""
@@ -142,7 +152,9 @@ def test_empty_project_ids_scope_reads_nothing(method):
     assert client.calls == []
 
 
-@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - {"get"}))
+@pytest.mark.parametrize(
+    "method", sorted(set(UNSCOPED_CALLS) - {"get"} - PROJECT_ID_ONLY)
+)
 def test_project_ids_scope_binds_an_in_predicate(method):
     """Every scoped read takes the caller's projects (``project_ids``), so an
     org-wide caller can pin its projects instead of ``org_id``, which a
@@ -154,7 +166,8 @@ def test_project_ids_scope_binds_an_in_predicate(method):
     assert params["pids"] == (OWN, FOREIGN)
 
 
-# The SQL a caller that already passed ``project_id`` sent before this change.
+# The SQL a caller that already passed ``project_id`` sent before the scope
+# check; ``get`` also names the newest-copy order it shares with project_ids.
 def _dev_sql():
     heavy, lean = _active_select_sql(True), _active_select_sql(False)
     return {
@@ -162,8 +175,10 @@ def _dev_sql():
             lambda r: r.get("span-1", project_id=OWN),
             _dedup_sql(
                 "id = %(span_id)s AND project_id = %(pid)s",
-                "LIMIT 1",
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1",
                 include_heavy=True,
+                extra_inner=("_version AS _dedup_version",),
             ),
             {"span_id": "span-1", "pid": OWN},
         ),
@@ -238,6 +253,146 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     assert sent_params == params
     expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
     assert sent_settings == expected_settings
+
+
+# ── root text search (feed Traces tab) ────────────────────────────────────────
+
+# A search text no generated SQL holds.
+SEARCH_NEEDLE = "Quokka-Refund"
+# The fallback's pass-through of every compacted root.
+COMPACTED_PASS_THROUGH = f"OR payload_encoding = '{ENCODING_ITEMS_V1}'"
+
+
+def _logical_reads(monkeypatch, outcome):
+    """``require_logical_reads_for`` answers ``outcome`` for the read's one
+    project, or raises it (the kill switch)."""
+
+    def _require(project_ids, state=None):
+        assert project_ids == OWN
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", _require)
+
+
+def _answering_client():
+    """Answers ``TRACE`` to every statement, the logical one (its relation
+    names ``trajectory_items``) included."""
+    return _RecordingClient(rows=[(TRACE,)], items=[(TRACE,)])
+
+
+def _search(client):
+    return _reader(client).root_trace_ids_matching(
+        [TRACE], SEARCH_NEEDLE, project_id=OWN
+    )
+
+
+def _assert_bound_search(sql, params):
+    """The needle is only ever bound, the read is pinned to the project, and
+    no FINAL merge is asked for."""
+    assert params == {"tids": [TRACE], "pid": OWN, "q": SEARCH_NEEDLE}
+    assert "%(q)s" in sql
+    assert SEARCH_NEEDLE.lower() not in sql.lower()
+    assert "FINAL" not in sql
+    assert "PREWHERE project_id = %(pid)s" in sql
+    # Every source a feed row reads its input from (feed._row_input_text).
+    assert "attrs_string['input.value']" in sql
+    assert "startsWith(rs_k, 'conversation.transcript.')" in sql
+    assert "endsWith(rs_k, '.message.content')" in sql
+    assert (
+        "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql or "rs_rows.input" in sql
+    )
+
+
+@pytest.mark.parametrize("compacted", [False, True], ids=["inline", "compacted"])
+def test_root_trace_search_binds_the_needle_in_the_project(monkeypatch, compacted):
+    """A project with compacted rows matches the input side on its logical
+    text, its relation pinned to the project; one without matches the
+    column. Neither passes compacted roots through unread."""
+    _logical_reads(monkeypatch, compacted)
+    client = _answering_client()
+
+    assert _search(client) == [TRACE]
+
+    [(sql, params, _settings)] = client.calls
+    _assert_bound_search(sql, params)
+    assert COMPACTED_PASS_THROUGH not in sql
+    if compacted:
+        assert "LEFT ANY JOIN" in sql
+        assert "positionCaseInsensitiveUTF8(if(" in sql
+        assert "lc_in.lc_text" in sql
+        assert "PREWHERE (project_id = %(pid)s) AND payload_encoding" in sql
+    else:
+        assert "lc_" not in sql
+        assert "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql
+
+
+def test_root_trace_search_under_the_kill_switch_passes_compacted_roots(
+    monkeypatch,
+):
+    """No item can be read: the column is matched and every compacted root
+    is a candidate, never dropped as a non-match."""
+    _logical_reads(monkeypatch, TrajectoryHydrationUnavailable("kill_switch"))
+    client = _answering_client()
+
+    assert _search(client) == [TRACE]
+
+    [(sql, params, _settings)] = client.calls
+    _assert_bound_search(sql, params)
+    assert COMPACTED_PASS_THROUGH in sql
+    assert "lc_" not in sql
+
+
+class _MarkerError(Exception):
+    """A statement a logical-content marker failed (``throwIf``)."""
+
+    code = trajectory_sql.THROW_IF_ERROR_CODE
+
+
+class _FailingLogicalClient(_RecordingClient):
+    """Fails the logical statement with ``error``; answers the rest."""
+
+    def __init__(self, error, rows=()):
+        super().__init__(rows=rows)
+        self._error = error
+
+    def query(self, sql, parameters=None, settings=None):
+        result = super().query(sql, parameters, settings)
+        if "lc_in" in sql:
+            raise self._error
+        return result
+
+
+def test_root_trace_search_falls_back_when_compacted_content_is_unreadable(
+    monkeypatch,
+):
+    """A compacted root whose content is gone or not yet visible fails the
+    logical statement; the chunk is read again with compacted roots passed
+    through."""
+    _logical_reads(monkeypatch, True)
+    error = _MarkerError(
+        f"DB::Exception: {trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing"
+    )
+    client = _FailingLogicalClient(error, rows=[(TRACE,)])
+
+    assert _search(client) == [TRACE]
+
+    [(logical_sql, _, _), (fallback_sql, params, _)] = client.calls
+    assert "lc_in" in logical_sql
+    assert COMPACTED_PASS_THROUGH not in logical_sql
+    _assert_bound_search(fallback_sql, params)
+    assert COMPACTED_PASS_THROUGH in fallback_sql
+    assert "lc_" not in fallback_sql
+
+
+def test_root_trace_search_raises_any_other_failure(monkeypatch):
+    _logical_reads(monkeypatch, True)
+    client = _FailingLogicalClient(RuntimeError("connection reset"))
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _search(client)
+    assert len(client.calls) == 1
 
 
 def _items_v1_row(project_id, *, span_id, input_hash, content):
@@ -658,7 +813,7 @@ def test_replay_voice_reads_are_pinned_to_the_traces_projects(monkeypatch):
     assert replay_session._load_voice_conversation_spans(query) == []
     assert replay_session._get_first_voice_span_raw_log(query) is None
     assert reader.calls == [
-        ("list_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
+        ("scalar_metrics_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
         ("list_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
         ("list_by_trace", ("t1",), {"project_id": OWN}),
     ]
@@ -845,22 +1000,23 @@ def test_deep_analysis_reads_and_dispatches_in_the_clusters_project(
     )
     enqueue = Mock()
     monkeypatch.setattr("tracer.tasks.run_deep_analysis_on_demand.delay", enqueue)
-    args = (cluster.cluster_id, trace_id, [str(project.pk)])
-    deep_analysis_state.clear(trace_id)
+    pid = str(project.pk)
+    args = (cluster.cluster_id, trace_id, [pid])
+    deep_analysis_state.clear(trace_id, project_id=pid)
     try:
         assert feed.get_deep_analysis(*args).status == "idle"
         assert feed.dispatch_deep_analysis(*args).status == "running"
-        enqueue.assert_called_once_with(trace_id, False, project_id=str(project.pk))
+        enqueue.assert_called_once_with(trace_id, False, project_id=pid)
     finally:
-        deep_analysis_state.clear(trace_id)
+        deep_analysis_state.clear(trace_id, project_id=pid)
 
 
 @pytest.mark.django_db
 def test_queued_deep_analysis_without_a_project_reads_nothing(monkeypatch, project):
-    """A job queued before the dispatcher sent the project is marked failed;
-    it neither deletes another tenant's analysis nor reads the trace."""
+    """A job queued before the dispatcher sent the project is refused without
+    writing a marker; it neither deletes another tenant's analysis nor reads
+    the trace."""
     from tracer.models.trace_error_analysis import TraceErrorAnalysis
-    from tracer.queries import deep_analysis_state
     from tracer.tasks import error_analysis as task_module
 
     trace_id = str(uuid.uuid4())
@@ -869,15 +1025,10 @@ def test_queued_deep_analysis_without_a_project_reads_nothing(monkeypatch, proje
     monkeypatch.setattr(task_module, "analyze_single_trace", analyze)
     # The worker's DB-lifecycle hook would close the test transaction.
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
-    deep_analysis_state.clear(trace_id)
-    try:
-        result = task_module.run_deep_analysis_on_demand._original_func(trace_id, True)
-        assert result["success"] is False
-        analyze.assert_not_called()
-        assert TraceErrorAnalysis.objects.filter(pk=kept.pk).exists()
-        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
-    finally:
-        deep_analysis_state.clear(trace_id)
+    result = task_module.run_deep_analysis_on_demand._original_func(trace_id, True)
+    assert result["success"] is False
+    analyze.assert_not_called()
+    assert TraceErrorAnalysis.objects.filter(pk=kept.pk).exists()
 
 
 class _RootIdReader:
@@ -970,25 +1121,107 @@ def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
     from tracer.tasks import error_analysis as task_module
 
     trace_id = str(uuid.uuid4())
+    pid = str(project.id)
+    other = _foreign_org_project(project)
+    other_pid = str(other.id)
     # The worker's DB-lifecycle hook would close the test transaction.
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
     reader = _RootIdReader([])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    deep_analysis_state.clear(trace_id)
+    deep_analysis_state.clear(trace_id, project_id=pid)
+    deep_analysis_state.clear(trace_id, project_id=other_pid)
     try:
-        assert deep_analysis_state.set_running(trace_id) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=other_pid) is True
 
         result = task_module.analyze_single_trace(
-            trace_id, None, ingest_embeddings=False, project_id=str(project.id)
+            trace_id, None, ingest_embeddings=False, project_id=pid
         )
 
         assert result["success"] is False
         assert result["error"] == "Trace not found"
-        assert reader.calls == [{"project_ids": [str(project.id)]}]
-        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
-        assert deep_analysis_state.set_running(trace_id) is True
+        assert reader.calls == [{"project_ids": [pid]}]
+        assert (
+            deep_analysis_state.status(trace_id, project_id=pid, has_analysis=False)
+            == "failed"
+        )
+        assert (
+            deep_analysis_state.status(
+                trace_id, project_id=other_pid, has_analysis=False
+            )
+            == "running"
+        )
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
     finally:
-        deep_analysis_state.clear(trace_id)
+        deep_analysis_state.clear(trace_id, project_id=pid)
+        deep_analysis_state.clear(trace_id, project_id=other_pid)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+@pytest.mark.parametrize("outcome", ["success", "agent_error"])
+def test_error_analysis_outcome_leaves_another_projects_claim(
+    monkeypatch, project, outcome
+):
+    """Completing or failing deep analysis in one project clears or marks
+    failed only that project's state, leaving another project's running claim
+    for the same trace id intact."""
+    import ee.agenthub.traceerroragent.traceerror as agent_module
+    from tracer.queries import deep_analysis_state
+    from tracer.tasks import error_analysis as task_module
+
+    trace_id = str(uuid.uuid4())
+    pid = str(project.id)
+    other_pid = str(_foreign_org_project(project).id)
+    monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
+    reader = _RootIdReader([("own-root", pid)])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    class _Agent:
+        def __init__(self, **_kwargs):
+            self.cost = {"total_cost": 0}
+
+        def summarize(self):
+            if outcome == "agent_error":
+                raise RuntimeError("agent failed")
+            return {"errors": []}
+
+    monkeypatch.setattr(agent_module, "TraceErrorAnalysisAgent", _Agent)
+    monkeypatch.setattr(
+        "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+        lambda *_a, **_kw: Mock(),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_kw: SimpleNamespace(allowed=True, reason=None),
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", Mock())
+
+    deep_analysis_state.clear(trace_id, project_id=pid)
+    deep_analysis_state.clear(trace_id, project_id=other_pid)
+    try:
+        assert deep_analysis_state.set_running(trace_id, project_id=pid) is True
+        assert deep_analysis_state.set_running(trace_id, project_id=other_pid) is True
+
+        result = task_module.analyze_single_trace(
+            trace_id, None, ingest_embeddings=False, project_id=pid
+        )
+
+        expected_own = "idle" if outcome == "success" else "failed"
+        assert result["success"] is (outcome == "success")
+        assert (
+            deep_analysis_state.status(trace_id, project_id=pid, has_analysis=False)
+            == expected_own
+        )
+        assert (
+            deep_analysis_state.status(
+                trace_id, project_id=other_pid, has_analysis=False
+            )
+            == "running"
+        )
+    finally:
+        deep_analysis_state.clear(trace_id, project_id=pid)
+        deep_analysis_state.clear(trace_id, project_id=other_pid)
 
 
 class _CappedIdsReader(_ScopeRecordingReader):
@@ -1097,10 +1330,57 @@ def test_ids_by_project_limit_bounds_the_read():
     assert "lim" not in params
 
 
+@pytest.mark.parametrize(
+    "limit,statements",
+    [(None, 1), (4, 1), (3, 2)],
+    ids=["no-limit", "under-the-limit", "at-the-limit"],
+)
+def test_ids_by_project_lists_a_twice_stored_span_once(limit, statements):
+    """An id that came back twice is returned once. Only where the copies
+    filled the limit, so that ids past it may be missing, is the list read
+    again by id; every other read sends its one statement."""
+
+    class _Client(_RecordingClient):
+        def query(self, sql, parameters=None, settings=None):
+            result = super().query(sql, parameters, settings)
+            if "LIMIT 1 BY id" in sql:
+                return SimpleNamespace(result_rows=[("a",), ("b",), ("c",)])
+            return result
+
+    client = _Client(rows=[("a",), ("a",), ("b",)])
+
+    ids = _reader(client).ids_by_project(OWN, limit=limit)
+
+    assert ids == (["a", "b", "c"] if statements == 2 else ["a", "b"])
+    assert len(client.calls) == statements
+    if statements == 2:
+        sql, params, _ = client.calls[-1]
+        assert sql.endswith("ORDER BY start_time, id LIMIT 1 BY id LIMIT %(lim)s")
+        assert params == client.calls[0][1]
+
+
 def test_ids_by_project_non_positive_limit_reads_nothing():
     client = _RecordingClient(rows=[("span-1",)])
     assert _reader(client).ids_by_project(OWN, limit=0) == []
     assert client.calls == []
+
+
+def test_root_ids_by_project_limit_bounds_the_read():
+    client = _RecordingClient(rows=[("root-1",)])
+    reader = _reader(client)
+
+    assert reader.root_ids_by_project(OWN, limit=3) == ["root-1"]
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(lim)s")
+    assert params["lim"] == 3
+
+    reader.root_ids_by_project(OWN)
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id")
+    assert "lim" not in params
+
+    assert reader.root_ids_by_project(OWN, limit=0) == []
+    assert len(client.calls) == 2
 
 
 def _run_evaluation_setup(organization, workspace, custom_eval_config):

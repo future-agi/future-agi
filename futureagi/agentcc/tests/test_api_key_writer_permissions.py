@@ -3,8 +3,10 @@
 Read routes (list, retrieve) stay open to authenticated Viewers; create,
 update, partial update, revoke, delete, and organization-wide sync require an
 organization writer role (Member or above) in the resolved request organization
-as well as workspace write access when a workspace is selected. A Member changes
-only a key that is theirs, and not its limits; an Admin or Owner changes every key.
+as well as workspace write access when a workspace is selected. A new key needs a
+workspace; a sync does not. A Member changes only a key that is theirs, and not its
+limits; an Admin or Owner changes every key of the selected workspace and every
+organization-wide one.
 """
 
 import uuid
@@ -468,12 +470,13 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     assert put_resp.status_code == status.HTTP_200_OK
     revoke_resp = member_client.post(f"{API_KEYS_URL}{key.id}/revoke/")
     assert revoke_resp.status_code == status.HTTP_200_OK
+    # Org-wide sync is restricted to organization Admins and Owners.
     sync_resp = member_client.post(f"{API_KEYS_URL}sync/")
-    assert sync_resp.status_code == status.HTTP_200_OK
+    assert sync_resp.status_code == status.HTTP_403_FORBIDDEN
     delete_resp = member_client.delete(f"{API_KEYS_URL}{key.id}/")
     assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 
-    # Org Admin with no workspace still syncs and provisions keys.
+    # An org Admin who names no workspace acts in the default one.
     admin_client = sign_in(admin, organization=organization, workspace=None)
     admin_sync = admin_client.post(f"{API_KEYS_URL}sync/")
     assert admin_sync.status_code == status.HTTP_200_OK
@@ -481,6 +484,7 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
         API_KEYS_URL, {"name": "admin-created"}, format="json"
     )
     assert admin_create.status_code == status.HTTP_201_CREATED
+    # With no workspace at all, a sync still works and a new key is not made.
     direct_admin_sync = _direct_call(
         "post",
         "sync",
@@ -490,6 +494,19 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
         workspace=None,
     )
     assert direct_admin_sync.status_code == status.HTTP_200_OK
+    provisioned = mock_bridge.provision_key.call_count
+    direct_admin_create = _direct_call(
+        "post",
+        "create",
+        API_KEYS_URL,
+        admin,
+        organization=organization,
+        workspace=None,
+        data={"name": "admin-created"},
+    )
+    assert direct_admin_create.status_code == status.HTTP_403_FORBIDDEN
+    assert direct_admin_create.data["code"] == "personal_key_workspace_required"
+    assert mock_bridge.provision_key.call_count == provisioned
 
     # Support sessions remain denied on create (RefusesSupportSession preserved).
     access = start_sos_session(member, source="test")["access"]

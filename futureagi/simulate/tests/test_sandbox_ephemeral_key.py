@@ -80,6 +80,7 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
 
     create_kwargs = fake_client.create_key.call_args.kwargs
     assert create_kwargs["owner"] == "simulate-sandbox"
+    assert create_kwargs["key_type"] == "platform_sandbox"
     assert "*" not in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
@@ -169,6 +170,8 @@ def test_an_org_key_names_only_its_org_and_no_billing(monkeypatch):
     assert metadata["org_id"] == READING_ORG
     assert metadata["budget_period"] == "grant"
     assert "billing" not in metadata
+    # Only the platform's own mint may reach the gateway's own providers.
+    assert fake_client.create_key.call_args.kwargs["key_type"] is None
 
 
 def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch):
@@ -210,15 +213,18 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
     assert exc_info.value.status_code == 503
 
 
-# Readings and the reviewed writer run beside customer source, so they reach models
-# through the platform's endpoint on a per-run token and never hold a gateway key, not
-# even a per-run one.
+# Readings receive a run token alongside a temporary gateway key in the secrets file;
+# the reviewed scenario writer stays on its run token with no gateway key.
 PLATFORM_ORG = "7d1f6c1e-0000-4000-8000-000000000001"
 READING_ORG = "7d1f6c1e-0000-4000-8000-000000000004"
 
 
 @pytest.mark.django_db
-def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settings):
+def test_reading_sandbox_gets_run_token_and_temporary_key_in_secrets_file_only(
+    monkeypatch, settings
+):
+    import json
+
     from simulate.services import agent_reading_sandbox, reading_model_credentials
 
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
@@ -231,7 +237,7 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
     fake_client = MagicMock()
     fake_client.create_key.return_value = {
         "id": "key-reading-ephemeral-1",
-        "key": "sk-reading-ephemeral-value",
+        "key": "reading-ephemeral-val",
     }
 
     fake_sandbox = MagicMock()
@@ -249,6 +255,10 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
             return_value=fake_client,
         ),
         patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+        patch(
             "simulate.services.agent_reading_sandbox._provider",
             return_value=fake_provider,
         ),
@@ -262,18 +272,45 @@ def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settin
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
             organization_id=READING_ORG,
-        ) as (_sbx, ready_env, _timeout):
+        ) as ready:
+            ready_env = ready.env
+            secrets_material = ready.secrets_material
             token = ready_env["AGENTCC_API_KEY"]
             assert token.startswith(reading_model_credentials.TOKEN_PREFIX)
             assert ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
             assert reading_model_credentials.authorize(token).organization_id == (
                 READING_ORG
             )
+            assert agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_URL not in ready_env
+            assert (
+                agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY
+                not in ready_env
+            )
+            assert (
+                secrets_material[
+                    agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY
+                ]
+                == "reading-ephemeral-val"
+            )
 
+    uploads = {
+        call.args[1]: call.args[0]
+        for call in fake_sandbox.fs.upload_file.call_args_list
+    }
+    uploaded_secrets = json.loads(uploads[agent_reading_sandbox.SIMULATOR_SECRETS_PATH])
+    assert (
+        uploaded_secrets[agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_URL]
+        == "https://gateway.example"
+    )
+    assert (
+        uploaded_secrets[agent_reading_sandbox.ALK_READING_DIRECT_GATEWAY_API_KEY]
+        == "reading-ephemeral-val"
+    )
+    assert "reading-ephemeral-val" not in repr(ready_env)
     handed = repr(fake_sandbox.fs.upload_file.call_args_list) + repr(ready_env)
     assert "sk-shared-harness-key-reading" not in handed
-    assert "sk-reading-ephemeral-value" not in handed
-    fake_client.create_key.assert_not_called()
+    fake_client.create_key.assert_called_once()
+    fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
     with pytest.raises(HostedHarnessError):
         reading_model_credentials.authorize(token)
 
@@ -971,6 +1008,8 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
     assert author_meta["user_id"] == "sandbox:author-job-org-1"
     assert author_meta["auth_platform_speech"] == "true"
     assert author_meta["billing"] == "platform_funded"
+    author_models = fake_client.create_key.call_args_list[0].kwargs["models"]
+    assert not any(m.startswith(("deepgram/", "cartesia/")) for m in author_models)
 
     chat_meta = fake_client.create_key.call_args_list[1].kwargs["metadata"]
     assert chat_meta["run_id"] == "chat-conv-org-1"
@@ -981,6 +1020,8 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
     assert chat_meta["user_id"] == "sandbox:chat-conv-org-1"
     assert chat_meta["auth_platform_speech"] == "true"
     assert chat_meta["billing"] == "platform_funded"
+    chat_models = fake_client.create_key.call_args_list[1].kwargs["models"]
+    assert not any(m.startswith(("deepgram/", "cartesia/")) for m in chat_models)
 
 
 @pytest.mark.django_db
@@ -1447,3 +1488,692 @@ def test_build_gateway_admin_client_falls_back_to_internal_url_without_admin_url
     assert client is not None
     assert client.base_url == "http://agentcc-gateway:8080"
     assert client.admin_base_url == "http://agentcc-gateway:8080"
+
+
+def test_issue_platform_sandbox_key_speech_relay_flag_controls_metadata(monkeypatch):
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-speech-default", "key": "ephemeral-speech-default"},
+        {"id": "key-speech-off", "key": "ephemeral-speech-off"},
+    ]
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+    ):
+        default_key = issue_platform_sandbox_key(
+            run_id="run-speech-default",
+            models=["vertex_ai/gemini-3.7-flash"],
+            customer_organization_id=READING_ORG,
+        )
+        no_speech_key = issue_platform_sandbox_key(
+            run_id="run-speech-off",
+            models=["vertex_ai/gemini-3.7-flash"],
+            customer_organization_id=READING_ORG,
+            speech_relay=False,
+        )
+
+    assert default_key is not None and default_key.key_id == "key-speech-default"
+    assert no_speech_key is not None and no_speech_key.key_id == "key-speech-off"
+    default_meta = fake_client.create_key.call_args_list[0].kwargs["metadata"]
+    no_speech_meta = fake_client.create_key.call_args_list[1].kwargs["metadata"]
+    assert default_meta["auth_platform_speech"] == "true"
+    assert "auth_platform_speech" not in no_speech_meta
+    assert no_speech_meta["billing"] == "platform_funded"
+
+
+def _tar_gz_with_contract(contract: dict) -> bytes:
+    import io
+    import json
+    import tarfile
+
+    buf = io.BytesIO()
+    raw = json.dumps(contract).encode("utf-8")
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo(name="contract.json")
+        info.size = len(raw)
+        tar.addfile(info, io.BytesIO(raw))
+    return buf.getvalue()
+
+
+def test_resolved_livekit_voice_launch_includes_default_speech_models(monkeypatch):
+    """Post-authoring resolved LiveKit voice run (unset SIMULATOR_STT_*/TTS_*)
+    mints ephemeral key allowing Deepgram STT + Deepgram/Cartesia TTS models
+    without cartesia/ink-2 or wildcards."""
+    from simulate.services.hosted_harness_gateway import (
+        _launch_may_use_speech,
+        _require_ephemeral_sandbox_key,
+        resolve_authored_connector,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-voice-lk")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("ALK_HOSTED_AGENTCC_MODEL", raising=False)
+
+    raw_payload = {
+        "agent": {
+            "connector": "auto",
+            "secret_refs": {
+                "LIVEKIT_URL": "s1",
+                "LIVEKIT_API_KEY": "s2",
+                "LIVEKIT_API_SECRET": "s3",
+            },
+        },
+        "metadata": {},
+    }
+    archive = _tar_gz_with_contract({"modality": "voice"})
+    payload = resolve_authored_connector(raw_payload, archive)
+    assert payload["agent"]["connector"] == "livekit"
+    assert payload["metadata"]["connector_resolved_from_auto"] is True
+
+    assert _launch_may_use_speech(payload, {}) is True
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-lk-voice", "key": "sk-lk-voice"}
+    simulator_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "AGENTCC_API_KEY": "sk-shared",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "sk-shared",
+    }
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+    ):
+        updated, key_id = _require_ephemeral_sandbox_key(
+            simulator_env,
+            run_id="job-livekit-voice-1",
+            ttl_seconds=1800,
+            organization_id=READING_ORG,
+            include_speech=_launch_may_use_speech(payload, {}),
+        )
+
+    assert key_id == "key-lk-voice"
+    assert updated["AGENTCC_API_KEY"] == "sk-lk-voice"
+    models = fake_client.create_key.call_args.kwargs["models"]
+    for required in (
+        "vertex_ai/gemini-3.8-flash",
+        "vertex_ai/gemini-3.7-flash",
+        "deepgram/nova-3",
+        "deepgram/aura",
+        "deepgram/aura-2",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+    ):
+        assert required in models
+    assert "cartesia/ink-2" not in models
+    assert "*" not in models
+
+
+@pytest.mark.parametrize("connector", ["livekit", "phone", "vapi", "retell"])
+def test_explicit_voice_connectors_include_speech_models(monkeypatch, connector):
+    from simulate.services.hosted_harness_gateway import (
+        _launch_may_use_speech,
+        _require_ephemeral_sandbox_key,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", f"admin-token-{connector}")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    payload = {"agent": {"connector": connector}}
+
+    assert _launch_may_use_speech(payload, {}) is True
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": f"key-{connector}",
+        "key": f"sk-{connector}",
+    }
+    simulator_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "AGENTCC_API_KEY": "sk-shared",
+    }
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+    ):
+        _updated, key_id = _require_ephemeral_sandbox_key(
+            simulator_env,
+            run_id=f"job-{connector}-1",
+            ttl_seconds=1800,
+            organization_id=READING_ORG,
+            include_speech=_launch_may_use_speech(payload, {}),
+        )
+
+    assert key_id == f"key-{connector}"
+    models = fake_client.create_key.call_args.kwargs["models"]
+    assert {
+        "deepgram/nova-3",
+        "deepgram/aura",
+        "deepgram/aura-2",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+    } <= set(models)
+    assert "cartesia/ink-2" not in models
+
+
+def test_simulator_speech_models_explicit_deepgram_stt_and_tts():
+    from simulate.services.hosted_harness_gateway import (
+        _canonical_speech_model,
+        _sandbox_model_allowlist,
+        _simulator_speech_models,
+    )
+
+    env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "SIMULATOR_STT_PROVIDER": "deepgram",
+        "SIMULATOR_STT_MODEL": "nova-2",
+        "SIMULATOR_TTS_PROVIDER": "deepgram",
+        "SIMULATOR_TTS_MODEL": "aura-2-thalia-en",
+    }
+    speech = _simulator_speech_models(env)
+    assert speech == [
+        "deepgram/nova-3",
+        "deepgram/nova-2",
+        "deepgram/aura",
+        "deepgram/aura-2",
+    ]
+    assert "deepgram/aura-2-thalia-en" not in speech
+    assert not any(m.startswith("cartesia/") for m in speech)
+
+    allowlist = _sandbox_model_allowlist(env, include_speech=True)
+    for expected in speech:
+        assert expected in allowlist
+
+    # Aura-1 persona voice names collapse to deepgram/aura; placeholders and wildcards ignored.
+    assert _canonical_speech_model("deepgram", "aura-luna-en") == "deepgram/aura"
+    assert (
+        _canonical_speech_model("deepgram", "aura-2-andromeda-en") == "deepgram/aura-2"
+    )
+    assert _canonical_speech_model("deepgram", "gpt-4o-mini-transcribe") == ""
+    assert _canonical_speech_model("cartesia", "gpt-4o-mini-tts") == ""
+    assert _canonical_speech_model("deepgram", "*") == ""
+    # Never strips or switches mismatched vendor prefixes (mirrors speech.go RequestModel).
+    assert (
+        _canonical_speech_model("deepgram", "cartesia/sonic-3")
+        == "deepgram/cartesia/sonic-3"
+    )
+
+
+def test_simulator_speech_models_explicit_deepgram_stt_and_cartesia_tts():
+    from simulate.services.hosted_harness_gateway import _simulator_speech_models
+
+    env = {
+        "SIMULATOR_STT_PROVIDER": "deepgram",
+        "SIMULATOR_TTS_PROVIDER": "cartesia",
+        "SIMULATOR_TTS_MODEL": "sonic-2",
+    }
+    speech = _simulator_speech_models(env)
+    assert speech == [
+        "deepgram/nova-3",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+        "cartesia/sonic-2",
+    ]
+    assert not any(m.startswith("deepgram/aura") for m in speech)
+    assert "cartesia/ink-2" not in speech
+
+
+def test_simulator_speech_models_explicit_cartesia_stt():
+    from simulate.services.hosted_harness_gateway import _simulator_speech_models
+
+    env = {
+        "SIMULATOR_STT_PROVIDER": "cartesia",
+        "SIMULATOR_TTS_PROVIDER": "cartesia",
+    }
+    speech = _simulator_speech_models(env)
+    assert speech == [
+        "cartesia/ink-2",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+    ]
+    assert not any(m.startswith("deepgram/") for m in speech)
+
+
+@pytest.mark.parametrize(
+    "connector",
+    [
+        "chat_endpoint",
+        "cua_endpoint",
+        "http",
+        "mcp_client",
+        "retell_chat",
+        "hosted_agent",
+        "unknown_connector",
+    ],
+)
+def test_non_voice_and_unknown_connectors_exclude_speech_models(connector):
+    from simulate.services.hosted_harness_gateway import _launch_may_use_speech
+
+    assert _launch_may_use_speech({"agent": {"connector": connector}}, {}) is False
+
+
+def test_auto_connector_speech_decision_uses_secrets_and_contract_priority():
+    import json
+
+    from simulate.services.hosted_harness_gateway import (
+        _launch_may_use_speech,
+        _resolve_launch_contract,
+    )
+
+    auto_payload = {"agent": {"connector": "auto"}}
+
+    # LiveKit URL in secrets_map resolves auto -> livekit -> True even without a contract.
+    assert (
+        _launch_may_use_speech(auto_payload, {"LIVEKIT_URL": "wss://lk.example"})
+        is True
+    )
+
+    # Contract modality decides unresolved auto launches; no contract stays True.
+    assert (
+        _launch_may_use_speech(auto_payload, {}, contract={"modality": "voice"}) is True
+    )
+    assert (
+        _launch_may_use_speech(auto_payload, {}, contract={"modality": "text"}) is False
+    )
+    assert (
+        _launch_may_use_speech(auto_payload, {}, contract={"modality": "chat"}) is False
+    )
+    assert _launch_may_use_speech(auto_payload, {}, contract=None) is True
+
+    # Priority order: authoring_archive/build_checkpoint_archive -> job stage outputs -> seed_contract.
+    empty_job = SimpleNamespace(stage_outputs=[])
+    text_archive = _tar_gz_with_contract({"modality": "text"})
+    seed_voice = json.dumps({"modality": "voice"}).encode("utf-8")
+    seed_text = json.dumps({"modality": "text"}).encode("utf-8")
+
+    # Replayed authoring archive with text contract beats empty job & seed contract.
+    resolved_from_archive = _resolve_launch_contract(
+        authoring_archive=text_archive,
+        job=empty_job,
+        seed_contract=seed_voice,
+    )
+    assert resolved_from_archive == {"modality": "text"}
+    assert (
+        _launch_may_use_speech(auto_payload, {}, contract=resolved_from_archive)
+        is False
+    )
+
+    # Checkpoint archive works when authoring_archive is None.
+    resolved_from_checkpoint = _resolve_launch_contract(
+        build_checkpoint_archive=text_archive,
+        job=empty_job,
+        seed_contract=seed_voice,
+    )
+    assert resolved_from_checkpoint == {"modality": "text"}
+
+    # Job stage outputs beat seed_contract when no archive is present.
+    with patch(
+        "simulate.services.hosted_harness_gateway.authored_contract_data",
+        return_value={"modality": "text"},
+    ):
+        resolved_from_job = _resolve_launch_contract(
+            job=empty_job,
+            seed_contract=seed_voice,
+        )
+    assert resolved_from_job == {"modality": "text"}
+    assert _launch_may_use_speech(auto_payload, {}, contract=resolved_from_job) is False
+
+    # Seed contract fallback applies when neither archive nor job has a contract.
+    with patch(
+        "simulate.services.hosted_harness_gateway.authored_contract_data",
+        return_value={},
+    ):
+        resolved_from_seed = _resolve_launch_contract(
+            job=empty_job,
+            seed_contract=seed_text,
+        )
+    assert resolved_from_seed == {"modality": "text"}
+    assert (
+        _launch_may_use_speech(auto_payload, {}, contract=resolved_from_seed) is False
+    )
+
+
+def test_frozen_releases_voice_and_non_voice_speech_allowlist(monkeypatch):
+    from simulate.services.harness_releases import apply_frozen_simulator
+    from simulate.services.hosted_harness_gateway import (
+        _launch_may_use_speech,
+        _require_ephemeral_sandbox_key,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-frozen")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    voice_release = SimpleNamespace(
+        simulator={
+            "llm": {"provider": "vertex", "model": "vertex_ai/gemini-3.8-flash"},
+            "voice": {
+                "stt": "deepgram/nova-2",
+                "tts": "cartesia/sonic-3.6",
+                "voice": "voice-id-1",
+            },
+        }
+    )
+    text_release = SimpleNamespace(
+        simulator={
+            "llm": {"provider": "vertex", "model": "vertex_ai/gemini-3.8-flash"},
+            "voice": None,
+        }
+    )
+
+    assert _launch_may_use_speech({}, {}, release=voice_release) is True
+    assert _launch_may_use_speech({}, {}, release=text_release) is False
+
+    simulator_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "AGENTCC_API_KEY": "sk-shared",
+    }
+    apply_frozen_simulator(simulator_env, voice_release.simulator)
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-frozen-voice",
+        "key": "sk-frozen-voice",
+    }
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+    ):
+        _updated, key_id = _require_ephemeral_sandbox_key(
+            simulator_env,
+            run_id="job-frozen-voice-1",
+            ttl_seconds=1800,
+            organization_id=READING_ORG,
+            include_speech=_launch_may_use_speech({}, {}, release=voice_release),
+        )
+
+    assert key_id == "key-frozen-voice"
+    models = fake_client.create_key.call_args.kwargs["models"]
+    assert {
+        "vertex_ai/gemini-3.8-flash",
+        "deepgram/nova-2",
+        "deepgram/nova-3",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+    } <= set(models)
+    assert not any(m.startswith("deepgram/aura") for m in models)
+    assert "cartesia/ink-2" not in models
+
+
+def test_non_calling_and_reading_fallback_stay_llm_only(monkeypatch, settings):
+    from simulate.services.hosted_harness_gateway import (
+        _require_scoped_model_sandbox_env,
+    )
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    simulator_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "SIMULATOR_STT_PROVIDER": "deepgram",
+        "SIMULATOR_TTS_PROVIDER": "cartesia",
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "sk-shared",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "sk-shared",
+    }
+
+    captured: dict[str, object] = {}
+
+    def _fake_sandbox_model_material(env, **kwargs):
+        captured["models"] = list(kwargs["models"])
+        return dict(env), "tok-reading-1"
+
+    with (
+        patch(
+            "simulate.services.reading_model_credentials.sandbox_model_material",
+            side_effect=_fake_sandbox_model_material,
+        ),
+        patch("simulate.services.reading_model_credentials.remember_run_token"),
+    ):
+        _env, key_id, reading_token = _require_scoped_model_sandbox_env(
+            simulator_env,
+            run_id="author-non-calling-1",
+            ttl_seconds=1200,
+            organization_id=READING_ORG,
+        )
+
+    assert key_id is None
+    assert reading_token == "tok-reading-1"
+    models = captured["models"]
+    assert "vertex_ai/gemini-3.8-flash" in models
+    assert not any(str(m).startswith(("deepgram/", "cartesia/")) for m in models)
+
+
+def test_platform_simulator_material_include_speech_preserves_default_agentcc_model(
+    monkeypatch,
+):
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-long-lived-harness-key")
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-material-speech")
+    monkeypatch.setenv("SIMULATOR_LLM_MODEL", "vertex_ai/gemini-3.8-flash")
+    monkeypatch.delenv("ALK_HOSTED_AGENTCC_MODEL", raising=False)
+    monkeypatch.delenv("ALK_HARNESS_MODEL", raising=False)
+    monkeypatch.delenv("SIMULATOR_STT_PROVIDER", raising=False)
+    monkeypatch.delenv("SIMULATOR_TTS_PROVIDER", raising=False)
+    monkeypatch.delenv("SIMULATOR_STT_MODEL", raising=False)
+    monkeypatch.delenv("SIMULATOR_TTS_MODEL", raising=False)
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-mat-llm-only", "key": "sk-mat-llm-only"},
+        {"id": "key-mat-speech", "key": "sk-mat-speech"},
+    ]
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+    ):
+        _platform_simulator_material(
+            run_id="attempt-mat-llm-only",
+            organization_id=READING_ORG,
+            ttl_seconds=1800,
+        )
+        _platform_simulator_material(
+            run_id="attempt-mat-speech",
+            organization_id=READING_ORG,
+            ttl_seconds=1800,
+            include_speech=True,
+        )
+
+    llm_only_models = fake_client.create_key.call_args_list[0].kwargs["models"]
+    assert "vertex_ai/gemini-3.8-flash" in llm_only_models
+    assert "vertex_ai/gemini-3.7-flash" in llm_only_models
+    assert not any(m.startswith(("deepgram/", "cartesia/")) for m in llm_only_models)
+
+    speech_models = fake_client.create_key.call_args_list[1].kwargs["models"]
+    for required in (
+        "vertex_ai/gemini-3.8-flash",
+        "vertex_ai/gemini-3.7-flash",
+        "deepgram/nova-3",
+        "deepgram/aura",
+        "deepgram/aura-2",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+    ):
+        assert required in speech_models
+    assert "cartesia/ink-2" not in speech_models
+    assert "*" not in speech_models
+
+
+def test_simulator_speech_models_unset_tts_provider_routes_model_by_family_and_cartesia_stt():
+    from simulate.services.hosted_harness_gateway import (
+        _launch_may_use_speech,
+        _resolve_launch_contract,
+        _simulator_speech_models,
+    )
+
+    aura_env = {"SIMULATOR_TTS_MODEL": "aura-2-thalia-en"}
+    aura_models = _simulator_speech_models(aura_env)
+    assert "deepgram/aura-2" in aura_models
+    assert "cartesia/aura-2-thalia-en" not in aura_models
+
+    sonic_env = {"SIMULATOR_TTS_MODEL": "sonic-2"}
+    sonic_models = _simulator_speech_models(sonic_env)
+    assert "cartesia/sonic-2" in sonic_models
+    assert "deepgram/sonic-2" not in sonic_models
+
+    cartesia_stt = _simulator_speech_models(
+        {"SIMULATOR_STT_PROVIDER": "cartesia", "SIMULATOR_STT_MODEL": "ink-3"}
+    )
+    assert "cartesia/ink-2" in cartesia_stt
+    assert "cartesia/ink-3" in cartesia_stt
+    assert "deepgram/nova-3" not in cartesia_stt
+
+    # _resolve_launch_contract priority: archive -> job -> seed_contract
+    voice_archive = _tar_gz_with_contract({"modality": "voice"})
+    text_seed = '{"modality": "text"}'
+    contract_from_archive = _resolve_launch_contract(
+        authoring_archive=voice_archive,
+        seed_contract=text_seed,
+    )
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}}, {}, contract=contract_from_archive
+        )
+        is True
+    )
+
+    contract_from_seed = _resolve_launch_contract(seed_contract=text_seed)
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}}, {}, contract=contract_from_seed
+        )
+        is False
+    )
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}},
+            {},
+            contract=_resolve_launch_contract(seed_contract="not-json"),
+        )
+        is True
+    )
+
+
+def test_extend_ephemeral_sandbox_key_updates_gateway_and_registry(monkeypatch):
+    from datetime import UTC
+
+    from simulate.services.sandbox_ephemeral_key import (
+        extend_ephemeral_sandbox_key,
+        list_tracked_sandbox_keys,
+        sweep_sandbox_ephemeral_keys,
+    )
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-extend-1",
+        "key": "ephemeral-extend-1",
+    }
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        minted = issue_ephemeral_sandbox_key(
+            run_id="run-extend-1",
+            models=["openai/gpt-4o-mini"],
+            organization_id="org-1",
+            ttl_seconds=600,
+        )
+        assert minted is not None
+        create_kwargs = fake_client.create_key.call_args.kwargs
+        assert create_kwargs["expires_at"] == minted.expires_at
+
+        renew_at = datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC)
+        new_expiry = extend_ephemeral_sandbox_key(
+            "run-extend-1",
+            1800,
+            now=renew_at,
+        )
+
+        expected = renew_at + timedelta(seconds=1800)
+        assert new_expiry == expected
+        fake_client.update_key.assert_called_once_with(
+            "key-extend-1",
+            expires_at=expected,
+        )
+        tracked = list_tracked_sandbox_keys()
+        assert tracked["key-extend-1"]["expires_at"] == expected.isoformat()
+
+        stats = sweep_sandbox_ephemeral_keys(now=renew_at + timedelta(seconds=900))
+        assert stats["revoked"] == 0
+        assert stats["kept_active"] == 1
+
+
+def test_extend_ephemeral_sandbox_key_by_ref_uses_alias_and_handles_gateway_error():
+    from datetime import UTC
+
+    from agentcc.services.gateway_client import GatewayClientError
+    from simulate.services.sandbox_ephemeral_key import (
+        extend_ephemeral_sandbox_key_by_ref,
+    )
+
+    remember_ephemeral_sandbox_key_alias("sbx-chat-1", "key-chat-1", 600)
+    fake_client = MagicMock()
+    renew_at = datetime(2026, 5, 1, 13, 0, 0, tzinfo=UTC)
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        updated = extend_ephemeral_sandbox_key_by_ref(
+            "conv-1",
+            "sbx-chat-1",
+            1800,
+            now=renew_at,
+        )
+        assert updated == renew_at + timedelta(seconds=1800)
+        fake_client.update_key.assert_called_once_with(
+            "key-chat-1",
+            expires_at=renew_at + timedelta(seconds=1800),
+        )
+
+        fake_client.update_key.side_effect = GatewayClientError(
+            "gateway unavailable",
+            status_code=503,
+            error_code="unavailable",
+        )
+        assert (
+            extend_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-chat-1",
+                1800,
+                now=renew_at,
+            )
+            is None
+        )

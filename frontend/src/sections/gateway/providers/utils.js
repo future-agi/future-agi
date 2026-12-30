@@ -49,6 +49,10 @@ export function withApiPathPrefix(config, apiFormat, apiPathPrefix) {
     : config;
 }
 
+// The most seconds the server can store (MAX_PROVIDER_LIMIT in
+// futureagi/agentcc/serializers/contracts.py).
+export const MAX_PROVIDER_TIMEOUT_SECONDS = 2_147_483_647;
+
 export function parseTimeoutSeconds(value) {
   const text = String(value ?? "")
     .trim()
@@ -66,3 +70,10 @@ export function parseTimeoutSeconds(value) {
   if (unit === "m") return amount * 60;
   return amount;
 }
+
+// What the server saves for a provider whose Timeout or Max concurrent field
+// is left empty (update-provider in futureagi/agentcc/views/gateway.py).
+export const PROVIDER_FIELD_DEFAULTS = Object.freeze({
+  timeoutSeconds: 60,
+  maxConcurrent: 100,
+});

@@ -68,7 +68,8 @@ func testHalfOpenProbeBurst(t *testing.T, stream bool, fallback string) {
 	}))
 	defer upstream.Close()
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if recovering.Load() {
+		// The registry's startup check (GET /v1/models) can arrive this late.
+		if recovering.Load() && r.Method == http.MethodPost {
 			healthyCalls.Add(1)
 		}
 		writeProbeResponse(w, stream, "healthy")

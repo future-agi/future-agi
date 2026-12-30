@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
 // InputRemediator is implemented by checks that intentionally rewrite content.
 // These checks run in name order before parallel readers, on a private snapshot.
 // Check must finish all writes before returning. A timed-out or failed snapshot
-// is never published, even when this tenant opted into fail-open.
+// is never published, even when this tenant opted into fail-open, except the
+// messages that the check handed over before its time ended (CheckInput.Settled).
 type InputRemediator interface {
 	MutatesInput() bool
 }
@@ -29,6 +31,12 @@ func willMutateInput(g Guardrail, action Action) bool {
 	return m.MutatesInput() || action == ActionRedact
 }
 
+// rewritesUnder reports whether g rewrites the request when it runs with
+// action: by its own remediation, or because the action is redact.
+func rewritesUnder(g Guardrail, action Action) bool {
+	return rewritesRequest(g) || willMutateInput(g, action)
+}
+
 // A configured remediator always publishes a completed rewrite. The threshold
 // still controls the rule outcome and rewrites requested only by ActionRedact.
 func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) bool {
@@ -39,11 +47,27 @@ func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, thr
 	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
 }
 
-// remediatorFailureBlocks reports whether a failed content-rewriting check must
-// block dispatch under fail-closed policy regardless of its configured match action.
-func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
-	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && mutatesInput(g)
+// published says which rewrites of check g, whose result is cr, are published:
+// of the messages and of the descriptions, each by its own result.
+func published(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) (messages, descriptions bool) {
+	return shouldPublishRewrite(g, cr, applyThreshold, threshold),
+		cr != nil && cr.Err == nil && cr.Places != nil && shouldPublishRewrite(g, cr.Places, applyThreshold, threshold)
 }
+
+// remediatorFailureBlocks reports whether a failed check that rewrites content,
+// by its own remediation or because its action is redact, must block under
+// fail-closed policy: what it had to rewrite is still there.
+func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && willMutateInput(g, action) &&
+		(action != ActionRedact || g.Stage() == StagePre) // redact rewrites requests, not answers
+}
+
+// redactStandIn is part of a check that takes the place of one that cannot run:
+// with the action redact it counts as a check that rewrites, so its failure
+// follows fail_open.
+type redactStandIn struct{}
+
+func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
 // extras, response choices and metadata. A shallow struct copy is insufficient:
@@ -53,7 +77,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if input == nil {
 		return &CheckInput{}, nil
 	}
-	data, err := json.Marshal(input)
+	rest := *input
+	rest.Request, rest.InspectionRequest = nil, nil
+	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
@@ -61,8 +87,29 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if err := json.Unmarshal(data, &owned); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Request, err = input.Request.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
+	if owned.Request != nil {
+		owned.Request.TakeCacheMarks(input.Request) // its messages become the request's
+	}
+	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
 	owned.Action = input.Action
+	owned.RewriteResponse = input.RewriteResponse
 	owned.InspectionOnly = input.InspectionOnly
+	owned.StreamRedact = input.StreamRedact
+	owned.SentFields = input.SentFields // no check writes into it
+	owned.Route = input.Route           // nor into this
+	owned.MessagesOnly = input.MessagesOnly
+	owned.postDiagnostics = input.postDiagnostics
+	if input.Response != nil {
+		for i := range owned.Response.Choices { // their JSON leaves these out
+			owned.Response.Choices[i].MessageTexts = slices.Clone(input.Response.Choices[i].MessageTexts)
+		}
+	}
+	owned.responseProjection = input.responseProjection
 	return &owned, nil
 }
 
@@ -89,9 +136,21 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 		return &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}
 	}
 	owned.Action = action
+	owned.RewriteResponse = input != nil && input.RewriteResponse
+	owned.InspectionOnly = input != nil && input.InspectionOnly
+	owned.StreamRedact = input != nil && input.StreamRedact
+	if input != nil {
+		owned.responseProjection = input.responseProjection
+	}
 	var beforeRequest, beforeResponse []byte
+	var before definitions
 	mutates := willMutateInput(g, action)
+	if input != nil && input.InspectionOnly && action != ActionBlock && mutates &&
+		input.responseProjection != nil && *input.responseProjection != nil && owned.Response != nil {
+		owned.Response.Choices = (*input.responseProjection).Choices
+	}
 	if mutates {
+		before = definitionsOf(owned.Request)
 		if owned.Request != nil {
 			beforeRequest, _ = json.Marshal(owned.Request.Messages)
 		}
@@ -100,22 +159,47 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 		}
 	}
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
-	if mutates && shouldPublishRewrite(g, cr, applyThreshold, threshold) {
+	if messages, descriptions := published(g, cr, applyThreshold, threshold); mutates && (messages || descriptions) {
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
+		rewroteWire := false
 		if input.Request != nil && owned.Request != nil {
 			after, _ := json.Marshal(owned.Request.Messages)
-			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeRequest, after)
+			described := descriptions && before.rewrittenIn(owned.Request)
+			changed := described || messages && !bytes.Equal(beforeRequest, after)
+			cr.InputRewritten = cr.InputRewritten || changed
+			if described {
+				cr.Places.InputRewritten, cr.Places.WireRewritten = true, !input.InspectionOnly
+			}
 			if !input.InspectionOnly {
-				input.Request.Messages = owned.Request.Messages
+				if messages {
+					input.Request.Messages = owned.Request.Messages
+				}
+				if described {
+					publishDescriptions(input.Request, owned.Request, before)
+				}
+				if changed {
+					rewroteWire = true
+				}
 			}
 		}
-		if input.Response != nil && owned.Response != nil {
+		if messages && input.Response != nil && owned.Response != nil {
 			after, _ := json.Marshal(owned.Response.Choices)
-			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeResponse, after)
-			if !input.InspectionOnly {
-				input.Response.Choices = owned.Response.Choices
+			changed := !bytes.Equal(beforeResponse, after)
+			cr.InputRewritten = cr.InputRewritten || changed
+			if changed {
+				if input.InspectionOnly && input.responseProjection != nil {
+					*input.responseProjection = mergeCheckResponseProjection(input.Response, *input.responseProjection, owned.Response)
+				} else {
+					input.Response.Choices = owned.Response.Choices
+				}
+				if !input.InspectionOnly {
+					rewroteWire = true
+				}
 			}
+		}
+		if rewroteWire || (cr.InputRewritten && !input.InspectionOnly) {
+			cr.WireRewritten = true
 		}
 	}
 	return cr

@@ -58,6 +58,9 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *LanguageGuardrail) Name() string            { return "language-detection" }
 func (g *LanguageGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *LanguageGuardrail) ChecksRequestOnly() {}
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *LanguageGuardrail) ChecksRequestTextOnly() {}
 
@@ -156,7 +159,7 @@ func DetectHomoglyphs(text string) bool {
 func extractUserText(input *guardrails.CheckInput) string {
 	var parts []string
 	for _, m := range input.Request.Messages {
-		if m.Role != "user" {
+		if m.Role != "user" || m.Option {
 			continue
 		}
 		if t, ok := guardrails.ContentText(m.Content); ok {

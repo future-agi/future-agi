@@ -1065,6 +1065,9 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	if s := f.writer.Snapshot(); s.RowsDeadLettered != 0 {
 		t.Fatalf("rows dead-lettered: %+v", s)
 	}
+	if m := f.writer.MetricsSnapshot(); m.QueueDepth != 0 {
+		t.Fatalf("held-row resend double-subtracted or retained queue state: %+v", m)
+	}
 	if !strings.Contains(f.logs.String(), `"event":"trajectory_spans_inline_resend"`) {
 		t.Fatal("the inline resend must be logged")
 	}
@@ -1531,7 +1534,7 @@ func TestServerDormantDefaultsIdenticalToDev(t *testing.T) {
 	if dev.RawQuery != dormant.RawQuery {
 		t.Fatalf("insert URL changed: %q vs %q", dormant.RawQuery, dev.RawQuery)
 	}
-	if dev.RawQuery != "database=default&query=INSERT+INTO+spans+FORMAT+JSONEachRow&async_insert=0" {
+	if dev.RawQuery != "database=default&query=INSERT+INTO+spans+FORMAT+JSONEachRow&async_insert=0&type_json_skip_duplicated_paths=1" {
 		t.Fatalf("dev insert URL changed: %q", dev.RawQuery)
 	}
 	strip := func(rows []map[string]any) string {

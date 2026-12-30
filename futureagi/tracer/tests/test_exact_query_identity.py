@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from unittest.mock import patch
 
@@ -508,6 +509,167 @@ def test_exact_refresh_admission_is_bounded_per_project_and_released_on_finish()
     assert rejected["query_refreshing"] is True
     assert rejected["query_refresh_failed"] is False
     assert admitted_after_release["query_refreshing"] is True
+
+
+_QUEUED_NAMESPACE = "dashboard-query"
+
+
+def _widget(name: str) -> dict:
+    return {
+        "organization_id": "org-1",
+        "workspace_id": "workspace-1",
+        "query_config": {"widget": name},
+    }
+
+
+def _record_enqueues(monkeypatch) -> list[tuple]:
+    enqueued: list[tuple] = []
+
+    def enqueue(namespace, identity, token, task_queue):
+        enqueued.append((identity, token))
+        return True
+
+    monkeypatch.setattr(cache_module, "_enqueue_exact_refresh", enqueue)
+    return enqueued
+
+
+def _schedule(identity: dict, *, refresh: bool) -> dict:
+    return read_or_schedule_exact_snapshot(
+        _QUEUED_NAMESPACE,
+        identity,
+        refresh=refresh,
+        pending_payload=_pending("widget"),
+    )
+
+
+def _probe(identity: dict, *, follow: bool = True) -> dict:
+    return read_or_schedule_exact_snapshot(
+        _QUEUED_NAMESPACE,
+        identity,
+        refresh=False,
+        pending_payload=_pending("widget"),
+        schedule_on_miss=False,
+        follow_admission_queue=follow,
+    )
+
+
+def _queued(identity: dict) -> bool:
+    return cache_module._exact_refresh_queued(_QUEUED_NAMESPACE, identity)
+
+
+def _busy_backoff(identity: dict):
+    return cache.get(cache_module._busy_backoff_key(_QUEUED_NAMESPACE, identity))
+
+
+@pytest.mark.unit
+@override_settings(
+    EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation",
+    EXACT_AGGREGATION_MAX_INFLIGHT_PER_SCOPE=1,
+)
+def test_queued_identity_probe_claims_once_per_poll(monkeypatch):
+    cache.clear()
+    enqueued = _record_enqueues(monkeypatch)
+    holder, waiting = _widget("holder"), _widget("waiting")
+
+    _schedule(holder, refresh=False)
+    deferred = _schedule(waiting, refresh=True)
+
+    assert len(enqueued) == 1
+    assert deferred["query_refreshing"] is True
+    assert _queued(waiting) is True
+    assert _busy_backoff(waiting) is None
+
+    for _ in range(3):
+        polled = _probe(waiting)
+        assert polled["query_refreshing"] is True
+        assert polled["query_queued"] is True
+        assert polled["query_refresh_failed"] is False
+    assert len(enqueued) == 1
+    assert _queued(waiting) is True
+    assert _busy_backoff(waiting) is None
+
+    finish_exact_refresh(_QUEUED_NAMESPACE, *enqueued[0], succeeded=True)
+    admitted = _probe(waiting)
+
+    assert len(enqueued) == 2
+    assert admitted["query_refreshing"] is True
+    assert "query_queued" not in admitted
+    assert _queued(waiting) is False
+
+    cold = _probe(_widget("cold"))
+    assert cold["query_refreshing"] is False
+    assert "query_queued" not in cold
+    assert len(enqueued) == 2
+
+    # ``waiting`` now holds the only slot, so this one is deferred.
+    opted_out = _widget("opted-out")
+    _schedule(opted_out, refresh=True)
+    assert _queued(opted_out) is True
+    plain = _probe(opted_out, follow=False)
+    assert plain["query_refreshing"] is False
+    assert "query_queued" not in plain
+    assert len(enqueued) == 2
+
+    monkeypatch.setattr(cache_module, "exact_refresh_workers_ready", lambda _ns: False)
+    stalled = _probe(opted_out)
+    assert stalled["query_refreshing"] is False
+    assert stalled["query_refresh_failed"] is False
+    assert "query_queued" not in stalled
+    assert len(enqueued) == 2
+
+
+@pytest.mark.unit
+@override_settings(
+    EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation",
+    EXACT_AGGREGATION_MAX_INFLIGHT_PER_SCOPE=1,
+    EXACT_AGGREGATION_REFRESH_FAILURE_SECONDS=30,
+)
+def test_admitted_claim_clears_queued_marker(monkeypatch):
+    cache.clear()
+    enqueued = _record_enqueues(monkeypatch)
+    holder, waiting = _widget("holder"), _widget("waiting")
+    _schedule(holder, refresh=False)
+    _schedule(waiting, refresh=True)
+    assert _queued(waiting) is True
+    finish_exact_refresh(_QUEUED_NAMESPACE, *enqueued[0], succeeded=True)
+
+    _probe(waiting)
+    assert len(enqueued) == 2
+    assert _queued(waiting) is False
+    finish_exact_refresh(_QUEUED_NAMESPACE, *enqueued[1], succeeded=False)
+    assert cache_module.exact_refresh_state(_QUEUED_NAMESPACE, waiting) == "failed"
+
+    # Past the failed state, still inside the queued marker's TTL.
+    now = time.time() + cache_module.refresh_failure_seconds() + 1
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert cache_module.exact_refresh_state(_QUEUED_NAMESPACE, waiting) is None
+    polled = _probe(waiting)
+
+    assert len(enqueued) == 2
+    assert polled["query_refreshing"] is False
+    assert "query_queued" not in polled
+
+
+@pytest.mark.unit
+@override_settings(
+    EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation",
+    EXACT_AGGREGATION_MAX_INFLIGHT_PER_SCOPE=1,
+)
+def test_busy_backoff_deferral_is_not_reported_as_queued(monkeypatch):
+    cache.clear()
+    enqueued = _record_enqueues(monkeypatch)
+    holder, waiting = _widget("holder"), _widget("waiting")
+    _schedule(holder, refresh=False)
+    _schedule(waiting, refresh=True)
+    assert _queued(waiting) is True
+    finish_exact_refresh(_QUEUED_NAMESPACE, *enqueued[0], succeeded=True)
+
+    cache_module.record_exact_refresh_busy(_QUEUED_NAMESPACE, waiting)
+    assert cache_module._exact_refresh_busy_cooling_down(_QUEUED_NAMESPACE, waiting)
+    polled = _probe(waiting)
+
+    assert len(enqueued) == 1
+    assert "query_queued" not in polled
 
 
 @pytest.mark.unit

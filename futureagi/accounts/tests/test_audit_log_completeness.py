@@ -6,6 +6,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -16,6 +17,7 @@ from accounts.signals.membership_signals import (
     workspace_post_save_audit,
     workspace_pre_save_audit,
 )
+from accounts.tests.test_webauthn_input import credential_envelope
 from accounts.views.keys import SecretKeyAPIViewSet
 from accounts.views.webauthn_views import PasskeyDetailView, PasskeyRegisterVerifyView
 from model_hub.models.prompt_label import PromptLabel
@@ -220,6 +222,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     assert kwargs["actor"] is invitee
 
 
+@pytest.mark.django_db
 def test_passkey_register_and_delete_emit_audit_logs():
     owner = _fake_user()
     factory = APIRequestFactory()
@@ -232,7 +235,10 @@ def test_passkey_register_and_delete_emit_audit_logs():
     # Registration audit
     reg_req = factory.post(
         "/accounts/passkey/register/verify/",
-        {"credential": {"id": "cred-1"}, "name": "MacBook Touch ID"},
+        {
+            "credential": credential_envelope(registration=True),
+            "name": "MacBook Touch ID",
+        },
         format="json",
     )
     force_authenticate(reg_req, user=owner)
@@ -241,6 +247,7 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyRegisterVerifyView, "permission_classes", []),
         patch("accounts.views.webauthn_views.cache.get", return_value="Y2hhbGxlbmdl"),
+        patch("accounts.views.webauthn_views.cache.delete", return_value=True),
         patch("accounts.views.webauthn_views.verify_registration", return_value=cred),
         patch("accounts.services.recovery_service.get_remaining_count", return_value=5),
         patch("tfc.utils.audit.log_audit") as mock_reg_log,
@@ -265,11 +272,11 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyDetailView, "get_permissions", return_value=[]),
         patch(
-            "accounts.views.webauthn_views.WebAuthnCredential.objects.get",
-            return_value=passkey_obj,
-        ),
+            "accounts.views.webauthn_views.WebAuthnCredential.objects.select_for_update"
+        ) as mock_lock,
         patch("tfc.utils.audit.log_audit") as mock_del_log,
     ):
+        mock_lock.return_value.get.return_value = passkey_obj
         del_resp = PasskeyDetailView.as_view()(del_req, pk=cred.id)
 
     assert del_resp.status_code == 204
@@ -502,6 +509,12 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     factory = APIRequestFactory()
     owner = _fake_user()
     owner.get_membership_level = MagicMock(return_value=Level.OWNER)
+    workspace = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=owner.organization.id,
+        is_active=True,
+        deleted=False,
+    )
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,
@@ -522,8 +535,13 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     )
     force_authenticate(create_req, user=owner)
     create_req.organization = owner.organization
+    create_req.workspace = workspace
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
+        patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
         patch(
             "agentcc.views.api_key.auth_bridge.provision_key",
             return_value=(fake_key, "fagi_gw_secret_never_log_me"),
@@ -543,9 +561,14 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     )
     force_authenticate(patch_req, user=owner)
     patch_req.organization = owner.organization
+    patch_req.workspace = workspace
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
         patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+        patch(
+            "agentcc.services.key_budget_follow.active_org_budgets",
+            return_value={},
+        ),
         patch(
             "agentcc.views.api_key.auth_bridge.update_key",
             side_effect=lambda key, **fields: SimpleNamespace(
@@ -566,6 +589,7 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     revoke_req = factory.post(f"/agentcc/api-keys/{key_id}/revoke/", {}, format="json")
     force_authenticate(revoke_req, user=owner)
     revoke_req.organization = owner.organization
+    revoke_req.workspace = workspace
     fake_key.status = "revoked"
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),

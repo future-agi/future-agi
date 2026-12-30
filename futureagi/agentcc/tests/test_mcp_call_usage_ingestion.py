@@ -392,8 +392,8 @@ class TestMcpCallUsageIngestion:
         with (
             patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", "wh-secret"),
             patch(
-                "agentcc.services.log_ingestion._gateway_log_storage_mode",
-                return_value="raw_050",
+                "agentcc.services.log_ingestion._resolve_gateway_log_storage",
+                return_value=("raw_050", False),
             ),
         ):
             resp = api_client.post(

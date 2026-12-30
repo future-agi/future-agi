@@ -10,6 +10,7 @@ import {
 } from "./constants";
 import { flattenRuns, isExistingCard, runCount, targetTypeOf } from "./runPlan";
 import { mappingStatus, unmappedMessage } from "./variableMapping";
+import { missingEvalInputs } from "./evalInputs";
 import { toolIssues, toolWarnings } from "./toolSetup";
 import { rowLimitStepIssues } from "src/sections/common/RunSettings/rowLimitsModel";
 import { voiceIssues } from "./voiceSource";
@@ -189,11 +190,17 @@ export function dataIssues(
   return [...versionIssue, ...sampleIssue, ...issues];
 }
 
-/** Step 3 · Evaluations: at least one (C29). */
+/** Step 3 · Evaluations: at least one (C29), each with every input it needs. */
 export function evaluationIssues(values) {
-  return (values?.userEvalMetrics ?? []).length
-    ? []
-    : ["Add at least one evaluation"];
+  const evals = values?.userEvalMetrics ?? [];
+  if (!evals.length) return ["Add at least one evaluation"];
+  return evals.flatMap((item) => {
+    const inputs = missingEvalInputs(item);
+    const name = item?.name ?? item?.evalTemplateName ?? "This evaluation";
+    return inputs.length
+      ? [`${name}: choose a column for ${inputs.join(", ")}`]
+      : [];
+  });
 }
 
 const inRange = (v, { min, max }) =>

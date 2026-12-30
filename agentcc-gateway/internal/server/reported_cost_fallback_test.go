@@ -8,11 +8,16 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/testhttp"
@@ -151,6 +156,113 @@ func TestChatModelFallbackRecordsTheInstanceThatAnswered(t *testing.T) {
 			}
 			if m := observer.meta[last]; m["provider"] != "openrouter" || m["cost"] != "0.000420" || m["cost_source"] != costplugin.CostSourceProviderReported {
 				t.Fatalf("metadata = %v, want openrouter's reported 0.000420", m)
+			}
+		})
+	}
+}
+
+// Through the chat handlers and the budget plugin: the caller's models[] falls
+// back to an own-key model no list has, which states $5. The org is charged
+// that $5, not the price of the model asked for (gpt-4o is listed, and priced
+// by the operator; ollama/llama3 is free), and the node-wide budget nothing.
+// The fallback answers at once, or on its retry, or is chosen before any
+// attempt because no provider serves the model asked for.
+func TestStatedCostOfAModelFallbackSpendsTheOrgsBudget(t *testing.T) {
+	const unlisted = "nobody-lists-this"
+	failing := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"message":"down","type":"server_error"}}`)
+	}))
+	t.Cleanup(failing.Close)
+	var refusals atomic.Int32 // how many calls the fallback answers 503 first
+	answering := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if refusals.Add(-1) >= 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"message":"busy","type":"server_error"}}`)
+			return
+		}
+		const usage = `{"prompt_tokens":1000,"completion_tokens":0,"total_tokens":1000,"cost":5}`
+		if strings.Contains(string(body), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":%q,\"choices\":[],\"usage\":%s}\n\ndata: [DONE]\n\n", unlisted, unlisted, usage)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":%s}`, unlisted, usage)
+	}))
+	t.Cleanup(answering.Close)
+
+	const atOnce, onRetry, noProvider = "at once", "on its retry", "no provider for the model asked for"
+	type row struct {
+		asked, path string
+		stream      bool
+	}
+	var rows []row
+	for _, asked := range []string{"gpt-4o", "ollama/llama3"} {
+		for _, path := range []string{atOnce, onRetry, noProvider} {
+			rows = append(rows, row{asked, path, false}, row{asked, path, true})
+		}
+	}
+	for _, tc := range rows {
+		t.Run(fmt.Sprintf("%s, %s, stream=%v", tc.asked, tc.path, tc.stream), func(t *testing.T) {
+			refusals.Store(0)
+			if tc.path == onRetry {
+				refusals.Store(1)
+			}
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "stated", Key: "sk-agentcc-stated", Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-1"}}}
+			if tc.path != noProvider {
+				cfg.Providers["primary"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "http://primary.internal", APIKey: "fake", Models: []string{tc.asked}, DialContext: failing.DialContext}
+			}
+			cfg.Providers["acme"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "http://acme.internal", APIKey: "fake", Models: []string{unlisted}, DialContext: answering.DialContext}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 1, OnStatusCodes: []int{http.StatusBadGateway}}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracker := budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "total", Org: &config.BudgetLevelConfig{Limit: 900}})
+			orgs := tenant.NewStore()
+			orgs.Set("org-1", &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "total", OrgLimit: 4, HardLimit: true},
+				Routing: &tenant.RoutingConfig{Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "1ms", OnStatusCodes: []int{http.StatusServiceUnavailable}}}})
+			budget := budgetplugin.New(tracker, budgetplugin.NewPricingLookup(map[string]config.CustomPricing{"gpt-4o": {InputPerMTok: 2.5}}), true, orgs)
+			db := testModelDBPtr()
+			observer := &servedByObserver{}
+			keys := auth.NewKeyStore(cfg.Auth)
+			cost := costplugin.New(true, db.Load, nil, nil)
+			srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true), budget, cost, observer), keys, nil, nil, nil, db, orgs, nil)
+			cost.SetPriceTables(srv.PriceTableName)
+			cost.SetReportedCostVendors(srv.ReportedCostVendor)
+			cost.SetStatedCostProviders(srv.AcceptsStatedCost)
+			srv.handlers.failover.Store(routing.NewFailover(cfg.Routing.Failover, registry.Router(), nil, nil))
+			srv.ready.Store(true)
+
+			post := func() *httptest.ResponseRecorder {
+				body := fmt.Sprintf(`{"model":%q,"models":[%q,%q],"messages":[{"role":"user","content":"hi"}],"stream":%v}`, tc.asked, tc.asked, unlisted, tc.stream)
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer sk-agentcc-stated")
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+				return w
+			}
+			if w := post(); w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+			observer.mu.Lock()
+			meta := observer.meta[len(observer.meta)-1]
+			observer.mu.Unlock()
+			if meta["provider"] != "acme" || meta["cost"] != "5.000000" {
+				t.Errorf("metadata = %v, want acme's stated 5.000000", meta)
+			}
+			if got, _ := tracker.GetSpend("org", ""); got != 0 {
+				t.Errorf("node-wide spend = %v, want 0", got)
+			}
+			if w := post(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "budget") {
+				t.Errorf("a second request over the org's $4 budget: status %d: %s", w.Code, w.Body.String())
 			}
 		})
 	}

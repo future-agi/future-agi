@@ -16,6 +16,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 }));
 const keyState = vi.hoisted(() => ({ data: null }));
 vi.mock("../hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({
     data: keyState.data,
     error: null,

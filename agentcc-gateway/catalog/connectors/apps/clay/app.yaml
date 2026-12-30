@@ -1,20 +1,26 @@
-schema: "connector-manifest/v1#app"
+schema: connector-manifest/v1#app
 id: clay
-version: 1.0.0
+version: 2.0.0
 name: Clay
-description: "Prospect search, enrichment and Functions in a Clay workspace."
+description: Prospect search, enrichment and Functions in a Clay workspace.
 vendor:
   name: Clay
-  domains: [clay.com]
+  domains:
+  - clay.com
 eeCategory: data
 group: other
-categories: [data, crm]
-tags: [sales, enrichment]
+categories:
+- data
+- crm
+tags:
+- sales
+- enrichment
 docsUrl: https://www.clay.com/guides/clay-mcp
 archetype: crm
 defaultProvider: mcp
-lifecycle: { status: active }
+lifecycle:
+  status: active
 sources:
-  - fact: vendor.domains
-    url: https://www.clay.com/guides/clay-mcp
-    fetchedAt: 2026-11-19
+- fact: vendor.domains
+  url: https://www.clay.com/guides/clay-mcp
+  fetchedAt: 2026-11-19

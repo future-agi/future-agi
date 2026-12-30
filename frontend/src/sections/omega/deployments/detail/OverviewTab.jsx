@@ -26,7 +26,6 @@ import {
   shortDigest,
 } from "../lib/format";
 import { HOST_ONLY_STATUS, hostOnlyNote, isHostOnly } from "../lib/reach";
-import ActionsCard from "./actions/ActionsCard";
 import { isStopped, stoppedLine } from "./actions/actionCopy";
 import CanaryDeckBar from "./CanaryDeckBar";
 import LivePlaygroundPanel from "./LivePlaygroundPanel";
@@ -245,7 +244,6 @@ export default function OverviewTab({ deployment }) {
           </Typography>
         )}
       </Card>
-      <ActionsCard deployment={deployment} />
       <ObserveCard deployment={deployment} />
       <Box
         sx={{

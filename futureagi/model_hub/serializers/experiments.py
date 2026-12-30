@@ -308,12 +308,17 @@ class ExperimentsTableSerializer(
                     )
 
                     model = next(
-                        model
-                        for model in model_manager.models
-                        if _model_name.lower() == model["model_name"].lower()
+                        (
+                            model
+                            for model in model_manager.models
+                            if _model_name.lower() == model["model_name"].lower()
+                        ),
+                        None,
                     )
+                    if model is None:
+                        model = model_manager.find_hidden_model(_model_name)
 
-                    provider = model.get("providers")
+                    provider = model.get("providers") if model else None
 
                 if not provider:
                     continue
@@ -887,6 +892,8 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
         try:
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
+            if exc.get_codes() == ["credential_query"]:
+                raise serializers.ValidationError({"card": exc.detail}) from exc
             raise serializers.ValidationError(
                 {
                     "card": (
@@ -976,6 +983,8 @@ class McpToolServerSerializer(_HttpStrictSerializer):
                 raise serializers.ValidationError("required")
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
+            if exc.get_codes() == ["credential_query"]:
+                raise serializers.ValidationError({"url": exc.detail}) from exc
             raise serializers.ValidationError(
                 {
                     "url": (
@@ -1714,6 +1723,8 @@ class ExperimentPromptConfigOutputSerializer(serializers.ModelSerializer):
                         ),
                         None,
                     )
+                    if matched is None:
+                        matched = model_manager.find_hidden_model(model_name)
                     if matched:
                         provider = matched.get("providers")
                 except Exception:

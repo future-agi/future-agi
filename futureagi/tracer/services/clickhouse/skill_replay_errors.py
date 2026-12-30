@@ -7,6 +7,11 @@ from clickhouse_connect.driver.exceptions import DatabaseError
 from tracer.services.clickhouse.read_budget import _clickhouse_error_code
 
 SKILL_REPLAY_OVERFLOW_MESSAGE = "Skill load replay key budget exceeded"
+# Every list's answer when a SKILL filter needs more skill load keys than one
+# exact replay admits; the graph and Skills hub refuse the same overflow.
+SKILL_LIST_TOO_LARGE_MESSAGE = (
+    "Too many skill matches. Narrow the time range or filters."
+)
 
 # The marker must be the diagnostic, not a quoted literal in a failing
 # statement echoed by the server alongside an unrelated throwIf error.

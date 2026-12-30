@@ -1,12 +1,16 @@
 package cohere
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -472,6 +476,25 @@ func TestTranslateResponse_ToolCalls(t *testing.T) {
 	}
 }
 
+// Cohere answers 200 to a request whose answer it could not finish.
+func TestAnswerThatCohereCouldNotFinishIsAnError(t *testing.T) {
+	for _, reason := range []string{"ERROR", "TIMEOUT"} {
+		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"id":"m","finish_reason":"`+reason+`","message":{"role":"assistant","content":[{"type":"text","text":"half an"}]}}`)
+		}))
+		p, err := New("cohere", config.ProviderConfig{BaseURL: vendor.URL, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{Model: "command-a", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}})
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadGateway || !strings.Contains(apiErr.Message, reason) {
+			t.Errorf("%s: err = %v", reason, err)
+		}
+		vendor.Close()
+	}
+}
+
 func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 	tests := []struct {
 		cohere string
@@ -481,14 +504,23 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"MAX_TOKENS", "length"},
 		{"STOP_SEQUENCE", "stop"},
 		{"TOOL_CALL", "tool_calls"},
-		{"ERROR", "stop"},
+		{"ERROR_TOXIC", "content_filter"},
+		{"ERROR_LIMIT", "length"},
+		{"USER_CANCEL", "length"},
 		{"UNKNOWN_VALUE", "stop"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.cohere, func(t *testing.T) {
-			got := mapCohereFinishReason(tt.cohere)
+			got := translateResponse(&cohereResponse{FinishReason: tt.cohere}, "command-a").Choices[0].FinishReason
 			if got != tt.want {
-				t.Errorf("mapCohereFinishReason(%q): got %q, want %q", tt.cohere, got, tt.want)
+				t.Errorf("%q: got %q, want %q", tt.cohere, got, tt.want)
+			}
+			chunk, _, err := newStreamState("command-a").parseStreamData(`{"type":"message-end","delta":{"finish_reason":"` + tt.cohere + `"}}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := *chunk.Choices[0].FinishReason; got != tt.want {
+				t.Errorf("stream, %q: got %q, want %q", tt.cohere, got, tt.want)
 			}
 		})
 	}

@@ -77,6 +77,10 @@ from ee.usage.services.gateway_push import (
 from ee.usage.services.gateway_push import (
     sweep_unacked_pushes as sweep_unacked_pushes,
 )
+from ee.usage.services.low_balance_alerts import (
+    queue_low_balance_alert,
+    review_low_balance,
+)
 from ee.usage.services.money_freeze import (  # re-exported: BL-STRIPE's interface
     DISPUTE_OPEN as DISPUTE_OPEN,
 )
@@ -874,6 +878,44 @@ def adjust(
     )
 
 
+def take_back(
+    org: Organization,
+    micros: int,
+    *,
+    bucket: Bucket,
+    idempotency_key: str,
+    reason: str,
+    actor: User | None,
+) -> tuple[ManagedCreditEntry | None, bool]:
+    """Remove up to ``micros`` of granted credit from ``bucket``, and from no other.
+
+    For a grant whose payment did not arrive. What was spent already is not turned
+    into debt: at most the bucket's balance is taken, and the entry says how much
+    that was. ``(None, False)`` when the bucket is empty.
+    """
+    if Bucket(bucket) not in (Bucket.PROMO, Bucket.COMMIT):
+        raise ManagedCreditError("only promo or commit credit can be taken back")
+    wanted = _positive(micros)
+    key = _caller_key(Kind.ADJUSTMENT, org, idempotency_key)
+    with transaction.atomic():
+        account = _locked_account(org)
+        existing = _existing(key, org, Kind.ADJUSTMENT)
+        if existing is not None:
+            return existing, False
+        amount = min(wanted, _buckets(account).get(Bucket(bucket)))
+        if amount == 0:
+            return None, False
+        return _write(
+            org,
+            Kind.ADJUSTMENT,
+            -amount,
+            key,
+            from_bucket=Bucket(bucket),
+            note=reason,
+            created_by=actor,
+        )
+
+
 def expire(
     org: Organization, micros: int, *, idempotency_key: str
 ) -> tuple[ManagedCreditEntry, bool]:
@@ -1109,6 +1151,7 @@ def _write(
     repaid_by: tuple[tuple[Bucket, int], ...] = (),
     usage_funding: str | None = None,
     conflict=None,
+    from_bucket: Bucket | None = None,
     **fields: Any,
 ) -> tuple[ManagedCreditEntry, bool]:
     with transaction.atomic():
@@ -1123,6 +1166,7 @@ def _write(
                 spend_alloc,
                 usage_funding,
                 repaid_by,
+                from_bucket,
             )
             after = funding.apply(before, alloc) if alloc is not None else before
         except funding.FundingError as exc:
@@ -1204,6 +1248,11 @@ def _write(
             account.granted_total_micros = _credit_total(org)
             changed += ["version", "granted_total_micros"]
             push = True
+            if kind == Kind.TOPUP or (
+                kind == Kind.GRANT and account.purchased_total_micros == 0
+            ):
+                account.last_credit_micros = amount_micros
+                changed.append("last_credit_micros")
             if kind == Kind.TOPUP:
                 account.purchased_total_micros += amount_micros
                 changed.append("purchased_total_micros")
@@ -1214,7 +1263,10 @@ def _write(
                 elif bucket == Bucket.PROMO:
                     account.promo_total_micros += amount_micros
                     changed.append("promo_total_micros")
-        account.save(update_fields=[*changed, "updated_at"])
+        alert_level, alert_fields = review_low_balance(
+            account, before.balance, after.balance
+        )
+        account.save(update_fields=[*changed, *alert_fields, "updated_at"])
         profile = billing_profile_for_account(account)
         mode = (
             "lp"
@@ -1233,24 +1285,36 @@ def _write(
             ),
             robust=True,
         )
-        threshold = account.low_balance_threshold_micros
-        if threshold is not None and before.balance >= threshold > after.balance:
-            from ee.usage.services.low_balance_alerts import send_low_balance_alert
-
+        if alert_level is not None:
             # Publish the balance and request the gateway grant first: commit
-            # callbacks run in order, and synchronous mail may block.
-            # The account lock and unique ledger insert admit one callback per
-            # crossing. Commit-only delivery excludes rollbacks and replays.
+            # callbacks run in order, and starting the mail may wait.
+            # The account lock and the saved mark admit one callback per low
+            # period. Commit-only delivery excludes rollbacks and replays.
             transaction.on_commit(
-                partial(send_low_balance_alert, org, after.balance, threshold),
+                partial(
+                    queue_low_balance_alert,
+                    str(org.pk),
+                    after.balance,
+                    alert_level,
+                    account.low_balance_threshold_micros is None,
+                ),
                 robust=True,
             )
     return entry, True
 
 
 def _allocate(
-    kind, amount, buckets, bucket, spend_alloc, usage_funding, repaid_by=()
+    kind,
+    amount,
+    buckets,
+    bucket,
+    spend_alloc,
+    usage_funding,
+    repaid_by=(),
+    from_bucket=None,
 ) -> Allocation | None:
+    if from_bucket is not None:
+        return funding.allocate_reversal(buckets, -amount, from_bucket)
     if kind == Kind.SPEND:
         return funding.allocate_debit(buckets, -amount) if amount < 0 else Allocation()
     if kind == Kind.USAGE_DEBIT:

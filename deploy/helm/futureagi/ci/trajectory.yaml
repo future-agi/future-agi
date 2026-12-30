@@ -5,8 +5,9 @@
 # what renders with dedup off: readMode auto on every Python process (the
 # readers' opt-in to the 040 schema probe), its probe cluster, and the billing
 # kill switch rendered as false on the collector. The dedup-only settings set
-# here (canary projects, reuse age, accepted collector metering) render
-# nothing: no collector dedup variable, no collector Redis connection, no
+# here (canary projects, reuse age, accepted collector metering, the seen
+# store's own Redis) render nothing: no collector dedup variable, no collector
+# Redis connection, no seen-store Redis variable or Secret reference, no
 # canary report and no headless collector pods Service.
 fiCollector:
   trajectory:
@@ -15,6 +16,11 @@ fiCollector:
     billDedupedBytes: false
     maxReuseAge: 24h
     acceptCollectorRedisMetering: true
+    seenRedis:
+      address: seen-redis.example.internal:6379
+      tls: true
+      existingSecret: seen-redis-auth
+      passwordKey: password
 backend:
   trajectoryStore:
     readMode: auto

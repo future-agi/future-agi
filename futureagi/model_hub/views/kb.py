@@ -13,6 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesMcpKey
 from model_hub.models.kb import KnowledgeBase
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -239,7 +240,13 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
             **MODEL_HUB_ERROR_RESPONSES,
         },
     )
-    @action(detail=True, methods=["get"], url_path="download-file")
+    # Streams a stored file; a collection can be a scenario source document.
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="download-file",
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
+    )
     def download_file(self, request: Request, pk: str | None = None):
         from model_hub.utils.kb_download import download_knowledge_base_file
 

@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { refusePartialTrace } from "src/api/project/trace-detail-error";
 import {
   createGuardKey,
   markCreatePending,
@@ -16,21 +17,24 @@ const SHARED_LINKS_KEY = "shared-links";
  * Get shared links for a specific resource.
  * @param {string} resourceType - "trace" | "dashboard" | "eval_run" | etc.
  * @param {string} resourceId - UUID of the resource
- * @param {{ mine?: boolean }} [options] - mine: only the caller's own links
+ * @param {{ mine?: boolean, projectId?: string }} [options] - mine: only the caller's own links
  */
 export const useGetSharedLinks = (
   resourceType,
   resourceId,
-  { mine = false } = {},
+  { mine = false, projectId } = {},
 ) => {
   return useQuery({
-    queryKey: [SHARED_LINKS_KEY, resourceType, resourceId, mine],
+    queryKey: projectId
+      ? [SHARED_LINKS_KEY, resourceType, resourceId, mine, projectId]
+      : [SHARED_LINKS_KEY, resourceType, resourceId, mine],
     queryFn: () =>
       axios.get(endpoints.sharedLinks.list, {
         params: {
           resource_type: resourceType,
           resource_id: resourceId,
           ...(mine && { mine: true }),
+          ...(projectId && { project_id: projectId }),
         },
       }),
     select: (d) => {
@@ -111,9 +115,14 @@ export const useSharedIssueSidebar = (token, traceId) => {
 
 /**
  * One trace of a shared Error Feed issue, read through the issue's share token.
+ * `acceptPartial` as in useGetTraceDetail.
  */
-export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
-  return useQuery({
+export const useSharedIssueTrace = (
+  token,
+  traceId,
+  { clusterId, acceptPartial = false } = {},
+) => {
+  const query = useQuery({
     queryKey: [
       SHARED_LINKS_KEY,
       "issue-trace",
@@ -131,6 +140,7 @@ export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
     enabled: !!token && !!traceId,
     retry: false,
   });
+  return acceptPartial ? query : refusePartialTrace(query);
 };
 
 // ---------------------------------------------------------------------------
@@ -147,14 +157,22 @@ export const useCreateSharedLink = () => {
     // a later read (or the sending dialog) settles it.
     onMutate: (variables) => {
       markCreatePending(
-        createGuardKey(variables.resource_type, variables.resource_id),
+        createGuardKey(
+          variables.resource_type,
+          variables.resource_id,
+          variables.project_id,
+        ),
       );
     },
     // A failed or lost response may still have committed a link: reread the
     // resource's links whatever the outcome.
     onSettled: (_data, _error, variables) => {
       markCreateSettled(
-        createGuardKey(variables.resource_type, variables.resource_id),
+        createGuardKey(
+          variables.resource_type,
+          variables.resource_id,
+          variables.project_id,
+        ),
         false,
       );
       queryClient.invalidateQueries({

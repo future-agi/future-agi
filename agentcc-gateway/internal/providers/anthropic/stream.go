@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // streamState tracks accumulated state across stream events.
@@ -21,6 +22,8 @@ type streamState struct {
 	cacheWriteTokens int
 	// cacheSplit is message_start's split of the cache writes by lifetime.
 	cacheSplit *models.CacheCreation
+	// speed and geo are the last ones stated: they set the service tier.
+	speed, geo json.RawMessage
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -28,8 +31,11 @@ type streamState struct {
 	// blockIsToolUse records whether the current content block is a tool_use block,
 	// so that input_json_delta events can use the correct index.
 	blockIsToolUse bool
+	inputs         common.CallInputs
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	// begun is set when the model has begun, if only to think, which gives no chunk.
+	begun bool
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -71,9 +77,10 @@ type messageDeltaData struct {
 }
 
 type contentBlockStartData struct {
-	Type string `json:"type"`
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
+	Type  string          `json:"type"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
@@ -88,6 +95,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		return nil, false, err
 	}
 
+	s.begun = s.begun || strings.HasPrefix(event.Type, "content_block")
 	switch event.Type {
 	case "message_start":
 		return s.handleMessageStart(event)
@@ -131,6 +139,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
 		s.cacheSplit = msg.Usage.cacheSplit()
+		s.speed, s.geo = msg.Usage.Speed, msg.Usage.InferenceGeo
 		inputOnly := *msg.Usage
 		inputOnly.OutputTokens = nil // message_start is not the final output count.
 		startUsage = inputOnly.toUsage()
@@ -199,6 +208,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 			},
 		}
 		s.toolCallIndex++
+		s.inputs.BeginsWith(block.Input)
 		return chunk, false, nil
 	}
 
@@ -250,6 +260,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 		if tcIdx < 0 {
 			tcIdx = 0
 		}
+		s.inputs.Reads(tcIdx, ijd.PartialJSON)
 		chunk := &models.StreamChunk{
 			ID:      s.messageID,
 			Object:  "chat.completion.chunk",
@@ -297,6 +308,7 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 		Choices: []models.StreamChoice{
 			{
 				Index:        0,
+				Delta:        models.Delta{ToolCalls: s.inputs.Empty(finishReason)},
 				FinishReason: &finishReason,
 			},
 		},
@@ -306,11 +318,15 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 	// newer streams repeat the input counts there too. Every count is
 	// cumulative, so the larger of message_start's and message_delta's wins.
 	if event.Usage != nil {
+		s.speed, s.geo = models.LaterText(s.speed, event.Usage.Speed), models.LaterText(s.geo, event.Usage.InferenceGeo)
 		u := anthropicUsage{
 			InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
 			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
 			OutputTokens:             event.Usage.OutputTokens,
+			ServerToolUse:            event.Usage.ServerToolUse,
+			Speed:                    s.speed,
+			InferenceGeo:             s.geo,
 		}
 		chunk.Usage = u.toUsage()
 		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())

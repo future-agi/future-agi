@@ -84,6 +84,7 @@ from ee.agenthub.untrusted_content import json_data_block
 from ee.usage.services.gateway_llm_client import call_llm_raw, get_gateway_client
 from tracer.models.trace_error_analysis import ErrorClusterTraces
 from tracer.services.clickhouse.cluster_rca_spans import (
+    ClusterReadUnavailable,
     aggregate_span_field,
     aggregate_trace_field,
     distinct_sessions,
@@ -117,10 +118,10 @@ from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_k
 EventCallback = Callable[[str, dict], bool | None]
 
 
-# Default model — Vertex Gemini 3.6 Flash, routed through agentcc-gateway.
+# Default model — Vertex Gemini 3.8 Flash, routed through agentcc-gateway.
 # Thinking is left ENABLED (no thinking_budget=0 override) because cluster
 # RCA needs deep reasoning across many tool results.
-DEFAULT_MODEL = "vertex_ai/gemini-3.6-flash"
+DEFAULT_MODEL = "vertex_ai/gemini-3.8-flash"
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 8100
 # Native thinking is essential for this agent — with it off the loop degenerates
@@ -589,7 +590,7 @@ class ClusterAnalysisAgent:
                 and have the agent adopt it), and it preloads the project's
                 schema context into the system prompt.
             model: Gateway-resolved model name. Defaults to Vertex
-                Gemini 3.6 Flash with thinking ENABLED (cluster RCA needs
+                Gemini 3.8 Flash with thinking ENABLED (cluster RCA needs
                 deep reasoning across tool results).
             temperature: Sampling temperature for the loop.
             max_tokens: Max output tokens per turn.
@@ -2679,7 +2680,12 @@ class ClusterAnalysisAgent:
                 "search(traces) requires ClickHouse, which is unavailable. "
                 "Retry once CH is back.",
             )
-        roots = trace_roots(self.project_id, matched) if matched else {}
+        try:
+            roots = trace_roots(self.project_id, matched) if matched else {}
+        except ClusterReadUnavailable:
+            # The matches and their count are the answer; only the snippets are
+            # missing.
+            roots = {}
         items = [
             {
                 "trace_id": self._mint_alias("trace", tid),
@@ -2940,10 +2946,12 @@ class ClusterAnalysisAgent:
                 {"cluster_id": group.cluster_id}, cluster_uuid=str(group.id)
             )
             if trace_uuids:
+                span_total: int | None
                 try:
                     _b, span_total = self._agg_span_count(trace_uuids, "span_status")
                 except Exception:
-                    span_total = 0
+                    # Unknown, not zero: a zero steers the run away from spans.
+                    span_total = None
 
                 telemetry: dict[str, Any] = {
                     "traces": len(trace_uuids),

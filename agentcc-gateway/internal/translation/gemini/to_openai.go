@@ -1,6 +1,8 @@
 package gemini
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -47,14 +49,17 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 		return nil, err
 	}
 	for _, fn := range decls {
-		params, _, err := fn.rawParameters()
+		params, isJSONSchema, err := fn.rawParameters()
 		if err != nil {
 			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
 		}
 		if params != nil {
-			var schema map[string]json.RawMessage
-			if json.Unmarshal(params, &schema) != nil || schema == nil {
-				return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+			var boolSchema bool
+			if !isJSONSchema || json.Unmarshal(params, &boolSchema) != nil {
+				var schema map[string]json.RawMessage
+				if json.Unmarshal(params, &schema) != nil || schema == nil {
+					return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+				}
 			}
 		}
 		view.Tools = append(view.Tools, models.Tool{
@@ -97,7 +102,87 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	if cached != "" {
 		drops = append(drops, "cached_content_unsupported")
 	}
+	drops = append(drops, omittedFieldDrops(body)...)
 	return view, drops, err
+}
+
+// emptyAnswer stands in a history for an answer of the model that was empty. Without it
+// two messages of the user would follow each other, and some providers refuse that.
+const emptyAnswer = "(empty answer)"
+
+// noResult stands in a history for the result of a call that has none (answerOpenCalls).
+const noResult = "(no result)"
+
+// joinAnswers makes one content of the model's contents that follow each other: a chat of
+// Google's SDKs keeps each event of a stream as a content of its own. Some providers
+// want the turns to alternate, and others count tokens for each message. An answer whose
+// whole text is blank has no text then: Anthropic and Bedrock refuse a blank one, now and
+// in every later request of the chat.
+func joinAnswers(contents []geminiContent) []geminiContent {
+	joined := make([]geminiContent, 0, len(contents))
+	for i, content := range contents {
+		if i > 0 && content.Role == "model" && contents[i-1].Role == "model" {
+			last := &joined[len(joined)-1]
+			last.Parts = append(last.Parts, content.Parts...)
+			continue
+		}
+		joined = append(joined, content)
+	}
+	for i, content := range joined {
+		if content.Role != "model" || len(content.Parts) == 0 || i+1 == len(joined) || strings.TrimSpace(flattenPartsText(content.Parts)) != "" {
+			continue
+		}
+		var rest []geminiPart
+		for _, part := range content.Parts {
+			if part.Text = ""; part != (geminiPart{}) {
+				rest = append(rest, part)
+			}
+		}
+		if len(rest) == 0 {
+			rest = []geminiPart{{Text: emptyAnswer}}
+		}
+		joined[i].Parts = rest
+	}
+	return joined
+}
+
+// answerOpenCalls gives each call that has no result in the history a short one, right
+// behind its answer. Older SDKs of Google keep a call and drop its result, when the answer
+// to the result ended in an event with an empty text. The providers refuse a call without
+// a result, now and in every later request of the chat. A call at the end stays open.
+func answerOpenCalls(messages []models.Message) []models.Message {
+	answered := map[string]bool{}
+	for _, m := range messages {
+		if m.Role == "tool" {
+			answered[m.ToolCallID] = true
+		}
+	}
+	quoted := func(text string) json.RawMessage { raw, _ := json.Marshal(text); return raw }
+	out := make([]models.Message, 0, len(messages))
+	for i := 0; i < len(messages); {
+		calls := messages[i].ToolCalls
+		out = append(out, messages[i])
+		i++
+		results := i
+		for ; len(calls) > 0 && i < len(messages) && messages[i].Role == "tool"; i++ {
+			out = append(out, messages[i])
+		}
+		if i == results && i == len(messages) {
+			break
+		}
+		given := len(out)
+		for _, call := range calls {
+			if !answered[call.ID] {
+				out = append(out, models.Message{Role: "tool", ToolCallID: call.ID, Name: call.Function.Name, Content: quoted(noResult)})
+			}
+		}
+		if len(out) > given && i == results && messages[i].Role == "user" {
+			// The answer to the result is lost too. Some providers have the result in a
+			// message of the user, and want the turns to alternate.
+			out = append(out, models.Message{Role: "assistant", Content: quoted(emptyAnswer)})
+		}
+	}
+	return out
 }
 
 func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatCompletionRequest, []string, error) {
@@ -112,23 +197,19 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		return nil, nil, err
 	}
 
+	if !nativeInspect {
+		req.Contents = joinAnswers(req.Contents)
+	}
+
 	// ── 1. Pre-assign per-call IDs ────────────────────────────────────────────
-	// Gemini's functionCall/functionResponse parts carry only a name — no
-	// correlation ID. OpenAI canonical requires a unique tool_call_id per call.
-	// If the model calls the same function twice, keying a map by name collapses
-	// the pair into a single ID (both calls get the same id, both responses
-	// bind to it) and the conversation becomes ambiguous downstream.
-	//
-	// Pre-assign IDs in call-order, grouped by name. Translation then consumes
-	// calls and responses in order via per-name cursors: the Nth functionCall
-	// for a given name pairs with the Nth functionResponse for that name.
-	callIDsByName := make(map[string][]string)
+	// OpenAI canonical requires a unique tool_call_id per call, and a Gemini client
+	// need not give its calls an id. See callIDs for how a response finds its call.
+	ids := newCallIDs()
 	var collectCallIDs func(parts []geminiPart)
 	collectCallIDs = func(parts []geminiPart) {
 		for _, part := range parts {
 			if part.FunctionCall != nil {
-				name := part.FunctionCall.Name
-				callIDsByName[name] = append(callIDsByName[name], models.NewToolCallID())
+				ids.add(part.FunctionCall)
 			}
 			if part.FunctionResponse != nil && len(part.FunctionResponse.Parts) > 0 {
 				collectCallIDs(part.FunctionResponse.Parts)
@@ -141,13 +222,12 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	for _, content := range req.Contents {
 		collectCallIDs(content.Parts)
 	}
-	callCursor := make(map[string]int) // name → next unclaimed call index
-	respCursor := make(map[string]int) // name → next unclaimed response index
+	countTogether(req.Contents)
 
 	// ── 2. systemInstruction → role:"system" at index 0 ──────────────────────
 	if system != nil {
 		if nativeInspect {
-			msgs, _ := translateContent(*system, "system", true, callIDsByName, callCursor, respCursor)
+			msgs, _ := translateContent(*system, "system", true, ids)
 			out.Messages = append(out.Messages, msgs...)
 		} else {
 			text := flattenPartsText(system.Parts)
@@ -162,10 +242,19 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	}
 
 	// ── 3. Convert contents[] ────────────────────────────────────────────────
-	for _, content := range req.Contents {
-		msgs, partDrops := translateContent(content, "", nativeInspect, callIDsByName, callCursor, respCursor)
+	for i, content := range req.Contents {
+		if i == 0 || content.Role != "model" || req.Contents[i-1].Role != "model" {
+			ids.turn++ // contents of the model that follow each other are one turn
+		}
+		if content.Role == "model" {
+			ids.answer = ids.turn
+		}
+		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
+	}
+	if !nativeInspect {
+		out.Messages = answerOpenCalls(out.Messages)
 	}
 
 	// ── 4. generationConfig ──────────────────────────────────────────────────
@@ -195,19 +284,24 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		}
 		// responseMimeType="application/json" → ResponseFormat
 		if cfg.ResponseMimeType == "application/json" {
-			if len(cfg.ResponseSchema) > 0 {
+			if schema := cfg.answerSchema(); len(schema) > 0 {
 				// json_schema variant: wrap schema into OpenAI's json_schema format
 				// OpenAI requires a json_schema name; Gemini has none to give.
+				// Neither API has a mark for OpenAI's strict rules, which refuse a
+				// schema whose objects are open.
 				schemaWrapper, _ := json.Marshal(map[string]json.RawMessage{
 					"name":   json.RawMessage(`"response"`),
-					"schema": cfg.ResponseSchema,
+					"schema": schema,
+					"strict": json.RawMessage("false"),
 				})
 				out.ResponseFormat = &models.ResponseFormat{
 					Type:       "json_schema",
 					JSONSchema: json.RawMessage(schemaWrapper),
 				}
+				out.FormatBefore = cfg.formatBefore()
 			} else {
 				out.ResponseFormat = &models.ResponseFormat{Type: "json_object"}
+				out.FormatBefore = out.ResponseFormat
 			}
 		}
 	}
@@ -280,10 +374,17 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 		return err
 	}
 	if cfg != nil {
-		if len(cfg.ResponseSchema) > 0 && (view.ResponseFormat == nil || len(view.ResponseFormat.JSONSchema) == 0) {
+		// The response format holds one of the two, and responseSchema rewritten.
+		// Google gets both as they were sent, so what is not carried word for word
+		// is looked at as it was sent.
+		var carried json.RawMessage
+		if view.ResponseFormat != nil && len(view.ResponseFormat.JSONSchema) > 0 {
+			carried = cfg.answerSchema()
+		}
+		if len(cfg.ResponseSchema) > 0 && !bytes.Equal(carried, cfg.ResponseSchema) {
 			setExtra("gemini_response_schema", cfg.ResponseSchema)
 		}
-		if len(cfg.ResponseJSONSchema) > 0 {
+		if len(cfg.ResponseJSONSchema) > 0 && !bytes.Equal(carried, cfg.ResponseJSONSchema) {
 			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
 		}
 	}
@@ -642,9 +743,7 @@ func translateContent(
 	content geminiContent,
 	roleOverride string,
 	nativeInspect bool,
-	callIDsByName map[string][]string,
-	callCursor map[string]int,
-	respCursor map[string]int,
+	ids *callIDs,
 ) ([]models.Message, []string) {
 	var drops []string
 
@@ -726,7 +825,7 @@ func translateContent(
 
 		if part.FunctionCall != nil {
 			name := part.FunctionCall.Name
-			id := nextCallID(callIDsByName, callCursor, name)
+			id := ids.next(part.FunctionCall)
 			args := string(part.FunctionCall.Args)
 			if args == "" || args == "null" {
 				args = "{}"
@@ -742,17 +841,24 @@ func translateContent(
 		}
 
 		if part.FunctionResponse != nil {
-			id := nextCallID(callIDsByName, respCursor, part.FunctionResponse.Name)
+			id := ids.answered(part.FunctionResponse)
 			respStr := responseToString(part.FunctionResponse.Response)
 			contentBytes, _ := json.Marshal(respStr)
-			toolMsgs = append(toolMsgs, models.Message{
+			result := models.Message{
 				Role:       "tool",
 				ToolCallID: id,
 				Name:       part.FunctionResponse.Name,
 				Content:    json.RawMessage(contentBytes),
-			})
+				IsError:    responseIsError(part.FunctionResponse.Response),
+			}
+			if !nativeInspect && len(part.FunctionResponse.Parts) > 0 {
+				var mediaDrops []string
+				result.Content, mediaDrops = resultWithMedia(respStr, part.FunctionResponse.Parts)
+				drops = append(drops, mediaDrops...)
+			}
+			toolMsgs = append(toolMsgs, result)
 			if nativeInspect && len(part.FunctionResponse.Parts) > 0 {
-				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, callIDsByName, callCursor, respCursor)
+				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, ids)
 				toolMsgs = append(toolMsgs, nested...)
 			}
 		}
@@ -836,16 +942,229 @@ func translateContent(
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-// nextCallID returns the next unclaimed call ID for the given function name,
-// advancing the cursor. Falls back to a fresh ID if the pre-computed list is
-// exhausted (defensive: a functionResponse without a matching functionCall).
-func nextCallID(callIDsByName map[string][]string, cursor map[string]int, name string) string {
-	idx := cursor[name]
-	if ids, ok := callIDsByName[name]; ok && idx < len(ids) {
-		cursor[name] = idx + 1
-		return ids[idx]
+// deterministicToolCallID derives a stable, OpenAI-compatible tool_call_id
+// from the function name and its position in the request so identical Gemini
+// requests translate to identical canonical messages (allowing response-cache
+// hits while keeping repeated calls to the same function distinct).
+func deterministicToolCallID(name string, seq int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s", seq, name)))
+	return fmt.Sprintf("call_%x", sum[:12])
+}
+
+// callIDs gives each function call of a request its tool call id, and each function
+// response the id of the call it answers. A response with an id answers a call of its
+// function before it that the client gave the same id. Servers use an id again, in a later
+// turn or for two calls of one turn. Then the responses with this id that come before the
+// next call with it answer as many open calls, those of the latest turns, in the order of
+// the calls. Any other response answers the first call of its function that is still open. One
+// without an id looks first in the answer of the model right before it, when that has an
+// open call for each such response that comes: an older call can have lost its response.
+// A call that a later response names is taken only when there is no other, and never by a
+// response that has an id itself. A response before its call finds none.
+type callIDs struct {
+	byName    map[string]*namedCalls
+	given     map[givenID][]*turnCalls // of all functions, for a response without a name
+	responses map[string]int           // responses of each function so far
+	seq       int
+	turn      int
+	answer    int // the turn of the latest answer of the model
+	// batches are the calls for the responses with this key that still come
+	// (geminiFuncResponse.together).
+	batches map[responseKey][]*assignedCall
+}
+
+// responseKey is what a response says about its call.
+type responseKey struct {
+	name string
+	id   givenID
+}
+
+// namedCalls are the calls of one function, in their order.
+type namedCalls struct {
+	calls      []*assignedCall
+	translated int                      // how many of them were translated so far
+	latest     int                      // the first call of latestTurn that can be open
+	latestFree int                      // the same without those that a later response names
+	free       int                      // the first such call of all turns
+	latestTurn int                      // the turn of the call that was translated last
+	latestOpen int                      // how many calls of latestTurn are open
+	open       int                      // all calls before this one have their response
+	given      map[givenID][]*turnCalls // the translated ones, by the id that the client gave
+}
+
+type assignedCall struct {
+	id       string
+	of       *namedCalls
+	turn     int // 0 until it is translated
+	answered bool
+	named    bool // geminiFunctionCall.named
+}
+
+// firstOpen is the first open call of those that are translated, from from on, or nil.
+// With free it is one that no later response names. from is moved to it.
+func (n *namedCalls) firstOpen(from *int, free bool) *assignedCall {
+	for ; *from < n.translated; *from++ {
+		if call := n.calls[*from]; !call.answered && !(free && call.named) {
+			return call
+		}
 	}
-	return models.NewToolCallID()
+	return nil
+}
+
+func (call *assignedCall) answer() string {
+	call.answered = true
+	if call.turn == call.of.latestTurn {
+		call.of.latestOpen--
+	}
+	return call.id
+}
+
+// turnCalls are the calls of one turn that have the same given id.
+type turnCalls struct {
+	turn  int
+	calls []*assignedCall
+}
+
+func newCallIDs() *callIDs {
+	return &callIDs{byName: map[string]*namedCalls{}, given: map[givenID][]*turnCalls{}, responses: map[string]int{}, batches: map[responseKey][]*assignedCall{}}
+}
+
+// countTogether tells each response how many responses that say the same come from it on,
+// itself included, before the next call with this id, or without one of this function. And
+// it tells each call whether a response comes that says its id.
+func countTogether(contents []geminiContent) {
+	counts := map[responseKey]int{}
+	var count func(parts []geminiPart)
+	count = func(parts []geminiPart) {
+		for _, part := range slices.Backward(parts) {
+			if response := part.FunctionResponse; response != nil {
+				count(response.Parts)
+				key := responseKey{response.Name, response.ID}
+				counts[key]++
+				response.together = counts[key]
+			}
+			if call := part.FunctionCall; call != nil {
+				call.named = call.ID != "" && (counts[responseKey{call.Name, call.ID}] > 0 || counts[responseKey{"", call.ID}] > 0)
+				delete(counts, responseKey{call.Name, ""})
+				delete(counts, responseKey{call.Name, call.ID})
+				delete(counts, responseKey{"", call.ID})
+			}
+		}
+	}
+	for _, content := range slices.Backward(contents) {
+		count(content.Parts)
+	}
+}
+
+func (c *callIDs) add(call *geminiFunctionCall) {
+	named := c.byName[call.Name]
+	if named == nil {
+		named = &namedCalls{given: map[givenID][]*turnCalls{}}
+		c.byName[call.Name] = named
+	}
+	named.calls = append(named.calls, &assignedCall{id: deterministicToolCallID(call.Name, c.seq), of: named})
+	c.seq++
+}
+
+// next returns the id of call, the next one of its function.
+func (c *callIDs) next(call *geminiFunctionCall) string {
+	named := c.byName[call.Name]
+	if named == nil || named.translated >= len(named.calls) {
+		return deterministicToolCallID("orphan_"+call.Name, c.seq)
+	}
+	assigned := named.calls[named.translated]
+	if named.latestTurn != c.turn {
+		named.latest, named.latestFree, named.latestTurn, named.latestOpen = named.translated, named.translated, c.turn, 0
+	}
+	assigned.turn, assigned.named = c.turn, call.named
+	named.translated++
+	named.latestOpen++
+	if call.ID != "" {
+		for _, given := range []map[givenID][]*turnCalls{c.given, named.given} {
+			turns := given[call.ID]
+			if len(turns) == 0 || turns[len(turns)-1].turn != c.turn {
+				turns = append(turns, &turnCalls{turn: c.turn})
+				given[call.ID] = turns
+			}
+			last := turns[len(turns)-1]
+			last.calls = append(last.calls, assigned)
+		}
+	}
+	return assigned.id
+}
+
+// answered returns the id of the call that response answers, and one of its own when
+// there is no such call.
+func (c *callIDs) answered(response *geminiFuncResponse) string {
+	n := c.responses[response.Name]
+	c.responses[response.Name]++
+	given, named := c.given, c.byName[response.Name]
+	if named != nil {
+		given = named.given
+	}
+	if response.ID != "" && (named != nil || response.Name == "") {
+		key := responseKey{response.Name, response.ID}
+		calls, begun := c.batches[key]
+		if !begun {
+			calls = latestOpen(given, response.ID, response.together)
+		}
+		for len(calls) > 0 && calls[0].answered {
+			calls = calls[1:]
+		}
+		var call *assignedCall
+		if len(calls) > 0 {
+			call, calls = calls[0], calls[1:]
+		}
+		if c.batches[key] = calls; response.together <= 1 {
+			delete(c.batches, key)
+		}
+		if call != nil {
+			return call.answer()
+		}
+	}
+	if named != nil {
+		inLatest := response.ID == "" && named.latestTurn == c.answer && response.together <= named.latestOpen
+		if call := named.firstOpen(&named.latestFree, true); inLatest && call != nil {
+			return call.answer()
+		}
+		if call := named.firstOpen(&named.free, true); call != nil {
+			return call.answer()
+		}
+		if call := named.firstOpen(&named.latest, false); inLatest && call != nil {
+			return call.answer()
+		}
+		if call := named.firstOpen(&named.open, false); response.ID == "" && call != nil {
+			return call.answer()
+		}
+	}
+	return deterministicToolCallID("orphan_"+response.Name, n)
+}
+
+// latestOpen takes up to n calls with the given id that have no response yet, those of the
+// latest turns, and of the last turn that it needs the first ones. They are in the order in
+// which they were made. It drops the calls that it passes, so all responses of a request
+// together look at each call once.
+func latestOpen(given map[givenID][]*turnCalls, id givenID, n int) []*assignedCall {
+	turns := given[id]
+	var taken [][]*assignedCall // the latest turn first
+	for len(turns) > 0 && n > 0 {
+		last := turns[len(turns)-1]
+		var open []*assignedCall
+		for len(last.calls) > 0 && n > 0 {
+			if call := last.calls[0]; !call.answered {
+				open = append(open, call)
+				n--
+			}
+			last.calls = last.calls[1:]
+		}
+		taken = append(taken, open)
+		if len(last.calls) == 0 {
+			turns = turns[:len(turns)-1]
+		}
+	}
+	given[id] = turns
+	slices.Reverse(taken)
+	return slices.Concat(taken...)
 }
 
 // flattenPartsText concatenates the Text fields of all parts.
@@ -855,6 +1174,74 @@ func flattenPartsText(parts []geminiPart) string {
 		sb.WriteString(p.Text)
 	}
 	return sb.String()
+}
+
+// responseIsError reports whether a functionResponse.response tells of a failed
+// call: with an "error" that says something, and nothing else that does. Any other key
+// can hold the output, and a tool that worked often has an empty "error" beside it.
+// https://ai.google.dev/api/caching#FunctionResponse
+func responseIsError(raw json.RawMessage) bool {
+	var response map[string]any
+	if json.Unmarshal(raw, &response) != nil || !says(response["error"]) {
+		return false
+	}
+	delete(response, "error")
+	return !says(response)
+}
+
+// says is false for a value that is null, false, 0 or empty, or holds only such ones.
+func says(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case float64:
+		return v != 0
+	case bool:
+		return v
+	case []any:
+		return slices.ContainsFunc(v, says)
+	case map[string]any:
+		for _, field := range v {
+			if says(field) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resultWithMedia is the content of a tool message with the pictures that the
+// functionResponse carries beside its text, and a drop for each other file.
+func resultWithMedia(text string, files []geminiPart) (json.RawMessage, []string) {
+	var parts []map[string]any
+	if text != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": text})
+	}
+	pictures := false
+	var drops []string
+	for _, file := range files {
+		var mimeType, url string
+		switch {
+		case file.InlineData != nil:
+			mimeType = file.InlineData.MimeType
+			url = fmt.Sprintf("data:%s;base64,%s", mimeType, file.InlineData.Data)
+		case file.FileData != nil:
+			mimeType, url = file.FileData.MimeType, file.FileData.FileURI
+		default:
+			continue
+		}
+		if !isImageMimeType(mimeType) {
+			drops = append(drops, "function_response_file_unsupported")
+			continue
+		}
+		parts, pictures = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}}), true
+	}
+	if !pictures {
+		content, _ := json.Marshal(text)
+		return content, drops
+	}
+	content, _ := json.Marshal(parts)
+	return content, drops
 }
 
 // responseToString converts a Gemini functionResponse.response to a string.

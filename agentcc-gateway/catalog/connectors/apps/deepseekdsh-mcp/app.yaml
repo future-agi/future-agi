@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deepseekdsh-mcp
+version: 1.0.0
+name: Deepseekdsh Mcp
+description: DeepSeek Harness error fixes, V3/R1 API cost calculator, provider guides, and release lookup.
+vendor:
+  name: Deepseekdsh Mcp
+  domains:
+  - deepseekdsh.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://deepseekdsh.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deepseekdsh.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

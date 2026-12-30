@@ -23,7 +23,11 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../../components/frame";
-import { fieldRowSx } from "../../components/frame/fieldRow";
+import {
+  smallFieldSx,
+  fieldRowSx,
+  transparentBackdropModalProps,
+} from "../../components/frame/fieldRow";
 import StackedRowCards from "../../components/StackedRowCards";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import useCardLayout from "../../components/useCardLayout";
@@ -298,6 +302,7 @@ export default function ModelCatalogPage() {
               anchor="left"
               open={facetsOpen}
               onClose={() => setFacetsOpen(false)}
+              ModalProps={transparentBackdropModalProps}
               PaperProps={{
                 role: "dialog",
                 "aria-modal": true,
@@ -306,6 +311,7 @@ export default function ModelCatalogPage() {
                   width: "min(360px, calc(100vw - 48px))",
                   display: "flex",
                   flexDirection: "column",
+                  ...smallFieldSx,
                 },
               }}
             >
@@ -455,7 +461,7 @@ export default function ModelCatalogPage() {
               <StackedRowCards
                 aria-label="Models"
                 rows={cardRows}
-                getId={(row) => row.id}
+                getId={(row) => row.rowKey || row.id}
                 onOpen={(row) => openModel({ data: row })}
                 renderTitle={(row) => (
                   <CompareModelCell data={row}>{row.name}</CompareModelCell>
@@ -494,7 +500,7 @@ export default function ModelCatalogPage() {
               loading={data.isLoading || !rows}
               columnDefs={columns}
               stateKey={CATALOG_LAYOUT_KEY}
-              getRowId={(p) => p.data.id}
+              getRowId={(p) => p.data.rowKey || p.data.id}
               rowHeight={ROW_HEIGHT}
               defaultColDef={CATALOG_COL_DEF}
               // Below 1280 px the columns run past the grid's right edge.

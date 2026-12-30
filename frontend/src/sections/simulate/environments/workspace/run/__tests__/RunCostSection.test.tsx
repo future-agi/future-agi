@@ -323,5 +323,10 @@ describe("RunCostSection", () => {
     expect(inlineRunError(unavailable)).toBe(unavailable);
     expect(runLimitRefusal(unavailable)).toMatch(/cloud billing/);
     expect(runLimitRefusal(unavailable)).not.toContain("run_limit_unavailable");
+
+    const unread = { statusCode: 422, error: "usage_check_failed" };
+    expect(inlineRunError(unread)).toBe(unread);
+    expect(runLimitRefusal(unread)).toMatch(/Try again/);
+    expect(runLimitRefusal(unread)).not.toContain("usage_check_failed");
   });
 });

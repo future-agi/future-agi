@@ -42,6 +42,10 @@ vi.mock("../hooks/useCanEditDashboard", () => ({
 vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
+}));
 
 const server = setupServer();
 let client;
@@ -83,6 +87,7 @@ beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 beforeEach(() => {
+  window.history.replaceState({}, "", "/");
   requests = [];
   navigateSpy.mockClear();
   client = new QueryClient({
@@ -141,6 +146,7 @@ afterEach(() => {
   client.clear();
   server.resetHandlers();
   vi.useRealTimers();
+  window.history.replaceState({}, "", "/");
 });
 
 async function openDashboard(dashboardWidget = widget, ...otherWidgets) {
@@ -258,6 +264,25 @@ describe("dashboard date request integration", () => {
       );
     },
   );
+
+  it("sends the viewer zone for a saved Today widget, and date-bar bounds without it", async () => {
+    await openDashboard({
+      ...widget,
+      query_config: { ...widget.query_config, time_range: { preset: "today" } },
+    });
+    expect(requests[0].body.time_range).toEqual({
+      preset: "today",
+      timezone: "America/Los_Angeles",
+    });
+    vi.setSystemTime(new Date("2026-11-21T12:00:00Z"));
+    fireEvent.click(screen.getByText("Today", { exact: true }));
+    await advance(500);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].body.time_range).toEqual(
+      toTimeRangePayload(resolveGlobalDateRange("today", null)),
+    );
+    expect(requests[1].body.time_range).not.toHaveProperty("timezone");
+  });
 
   it("applies custom Done immediately and cancels a pending preset", async () => {
     await openDashboard();
@@ -425,6 +450,7 @@ describe("dashboard date request integration", () => {
     view.unmount();
     await advance(500);
     expect(requests).toHaveLength(1);
+    window.history.replaceState({}, "", "/");
     render(
       <QueryClientProvider client={client}>
         <DashboardDetailView />

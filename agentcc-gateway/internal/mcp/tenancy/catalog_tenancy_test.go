@@ -14,8 +14,12 @@ func TestW07CatalogFilteringKeepsStaticAuthentication(t *testing.T) {
 	}
 	for _, on := range []bool{false, true} {
 		specs, errs := orgSpecsForRelease(&cfg, nil, on)
-		if len(errs) != 0 {
-			t.Fatal(errs)
+		if on {
+			if len(errs) != 0 {
+				t.Fatal(errs)
+			}
+		} else if got := errs["catalogued"]; got == nil || got.Error() != "catalog_disabled: gateway has mcp.catalog_enabled=false" {
+			t.Fatalf("catalogue disabled error = %v", got)
 		}
 		if specs["static"].client.Auth.Token != "synthetic-not-a-real-token" {
 			t.Fatal("shared static credential read was disabled")

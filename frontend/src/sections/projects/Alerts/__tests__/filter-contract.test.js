@@ -164,6 +164,8 @@ describe("saved alert config hydration", () => {
       emails: [],
       slack: { webhookUrl: "", notes: "" },
       webhook: { url },
+      pagerduty: { routingKey: "", configured: false },
+      dynatrace: { environmentUrl: "", apiToken: "", configured: false },
     });
   });
 
@@ -196,6 +198,8 @@ describe("saved alert config hydration", () => {
         notes: savedAlert.slack_notes,
       },
       webhook: { url: "" },
+      pagerduty: { routingKey: "", configured: false },
+      dynatrace: { environmentUrl: "", apiToken: "", configured: false },
     });
 
     expect(values.alert_frequency).not.toBe(
@@ -268,9 +272,8 @@ describe("saved alert config hydration", () => {
     expect(values.critical_threshold_value).toBe(
       ALERT_CONFIG_DEFAULTS.critical_threshold_value,
     );
-    expect(values.warning_threshold_value).toBe(
-      ALERT_CONFIG_DEFAULTS.warning_threshold_value,
-    );
+    // Warning is optional, so a stored alert without one keeps it empty.
+    expect(values.warning_threshold_value).toBe("");
     expect(values.notification.method).toBe("email");
     expect(values.notification.emails).toEqual([]);
     expect(values.notification.slack).toEqual({ webhookUrl: "", notes: "" });

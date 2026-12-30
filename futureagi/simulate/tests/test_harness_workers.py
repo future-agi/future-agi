@@ -3297,6 +3297,7 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     for failure in (
         {"domain": "simulator", "code": "worker_limits_not_enforced"},
         {"domain": "simulator", "code": "evidence_missing"},
+        {"domain": "artifact", "code": "evidence_missing"},
         {"domain": "environment"},
         {"domain": "grading", "code": "check_broken"},
     ):
@@ -3316,6 +3317,41 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     )
     # A call the job closed without a receipt ended the way the job did.
     assert trial_ending(call(CallExecution.CallStatus.FAILED), lost) == "infrastructure"
+
+
+def test_an_unmeasured_trial_ends_like_one_with_missing_evidence_whatever_domain_was_stored():
+    from types import SimpleNamespace
+
+    from simulate.constants.hosted_harness import FAILURE_DOMAIN_BY_CODE
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_worker_states import (
+        _ENDED_FAILURE_CODES,
+        trial_ending,
+    )
+
+    job = SimpleNamespace(state=HostedHarnessJob.State.RUNNING, failure=None)
+
+    def ending(code, domain):
+        receipt = {"failure": {"domain": domain, "code": code}}
+        return trial_ending(
+            SimpleNamespace(
+                status="completed", call_metadata={"hosted_harness_receipt": receipt}
+            ),
+            job,
+        )
+
+    # New receipts store "artifact"; rows ingested before the domain moved still hold "simulator".
+    for domain in ("artifact", "simulator"):
+        assert ending("evidence_unmeasured", domain) == "ended"
+        assert ending("evidence_unmeasured", domain) == ending(
+            "evidence_missing", domain
+        )
+    # Every code the shared map settles counts as ended, so the two cannot drift.
+    assert frozenset(FAILURE_DOMAIN_BY_CODE) <= _ENDED_FAILURE_CODES
+    for code, domain in FAILURE_DOMAIN_BY_CODE.items():
+        assert ending(code, domain) == "ended"
+    # An artifact failure the map does not settle is still an infrastructure ending.
+    assert ending("bundle_unreadable", "artifact") == "infrastructure"
 
 
 @pytest.mark.django_db

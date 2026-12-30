@@ -61,7 +61,7 @@ MASKED_SECTIONS = (
 # Secret names is_secret_name does not cover, compared with separators and
 # case dropped.
 _EXTRA_SECRET_NAMES = frozenset(
-    {"sastoken", "connectionstring", "clientid", "clientsecret"}
+    {"sastoken", "connectionstring", "clientid", "clientsecret", "routingkey"}
 )
 
 # Field names that hold an address: a URL, or a host and port. Compared with
@@ -1723,7 +1723,8 @@ def alert_url_carries_credential(channel_type, url):
     the rule errs towards secret (a false positive only masks a URL that is
     still delivered):
 
-    - a ``slack`` channel's URL is its incoming-webhook credential;
+    - a ``slack``, ``teams`` or ``google_chat`` channel's URL is its
+      incoming-webhook credential;
     - so is any URL that does not parse, or that has a user or password, a
       query or a fragment;
     - and any URL with a path segment that is not a plain word (lowercase
@@ -1735,7 +1736,11 @@ def alert_url_carries_credential(channel_type, url):
     """
     if not isinstance(url, str) or not url:
         return False
-    if isinstance(channel_type, str) and channel_type.strip().lower() == "slack":
+    if isinstance(channel_type, str) and channel_type.strip().lower() in (
+        "slack",
+        "teams",
+        "google_chat",
+    ):
         return True
     try:
         parts = urlsplit(url)
@@ -1894,6 +1899,15 @@ def iter_secret_slots(sections):
                     f"/alerting/channels/{idx}/url",
                     url,
                 )
+            for key in ("signing_secret", "signingSecret", "routing_key", "routingKey"):
+                if isinstance(channel.get(key), str):
+                    yield _Slot(
+                        f"/alerting/channels/{idx}/{key}",
+                        channel,
+                        key,
+                        f"/alerting/channels/{idx}/url",
+                        url,
+                    )
 
     yield from _iter_mcp_slots(sections.get("mcp"))
 

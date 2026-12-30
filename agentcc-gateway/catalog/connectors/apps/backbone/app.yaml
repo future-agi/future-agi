@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: backbone
+version: 1.0.0
+name: Backbone
+description: 'Manage your back office: invoices, reminders, receipts and time tracking in Germany and Austria.'
+vendor:
+  name: Backbone
+  domains:
+  - back-bone.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://back-bone.io/docs/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://back-bone.io/docs/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

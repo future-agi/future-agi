@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog_oauth as catalog
@@ -105,6 +106,14 @@ class MCPOAuthConfigurationSerializer(serializers.Serializer):
     configured = serializers.BooleanField()
     mode = serializers.ChoiceField(choices=["shared", "per_user"])
     registration = serializers.ChoiceField(choices=["dcr", "manual"])
+    app_registration_off = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether vendors that would register Future AGI by themselves may "
+            "not do so on this deployment, so that the app needs the "
+            "organization's own OAuth app."
+        ),
+    )
     has_secret = serializers.BooleanField()
     discovery_url = serializers.CharField()
     redirect_uri = serializers.CharField()
@@ -140,6 +149,10 @@ class _OAuthAppBaseView(APIView):
         permissions = list(super().get_permissions())
         if self.request.method != "GET":
             permissions.append(IsOrgGatewayAdmin())
+        # Configuring an app stores the organization's OAuth client, and
+        # discovery calls out to the provider: neither is open to support.
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
         return permissions
 
     def get_throttles(self):

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: langdict
+version: 1.0.0
+name: LangDict
+description: Save words and phrases from AI chats (Claude, ChatGPT and more) as LangDict flashcards.
+vendor:
+  name: LangDict
+  domains:
+  - mibuki.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://mibuki.dev/langdict
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mibuki.dev/langdict
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

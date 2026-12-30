@@ -1,6 +1,6 @@
 /**
- * Usage time-series chart — daily usage for a selected dimension.
- * Uses ApexCharts area chart with free tier threshold line.
+ * Usage time-series chart — usage for a selected dimension, by day, or by month
+ * over a range. Free allowances are monthly, so no line is drawn for them.
  */
 
 import { useMemo } from "react";
@@ -10,13 +10,14 @@ import { useTheme } from "@mui/material/styles";
 import { Box, Typography, Skeleton, Stack } from "@mui/material";
 import ApexChart from "react-apexcharts";
 
+import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
+import { formatUsageUnit } from "src/utils/format-number";
 
 UsageChart.propTypes = {
   dimension: PropTypes.string.isRequired,
   period: PropTypes.string,
   periodEnd: PropTypes.string,
-  freeAllowance: PropTypes.number,
   displayUnit: PropTypes.string,
 };
 
@@ -24,12 +25,17 @@ export default function UsageChart({
   dimension,
   period,
   periodEnd,
-  freeAllowance,
   displayUnit,
 }) {
   const theme = useTheme();
 
-  const { data: seriesData, isLoading } = useQuery({
+  const {
+    data: seriesData,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["v2-usage-time-series", dimension, period, periodEnd],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageTimeSeries, {
@@ -41,6 +47,7 @@ export default function UsageChart({
       }),
     select: (res) => res.data?.result?.series || [],
     enabled: !!dimension,
+    meta: { errorHandled: true },
   });
 
   const maxUsage = useMemo(
@@ -120,23 +127,12 @@ export default function UsageChart({
         theme: theme.palette.mode,
         x: { format: "MMM dd" },
         y: {
-          formatter: (val) => `${val?.toLocaleString()} ${displayUnit}`,
+          formatter: (val) =>
+            `${val?.toLocaleString()} ${formatUsageUnit(displayUnit, val)}`,
         },
       },
-      annotations:
-        freeAllowance > 0
-          ? {
-              yaxis: [
-                {
-                  y: freeAllowance,
-                  borderColor: theme.palette.warning.main,
-                  strokeDashArray: 4,
-                },
-              ],
-            }
-          : {},
     }),
-    [theme, freeAllowance, displayUnit, yAxisFormatter],
+    [theme, displayUnit, yAxisFormatter],
   );
   const chartSeries = useMemo(
     () => [
@@ -153,6 +149,16 @@ export default function UsageChart({
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={250} />;
+  }
+
+  if (isError && !seriesData) {
+    return (
+      <LoadFailedState
+        title="The usage chart couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   if (!seriesData || seriesData.length === 0) {
@@ -203,23 +209,9 @@ export default function UsageChart({
             }}
           />
           <Typography variant="caption" color="text.secondary">
-            Daily usage
+            {periodEnd ? "Usage" : "Daily usage"}
           </Typography>
         </Stack>
-        {freeAllowance > 0 && (
-          <Stack direction="row" spacing={0.75} alignItems="center">
-            <Box
-              sx={{
-                width: 18,
-                height: 0,
-                borderTop: `2px dashed ${theme.palette.warning.main}`,
-              }}
-            />
-            <Typography variant="caption" color="text.secondary">
-              Free tier ({freeAllowance.toLocaleString()} {displayUnit})
-            </Typography>
-          </Stack>
-        )}
       </Stack>
     </Box>
   );

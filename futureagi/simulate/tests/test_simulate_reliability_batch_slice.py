@@ -110,11 +110,12 @@ def test_create_optimiser_run_wraps_debug_failures_refusal_in_force_primary():
     [["not", "a", "mapping"], [], ""],
     ids=["non_empty_list", "empty_list", "empty_string"],
 )
-def test_read_held_back_recovers_from_non_mapping_metadata_using_real_held_back(
+def test_read_held_back_refuses_non_mapping_metadata_using_real_held_back(
     bad_metadata,
 ):
-    from simulate.selectors.held_back import HELD_BACK_METADATA_KEY, held_back
+    from simulate.selectors.held_back import held_back
     from simulate.services import harness_verify
+    from simulate.services.hosted_harness import HostedHarnessError
 
     locked = SimpleNamespace(
         id="env-1",
@@ -140,8 +141,14 @@ def test_read_held_back_recovers_from_non_mapping_metadata_using_real_held_back(
         suite_version_id=chosen.suite_version_id,
         payload=locked.payload,
     )
-    # Real held_back() treats non-mapping metadata as absent instead of raising AttributeError.
-    assert held_back(env) is None
+    # Strict held_back() refuses non-mapping metadata fail-closed instead of
+    # raising AttributeError or silently overwriting corrupt metadata.
+    with pytest.raises(HostedHarnessError) as read_exc:
+        held_back(env)
+    assert (read_exc.value.code, read_exc.value.status_code) == (
+        "held_back_invalid",
+        409,
+    )
 
     with (
         patch.object(harness_verify.transaction, "atomic", _noop_atomic),
@@ -152,11 +159,14 @@ def test_read_held_back_recovers_from_non_mapping_metadata_using_real_held_back(
         ),
         patch.object(harness_verify, "_pair_lock", return_value=None),
         patch.object(harness_verify, "_next", return_value=chosen),
+        pytest.raises(HostedHarnessError) as write_exc,
     ):
-        result = harness_verify.read_held_back(env, frozenset({"s1"}))
+        harness_verify.read_held_back(env, frozenset({"s1"}))
 
-    assert result == chosen
+    assert (write_exc.value.code, write_exc.value.status_code) == (
+        "held_back_invalid",
+        409,
+    )
     assert locked.payload["keep"] is True
-    assert isinstance(locked.payload["metadata"], dict)
-    assert locked.payload["metadata"][HELD_BACK_METADATA_KEY]["scenario_keys"] == ["s1"]
-    locked.save.assert_called_once_with(update_fields=["payload", "updated_at"])
+    assert locked.payload["metadata"] == bad_metadata
+    locked.save.assert_not_called()

@@ -23,7 +23,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	opened, err := h.openRoutedChatStream(ctx, rc, provider, orgCfg)
 	if err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		h.failChat(w, rc, h.attemptLimitError(w, rc, err))
 		return
 	}
@@ -44,7 +44,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// Short-circuited (e.g., cache hit) - return as JSON even if stream was requested.
-		h.writeChatResponse(w, rc, false, nil)
+		h.writeChatResponse(ctx, w, rc, false, nil)
 		return
 	}
 
@@ -87,7 +87,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	checkerBlocks := streamChecker.Blocks()
 	var held *heldStream
 	if chatStreamHolds(rc, streamChecker, checkerBlocks) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			sseWriter = streaming.NewSSEWriter(held)
 		}
 	}
@@ -104,7 +104,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// failed check would pass text the client then gets unread. Each check
 	// keeps its own timeout.
 	checkerCtx := streamCtx
-	if held != nil {
+	if held != nil || (streamChecker != nil && streamChecker.Redacts()) {
 		checkerCtx = context.WithoutCancel(ctx)
 	}
 
@@ -120,16 +120,19 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	// The answer the stream sends, assembled for the request log and for an
 	// output check that reads it at the stream's end, whether or not the log
-	// keeps bodies. The streaming checker reads the stream itself for the
-	// config file's rules, so with it on only an organization's check needs
-	// the assembly.
+	// keeps bodies. The streaming checker reads the stream's text itself for
+	// the config file's rules. So with it on, an organization's check needs
+	// the assembly, and in stop mode the rules need it when the answer holds
+	// more than text (captureForRules; finalizeStream drops the assembly of a
+	// text answer).
 	readers := rc.Flags.AnswerReaders
 	if streamChecker != nil {
 		readers &^= models.AnswerReadByRules
 	}
-	capture := newStreamCapture(h.captureStreamContent || readers != 0)
+	captureForRules := streamChecker.Stops() && rc.Flags.AnswerReaders != 0 && !h.captureStreamContent && readers == 0
+	capture := newStreamCapture(h.captureStreamContent || readers != 0 || captureForRules)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	// heldErr is the refusal of a held stream whose whole answer the checks
 	// could not read (refuseUnreadHeldChat), set by finalizeStream.
@@ -151,10 +154,17 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// to first chunk (routed_stream.go recorded a failed start): never for a
 	// caller that stopped the stream.
 	var upstreamErr error
+	redactionFlushed := false
+	var flushRedaction func()
 	defer func() {
-		if !callerStoppedStream(ctx, clientWriteFailed) {
-			opened.lease.Complete(ctx, upstreamErr)
-			h.recordProviderOutcome(ctx, servingProvider, opened.firstChunkLatency, upstreamErr)
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
+			// The request's deadline-ms bounds the upstream call's context, not ctx.
+			callCtx := ctx
+			if errors.Is(models.EndCause(opened.ctx), models.ErrRequestTimeLimit) {
+				callCtx = opened.ctx
+			}
+			opened.lease.Complete(callCtx, upstreamErr)
+			h.recordProviderOutcome(callCtx, servingProvider, opened.firstChunkLatency, upstreamErr)
 		} else {
 			opened.lease.Abandon()
 		}
@@ -175,35 +185,25 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// that is not its caller's stop, is charged at its hold instead
 	// (markDispatchedWithoutUsage): the visible text misses hidden reasoning
 	// and output not yet delivered. A stream its caller stopped keeps the
-	// estimate of what was received.
+	// estimate of what was received, unless its cost could be asked for
+	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
+		sseWriter.Rest()
+		if flushRedaction != nil {
+			flushRedaction()
+		}
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
 		}
+		effectiveUsage = streamed.atTier(effectiveUsage)
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
-			markDispatchedWithoutUsage(rc, streamAttemptID)
-		}
-		metered := effectiveUsage // nil is OK — means provider didn't send usage
-		if metered.NeedsTokenEstimate() {
-			metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, effectiveUsage, &streamed, h.keyBudgeted(rc)))
-		}
-		if metered != nil && metered.TotalTokens == 0 {
-			// Split reports may measure both dimensions without sending a
-			// total. Match Messages: settle and return their sum, without
-			// mutating the provider's shared usage object.
-			usage := *metered
-			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-			metered = &usage
-		}
-		if metered != nil && metered.Estimated {
-			rc.Metadata["usage_estimated"] = "true"
-		}
+		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
+		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",
@@ -212,10 +212,26 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			Usage:            metered,
 			UpstreamProvider: streamed.provider,
 		}
+		// The checker has read a text answer: the rules do not read it again.
+		// In disclaimer mode, or when only text was streamed and no org-level
+		// answer readers need the assembly, skip re-running post-stage rules
+		// even when bodies are captured for the request log so log status and
+		// guardrail_results stay identical with and without body logging.
+		if captureForRules && !capture.hasMoreThanText() {
+			capture.drop()
+			capture = nil
+		}
+		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
+			rc.Flags.NoAnswerToCheck = true
+		}
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, upstreamErr)
+		postCtx := checksContext(ctx, held, detach)
+		if streamChecker != nil && streamChecker.Redacts() {
+			postCtx = guardrails.WithStreamRulesChecked(postCtx)
+		}
+		h.engine.RunPostPlugins(postCtx, rc)
+		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
 			return nil, billedUsage(rc, metered)
@@ -233,15 +249,38 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	send := func(chunk models.StreamChunk) error {
 		release, held := hold.take(chunk)
 		for _, c := range release {
-			if err := sseWriter.WriteChunk(c); err != nil {
+			if err := sseWriter.RelayChunk(c); err != nil {
 				return err
 			}
 		}
 		if held {
 			return nil
 		}
-		return sseWriter.WriteChunk(chunk)
+		return sseWriter.RelayChunk(chunk)
 	}
+	flushRedaction = func() {
+		if redactionFlushed || streamChecker == nil || !streamChecker.Redacts() {
+			return
+		}
+		redactionFlushed = true
+		if result := streamChecker.Finish(checkerCtx); result.Blocked {
+			if !rc.Flags.StreamGuardrailBlocked {
+				markStreamBlocked(rc, result)
+			}
+			return
+		}
+		streamChecker.StoreMatches(rc)
+		for _, chunk := range streamChecker.Flush() {
+			capture.observe(chunk)
+			if !clientGetsStreamChunk(chunk) {
+				continue
+			}
+			if err := send(chunk); err != nil {
+				slog.Warn("error writing redacted stream tail", "request_id", rc.RequestID, "error", err)
+			}
+		}
+	}
+
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
 			if err := sseWriter.WriteChunk(c); err != nil {
@@ -272,7 +311,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	refuseHeld := func(apiErr *models.APIError) {
 		held.discard()
 		hold.drain(nil)
-		sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
+		sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	// checkHeldTail runs the streaming checker's final check on a held
 	// stream that the checker holds and that ends before the provider's
@@ -289,16 +328,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return nil
 		}
 		if res := streamChecker.Finish(checkerCtx); res.Blocked {
-			return markStreamBlocked(rc, res.Message)
+			return markStreamBlocked(rc, res)
 		}
 		return nil
 	}
 	// failStream ends the stream with apiErr's error event and no [DONE]
-	// (an upstream error, the deadline). A held finish chunk goes out
-	// first, where it went before, with the billed usage, so the
-	// post-plugins then run before the error event; with nothing held the
-	// error event goes out first, as before. A held stream is checked
-	// first, the streaming checker's final check and then its post-plugins:
+	// (an upstream error, the deadline). The post-plugins run first: the
+	// error event says whether the call was charged (brokenStream). A held
+	// finish chunk goes out before it, where it went before, with the billed
+	// usage. A held stream is checked first, the streaming checker's final check and then its post-plugins:
 	// what it holds goes out before the error event, or, when the checks
 	// refuse it, only their error event.
 	failStream := func(apiErr *models.APIError) {
@@ -310,30 +348,27 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 			if provider := apiErr.BillingEvidence.Generation.Provider; provider != "" {
 				streamed.provider = provider
 			}
 		}
+		detach := ctx.Err() != nil
 		if held != nil {
 			blockErr := checkHeldTail()
-			_, usage := finalizeStream(false)
+			_, usage := finalizeStream(detach)
 			if refusal := heldRefusal(blockErr); refusal != nil {
 				refuseHeld(refusal)
 				return
 			}
 			held.release()
 			writeHeld(usage)
-			sseWriter.WriteError(event)
+			sseWriter.WriteError(brokenStream(rc, event))
 			return
 		}
-		if !hold.pending() {
-			sseWriter.WriteError(event)
-			finalizeStream(false)
-			return
-		}
-		_, usage := finalizeStream(false)
+		_, usage := finalizeStream(detach)
 		writeHeld(usage)
-		sseWriter.WriteError(event)
+		sseWriter.WriteError(brokenStream(rc, event))
 	}
 	// stopStream ends the stream the streaming checker stopped mid-stream,
 	// with its error event (markStreamBlocked) and no [DONE]: as failStream
@@ -357,7 +392,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	var terminalErr *models.APIError
+	var pendingDisclaimer string
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
 		// Never wait for more data once the ready queue is exhausted.
@@ -397,15 +436,44 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil // metered, never forwarded (see the loop below)
 			}
-			capture.observe(chunk)
 			streamed.observe(chunk)
 
 			if streamChecker != nil {
-				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
-					stopStream(markStreamBlocked(rc, res.Message))
+				sseWriter.Rest()
+				res := streamChecker.ProcessChunk(checkerCtx, chunk)
+				if res.Blocked {
+					stopStream(markStreamBlocked(rc, res))
 					return
 				}
+				if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
+				}
+				if streamChecker.Redacts() {
+					if len(res.Chunks) == 0 {
+						continue
+					}
+					for _, safeChunk := range res.Chunks {
+						capture.observe(safeChunk)
+						if !clientGetsStreamChunk(safeChunk) {
+							continue
+						}
+						if err := send(safeChunk); err != nil {
+							clientWriteFailed = true
+							if opened != nil && opened.cancel != nil {
+								opened.cancel()
+							}
+							go func() {
+								for range chunks {
+								}
+							}()
+							finalizeStream(true)
+							return
+						}
+					}
+					continue
+				}
 			}
+			capture.observe(chunk)
 
 			if !clientGetsStreamChunk(chunk) {
 				continue
@@ -476,14 +544,18 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				var blockErr *models.APIError
 				if streamChecker != nil {
 					if res := streamChecker.Finish(checkerCtx); res.Blocked {
-						blockErr = markStreamBlocked(rc, res.Message)
+						blockErr = markStreamBlocked(rc, res)
 						if held == nil && !hold.pending() {
-							sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
+							sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))
 							blockErr = nil
 						}
 						answered = true
-					} else if res.Disclaimer != "" {
-						disclaimer := res.Disclaimer
+					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						streamChecker.StoreMatches(rc)
+						if disclaimer == "" {
+							disclaimer = pendingDisclaimer
+						}
+						pendingDisclaimer = ""
 						disclaimerChunk := models.StreamChunk{
 							Choices: []models.StreamChoice{
 								{Delta: models.Delta{Content: &disclaimer}},
@@ -491,6 +563,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						}
 						sseWriter.WriteChunk(disclaimerChunk)
 						answered = true
+					} else {
+						streamChecker.StoreMatches(rc)
 					}
 				}
 				metadataChunk, usage := finalizeStream(false)
@@ -516,7 +590,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				writeHeld(usage)
 				if blockErr != nil {
-					sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
+					sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))
 				}
 				if !answered {
 					// The output checks the post-plugins ran on the assembled
@@ -525,7 +599,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					// stream was not held, so no check that refuses it was
 					// expected to block.
 					if apiErr := withheldAnswerError(rc); apiErr != nil {
-						sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
+						sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 					}
 				}
 				if metadataChunk != nil {
@@ -562,16 +636,47 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil
 			}
-			capture.observe(chunk)
 			streamed.observe(chunk)
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
-				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
-					stopStream(markStreamBlocked(rc, res.Message))
+				sseWriter.Rest()
+				res := streamChecker.ProcessChunk(checkerCtx, chunk)
+				if res.Blocked {
+					stopStream(markStreamBlocked(rc, res))
 					return
 				}
+				if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
+				}
+				if streamChecker.Redacts() {
+					if len(res.Chunks) == 0 {
+						continue
+					}
+					for _, safeChunk := range res.Chunks {
+						capture.observe(safeChunk)
+						if !clientGetsStreamChunk(safeChunk) {
+							continue
+						}
+						if err := send(safeChunk); err != nil {
+							slog.Warn("error writing stream chunk",
+								"request_id", rc.RequestID, "error", err)
+							clientWriteFailed = true
+							if opened != nil && opened.cancel != nil {
+								opened.cancel()
+							}
+							go func() {
+								for range chunks {
+								}
+							}()
+							finalizeStream(true)
+							return
+						}
+					}
+					continue
+				}
 			}
+			capture.observe(chunk)
 
 			// A chunk with no choice (the upstream's usage chunk) is metered
 			// above and not sent.
@@ -641,6 +746,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// the 504; a client that left gets none, nobody is reading.
 			cutErr := streamDeadlineError(ctx, upstreamStreamCtx, rc)
 			if cutErr != nil {
+				streamFailure = cutErr
 				rc.AddError(cutErr)
 			}
 			// Run post-plugins synchronously with detached context to avoid
@@ -664,7 +770,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			writeHeld(usage)
 			if cutErr != nil {
-				sseWriter.WriteError(rc.RedactAPIErrorForCaller(cutErr))
+				sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(cutErr)))
 			}
 			return
 		}
@@ -686,13 +792,14 @@ func chatStreamHolds(rc *models.RequestContext, checker *guardrails.StreamGuardr
 
 // refuseUnreadHeldChat is called right before the post-plugins of a held
 // chat stream. When the checks cannot read its whole answer (it went over
-// maxHeldStreamBytes, or the assembly dropped a choice), the guardrail
-// plugin refuses it if one of its checks would block (heldStream.
-// beforeChecks), and nil is returned; when only the streaming checker held
+// maxHeldStreamBytes, the assembly dropped a choice, or a tool call is cut off
+// or cannot be told from another), the guardrail plugin refuses it if one of
+// its checks would block (heldStream.beforeChecks), and nil is returned; when only the streaming checker held
 // it, it is refused here, as the checker's own block is, and the refusal is
-// returned. nil when the checks can read it, or the stream is not held.
+// returned. nil when the checks can read it, the checker has refused it, or
+// the stream is not held.
 func refuseUnreadHeldChat(rc *models.RequestContext, held *heldStream, capture *streamCapture) *models.APIError {
-	if held == nil || (!held.over && capture.complete()) {
+	if held == nil || rc.Flags.StreamGuardrailBlocked || (!held.over && capture.complete()) {
 		return nil
 	}
 	if rc.Flags.AnswerBlockers != 0 {
@@ -717,11 +824,15 @@ func refuseUnreadHeldChat(rc *models.RequestContext, held *heldStream, capture *
 // stream, so its log entry carries that status (403) and the guardrail
 // action, and returns the error event the client gets (stream_blocked).
 // Called before finalizeStream runs the post-plugins.
-func markStreamBlocked(rc *models.RequestContext, message string) *models.APIError {
-	apiErr := models.ErrGuardrailBlocked("stream_blocked", message)
-	rc.Flags.GuardrailTriggered = true
+func markStreamBlocked(rc *models.RequestContext, res *guardrails.StreamCheckResult) *models.APIError {
+	code := "stream_blocked"
+	if res.AnswerUnavailable {
+		code = "answer_unavailable"
+		rc.MarkAnswerUnavailable(res.Message)
+	}
+	apiErr := models.ErrGuardrailBlocked(code, res.Message)
+	res.StoreBlock(rc)
 	rc.Flags.AnswerRefused = true
-	rc.SetMetadata("guardrail_action", "blocked")
 	rc.AddError(apiErr)
 	return apiErr
 }
@@ -751,9 +862,30 @@ type streamedOutput struct {
 	chars      int
 	provider   string
 	generation models.GenerationEvidence
+	tier       string // the service tier that the last chunk to name one named
+}
+
+// atTier is u with the service tier that the stream named.
+func (o *streamedOutput) atTier(u *models.Usage) *models.Usage {
+	if u == nil || o.tier == "" {
+		return u
+	}
+	named := *u // the provider may still hold u
+	named.ServiceTier = o.tier
+	return &named
+}
+
+// nameTier takes the service tier of u, the usage of the error that ended the stream.
+func (o *streamedOutput) nameTier(u *models.Usage) {
+	if u != nil && u.ServiceTier != "" {
+		o.tier = u.ServiceTier
+	}
 }
 
 func (o *streamedOutput) observe(chunk models.StreamChunk) {
+	if tier := chunk.AnsweredTier(); tier != "" {
+		o.tier = tier
+	}
 	o.generation.Observe(models.GenerationFromResponse(&chunk))
 	if chunk.UpstreamProvider != "" {
 		o.provider = chunk.UpstreamProvider
@@ -765,12 +897,39 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 		if c.Delta.ReasoningContent != nil {
 			o.chars += len(*c.Delta.ReasoningContent)
 		}
-		for _, tc := range c.Delta.ToolCalls {
-			if tc.Function != nil {
-				o.chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-			}
-		}
+		o.chars += c.Delta.CallBytes()
 	}
+}
+
+// meteredStreamUsage is the usage a stream of chat chunks (chat,
+// completions) is billed on, once it has ended: the reported one, completed
+// with the estimate of what was received (relayedStreamUsage) where the
+// upstream measured nothing. nil means that neither is known. A stream cut
+// before the upstream reported its usage, for a reason that is not its
+// caller's stop, is marked for its hold (markDispatchedWithoutUsage).
+func (h *Handlers) meteredStreamUsage(ctx context.Context, rc *models.RequestContext, attemptID string, reported *models.Usage, o *streamedOutput, upstreamEnded, clientWriteFailed bool) *models.Usage {
+	if streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed) && reported.NeedsTokenEstimate() {
+		markDispatchedWithoutUsage(rc, attemptID)
+	}
+	metered := reported
+	if metered.NeedsTokenEstimate() {
+		metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, reported, o, h.keyBudgeted(rc)))
+	}
+	if metered == nil {
+		return nil
+	}
+	if metered.TotalTokens == 0 {
+		// Split reports may measure both dimensions without sending a
+		// total. Match Messages: settle and return their sum, without
+		// mutating the provider's shared usage object.
+		usage := *metered
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		metered = &usage
+	}
+	if metered.Estimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
+	return metered
 }
 
 // estimatedStreamUsage bills a managed stream that ended before the
@@ -791,7 +950,7 @@ func estimatedStreamUsage(rc *models.RequestContext, o *streamedOutput, budgeted
 	if (rc.Metadata["billing_mode"] != billingManaged && !budgetedKey) || rc.Request == nil {
 		return nil
 	}
-	return billing.EstimateUsage(rc.Request, o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // relayedStreamUsage is the estimate a stream that ended without the
@@ -819,7 +978,7 @@ func relayedStreamUsage(rc *models.RequestContext, reported *models.Usage, o *st
 	if reported != nil && !usageOnlyCarriesMedia(reported) && !reported.OutputPending() {
 		return nil
 	}
-	return billing.EstimateUsage(rc.Request, o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // usageOnlyCarriesMedia reports a usage object that exists only to carry
@@ -838,10 +997,12 @@ func estimatedManagedStreamUsage(rc *models.RequestContext, o *streamedOutput) *
 // stopped it: the client went away, so the request's
 // context was cancelled (a timeout ends it with DeadlineExceeded instead), or
 // a write to the client failed while no deadline had passed. Such a stream
-// is charged on what was received, the visible-text estimate: the gateway
-// cancels the upstream, so the provider's bill is close to what was sent
-// back. It is never settled at its hold.
+// is charged on what was received, the visible-text estimate, unless its cost
+// could be asked for (credits waitForCost).
 func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
+	if isServerShutdown(ctx) {
+		return false
+	}
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.Canceled):
 		return true
@@ -849,4 +1010,13 @@ func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
 		return false
 	}
 	return clientWriteFailed
+}
+
+// streamCutShouldBillHold reports whether a stream that ended before the
+// upstream reported its usage should be settled at its attempt's hold instead
+// of the visible-text estimate: true for upstream or deadline cuts, false when
+// the upstream finished cleanly, the caller stopped it, or our own shutdown
+// cut the stream.
+func streamCutShouldBillHold(ctx context.Context, upstreamEnded, clientWriteFailed bool) bool {
+	return !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx)
 }

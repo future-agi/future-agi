@@ -72,13 +72,14 @@ describe("QueueAnalyticsTab", () => {
     });
   });
 
-  it("renders pending-review items as a separate in-review bucket", () => {
+  it("renders in-progress and pending-review items as separate buckets", () => {
     mockUseQueueAnalytics.mockReturnValue({
       isLoading: false,
       data: {
-        total: 4,
+        total: 6,
         status_breakdown: {
           pending: 1,
+          in_progress: 1,
           in_review: 1,
           needs_changes: 1,
           resubmitted: 1,
@@ -93,11 +94,58 @@ describe("QueueAnalyticsTab", () => {
 
     render(<QueueAnalyticsTab queueId="queue-1" />);
 
+    expect(screen.getByText("In Progress: 1")).toBeInTheDocument();
     expect(screen.getByText("In Review: 1")).toBeInTheDocument();
-    expect(screen.queryByText(/In Progress:/)).not.toBeInTheDocument();
     expect(screen.getByText("Needs Changes: 1")).toBeInTheDocument();
     expect(screen.getByText("Resubmitted: 1")).toBeInTheDocument();
     expect(screen.getByText("Pending Annotation: 1")).toBeInTheDocument();
+  });
+
+  it("formats JSON label distribution keys containing quotes, null, boolean, and empty text", () => {
+    mockUseQueueAnalytics.mockReturnValue({
+      isLoading: false,
+      data: {
+        total: 5,
+        status_breakdown: { completed: 5 },
+        throughput: { avg_per_day: 1, daily: [] },
+        annotator_performance: [],
+        label_distribution: {
+          "label-text": {
+            name: "Notes",
+            type: "text",
+            values: {
+              [JSON.stringify({ text: "it's fine" })]: 2,
+              [JSON.stringify({ text: 'He said "hi"' })]: 1,
+              [JSON.stringify({ text: "" })]: 1,
+            },
+          },
+          "label-cat": {
+            name: "Category",
+            type: "categorical",
+            values: {
+              [JSON.stringify({ selected: ["Don't know"] })]: 3,
+            },
+          },
+          "label-thumbs": {
+            name: "Helpful",
+            type: "thumbs",
+            values: {
+              [JSON.stringify({ value: null })]: 1,
+              [JSON.stringify({ value: true })]: 1,
+            },
+          },
+        },
+      },
+    });
+
+    render(<QueueAnalyticsTab queueId="queue-1" />);
+
+    expect(screen.getByText("it's fine")).toBeInTheDocument();
+    expect(screen.getByText('He said "hi"')).toBeInTheDocument();
+    expect(screen.getByText("Don't know")).toBeInTheDocument();
+    expect(screen.getByText("true")).toBeInTheDocument();
+    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(screen.queryByText(/\{/)).not.toBeInTheDocument();
   });
 
   it("renders completed analytics as item counts, not label score counts", () => {

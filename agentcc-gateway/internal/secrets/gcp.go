@@ -2,7 +2,6 @@ package secrets
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -92,7 +92,7 @@ func (g *GCPBackend) Resolve(uri string) (string, error) {
 			Data string `json:"data"` // base64-encoded
 		} `json:"payload"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &result); err != nil {
 		return "", fmt.Errorf("gcp: decode response: %w", err)
 	}
 
@@ -121,7 +121,7 @@ func gcpAccessToken() (string, error) {
 			var tok struct {
 				AccessToken string `json:"access_token"`
 			}
-			if err := json.NewDecoder(resp.Body).Decode(&tok); err == nil && tok.AccessToken != "" {
+			if err := answer.Decode(resp.Body, 1<<20, &tok); err == nil && tok.AccessToken != "" {
 				return tok.AccessToken, nil
 			}
 		}

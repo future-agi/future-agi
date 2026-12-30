@@ -29,9 +29,11 @@ from rest_framework.request import Request
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
+from tracer.ee_boundary import check_ingestion_rate
 from tracer.utils.normalization import CONTRACT, requires_immutable_admission
 from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
@@ -153,32 +155,23 @@ class OTLPTraceView(APIView):
         The request body contains an ExportTraceServiceRequest with resource spans.
         """
         try:
-            # Validate user and organization
+            # Validate user and authenticated request organization
             user = request.user
-            if not hasattr(user, "organization") or not user.organization:
+            organization = request_organization(request)
+            if organization is None:
                 return self._error_response(
                     request,
                     "User has no organization",
                     status.HTTP_403_FORBIDDEN,
                 )
 
-            organization_id = str(user.organization.id)
+            organization_id = str(organization.id)
 
-            # Ingestion rate limit check
-            try:
-                try:
-                    from ee.usage.services.rate_limiter import RateLimiter
-                except ImportError:
-                    RateLimiter = None
-
-                if RateLimiter is not None:
-                    rl_result = RateLimiter.check(organization_id, "ingestion")
-                    if not rl_result.allowed:
-                        response = self._error_response(request, rl_result.reason, 429)
-                        response["Retry-After"] = str(rl_result.retry_after)
-                        return response
-            except ImportError:
-                pass
+            rl_result = check_ingestion_rate(organization_id)
+            if rl_result is not None and not rl_result.allowed:
+                response = self._error_response(request, rl_result.reason, 429)
+                response["Retry-After"] = str(rl_result.retry_after)
+                return response
 
             user_id = str(user.id)
             workspace = getattr(request, "workspace", None)

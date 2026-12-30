@@ -52,12 +52,18 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
+    HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
 from simulate.models.harness_release import PUBLISHED_VISIBILITIES
 from simulate.selectors.agent_environments import in_scope
-from simulate.services.connected_agent_config import is_http_url
+from simulate.services.connected_agent_config import (
+    PROCESS_NEEDS_CODE,
+    chat_transport_fields,
+    chat_transport_of,
+    is_chat_url,
+)
 from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
@@ -73,7 +79,9 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
     next_run_cycle,
+    publication_refused,
     revoke_prior_attempt_credentials,
+    still_stopping_error,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
@@ -493,15 +501,16 @@ def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Select the release's primary base suite, matching `readyEnvironments.js`."""
     if not suites:
         return None
-    for suite in suites:
+    latest = list(reversed(suites))
+    for suite in latest:
         if str(suite.get("name") or "").endswith("_base"):
             return dict(suite)
-    for suite in suites:
+    for suite in latest:
         scenario_count = int(suite.get("scenario_count") or 0)
         origins = suite.get("origins") or {}
         if origins.get("base") == scenario_count:
             return dict(suite)
-    return dict(suites[0])
+    return dict(latest[0])
 
 
 def serialize_releases(
@@ -1664,12 +1673,19 @@ def declared_agent_digest(config: Mapping[str, Any]) -> str:
 
 
 def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`."""
+    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`.
+
+    A plain HTTP endpoint's profile is unchanged; any other transport is named in it."""
     url = str(config.get("url") or config.get("source_target_id") or "").strip()
-    if not url.startswith(("http://", "https://")):
+    transport = chat_transport_of(config)
+    if transport == "process":
+        raise _error("adaptation_profile_invalid", PROCESS_NEEDS_CODE)
+    if not is_chat_url(url, transport):
         raise _error(
             "adaptation_profile_invalid",
-            "http chat agent requires an http:// or https:// url",
+            "websocket chat agent requires a ws:// or wss:// url"
+            if transport == "websocket"
+            else "http chat agent requires an http:// or https:// url",
         )
     profile: dict[str, Any] = {
         "provider": "http",
@@ -1677,6 +1693,8 @@ def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
         "url": url,
         "tools": [],
     }
+    if transport != "http":
+        profile["transport"] = transport
     model = str(config.get("model") or "").strip()
     if model:
         profile["model"] = model
@@ -2174,11 +2192,12 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
 
 
 def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
-    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
-    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
-    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
-    pins none is when its agent is an "others" text agent. None for any other version. The
-    URL is returned as found, unchecked."""
+    """The config a run reaches a version's chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, the agent's prompt, and how it is talked
+    to (`transport` and its mapping, when the runtime pins one). A version that pins an HTTP
+    chat connector is a chat endpoint whatever its agent now says; one that pins none is when
+    its agent is an "others" text agent. None for any other version. The URL is returned as
+    found, unchecked."""
     definition = agent_version.agent_definition
     runtime = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2206,6 +2225,7 @@ def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
     prompt_text = str(definition.description or "").strip()
     if prompt_text:
         config["target_system_prompt"] = prompt_text
+    config.update(chat_transport_fields(pinned))
     return config
 
 
@@ -2217,9 +2237,9 @@ def connected_agent_connection(
     secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
     Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
-        _own_provider_row,
-        _row_values,
-        _version_values,
+        chat_endpoint_adaptation_key,
+        values_row,
+        version_values_for,
     )
 
     definition = agent_version.agent_definition
@@ -2227,44 +2247,42 @@ def connected_agent_connection(
     agent_type = str(definition.agent_type or "").strip().lower()
     config = chat_endpoint_config(agent_version)
     if config is not None:
-        if not is_http_url(config["url"]):
+        transport = chat_transport_of(config)
+        if transport == "process":
+            raise _error("adaptation_agent_unsupported", PROCESS_NEEDS_CODE, 409)
+        if not is_chat_url(config["url"], transport):
             raise _error(
                 "adaptation_agent_unsupported",
-                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                "the WebSocket chat agent needs a ws:// or wss:// endpoint URL; reconnect it on the Agents page"
+                if transport == "websocket"
+                else "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
         secret_values: dict[str, str] = {}
-        stored = _version_values(organization.id, agent_version.id) or {}
-        api_key = str(
-            stored.get(TARGET_API_KEY_ENV)
-            or stored.get("API_KEY")
-            or stored.get("api_key")
-            or ""
-        ).strip()
-        if not api_key:
-            from simulate.services.voice_binding import MARKER
+        from simulate.services.agent_definition import same_endpoint
 
-            row = _own_provider_row(agent_version.id)
-            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
-            if (
-                row is not None
-                and not snapshot.get(MARKER)
-                and str(getattr(row, "provider_type", "") or "").lower()
-                in ("", "others", "vapi")
-                and not str(getattr(row, "assistant_id", "") or "").strip()
-                and not str(getattr(row, "agent_name", "") or "").strip()
-                and not str(getattr(row, "server_url", "") or "").strip()
-            ):
-                row_values = _row_values(row)
-                api_key = str(
-                    row_values.get(TARGET_API_KEY_ENV)
-                    or row_values.get("API_KEY")
-                    or row_values.get("api_key")
-                    or row_values.get("VAPI_API_KEY")
-                    or ""
-                ).strip()
-        if not api_key:
+        same_url = same_endpoint(
+            config["url"], getattr(definition, "websocket_url", None)
+        )
+        api_key = chat_endpoint_adaptation_key(
+            organization.id,
+            agent_version,
+            TARGET_API_KEY_ENV,
+            allow_provider_row_fallback=same_url,
+        )
+        if not api_key and same_url:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
+        if api_key and not str(config["url"]).lower().startswith("https://"):
+            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
+
+            # A stored key is only ever sent over https. Neither the key nor the
+            # URL is logged.
+            logger.warning(
+                "chat_endpoint_key_withheld",
+                reason="endpoint_not_https",
+                agent_version_id=str(agent_version.id),
+            )
+            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
@@ -2285,9 +2303,11 @@ def connected_agent_connection(
             409,
         )
     key_name = "VAPI_API_KEY" if provider == "vapi" else "RETELL_API_KEY"
-    secret_values = _version_values(organization.id, agent_version.id) or {}
-    if not secret_values.get(key_name):
-        secret_values = _row_values(_own_provider_row(agent_version.id))
+    # The version's set and its own provider row; never a row recorded at build time,
+    # whose values only the build made from it reads.
+    secret_values = version_values_for(
+        values_row(organization.id, agent_version.id), agent_version.id, job=None
+    )
     if not secret_values.get(key_name):
         raise _error(
             "provider_credentials_missing",
@@ -2664,6 +2684,13 @@ def adaptation_settled(job: HostedHarnessJob) -> bool:
     return adaptation_of(job) is not None and job.state in _TERMINAL_STATES
 
 
+def _displaced(attempt: HostedHarnessAttempt | None, job: HostedHarnessJob) -> bool:
+    """Whether the job was queued again, or launched again, since `attempt` produced
+    what is being recorded; the caller holds its row lock. Without an attempt there is
+    nothing to compare."""
+    return attempt is not None and publication_refused(attempt, job)
+
+
 def _adaptation_failure(code: str, message: str) -> dict[str, Any]:
     return {
         "domain": "environment",
@@ -2860,7 +2887,11 @@ def _adapt(
 
 
 def complete_adaptation(
-    job: HostedHarnessJob, output: Path | None, verified: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    verified: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish an adaptation job from its `/work/authoring/adaptation` output (contract §7.5).
 
@@ -2869,10 +2900,13 @@ def complete_adaptation(
     registers the binding and the composition on the base suite and records
     `metadata.adaptation_result`; anything the platform refuses, or a failed result, fails the
     job with the reason. One that was canceled or deleted composes nothing, and one already
-    settled keeps its outcome: only the run it still owes is started.
+    settled keeps its outcome: only the run it still owes is started. `attempt` is the
+    one that left the output: a job queued again since then is returned as it is.
     """
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if _displaced(attempt, locked):
+            return locked
         if not adaptation_settled(locked):
             _settle_adaptation(locked, output, verified)
     result = (locked.payload.get("metadata") or {}).get("adaptation_result") or {}
@@ -4003,13 +4037,11 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             **caller_result,
             **dict(metadata.get("adaptation_result") or {}),
         }
-        if "run" in existing and "run_failure" in outcome:
-            # Never overwrite an already-recorded run with a late failure from a racing caller.
+        if "run" in existing or "run_failure" in existing:
+            # Never overwrite an already-recorded outcome from a racing caller.
             merged = existing
         else:
             merged = {**existing, **outcome}
-            if "run" in outcome:
-                merged.pop("run_failure", None)
         metadata["adaptation_result"] = merged
         payload["metadata"] = metadata
         locked.payload = payload
@@ -4256,10 +4288,15 @@ def _parked_checkpoint_key(job: Any, digest: str) -> str:
     return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
 
 
-def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
+def park_customization(
+    job: HostedHarnessJob,
+    checkpoint: bytes,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
+) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
-    ends as cancelled instead."""
+    ends as cancelled instead, and one continued since `attempt` paused stays as is."""
     from simulate.models import HostedHarnessConversation
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
@@ -4269,10 +4306,10 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     if len(checkpoint) > WORKSPACE_MAX_BYTES:
         raise _error("design_checkpoint_too_large", "the paused design is over 256 MiB")
     validate_workspace_archive(checkpoint)
-    # A copy already settled or cancelled stores nothing.
+    # A copy already settled, cancelled or continued stores nothing.
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
     object_key = _parked_checkpoint_key(job, digest)
@@ -4280,9 +4317,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
-            # Settled or cancelled while the workspace was uploading: remove it, unless it is
-            # the very checkpoint the copy already keeps.
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
+            # Settled, cancelled or continued while the workspace was uploading: remove
+            # it, unless it is the very checkpoint the copy already keeps.
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
@@ -4339,8 +4376,6 @@ def _settled_before_parking(job: HostedHarnessJob) -> bool:
 def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
     """Whether the sandbox a copy paused in is not yet verified gone. Continuing before then
     would let that cleanup settle the queued copy instead of starting it again."""
-    from simulate.models import HostedHarnessAttempt
-
     parked = parked_checkpoint(job) or {}
     return HostedHarnessAttempt._base_manager.filter(
         job_id=job.id,
@@ -4403,11 +4438,9 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 )
             return locked, False
         if _parked_attempt_stopping(locked):
-            raise _error(
-                "customization_still_stopping",
+            raise still_stopping_error(
+                "customization",
                 "This copy is still stopping. Try again in a moment.",
-                409,
-                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
@@ -4465,13 +4498,18 @@ def _customization_failure(code: str, message: str) -> dict[str, Any]:
 
 
 def fail_customization(
-    job: HostedHarnessJob, code: str, message: str
+    job: HostedHarnessJob,
+    code: str,
+    message: str,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """End a copy as failed for a reason found outside its design output, such as a paused
-    design too large to keep; a copy already settled keeps its outcome."""
+    design too large to keep; a copy already settled keeps its outcome, and one
+    continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(
                 locked, None, failure=_customization_failure(code, message)
             )
@@ -4479,14 +4517,19 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    attempt_id: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
     registers the sealed environment and suite as the organization's own releases and records
-    them in `metadata.customization_result`; anything else fails the job with the reason."""
+    them in `metadata.customization_result`; anything else fails the job with the
+    reason. A copy continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 

@@ -40,6 +40,7 @@ import {
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import ConfigNotAppliedBanner from "../components/ConfigNotAppliedBanner";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -597,6 +598,8 @@ export default function GatewayOverviewPage() {
     <>
       <GatewayQuickAccess />
 
+      <ConfigNotAppliedBanner delivery={gateway.configDelivery} />
+
       <RequestLoggingOffBanner
         logging={gatewayConfig?.logging}
         storageMode={gatewayConfig?.gateway_log_storage_mode}
@@ -756,7 +759,9 @@ export default function GatewayOverviewPage() {
                       ? "Runs on Future AGI credits; each request uses your credit balance."
                       : choice.health === "healthy"
                         ? "Provider measured healthy over recent requests; this is not a model compatibility test."
-                        : `${choice.healthLabel}; health is unmeasured.`}{" "}
+                        : choice.health === "degraded"
+                          ? "Some recent requests to this provider failed."
+                          : `${choice.healthLabel}; health is unmeasured.`}{" "}
                     {choice.compatibility === "unverified"
                       ? "Chat-shaped example; compatibility is unverified. Check the model's API requirements before running."
                       : "Chat support is reported by the model metadata; this example has not been tested."}

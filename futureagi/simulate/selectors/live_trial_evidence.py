@@ -32,6 +32,7 @@ from simulate.models import (
     CallExecution,
     CallTranscript,
     ChatMessageModel,
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -63,6 +64,12 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     graded_receipt,
     sub_goal_result,
+)
+from simulate.services.hosted_harness_read_scrub import (
+    ReadScrubContext,
+    resolve_job_read_scrub_context,
+    scrub_text_for_read,
+    scrub_value_for_read,
 )
 from simulate.services.live_listen import (
     LiveTrialListenPayload,
@@ -299,6 +306,16 @@ def _build_live_trial_evidence(
         job=job,
         call_execution=call_execution,
     )
+    attempt = _latest_attempt(job) if job is not None else None
+    scrub_ctx = (
+        resolve_job_read_scrub_context(
+            job,
+            attempt_id=attempt.id if attempt is not None else None,
+            has_attempt=attempt is not None,
+        )
+        if job is not None
+        else None
+    )
     authored_persona = (
         harness_execution.source_scenario.persona
         if harness_execution is not None
@@ -375,6 +392,7 @@ def _build_live_trial_evidence(
             call_metadata=call_metadata,
             has_receipt=receipt is not None,
             planned_subgoals=planned_subgoals,
+            scrub_ctx=scrub_ctx,
         )
         evals = _project_evals(
             execution=execution,
@@ -388,6 +406,7 @@ def _build_live_trial_evidence(
             has_receipt=receipt is not None,
             planned_evals=planned_evals,
             include_call_outputs=True,
+            scrub_ctx=scrub_ctx,
         )
         recording = _project_recording(
             call_execution=call_execution,
@@ -425,8 +444,9 @@ def _build_live_trial_evidence(
         }
 
     turns, trial_events, observed_multi_agent = _project_live_turns(
-        job=job,
+        attempt=attempt,
         scenario_key=scenario_key,
+        scrub_ctx=scrub_ctx,
     )
     trial_state, _verdict, _reason, _started_at, _ended_at, _turn_count = (
         _project_without_receipt(
@@ -444,6 +464,7 @@ def _build_live_trial_evidence(
         call_metadata=planned_metadata,
         has_receipt=False,
         planned_subgoals=planned_subgoals,
+        scrub_ctx=scrub_ctx,
     )
     evals = _project_evals(
         execution=execution,
@@ -457,6 +478,7 @@ def _build_live_trial_evidence(
         has_receipt=False,
         planned_evals=planned_evals,
         include_call_outputs=job is None,
+        scrub_ctx=scrub_ctx,
     )
     agent = _resolve_agent(
         execution=execution,
@@ -721,12 +743,10 @@ def _load_current_trial_receipt(
 
 def _project_live_turns(
     *,
-    job: HostedHarnessJob | None,
+    attempt: HostedHarnessAttempt | None,
     scenario_key: str,
+    scrub_ctx: ReadScrubContext | None,
 ) -> tuple[list[LiveScenarioTurn], _TrialEventState | None, bool]:
-    if job is None:
-        return [], None, False
-    attempt = _latest_attempt(job)
     if attempt is None:
         return [], None, False
 
@@ -776,8 +796,9 @@ def _project_live_turns(
             trial_events.started = True
             if trial_events.started_at is None:
                 trial_events.started_at = emitted_at
+            # Before the text is cut to length: a cut value no longer matches.
             normalized = _normalize_live_turn(
-                payload,
+                scrub_value_for_read(payload, scrub_ctx),
                 fallback_scenario_key=scenario_key,
             )
             if normalized is None:
@@ -1917,12 +1938,25 @@ def _pending_subgoal_entry(name: str) -> LiveTrialSubGoal:
     }
 
 
+def _reason_for_read(
+    reason: str | None,
+    scrub_ctx: ReadScrubContext | None,
+    *,
+    from_job: bool = True,
+) -> str | None:
+    """A verdict's reason as a reader may see it; a run without a hosted job keeps its own."""
+    if reason is None or scrub_ctx is None:
+        return reason
+    return scrub_text_for_read(reason, scrub_ctx, safe_when_unavailable=not from_job)
+
+
 def _project_subgoals(
     *,
     graded_body: Mapping[str, Any],
     call_metadata: Mapping[str, Any],
     has_receipt: bool,
     planned_subgoals: Sequence[Any] = (),
+    scrub_ctx: ReadScrubContext | None = None,
 ) -> list[LiveTrialSubGoal]:
     raw_subgoals = graded_body.get("sub_goals")
     if not isinstance(raw_subgoals, list) and not has_receipt:
@@ -1961,7 +1995,7 @@ def _project_subgoals(
                         "name": name,
                         "passed": passed,
                         "result": mapped_result.value,
-                        "reason": reason,
+                        "reason": _reason_for_read(reason, scrub_ctx),
                         "judged": bool(item.get("judged", False)),
                     }
                 )
@@ -2182,6 +2216,7 @@ def _project_evals(
     has_receipt: bool = False,
     planned_evals: Sequence[Any] = (),
     include_call_outputs: bool = True,
+    scrub_ctx: ReadScrubContext | None = None,
 ) -> list[LiveTrialEval]:
     raw_receipt_subgoals = graded_body.get("sub_goals")
     subgoal_names = {
@@ -2313,7 +2348,7 @@ def _project_evals(
                 "passed": (
                     row["passed"] if isinstance(row.get("passed"), bool) else None
                 ),
-                "reason": reason,
+                "reason": _reason_for_read(reason, scrub_ctx, from_job=is_harness),
                 "status": normalized_status,
                 "required": bool(row.get("required", False)),
             }
@@ -2375,7 +2410,7 @@ def _project_evals(
                 "kind": eval_kind.value,
                 "score": score,
                 "passed": passed,
-                "reason": reason,
+                "reason": _reason_for_read(reason, scrub_ctx),
                 "status": (
                     "failed" if item.get("grading_error") is True else "succeeded"
                 ),

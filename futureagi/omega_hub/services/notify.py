@@ -5,11 +5,15 @@ Every moderation email names the appeal route (SPEC §3.4).
 
 from __future__ import annotations
 
+from typing import cast
+
 import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
-from django.template.loader import render_to_string
+from django.template import Context
+from django.template.backends.django import Template as DjangoTemplate
+from django.template.loader import get_template
 
 from omega_hub import conf, rules
 from omega_hub.services import outbox
@@ -33,6 +37,12 @@ def _deliver_message(
     )
 
 
+def _plain(name: str, context: dict) -> str:
+    """A text email shows its words as they were written: nothing is escaped as for a web page."""
+    template = cast(DjangoTemplate, get_template(f"omega_hub/email/{name}"))
+    return str(template.template.render(Context(context, autoescape=False)))
+
+
 def _send(template: str, recipients: list[str], context: dict) -> None:
     recipients = sorted({address for address in recipients if address})
     if not recipients:
@@ -44,10 +54,9 @@ def _send(template: str, recipients: list[str], context: dict) -> None:
         "discord": contacts.get("discord"),
         **context,
     }
-    subject = render_to_string(
-        f"omega_hub/email/{template}.subject.txt", context
-    ).strip()
-    body = render_to_string(f"omega_hub/email/{template}.txt", context)
+    # One line, whatever a publisher put into a name.
+    subject = " ".join(_plain(f"{template}.subject.txt", context).split())
+    body = _plain(f"{template}.txt", context)
 
     outbox.enqueue(template=template, recipients=recipients, subject=subject, body=body)
 
@@ -134,12 +143,43 @@ def moderation(
     )
 
 
+def unsuspended(
+    publisher,
+    *,
+    restored: list[str],
+    removed: list[str],
+    gone: list[str],
+    off: list[str],
+    days: int,
+) -> None:
+    """The suspension ended: which entries are back, which versions of these are off because of
+    their files, which entries are still removed, and which stay so because their files may be
+    deleted, as they may be `days` days after a removal."""
+    _send(
+        "unsuspended",
+        publisher_emails(publisher),
+        {
+            "handle": publisher.handle,
+            "restored": restored,
+            "removed": removed,
+            "gone": gone,
+            "off": off,
+            "days": days,
+        },
+    )
+
+
 def report_resolved(report, action_taken: bool) -> None:
     _send(
         "report_resolved",
         [report.reporter.email],
         {"action_taken": action_taken, "ref": report.entry.ref},
     )
+
+
+def report_asked(report) -> None:
+    """The reporter learns that the publisher was asked; the outcome is a later email."""
+    _send("report_asked", [report.reporter.email], {"ref": report.entry.ref})
 
 
 def rules_changed(publisher, summary: str, version: int) -> None:
@@ -155,7 +195,18 @@ def ops_recipients() -> list[str]:
     return sorted({*maintainer_emails(), *conf.ops_alert_emails()})
 
 
+def waiting(lines: list[str]) -> bool:
+    """What waits for a maintainer (services/waiting.py). False when nobody can be told."""
+    recipients = ops_recipients()
+    _send("waiting", recipients, {"lines": lines})
+    return bool(recipients)
+
+
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
+
+
+def alert_subject(alert_id: str) -> str:
+    return f"Omega Hub alert: {alert_id}"
 
 
 def ops_alert(alert: dict) -> bool:
@@ -175,7 +226,7 @@ def ops_alert(alert: dict) -> bool:
                 reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
             )
         return False
-    subject = f"Omega Hub alert: {alert.get('id', 'operations')}"
+    subject = alert_subject(alert.get("id", "operations"))
     body = f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
     return (
         outbox.enqueue(

@@ -4,12 +4,13 @@ No async dispatch is treated as a successful dataset write. The caller holds the
 rule lock; dataset rows, cells, receipts and counters commit in that transaction.
 """
 
+from dataclasses import dataclass, field
 from typing import Any, cast
-from uuid import UUID
 
 import structlog
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -24,6 +25,9 @@ class AutomationScopeError(ValueError):
 
 # Destinations bound to a source project rather than an annotation queue.
 PROJECT_DESTINATIONS = ("dataset", "webhook", "add_tags")
+
+# Matches read from a bulk selector at a time while a rule looks for new items.
+MATCH_PAGE_SIZE = 1_000
 
 
 def project_workspace(project):
@@ -105,6 +109,42 @@ def resolve_project_scope(rule, user):
     return project, workspace
 
 
+def source_project_q(project) -> Q:
+    """Rules whose source project is ``project``.
+
+    Queryset form of ``resolve_project_scope`` (project destinations) and of
+    the queue-rule scoping in ``_evaluate_filter_mode_rule``; keep them in step.
+    A rule the runtime refuses is listed under the project that owns it.
+    """
+    from model_hub.utils.annotation_queue_helpers import _queue_source_workspace_q
+
+    pid = project.id
+    # The runtime treats a missing, JSON null or empty scope id as absent.
+    no_scope = (
+        Q(conditions__scope__project_id__isnull=True)
+        | Q(conditions__scope__project_id=None)
+        | Q(conditions__scope__project_id="")
+    )
+    via_scope = Q(conditions__scope__project_id=str(pid)) & _queue_source_workspace_q(
+        project_workspace(project), "queue__workspace"
+    )
+    via_queue = no_scope & Q(queue__project_id=pid)
+    # A non-default queue bound to a project always runs against that project.
+    bound_queue = Q(queue__is_default=False, queue__project_id=pid)
+    open_queue = Q(queue__isnull=False) & (
+        Q(queue__is_default=True) | Q(queue__project_id__isnull=True)
+    )
+    from_queue = bound_queue | (open_queue & (via_scope | via_queue))
+    return cast(
+        Q,
+        (Q(destination="queue") & from_queue)
+        | (
+            ~Q(destination="queue")
+            & (Q(project_id=pid) | (Q(project__isnull=True) & from_queue))
+        ),
+    )
+
+
 def resolve_destination_scope(rule, user):
     """Re-prove live source, destination, workspace and actor before each run."""
     from model_hub.utils.annotation_queue_helpers import _queue_source_workspace_q
@@ -153,102 +193,162 @@ def validate_mapping(dataset, mapping):
         )
 
 
+def rule_sampling_rate(rule) -> float:
+    """The rule's sampling rate as a percentage from 0 to 100.
+
+    A rate that is not set is the model default, 100. Any other value that is
+    not a finite number from 0 to 100 gives 0, so the rule routes nothing.
+    """
+    rate = getattr(rule, "sampling_rate", None)
+    if rate is None:
+        return 100.0
+    # ``type`` and not ``isinstance``: a bool is an int, but not a rate.
+    if type(rate) in (int, float) and 0 <= rate <= 100:
+        return float(rate)
+    logger.warning(
+        "automation_rule_sampling_rate_invalid",
+        rule_id=str(rule.pk),
+        value_type=type(rate).__name__,
+    )
+    return 0.0
+
+
 def sample_rule_ids(rule, ids):
     """Use exactly the eval selector's cityHash64(rule ID, public item ID) policy."""
     from tracer.selectors.eval_tasks.continuous_candidates import sample_public_ids
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
     ids = list(dict.fromkeys(str(value) for value in ids))
-    if rule.sampling_rate >= 100:
+    rate = rule_sampling_rate(rule)
+    if rate >= 100:
         return ids
-    if rule.sampling_rate <= 0 or not ids:
+    if rate <= 0 or not ids:
         return []
-    return list(
+    sampled = set(
         sample_public_ids(
             V2AnalyticsQueryService(),
             ids,
             salt=str(rule.pk),
-            sampling_rate=rule.sampling_rate,
+            sampling_rate=rate,
             deadline_seconds=10,
         )
     )
+    # The sample comes back sorted by ID; keep the selection's own order.
+    return [source_id for source_id in ids if source_id in sampled]
 
 
-def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
-    """Prove a complete post-receipt selection using bounded, resumable pages.
+@dataclass
+class RuleBatch:
+    """The items one run routes, with counts over the matches it looked at."""
 
-    Receipt history never enters the selector's finite prefix budget or memory.
-    Check only the current page in Postgres, retaining at most cap+1 new IDs.
-    A cursor freezes the source window and preserves checkpoint-only progress;
-    its cumulative raw count is NOT the number of unreceipted matches. No caller
-    may write until the scan completes or the post-receipt overflow is proven.
+    ids: list[Any] = field(default_factory=list)
+    matched: int = 0
+    sampled: int = 0
+    duplicates: int = 0
+    # More matches may be waiting; the next run looks for them.
+    truncated: bool = False
+
+
+def iter_match_pages(resolver, *, cap, **kwargs):
+    """Yield a bulk selector's matches as pages of IDs, newest first.
+
+    The cursor freezes the source window and keeps checkpoint-only progress. All
+    pages share one read deadline, and only the current page is held in memory.
     """
     from django.conf import settings
 
-    from model_hub.services.bulk_selection import (
-        BulkSelectionAmbiguousIdentity,
-        BulkSelectionReadIncomplete,
-        ResolveResult,
-    )
+    from model_hub.services.bulk_selection import BulkSelectionReadIncomplete
     from tracer.services.clickhouse.read_budget import ReadDeadline
 
     deadline = ReadDeadline.start(
         getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
     )
     cursor = None
-    selected: dict[str, Any] = {}
-    # Never pass lifetime exclusions, including from a legacy caller.
-    kwargs.pop("exclude_ids", None)
     while True:
         deadline.remaining_ms(floor_ms=1)
         result = resolver(
             **kwargs,
-            cap=min(cap, 1000),
+            cap=min(cap, MATCH_PAGE_SIZE),
+            # Routed items are skipped page by page: an exclusion list of all of
+            # them would outgrow the selector's finite prefix budget.
             exclude_ids=set(),
             resumable=True,
             cursor=cursor,
             deadline=deadline,
         )
-        continuation = getattr(result, "continuation", None)
-        if continuation is not None and continuation == cursor:
-            raise BulkSelectionReadIncomplete("automation_selection_cursor_stalled")
-        ids = [str(sid) for sid in result.ids]
-        receipted = (
-            set(
-                AutomationRuleReceipt.objects.filter(
-                    rule=rule,
-                    source_type=rule.source_type,
-                    source_scope=str(source_scope),
-                    source_id__in=ids,
-                ).values_list("source_id", flat=True)
-            )
-            if ids
-            else set()
-        )
-        deadline.remaining_ms(floor_ms=1)
-        for sid in ids:
-            if sid not in receipted:
-                # The selector rejects ambiguous bare span IDs within a page;
-                # preserve that guard when the same ID crosses page boundaries.
-                if rule.source_type == "observation_span" and sid in selected:
-                    raise BulkSelectionAmbiguousIdentity("ambiguous_span_identity")
-                selected[sid] = None
-                if len(selected) > cap:
-                    return ResolveResult(
-                        ids=cast(list[UUID | str], list(selected)[:cap]),
-                        total_matching=cap + 1,
-                        truncated=True,
-                    )
+        ids = [str(source_id) for source_id in result.ids]
+        yield ids
+        continuation = result.continuation
         if continuation is None:
             seen_rows = cursor.seen_rows if cursor is not None else 0
-            if getattr(
-                result, "truncated", False
-            ) or result.total_matching > seen_rows + len(ids):
+            if result.truncated or result.total_matching > seen_rows + len(ids):
                 raise BulkSelectionReadIncomplete("automation_selection_incomplete")
-            return ResolveResult(
-                ids=list(selected), total_matching=len(selected), truncated=False
-            )
+            return
+        if continuation == cursor:
+            raise BulkSelectionReadIncomplete("automation_selection_cursor_stalled")
         cursor = continuation
+
+
+def select_rule_batch(rule, pages, route_page, *, cap):
+    """Keep at most ``cap`` items that ``rule`` still has to route.
+
+    ``route_page`` takes one page of matches and returns how many of them count
+    as matched, the sampled ones, and the sampled ones not routed yet. Only the
+    last group uses up ``cap``, so matches from earlier runs and sampled-out
+    matches never stop a recurring rule.
+
+    When a read limit ends the scan early, the batch holds what the complete
+    pages gave: each of its items is a checked match. A scan that ends before it
+    saw any match raises.
+    """
+    from model_hub.services.bulk_selection import (
+        BulkSelectionAmbiguousIdentity,
+        BulkSelectionReadIncomplete,
+    )
+    from tracer.selectors.eval_tasks.continuous_candidates import (
+        ContinuousCandidateReadError,
+    )
+
+    batch = RuleBatch()
+    selected: dict[Any, None] = {}
+    examined = 0
+    try:
+        for page in pages:
+            matched, sampled, unrouted = route_page(page)
+            batch.matched += matched
+            batch.sampled += len(sampled)
+            batch.duplicates += len(sampled) - len(unrouted)
+            for item in unrouted:
+                if item in selected:
+                    # The selector rejects ambiguous bare span IDs within a page;
+                    # keep that guard when one ID is on two pages.
+                    if rule.source_type == "observation_span":
+                        raise BulkSelectionAmbiguousIdentity("ambiguous_span_identity")
+                    continue
+                if len(selected) >= cap:
+                    batch.truncated = True
+                    break
+                selected[item] = None
+            examined += len(page)
+            if batch.truncated:
+                break
+    except (
+        BulkSelectionReadIncomplete,
+        ContinuousCandidateReadError,
+        TimeoutError,
+    ) as exc:
+        if not examined:
+            raise
+        batch.truncated = True
+        logger.warning(
+            "automation_rule_scan_stopped_early",
+            rule_id=str(rule.pk),
+            examined=examined,
+            selected=len(selected),
+            error_type=type(exc).__name__,
+        )
+    batch.ids = list(selected)
+    return batch
 
 
 def record_receipts(rule, ids, project_id):
@@ -343,7 +443,10 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
 
 
 def select_unreceipted(rule, project, workspace, user, cap):
-    """The rule's canonical Observe filter over its project, minus receipts."""
+    """One batch of the rule's Observe matches: sampled and without a receipt.
+
+    Matches with a receipt are left out of ``matched`` as well.
+    """
     from model_hub.services import bulk_selection
     from model_hub.utils.annotation_queue_helpers import _normalize_filter_payload
 
@@ -358,7 +461,6 @@ def select_unreceipted(rule, project, workspace, user, cap):
         "organization": rule.organization,
         "workspace": workspace,
         "user": user,
-        "cap": cap,
         "filters": _normalize_filter_payload(
             (rule.conditions or {}).get("filter") or []
         ),
@@ -368,7 +470,42 @@ def select_unreceipted(rule, project, workspace, user, cap):
             is_voice_call=bool(scope.get("is_voice_call", False)),
             remove_simulation_calls=bool(scope.get("remove_simulation_calls", False)),
         )
-    return resolve_unreceipted_ids(rule, project.pk, resolver, **kwargs)
+
+    def route_page(ids):
+        receipted = set(
+            AutomationRuleReceipt.objects.filter(
+                rule=rule,
+                source_type=rule.source_type,
+                source_scope=str(project.pk),
+                source_id__in=ids,
+            ).values_list("source_id", flat=True)
+        )
+        unreceipted = [source_id for source_id in ids if source_id not in receipted]
+        sampled = sample_rule_ids(rule, unreceipted)
+        return len(unreceipted), sampled, sampled
+
+    pages = iter_match_pages(resolver, cap=cap, **kwargs)
+    return select_rule_batch(rule, pages, route_page, cap=cap)
+
+
+def _root_spans_within_cap(roots, trace_ids, cap):
+    """The traces whose root spans fit together in ``cap``, and those spans.
+
+    A trace can have several root spans and each becomes a dataset row, so a
+    full batch of traces can need more rows than one run may write.
+    """
+    spans_by_trace: dict[str, list[str]] = {}
+    for span in roots:
+        spans_by_trace.setdefault(str(span.trace_id), []).append(str(span.id))
+    kept: list[str] = []
+    span_ids: dict[str, None] = {}
+    for trace_id in trace_ids:
+        added = {sid for sid in spans_by_trace[trace_id] if sid not in span_ids}
+        if len(span_ids) + len(added) > cap:
+            continue
+        kept.append(trace_id)
+        span_ids.update(dict.fromkeys(spans_by_trace[trace_id]))
+    return kept, list(span_ids)
 
 
 def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
@@ -387,29 +524,23 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
         return _automation_scope_refusal(rule)
     if not rule.enabled:
         return {"matched": 0, "added": 0, "duplicates": 0}
-    if rule.sampling_rate == 0:
+    if rule_sampling_rate(rule) <= 0:
         if not dry_run:
             _update_rule_stats(rule, 0)
         return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
     try:
-        result = select_unreceipted(rule, project, workspace, user, cap)
-        if result.total_matching > len(result.ids):
-            return {
-                "matched": result.total_matching,
-                "added": 0,
-                "duplicates": 0,
-                "truncated": True,
-                "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
-            }
-        # The page-local receipt check also handles cached selector results.
-        selected = sample_rule_ids(rule, result.ids)
+        batch = select_unreceipted(rule, project, workspace, user, cap)
+        selected, truncated = batch.ids, batch.truncated
         if dry_run:
-            return {
-                "matched": result.total_matching,
+            out = {
+                "matched": batch.matched,
                 "sampled": len(selected),
                 "added": 0,
                 "duplicates": 0,
             }
+            if truncated:
+                out["truncated"] = True
+            return out
         if selected:
             with transaction.atomic():
                 # Serialize row ordering with other automation imports of this dataset.
@@ -437,7 +568,12 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                         )
                     span_ids = list(dict.fromkeys(str(span.id) for span in roots))
                     if len(span_ids) > cap:
-                        raise ValueError(AUTOMATION_RULE_MATCH_LIMIT_ERROR)
+                        selected, span_ids = _root_spans_within_cap(
+                            roots, selected, cap
+                        )
+                        if not selected:
+                            raise ValueError(AUTOMATION_RULE_MATCH_LIMIT_ERROR)
+                        truncated = True
                 write_dataset_spans(
                     span_ids, dataset, rule.column_span_mapping, project
                 )
@@ -462,9 +598,12 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
             "error": _automation_rule_filter_error_message(exc),
         }
     _update_rule_stats(rule, len(selected))
-    return {
-        "matched": result.total_matching,
+    out = {
+        "matched": batch.matched,
         "sampled": len(selected),
         "added": len(selected),
         "duplicates": 0,
     }
+    if truncated:
+        out["truncated"] = True
+    return out

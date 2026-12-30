@@ -17,7 +17,9 @@ These tests pin the invariant on both membership shapes:
     unique constraint and a second membership row is impossible, gets a
     provenance-only row (every target FK NULL) instead.
 
-ClickHouse is stubbed — the centroid store is not what's under test here.
+ClickHouse is stubbed for these — the centroid store is not what they test. The
+last test runs against a real one: the centroid reads must use the current
+version of a cluster's centroid.
 """
 
 from unittest.mock import MagicMock, patch
@@ -30,6 +32,7 @@ from tracer.models.trace_session import TraceSession
 from tracer.queries.eval_clustering import (
     assign_to_cluster,
     create_cluster,
+    find_nearest_centroid,
     get_unclustered_eval_results,
 )
 from tracer.types.eval_cluster_types import ClusterableEvalResult
@@ -170,3 +173,155 @@ def test_reassigning_the_same_eval_does_not_strand_it(
     assert _unclustered_ids(project) == set()
     cluster = TraceErrorGroup.objects.get(cluster_id=cluster_id, project_id=project.id)
     assert cluster.unique_traces == 1
+
+
+@pytest.mark.django_db
+def test_a_question_long_eval_name_still_makes_an_issue(
+    project, trace, observation_span, custom_eval_config, no_clickhouse
+):
+    """An eval may be named by its whole question. The issue shows the start of
+    it, the same failure recurring joins the same issue, and the eval is linked."""
+    custom_eval_config.name = "Did the agent get this right for “Refund status”? " * 5
+    custom_eval_config.save(update_fields=["name"])
+    first = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    again = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    assert len(custom_eval_config.name) > 200
+
+    ids = {
+        create_cluster(str(project.id), _result(one, trace=trace), _EMBEDDING)
+        for one in (first, again)
+    }
+
+    issue = TraceErrorGroup.objects.get(project=project)
+    assert ids == {issue.cluster_id}
+    assert issue.issue_group == custom_eval_config.name[:100]
+    assert issue.error_type == custom_eval_config.name[:200]
+    assert issue.eval_config_id == custom_eval_config.id
+    assert _unclustered_ids(project) == set()
+
+
+@pytest.mark.django_db
+def test_a_result_that_cannot_be_stored_does_not_hold_back_the_others(
+    project, trace, observation_span, custom_eval_config, no_clickhouse, monkeypatch
+):
+    """The batch takes the oldest first: a result the database refuses stays
+    there, so the drain leaves it out and goes on to the ones behind it."""
+    from django.db import DataError
+
+    from tracer.tasks import eval_clustering as task
+    from tracer.utils import eval_clustering
+
+    bad = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    good = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+
+    def create(project_id, result, embedding):
+        if result.eval_logger_id == str(bad.id):
+            raise DataError("value too long for type character varying(100)")
+        return create_cluster(project_id, result, embedding)
+
+    monkeypatch.setattr(task, "close_old_connections", lambda: None)
+    monkeypatch.setattr(eval_clustering, "_CLUSTER_BATCH_LIMIT", 1)
+    monkeypatch.setattr(eval_clustering, "serving_available", lambda: True)
+    monkeypatch.setattr(eval_clustering, "distill_eval_failure_phrases", lambda r: None)
+    monkeypatch.setattr(
+        eval_clustering, "embed_texts", lambda t: [_EMBEDDING for _ in t]
+    )
+    monkeypatch.setattr(eval_clustering, "create_cluster", create)
+
+    done = task.cluster_eval_results_task._original_func(str(project.id))
+
+    assert done["new_clusters"] == 1
+    assert _unclustered_ids(project) == {str(bad.id)}
+    stored = ErrorClusterTraces.objects.get(cluster__project=project)
+    assert stored.eval_logger_id == good.id
+
+
+# ---------------------------------------------------------------------------
+# The centroid store keeps every version of a centroid until it merges.
+# ---------------------------------------------------------------------------
+
+
+class _LiveCentroidStore:
+    """``ClickHouseVectorDB`` over one native test connection, with the result
+    guard of its ``execute_read``."""
+
+    def __init__(self, driver):
+        self.client = driver
+
+    def _is_clustered(self):
+        return False
+
+    def execute_read(self, sql, params=None, *, max_result_rows=None):
+        return self.client.execute(
+            sql,
+            params,
+            settings={
+                "max_result_rows": max_result_rows,
+                "result_overflow_mode": "throw",
+            },
+        )
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def centroid_store():
+    """A real ``cluster_centroids`` table whose old versions are never merged."""
+    from conftest import _ch_test_native_client, _ch_test_owned_database
+    from tracer.services.clickhouse.clustering_tables import ensure_centroid_table
+
+    with (
+        _ch_test_owned_database("test_eval_centroids_") as database,
+        _ch_test_native_client(database=database) as driver,
+    ):
+        store = _LiveCentroidStore(driver)
+        ensure_centroid_table(store)
+        driver.execute("SYSTEM STOP MERGES cluster_centroids")
+        with (
+            patch(
+                "tracer.queries.eval_clustering.ClickHouseVectorDB",
+                return_value=store,
+            ),
+            patch("tracer.ee_boundary.generate_eval_cluster_meta", return_value=None),
+        ):
+            yield store
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_centroid_reads_use_the_current_version(
+    project, trace, observation_span, custom_eval_config, centroid_store
+):
+    """Each member adds a row, so the running mean needs the newest one (its
+    member_count is the weight), and only the newest may match a new failure."""
+    results = [
+        _result(
+            _failing_eval(custom_eval_config, trace=trace, span=observation_span),
+            trace=trace,
+        )
+        for _ in range(3)
+    ]
+    project_id, eval_name = str(project.id), results[0].eval_name
+
+    cluster_id = create_cluster(project_id, results[0], [1.0, 0.0])
+    for result in results[1:]:
+        assign_to_cluster(cluster_id, project_id, result, [0.0, 1.0])
+
+    versions = centroid_store.client.execute(
+        "SELECT member_count, centroid FROM cluster_centroids ORDER BY member_count"
+    )
+    assert [count for count, _ in versions] == [1, 2, 3]
+    assert versions[-1][1] == pytest.approx([1 / 3, 2 / 3])
+
+    # A second cluster of the same eval, far from both vectors below.
+    centroid_store.client.execute(
+        "INSERT INTO cluster_centroids "
+        "(cluster_id, project_id, centroid, member_count, family) VALUES",
+        [("E-FAR", project.id, [-1.0, 0.0], 1, f"eval:{eval_name}")],
+    )
+    current = find_nearest_centroid([1 / 3, 2 / 3], project_id, eval_name)
+    assert current is not None
+    assert current[0] == cluster_id
+    # [1, 0] is the cluster's first centroid, not its current one.
+    assert find_nearest_centroid([1.0, 0.0], project_id, eval_name) is None

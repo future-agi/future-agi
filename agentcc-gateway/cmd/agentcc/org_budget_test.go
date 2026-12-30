@@ -61,3 +61,24 @@ func TestOrgBudgetAppliesWithGlobalBudgetsDisabled(t *testing.T) {
 		t.Errorf("after spending past the org limit: got %d %s, want 429 org_budget_exceeded", code, body)
 	}
 }
+
+// A budget that a config sync switches on in the middle of a period counts what
+// the org spent before, read with a request for that org alone.
+func TestOrgBudgetSwitchedOnBySyncReadsThatOrgsSpend(t *testing.T) {
+	const off = `{"org-local":{` + orgIPACLProvider + `"budgets":{"enabled":false}}}`
+	const on = `{"org-local":{` + orgIPACLProvider + `"budgets":{"enabled":true,"org_limit":100,"hard_limit":true}}}`
+	g := startOrgIPACLGatewayWithSpend(t, "", off, `{"org-local":{"total_spend":100}}`, true)
+	const read = "org_id=org-local&period=monthly"
+	if _, early := g.reads.Load(read); early {
+		t.Fatal("the org's spend was read before it had a budget")
+	}
+	g.syncOrgs(t, on)
+	waitFor(t, "a spend read for the changed org", 5*time.Second, func() bool {
+		_, ok := g.reads.Load(read)
+		return ok
+	})
+	waitFor(t, "the budget to refuse", 5*time.Second, func() bool {
+		code, body := orgChat(g.url, "sk-org-local-0001")
+		return code == http.StatusTooManyRequests && strings.Contains(body, "org_budget_exceeded")
+	})
+}

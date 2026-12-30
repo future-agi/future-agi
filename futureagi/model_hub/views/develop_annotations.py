@@ -9,14 +9,14 @@ import pandas as pd
 import requests
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Case, CharField, Q, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import serializers, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -62,10 +62,13 @@ from model_hub.serializers.develop_annotations import (
     UpdateAnnotationCellsRequestSerializer,
     UserSerializer,
 )
+from model_hub.services.annotation_label_archive import archive_label
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
+from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
+from tfc.permissions.utils import get_org_membership, is_workspace_admin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
@@ -344,7 +347,7 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
 
     def perform_destroy(self, instance):
         try:
-            instance.delete()
+            archive_label(instance)
             return self._gm.success_response("Annotation label deleted successfully")
         except Exception as e:
             logger.exception(f"Error in annotation label deletion: {str(e)}")
@@ -489,9 +492,32 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
+        duplicate_qs = AnnotationsLabels.objects.filter(
+            name__iexact=label.name,
+            type=label.type,
+            deleted=False,
+        ).exclude(pk=label.pk)
+        if label.organization_id is not None:
+            duplicate_qs = duplicate_qs.filter(organization_id=label.organization_id)
+            if label.project_id is None:
+                duplicate_qs = duplicate_qs.filter(project__isnull=True)
+            else:
+                duplicate_qs = duplicate_qs.filter(project_id=label.project_id)
+        if duplicate_qs.exists():
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
+
         label.deleted = False
         label.deleted_at = None
-        label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        try:
+            label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        except (ValidationError, IntegrityError):
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
 
         serializer = self.get_serializer(label)
         return self._gm.success_response(serializer.data)
@@ -940,9 +966,34 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 get_error_message("FAILED_TO_UPDATE_ANNOTATION")
             )
 
+    def _can_delete_annotation(self, request, annotation):
+        membership = get_org_membership(
+            request.user, organization=annotation.organization
+        )
+        org_admin = membership is not None and membership.level_or_legacy >= Level.ADMIN
+        target_workspace = (
+            annotation.workspace
+            or getattr(annotation.dataset, "workspace", None)
+            or getattr(request, "workspace", None)
+        )
+        return (
+            annotation.assigned_users.filter(id=request.user.id).exists()
+            or org_admin
+            or (
+                target_workspace is not None
+                and is_workspace_admin(request.user, target_workspace)
+            )
+        )
+
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         try:
             annotation = self.get_object()
+
+            if not self._can_delete_annotation(request, annotation):
+                return self._gm.forbidden_response(
+                    "You do not have permission to delete this annotation."
+                )
 
             rows = Row.objects.filter(dataset=annotation.dataset)
             columns_qs = Column.objects.filter(
@@ -982,10 +1033,12 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         except Http404:
             return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except ValidationError:
+            transaction.set_rollback(True)
             return self._gm.bad_request(
                 get_error_message("FAILED_TO_DELETE_ANNOTATION")
             )
         except Exception as e:
+            transaction.set_rollback(True)
             logger.exception(f"Error in deleting annotation: {str(e)}")
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_ANNOTATION")
@@ -1012,16 +1065,40 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
             deleted_count = 0
             errors = []
+            responses = []
 
             for annotation in annotations:
                 try:
                     self.kwargs["pk"] = annotation.id
-                    self.destroy(request)
-                    deleted_count += 1
+                    response = self.destroy(request)
+                    responses.append(response)
+                    if (
+                        status.HTTP_200_OK
+                        <= response.status_code
+                        < status.HTTP_300_MULTIPLE_CHOICES
+                    ):
+                        deleted_count += 1
+                    elif response.status_code == status.HTTP_403_FORBIDDEN:
+                        errors.append(
+                            f"Not authorized to delete annotation {annotation.id}"
+                        )
+                    else:
+                        errors.append(
+                            f"Failed to delete annotation {annotation.id} "
+                            f"(status {response.status_code})"
+                        )
                 except Exception as e:
                     errors.append(
                         f"Failed to delete annotation {annotation.id}: {str(e)}"
                     )
+
+            if deleted_count == 0 and any(
+                response.status_code == status.HTTP_403_FORBIDDEN
+                for response in responses
+            ):
+                return self._gm.forbidden_response(
+                    "You do not have permission to delete these annotations."
+                )
 
             response_data = {
                 "message": f"Successfully deleted {deleted_count} annotations",
@@ -1115,22 +1192,13 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
                 self.validate_label_value(label, value)
 
-                if Cell.objects.filter(
-                    dataset=annotation.dataset,
-                    row_id=row_id,
-                    column_id=column_id,
-                    deleted=False,
-                    value__regex=r"^(?!\s*$).+",
-                    feedback_info__annotation__has_key="user_id",
-                ).exists():
-                    # if someother user has updated the value at same time then we need to check if we can annotate the value then we will give another column id if available
-                    can_annotate, column_id = self.can_user_annotate(
-                        annotation.id, row_id, label.id, request.user.id
+                can_annotate, column_id = self.can_user_annotate(
+                    annotation.id, row_id, label.id, request.user.id
+                )
+                if not can_annotate:
+                    return self._gm.forbidden_response(
+                        f"{get_error_message('CANNOT_ANNOTATE_LABEL')} {row_id} "
                     )
-                    if not can_annotate:
-                        return self._gm.forbidden_response(
-                            f"{get_error_message('CANNOT_ANNOTATE_LABEL')} {row_id} "
-                        )
 
                 try:
                     column = Column.objects.get(
@@ -1628,13 +1696,18 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         Check if a user can annotate a specific label in a row and return appropriate column_id
 
         Returns:
-            tuple: (can_annotate: bool, column_id: str | None)
+            tuple: (can_annotate: bool, column_id: UUID | None)
             - If user has already annotated: (True, existing_column_id)
             - If empty column available: (True, available_column_id)
             - If no columns available: (False, None)
         """
 
         annotation = self.get_queryset().get(id=annotation_id)
+        if (
+            annotation.dataset_id is None
+            or not self._scoped_datasets().filter(id=annotation.dataset_id).exists()
+        ):
+            return False, None
         row = Row.objects.get(id=row_id, dataset=annotation.dataset)
         label = self._scoped_labels().get(id=label_id, annotation_label=annotation)
 
@@ -1643,52 +1716,35 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         # Get all cells for this annotation-label
         source_id = f"{annotation.id}-sourceid-{label.id}"
-        cells = Cell.objects.filter(
-            dataset=annotation.dataset,
-            row=row,
-            column__dataset=annotation.dataset,
-            column__source_id=source_id,
-            deleted=False,
-        ).select_related("column")
+        cells = list(
+            Cell.objects.filter(
+                dataset=annotation.dataset,
+                row=row,
+                column__dataset=annotation.dataset,
+                column__source_id=source_id,
+                deleted=False,
+            )
+            .select_related("column")
+            .order_by("column__created_at")
+        )
+        cols = list(
+            Column.objects.filter(
+                source_id=source_id, dataset=annotation.dataset
+            ).order_by("created_at")
+        )
+        cell_by_col = {c.column_id: c for c in cells}
 
-        available_column_id = None
-        responses = annotation.responses
-        if not cells:
-            col = (
-                Column.objects.filter(source_id=source_id, dataset=annotation.dataset)
-                .order_by("created_at")
-                .first()
-            )
-            if col is None:
-                return False, None
-            return True, col.id
-        if len(cells) != responses:
-            cols = list(
-                Column.objects.filter(
-                    source_id=source_id, dataset=annotation.dataset
-                ).order_by("created_at")
-            )
-            if len(cells) < len(cols):
-                col = cols[len(cells)]
+        def owner(cell: Cell) -> str | None:
+            uid = (cell.feedback_info or {}).get("annotation", {}).get("user_id")
+            return str(uid) if uid is not None else None
+
+        for cell in cells:  # own answer wins, whatever the slot count
+            if owner(cell) == str(user_id):
+                return True, cell.column_id
+        for col in cols:  # first free slot in column order
+            existing_cell = cell_by_col.get(col.id)
+            if existing_cell is None or not owner(existing_cell):
                 return True, col.id
-            return False, None
-
-        for cell in cells:
-            feedback_info = cell.feedback_info or {}
-            annotation_info = feedback_info.get("annotation", {})
-
-            # Check if this user has already annotated
-            if annotation_info.get("user_id") == str(user_id):
-                return True, str(cell.column_id)
-
-            # Keep track of first available column
-            if not annotation_info.get("user_id") and available_column_id is None:
-                available_column_id = str(cell.column_id)
-
-        # Return available column if found
-        if available_column_id:
-            return True, available_column_id
-
         return False, None
 
     @validated_request(

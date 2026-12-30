@@ -74,7 +74,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.PassThrough = requestview.Embedding(&req)
 
 	setAuthMetadataFromRequest(rc, r)
-	applyCallerMetadata(rc, r, nil)
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
@@ -95,7 +95,6 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
-	h.applyOrgRateLimitOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -110,7 +109,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -134,11 +133,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -164,8 +159,8 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The provider forwards the typed request, not this inspection projection.
-	var inspectable bool
-	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
+	view, inspectable := embeddingGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(view)
 	if !inspectable {
 		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
 	}
@@ -188,7 +183,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerEmbeddingSpace, embeddingSpace(rc.Provider, rc.EmbeddingRequest, rc.EmbeddingResponse))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.EmbeddingResponse)
+	writeAnswer(ctx, w, rc.EmbeddingResponse)
 }
 
 // embedOnce makes the request's one upstream attempt on the resolved target
@@ -240,6 +235,11 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		if attempts := rc.AttemptsSnapshot(); len(attempts) > 0 {
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
+	}
+	recordServedBy(rc, ep)
+	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
+	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 	}
 	rc.EmbeddingResponse = resp
 	return nil

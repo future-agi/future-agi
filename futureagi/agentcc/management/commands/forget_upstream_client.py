@@ -6,19 +6,25 @@ command when the vendor has revoked or rotated that client: it deletes the
 one client stored for exactly the issuer and redirect URI given, and the next
 sign-in at that vendor registers a new client. It prints the deleted row's id
 and the count, never the client id, and changes nothing when no client
-matches.
+matches. It also says how many connected accounts signed in with that client and
+what becomes of them: every organization shares it, and without its secret their
+tokens cannot be renewed.
 
 Every organization's own app's client (end users' sign-ins) shares one
 redirect URI, the hosted callback, so those are told apart by
 ``--organization``: with it, the command forgets that organization's app's
-client; without it, Future AGI's shared client.
+client; without it, Future AGI's shared client. A vendor that does not name
+itself in its answers sends people back to an address of its own; when only
+that one has a client, the command says which it is.
 """
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+from agentcc.services.mcp_upstream_oauth import own_address
 
 
 class Command(BaseCommand):
@@ -80,10 +86,44 @@ class Command(BaseCommand):
                     if apps
                     else ""
                 )
+                own = own_address(redirect, issuer)
+                if AgentccMCPUpstreamClient.objects.filter(
+                    issuer=issuer, redirect_uri=own, **owner
+                ).exists():
+                    hint = f" (its client is stored with redirect {own})"
                 self.stdout.write(
                     f"no registered client for {where}; nothing deleted{hint}"
                 )
                 return
             pk = row.pk
+            accounts = _accounts_of(row)
             deleted, _ = row.delete()
         self.stdout.write(f"forgot client row {pk} for {where}; deleted {deleted}")
+        if accounts:
+            self.stdout.write(accounts)
+
+
+def _accounts_of(row: AgentccMCPUpstreamClient) -> str:
+    """What forgetting ``row`` means for the accounts signed in with it, or ""."""
+    found = AgentccMCPCredential.objects.filter(
+        kind=AgentccMCPCredential.Kind.OAUTH,
+        status=AgentccMCPCredential.Status.ACTIVE,
+        oauth_issuer=row.issuer,
+        oauth_client_id=row.client_id,
+    )
+    if row.app_organization_id:
+        found = found.filter(organization_id=row.app_organization_id)
+    count = found.count()
+    if not count:
+        return ""
+    organizations = found.order_by().values("organization_id").distinct().count()
+    who = (
+        f"{count} connected account{'' if count == 1 else 's'} in {organizations} "
+        f"organization{'' if organizations == 1 else 's'} signed in with it"
+    )
+    if row.encrypted_secret:
+        return (
+            f"{who}: its secret is gone, so when their present tokens end, these "
+            "people have to sign in again"
+        )
+    return f"{who}: they go on only while the vendor still knows that client"

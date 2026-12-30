@@ -85,6 +85,16 @@ class CreateScoreSerializer(StrictInputSerializer):
     # row has a non-null queue_item — required by the new (source, label,
     # annotator, queue_item) uniqueness.
     queue_item_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    project_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Tracer project the trace / span was opened from. The same id can "
+            "exist in several projects; when supplied, the score is written to "
+            "that project's copy."
+        ),
+    )
 
 
 class FeedbackTokenSerializer(StrictInputSerializer):
@@ -185,6 +195,7 @@ class UpdateScoreSerializer(StrictInputSerializer):
 class ScoreListQuerySerializer(StrictInputSerializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=1000)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=1000)
     source_type = serializers.ChoiceField(
         choices=list(SCORE_SOURCE_FK_MAP.keys()),
         required=False,
@@ -217,6 +228,9 @@ class ScoreResponseSerializer(serializers.Serializer):
 class BulkCreateScoresResultSerializer(serializers.Serializer):
     scores = ScoreSerializer(many=True)
     errors = serializers.ListField(child=serializers.CharField())
+    failed_labels = serializers.ListField(child=serializers.CharField())
+    failed_reasons = serializers.DictField(child=serializers.CharField())
+    success_labels = serializers.ListField(child=serializers.CharField())
 
 
 class BulkCreateScoresResponseSerializer(serializers.Serializer):

@@ -1,8 +1,9 @@
 """Catalog selection and the phase-2a rater (PLAN 1.4, usage-event-v1 sections 6-8).
 
-**The catalog.** The price catalog (``catalog/price-catalog.v<N>.json``) is
-mounted at runtime under ``settings.BILLING_PRICE_CATALOG_DIR`` (default
-``<BASE_DIR>/ee/cloud/catalog``). This tree never holds customer prices:
+**The catalog.** The price catalog (``price-catalog.v<N>.json``) lies in the
+folder ``catalog`` of the private package ``ee.cloud``, which counts on Cloud, or
+in the folder that ``settings.BILLING_PRICE_CATALOG_DIR`` names. This tree never
+holds customer prices:
 ``LedgerCatalog`` reads only ids, products, units, divisors, settlement
 classes, event-type mappings and internal settlement configuration. Which
 version a consumer may use is price-catalog-v1 section 1:
@@ -16,8 +17,9 @@ version a consumer may use is price-catalog-v1 section 1:
   ``ENV_TYPE`` (DT15); ``catalog_in_force`` then ignores it and logs an error.
 
 No catalog directory (OSS, a tree without the private overlay) means no
-catalog: validation refuses ``unknown_dimension`` and stamping writes null. The
-gateway drain never fails for a missing catalog. A catalog that maps
+catalog: the ingest answers 503, so that a producer outside keeps its events, and
+stamping writes null. On Cloud the server reports it at its start. The gateway
+drain never fails for a missing catalog. A catalog that maps
 ``gateway_managed_spend`` to a dimension that is not ``prepaid_only`` loses that
 one mapping at load, with the named error ``ledger_catalog_guard_d`` (UMP d).
 
@@ -48,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
@@ -111,11 +114,35 @@ _cache: dict[str, tuple[float, tuple, tuple[LedgerCatalog, ...]]] = {}
 CATALOG_RECHECK_SECONDS = 60.0
 
 
-def catalog_dir() -> Path:
+def is_cloud() -> bool:
+    return apps.is_installed("ee.cloud.control_plane")
+
+
+def catalog_dir() -> Path | None:
+    """The folder of the price catalog, or None where there is none to look for."""
     configured = getattr(settings, "BILLING_PRICE_CATALOG_DIR", None)
     if configured:
         return Path(configured)
-    return Path(settings.BASE_DIR) / "ee" / "cloud" / "catalog"
+    if not is_cloud():
+        return None
+    # From this file, not from BASE_DIR: that is the folder of ``tfc``, and the
+    # packages lie beside it.
+    return Path(__file__).resolve().parents[2] / "cloud" / "catalog"
+
+
+def check_catalog_at_start() -> None:
+    """Report a Cloud server that finds no price catalog. It takes no hosted usage
+    then, and nothing else would tell."""
+    if not is_cloud() or catalogs():
+        return
+    from tfc.logging.sentry import capture_message
+
+    logger.error("price_catalog_missing", folder=str(catalog_dir()))
+    capture_message(
+        "price_catalog_missing",
+        level="error",
+        tags={"alarm": "price_catalog_missing"},
+    )
 
 
 def reset_catalog_cache() -> None:
@@ -177,6 +204,8 @@ def _parse(path: Path) -> LedgerCatalog:
 def catalogs() -> tuple[LedgerCatalog, ...]:
     """Every catalog version in the catalog directory, oldest first (cached)."""
     directory = catalog_dir()
+    if directory is None:
+        return ()
     now = time.monotonic()
     hit = _cache.get(str(directory))
     if hit and now - hit[0] < CATALOG_RECHECK_SECONDS:
@@ -187,7 +216,11 @@ def catalogs() -> tuple[LedgerCatalog, ...]:
             key=lambda p: int(m.group(1)) if (m := CATALOG_FILE.match(p.name)) else 0,
         )
         stamp = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files)
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError as exc:
+        if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            logger.error(
+                "ledger_catalog_unreadable", catalog=str(directory), error=str(exc)
+            )
         _cache[str(directory)] = (now, (), ())
         return ()
     if hit and hit[1] == stamp:
@@ -197,7 +230,7 @@ def catalogs() -> tuple[LedgerCatalog, ...]:
     for path in files:
         try:
             loaded.append(_parse(path))
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             logger.error("ledger_catalog_unreadable", catalog=path.name, error=str(exc))
     result = tuple(sorted(loaded, key=lambda c: c.version))
     _cache[str(directory)] = (now, stamp, result)
@@ -449,23 +482,45 @@ PRODUCT_TO_CREDIT_CATEGORY: dict[str, str] = {
     # Living Memory
     "memory": "memory",
     "living_memory": "memory",
-    # Sandboxes & GPUs
+    # Sandboxes, GPUs & Kept Files
     "sandboxes": "sandboxes",
     "sandbox": "sandboxes",
     "gpu": "sandboxes",
     "gpus": "sandboxes",
-    # AI Gateway & Managed MCP
+    "kept_files": "sandboxes",
+    "kept_files_gb_month": "sandboxes",
+    # AI Gateway, Managed MCP, Triggers & Pass-Through
     "gateway_mcp": "gateway_mcp",
     "gateway": "gateway_mcp",
     "mcp": "gateway_mcp",
     "tools": "gateway_mcp",
     "tool": "gateway_mcp",
     "managed_spend": "gateway_mcp",
-    # Hosted Deployments
+    "trigger": "gateway_mcp",
+    "triggers": "gateway_mcp",
+    "trigger_events": "gateway_mcp",
+    "model_passthrough": "gateway_mcp",
+    "model_passthrough_usd": "gateway_mcp",
+    "paid_tool": "gateway_mcp",
+    "paid_tool_upstream_usd": "gateway_mcp",
+    # Hosted Deployments & Managed State (Postgres, KV, Object Storage)
     "deployments": "deployments",
     "deployment": "deployments",
     "agents": "deployments",
     "agent": "deployments",
+    "managed_state": "deployments",
+    "postgres": "deployments",
+    "postgres_cu_hours": "deployments",
+    "postgres_storage_gb_month": "deployments",
+    "kv": "deployments",
+    "kv_commands": "deployments",
+    "kv_storage_gb_month": "deployments",
+    "object_storage": "deployments",
+    "object_storage_gb_month": "deployments",
+    # Platform-wide AI features (covered by "all" grants only, never narrow scopes)
+    "platform": "all",
+    "ai_feature": "all",
+    "ai_feature_usd": "all",
 }
 
 
@@ -487,9 +542,17 @@ def product_to_credit_category(product_or_dimension: str) -> str | None:
         ("memory", "memory"),
         ("sandbox", "sandboxes"),
         ("gpu", "sandboxes"),
+        ("kept_files", "sandboxes"),
         ("mcp", "gateway_mcp"),
         ("gateway", "gateway_mcp"),
+        ("trigger", "gateway_mcp"),
+        ("model_passthrough", "gateway_mcp"),
+        ("paid_tool", "gateway_mcp"),
         ("deploy", "deployments"),
+        ("postgres", "deployments"),
+        ("kv_", "deployments"),
+        ("object_storage", "deployments"),
+        ("ai_feature", "all"),
     ):
         if key.startswith(prefix):
             return category

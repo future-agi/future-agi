@@ -1166,7 +1166,7 @@ class AgentEvaluator:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
-        self.cost = {
+        self.cost: dict[str, Any] = {
             "total_cost": 0,
             "prompt_cost": 0,
             "completion_cost": 0,
@@ -2993,6 +2993,8 @@ class AgentEvaluator:
             agent = AgentLoop(tool_context, conversation)
             agent.MAX_ITERATIONS = 15
 
+        # The name the token prices are looked up by.
+        priced_model = self._model
         # Override the default LLM when inputs require a more capable model.
         if llm_override:
             agent.llm_client = EvalLLMClient(**llm_override)
@@ -3020,6 +3022,10 @@ class AgentEvaluator:
                         derived, raw_model
                     )
                     _model, _client_kwargs = resolved
+                    if "vertex_credentials" in _client_kwargs:
+                        # Vertex AI runs it, and a bare name's price is the
+                        # Gemini API's.
+                        priced_model = f"vertex_ai/{_model.removeprefix('google/')}"
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -3097,12 +3103,17 @@ class AgentEvaluator:
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # Connectors load only for a fully resolved caller scope: the same org,
+        # active member, and accessible workspace carried by `tool_context`.
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
                     from ee.falcon_ai.mcp_tools import (
                         disambiguate_mcp_tool_names,
@@ -3110,19 +3121,20 @@ class AgentEvaluator:
                         load_mcp_tools,
                     )
 
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
+                    org = tool_context.organization
+                    ws = tool_context.workspace
+                    caller = tool_context.user
                     mcp_tools = disambiguate_mcp_tool_names(
                         [
-                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=caller,
+                            ),
                             *load_gateway_mcp_tools(
                                 organization=org,
                                 workspace=ws,
-                                user=getattr(tool_context, "user", None),
+                                user=caller,
                             ),
                         ]
                     )
@@ -3141,6 +3153,15 @@ class AgentEvaluator:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+            elif connector_ids:
+                logger.warning(
+                    "agent_eval_connector_tools_not_loaded",
+                    eval_id=getattr(self, "_current_eval_id", None),
+                    has_user_id=bool(self.user_id),
+                    has_user=tool_context.user is not None,
+                    has_organization=tool_context.organization is not None,
+                    has_workspace=tool_context.workspace is not None,
+                )
 
         logger.info(
             "agent_eval_tools_configured",
@@ -3519,7 +3540,15 @@ class AgentEvaluator:
                 completion_tokens=agent.total_output_tokens,
                 total_tokens=agent.total_input_tokens + agent.total_output_tokens,
             )
-            self.cost["total_cost"] = getattr(agent.llm_client, "_gateway_cost", 0) or 0
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+            )
+
+            # Priced by the model that served; its name is not logged.
+            self.cost["total_cost"] = platform_model_cost(
+                getattr(agent, "model_used", "") or self._model or "",
+                getattr(agent.llm_client, "_gateway_cost", 0) or 0,
+            )
 
         logger.info(
             "agent_eval_agent_loop_complete",
@@ -3555,14 +3584,19 @@ class AgentEvaluator:
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_price_instant,
+            )
 
             # Cost lookup keyed on the configured alias only — never on
             # a gateway-resolved underlying name.
-            cost_model = self._model
-            _calculated = calculate_total_cost(cost_model, self.token_usage)
+            _calculated = calculate_total_cost(
+                priced_model, self.token_usage, at=platform_price_instant()
+            )
 
-            # Gateway cost (accumulated across iterations, already factored by service)
-            _gateway_cost = getattr(agent.llm_client, "_gateway_cost", 0) or 0
+            # Gateway cost (accumulated across iterations, already factored by
+            # service), at the price set when the run ended.
+            _gateway_cost = self.cost["total_cost"]
             if _gateway_cost > 0:
                 self.cost.update(
                     {

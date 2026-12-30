@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from django.db import OperationalError
 from django.utils import timezone
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -786,6 +787,29 @@ class TestCreatorsPolicyAndIdempotency:
                 apply_policy=True,
             )
         assert exc_info.value.code == "run_limit_unpriced"
+        assert exc_info.value.status_code == 422
+
+    def test_limited_run_is_refused_when_its_price_cannot_be_read(
+        self, user, workspace, settings, cloud_billing, monkeypatch
+    ):
+        """The price is there, billing just does not answer: another try can work."""
+
+        def unavailable(_dimension, org_id=None):
+            raise OperationalError("billing database unavailable")
+
+        monkeypatch.setattr(harness_usage, "_v2_dimension_unit_usd", unavailable)
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            create_selected_harness_run(
+                _env_with_scenarios(user, workspace, settings),
+                scenario_keys=["scenario-a"],
+                trials=1,
+                idempotency_key="price-unread",
+                max_credits=100,
+                apply_policy=True,
+            )
+
+        assert exc_info.value.code == "usage_check_failed"
         assert exc_info.value.status_code == 422
 
     def test_rerun_saved_inherits_and_clamps_to_lowered_policy(
@@ -1768,6 +1792,106 @@ class TestCostSerializersPolicyRBACAndOSS:
             member_client.stop_workspace_injection()
             ws_admin_client.stop_workspace_injection()
 
+    def test_run_policy_api_reads_and_saves_in_dollar_credits(
+        self, auth_client, user, workspace, cloud_billing
+    ):
+        """A row still in $0.01 credits shows the ceiling runs are held to, and a
+        ceiling saved over it is stored in $1.00 credits."""
+        policy = SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=1500,
+            credit_unit_migrated=False,
+            updated_by=user,
+        )
+        shown = auth_client.get("/simulate/api/run-policy/")
+        assert shown.status_code == 200, shown.content
+        assert Decimal(str(shown.json()["max_run_credits"])) == Decimal("15")
+
+        saved = auth_client.put(
+            "/simulate/api/run-policy/", {"max_run_credits": 20}, format="json"
+        )
+        assert saved.status_code == 200, saved.content
+        assert Decimal(str(saved.json()["max_run_credits"])) == Decimal("20")
+        policy.refresh_from_db()
+        assert policy.credit_unit_migrated is True
+        assert harness_usage.workspace_max_run_credits(workspace.id) == Decimal("20")
+
+        reread = auth_client.get("/simulate/api/run-policy/")
+        assert Decimal(str(reread.json()["max_run_credits"])) == Decimal("20")
+
+    def test_limit_from_a_page_that_counts_old_credits_is_refused(
+        self, auth_client, user, workspace, settings, cloud_billing, workflow
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        origin = {"HTTP_ORIGIN": "https://app.example.com"}
+        current = {**origin, "HTTP_X_FI_CREDIT_UNIT": "usd_1"}
+
+        def save(limit, **headers):
+            return auth_client.put(
+                "/simulate/api/run-policy/",
+                {"max_run_credits": limit},
+                format="json",
+                **headers,
+            )
+
+        old_page = save(500, **origin)
+        assert old_page.status_code == 422, old_page.content
+        assert old_page.json()["error"] == "run_limit_page_outdated"
+        assert "Reload the page" in old_page.json()["message"]
+        assert not SimulationRunPolicy.no_workspace_objects.filter(
+            workspace=workspace
+        ).exists()
+
+        # The current page, an API caller, and clearing the limit still work.
+        for limit, headers in ((500, current), (400, {}), (None, origin)):
+            saved = save(limit, **headers)
+            assert saved.status_code == 200, saved.content
+            assert saved.json()["max_run_credits"] == limit
+
+        env = _env_with_scenarios(user, workspace, settings)
+
+        def start(key, body, **headers):
+            return auth_client.post(
+                f"/simulate/api/harness-environments/{env.id}/run/",
+                {"scenario_ids": ["scenario-a"], **body},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=key,
+                **headers,
+            )
+
+        refused = start("old-page", {"max_credits": 500}, **origin)
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "run_limit_page_outdated"
+        started = start("current-page", {"max_credits": 5}, **current)
+        assert started.status_code == 202, started.content
+        assert started.json()["max_credits"] == 5
+        unlimited = start("old-page-no-limit", {}, **origin)
+        assert unlimited.status_code == 202, unlimited.content
+
+    def test_raising_a_limit_from_an_old_page_is_refused(
+        self, auth_client, finished_run, cloud_billing, monkeypatch
+    ):
+        _set_org_check_allowed(monkeypatch, allowed=True)
+        refused = auth_client.post(
+            f"/simulate/test-executions/{finished_run.test_execution_id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "unfinished_only": True,
+                "max_credits": 500,
+            },
+            format="json",
+            HTTP_ORIGIN="https://app.example.com",
+        )
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "run_limit_page_outdated"
+
+    def test_browsers_may_send_the_credit_unit_header(self):
+        from simulate.services.run_limit_unit import CREDIT_UNIT_HEADER
+        from tfc.settings.settings import CORS_ALLOW_HEADERS
+
+        assert CREDIT_UNIT_HEADER.lower() in CORS_ALLOW_HEADERS
+
     def test_oss_refuses_limits_and_reports_billing_off(
         self,
         auth_client,
@@ -1784,6 +1908,7 @@ class TestCostSerializersPolicyRBACAndOSS:
         pol_get = auth_client.get("/simulate/api/run-policy/")
         assert pol_get.status_code == 200
         assert pol_get.json()["billing_active"] is False
+        assert pol_get.json()["limited_runs"] == []
 
         pol_put = auth_client.put(
             "/simulate/api/run-policy/", {"max_run_credits": 100}, format="json"
@@ -2423,6 +2548,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_hr.status_code == 422, refused_hr.content
         assert refused_hr.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_hr.json())
 
         ok_hr = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",
@@ -2454,6 +2580,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_txt.status_code == 422, refused_txt.content
         assert refused_txt.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_txt.json())
 
         ok_txt = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",
@@ -2467,6 +2594,64 @@ class TestAuditRegressionsB1ToB10:
         assert harness_usage.NATIVE_RUN_BUDGET_KEY not in (
             exec_txt.execution_metadata or {}
         )
+
+    @pytest.mark.parametrize(
+        ("hosted_runner", "hosted_voice"),
+        [(False, False), (True, False), (False, True), (True, True)],
+    )
+    def test_b8_policy_names_the_kinds_of_runs_that_take_the_limit(
+        self,
+        auth_client,
+        user,
+        workspace,
+        cloud_billing,
+        monkeypatch,
+        hosted_runner,
+        hosted_voice,
+    ):
+        """What the settings page says of the limit is what a start does."""
+        for flag, value in (
+            ("HOSTED_RUNNER_ENABLED", hosted_runner),
+            ("HOSTED_RUNNER_VOICE_ENABLED", hosted_voice),
+        ):
+            monkeypatch.setattr(
+                f"simulate.views.run_test.app_settings.{flag}", value, raising=False
+            )
+        monkeypatch.setattr(
+            "simulate.services.hosted_runner.hosted_runner_supports",
+            lambda *args, **kwargs: True,
+        )
+        for start in (
+            "start_simulation_runner_workflow",
+            "start_test_execution_workflow",
+        ):
+            monkeypatch.setattr(
+                f"simulate.temporal.client.{start}", lambda **kwargs: "wf-started"
+            )
+
+        saved = auth_client.put(
+            "/simulate/api/run-policy/", {"max_run_credits": 100}, format="json"
+        )
+        assert saved.status_code == 200, saved.content
+        limited_runs = auth_client.get("/simulate/api/run-policy/").json()[
+            "limited_runs"
+        ]
+        assert saved.json()["limited_runs"] == limited_runs
+        assert "environment" in limited_runs
+
+        kinds = AgentDefinition.AgentTypeChoices
+        for kind, agent_type in (("voice", kinds.VOICE), ("text", kinds.TEXT)):
+            run_test, scenario, _ = self._native_setup(
+                user, workspace, agent_type=agent_type
+            )
+            started = auth_client.post(
+                f"/simulate/run-tests/{run_test.id}/execute/",
+                {"scenario_ids": [str(scenario.id)]},
+                format="json",
+            )
+            assert started.status_code == 200, started.content
+            body = started.json().get("result") or started.json()
+            assert (body["max_credits"] is not None) is (kind in limited_runs), kind
 
     def test_b9_tool_eval_uses_cumulative_delta_and_no_ee_billing_import_in_executor(
         self, user, workspace, cloud_billing, monkeypatch

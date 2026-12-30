@@ -8,6 +8,9 @@ import { block } from "./findings.mjs";
 export const RAW_LIMIT = 2 * 1024 * 1024;
 export const ENTRY_LIMITS = { files: 60, bytes: 512 * 1024 };
 export const SOURCE_LIMITS = { files: 400, bytes: 4 * 1024 * 1024 };
+// The most levels of lists and objects a manifest may nest; the registry holds a report and a manifest
+// to the same limit (futureagi/omega_hub/services/checks.py). No entry needs that many.
+export const DEEPEST = 100;
 export const ID = /^[a-z][a-z0-9-]{2,39}$/;
 export const SOURCE = /^[a-z][a-z0-9-]{1,39}$/;
 const BANNED_EXT = [".zip", ".tar", ".gz", ".tgz", ".7z", ".rar", ".wasm", ".node", ".so", ".dylib", ".dll", ".exe", ".pyc", ".jar", ".bin"];
@@ -26,6 +29,9 @@ const extOf = (name) => {
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(dot) : "";
 };
+
+/** Whether a file is a picture by its name; `opaqueReason` holds its bytes to that name. */
+export const isPicture = (name) => extOf(name) in IMAGES;
 
 /** Why a file is opaque, or null when it is UTF-8 text or a real image (Hermes rule 17, C4). */
 export function opaqueReason(name, data) {
@@ -52,11 +58,14 @@ function cleanPath(name) {
   return parts.join("/");
 }
 
+const NO_MANIFEST = "no omega.hub.json at the top of the upload, in one folder, or under entry/";
+
 function layout(files) {
   const names = [...files.keys()];
   if (names.some((name) => name.startsWith("entry/"))) {
     const stray = names.find((name) => !name.startsWith("entry/") && !name.startsWith("source/"));
-    return stray ? { error: `${stray} is outside entry/ and source/` } : { entryPrefix: "entry/", sourcePrefix: "source/" };
+    if (stray) return { error: `${stray} is outside entry/ and source/` };
+    return files.has("entry/omega.hub.json") ? { entryPrefix: "entry/", sourcePrefix: "source/" } : { error: NO_MANIFEST };
   }
   if (files.has("omega.hub.json")) return { entryPrefix: "", sourcePrefix: null };
   const tops = new Set(names.map((name) => name.split("/")[0]));
@@ -64,7 +73,7 @@ function layout(files) {
     const [top] = tops;
     if (files.has(`${top}/omega.hub.json`)) return { entryPrefix: `${top}/`, sourcePrefix: null };
   }
-  return { error: "no omega.hub.json at the top of the upload, in one folder, or under entry/" };
+  return { error: NO_MANIFEST };
 }
 
 /** Unpack an upload. Returns `{ findings, notes, id, source, manifestRaw, entry: Map, sourceFiles: Map }`. */
@@ -81,7 +90,7 @@ export function unpack(raw, { tier }) {
   try {
     members = readUpload(raw).members;
   } catch (error) {
-    fail("archive", "", `the upload does not open: ${error.message}`, "pack it with omega hub pack");
+    fail("archive", "", `the upload does not open: ${error.message}`, "pack the entry folder again as .tar.gz or .zip, and upload that file");
     return out;
   }
   const files = new Map();
@@ -128,7 +137,7 @@ export function unpack(raw, { tier }) {
   if (findings.length) return out;
   const where = layout(files);
   if (where.error) {
-    fail("layout", "", where.error, "upload the entry folder (with omega.hub.json) as packed by omega hub pack");
+    fail("layout", "", where.error, "pack the folder that holds omega.hub.json as .tar.gz or .zip, and upload that file");
     return out;
   }
   for (const [name, data] of files) {
@@ -142,6 +151,10 @@ export function unpack(raw, { tier }) {
     fail("manifest", "omega.hub.json", "omega.hub.json does not parse", "fix the JSON");
     return out;
   }
+  if (tooDeep(manifest)) {
+    fail("manifest", "omega.hub.json", "This file is nested too deeply", `keep lists and objects to ${DEEPEST} levels`);
+    return out;
+  }
   if (typeof manifest?.id !== "string" || !ID.test(manifest.id)) {
     fail("manifest", "omega.hub.json", "`id` must be 3-40 lowercase letters, digits and hyphens", "set id to the folder name");
     return out;
@@ -152,6 +165,10 @@ export function unpack(raw, { tier }) {
     if (tier !== "official") fail("source", "source/", "only Official entries may carry a source folder", "put every file in the entry");
     else if (typeof manifest.source !== "string" || !SOURCE.test(manifest.source)) fail("source", "omega.hub.json", "`source` must be one folder name", "set source to a single folder name");
     else out.source = manifest.source;
+    // One path names one file, here and on the entry's pages.
+    for (const rel of out.sourceFiles.keys()) {
+      if (out.entry.has(`source/${rel}`)) fail("duplicate", `source/${rel}`, "the entry and its source folder both have this path", "rename the file or its folder in the entry");
+    }
   }
   checkLimits(out.entry, ENTRY_LIMITS, "", fail);
   checkLimits(out.sourceFiles, SOURCE_LIMITS, "source/", fail);
@@ -162,6 +179,19 @@ export function unpack(raw, { tier }) {
     }
   }
   return out;
+}
+
+/**
+ * Whether `value` nests its lists and objects more than DEEPEST levels. It goes level by level and not
+ * with a call for each one: how deep a manifest nests is up to the upload.
+ */
+export function tooDeep(value) {
+  let level = [value];
+  for (let depth = 0; depth < DEEPEST; depth += 1) {
+    level = level.flatMap((part) => (part !== null && typeof part === "object" ? Object.values(part) : []));
+    if (level.length === 0) return false;
+  }
+  return level.some((part) => part !== null && typeof part === "object");
 }
 
 function checkLimits(map, limits, prefix, fail) {

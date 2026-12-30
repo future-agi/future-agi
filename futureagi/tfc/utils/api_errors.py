@@ -46,6 +46,7 @@ class ApiErrorCode(StrEnum):
     SCORE_PROJECT_MISMATCH = "score_project_mismatch"
     DATASET_LIMIT_CHECK_FAILED = "dataset_limit_check_failed"
     FILTER_VALUE_INVENTORY_TOO_BROAD = "filter_value_inventory_too_broad"
+    ATTRIBUTE_KEYS_OVER_BUDGET = "attribute_keys_over_budget"
     VIEWER_READ_ONLY = "viewer_read_only"
     # An API key setting the gateway does not enforce yet; refused rather than
     # stored, so a key never looks limited when it is not.
@@ -71,6 +72,8 @@ class ApiErrorCode(StrEnum):
     WAITLISTED = "waitlisted"
     WAITLIST_RELEASE_PENDING = "waitlist_release_pending"
     WAITLIST_POST_NOT_ALLOWED = "waitlist_post_not_allowed"
+    EVAL_NAME_EXISTS = "eval_name_exists"
+    PROMPT_VERSION_OR_LABEL_REQUIRED = "prompt_version_or_label_required"
 
 
 API_ERROR_TYPE_CHOICES = [(item.value, item.value) for item in ApiErrorType]

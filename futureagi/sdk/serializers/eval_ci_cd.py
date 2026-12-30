@@ -230,6 +230,11 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                     {"inputs": "All input lists must have the same length."}
                 )
 
+        if not input_values[0]:
+            raise serializers.ValidationError(
+                {"inputs": "Input lists must contain at least one item."}
+            )
+
     def validate_for_scope(self, data, organization, workspace):
         eval_template_name = data.get("eval_template")
         model_name = data.get("model_name")
@@ -364,13 +369,17 @@ class CICDJobSerializer(serializers.Serializer):
                 {"baseline_version": "The baseline must differ from version."}
             )
 
-    def _validate_thresholds(self, thresholds, eval_data, organization, baseline):
+    def _validate_thresholds(
+        self, thresholds, eval_data, organization, baseline, workspace=None
+    ):
         """Each threshold names one submitted eval with a metric it reports."""
-        submitted = {item["eval_template"] for item in eval_data}
+        submitted_templates = {
+            item["eval_template"]: item.get("eval_template_obj") for item in eval_data
+        }
         seen = set()
         for threshold in thresholds:
             name = threshold["eval_template"]
-            if name not in submitted:
+            if name not in submitted_templates:
                 raise serializers.ValidationError(
                     {"thresholds": f"'{name}' is not one of the evals in eval_data."}
                 )
@@ -384,10 +393,17 @@ class CICDJobSerializer(serializers.Serializer):
                     {"thresholds": "max_regression needs a baseline_version."}
                 )
 
-            template = EvalTemplate.no_workspace_objects.filter(
-                Q(name=name)
-                & (Q(organization=organization) | Q(organization__isnull=True))
-            ).first()
+            template = submitted_templates.get(name)
+            if template is None:
+                template = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        eval_template_scope_q(organization, workspace),
+                        name=name,
+                        deleted=False,
+                    )
+                    .order_by("id")
+                    .first()
+                )
             output_type = ((template.config if template else None) or {}).get(
                 "output", "score"
             )
@@ -449,7 +465,11 @@ class CICDJobSerializer(serializers.Serializer):
         thresholds = data.get("thresholds")
         if thresholds:
             self._validate_thresholds(
-                thresholds, validated_items, organization, baseline_version
+                thresholds,
+                validated_items,
+                organization,
+                baseline_version,
+                workspace=workspace,
             )
 
         data["project"] = project

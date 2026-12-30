@@ -26,8 +26,12 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import DeleteConfirmation from "./DeleteConfirmation";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
 import { readEvalTaskListPage } from "./task_list_read";
-import { isResumableTaskStatus } from "./task_status";
+import {
+  isResumableTaskStatus,
+  shouldPollTaskStatus,
+} from "./task_status";
 import { useResumeEvalTask } from "./useResumeEvalTask";
+import { extractTaskDatasetSource } from "src/sections/tasks/datasetSourceApi";
 import { compactSamplingLabel } from "src/sections/tasks/components/simpleSamplingPolicy";
 
 const POLL_INTERVAL_MS = 5000;
@@ -37,15 +41,6 @@ const VIEWER_CREATE_REASON =
 // The create endpoint needs a project in this workspace.
 const NO_OBSERVE_PROJECT_REASON =
   "A task runs on an Observe project, and this workspace has none.";
-
-// Continuous tasks stay in "running" forever — only poll their pending → running flip.
-const shouldPollRow = (row) => {
-  const status = row?.status?.toLowerCase?.();
-  const runType = row?.run_type?.toLowerCase?.();
-  if (status === "pending") return true;
-  if (status === "running") return runType === "historical";
-  return false;
-};
 
 // ── Status Config ──
 
@@ -347,7 +342,7 @@ const TaskListView = ({
         : undefined,
     structuralSharing: false,
     refetchInterval: (query) =>
-      (query?.state?.data?.table || []).some(shouldPollRow)
+      (query?.state?.data?.table || []).some(shouldPollTaskStatus)
         ? POLL_INTERVAL_MS
         : false,
     refetchIntervalInBackground: false,
@@ -566,6 +561,9 @@ const TaskListView = ({
         size: 140,
         cell: ({ getValue, row }) => {
           const status = getValue()?.toLowerCase();
+          // Pause and Resume drive the trace workflow. A dataset task re-runs
+          // from its own page.
+          const isDatasetTask = Boolean(extractTaskDatasetSource(row.original));
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               {status === "failed" && row.original.failure_reason ? (
@@ -577,7 +575,7 @@ const TaskListView = ({
               ) : (
                 <StatusBadge status={status} />
               )}
-              {status === "running" && (
+              {!isDatasetTask && status === "running" && (
                 <Tooltip
                   title={
                     canManageTasks
@@ -608,7 +606,7 @@ const TaskListView = ({
                   </span>
                 </Tooltip>
               )}
-              {isResumableTaskStatus(status) && (
+              {!isDatasetTask && isResumableTaskStatus(status) && (
                 <Tooltip
                   title={
                     canManageTasks

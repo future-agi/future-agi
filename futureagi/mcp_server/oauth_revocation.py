@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -79,6 +80,22 @@ def sync_connection_revocation_cache(
             "mcp_oauth_connection_cache_sync_failed",
             connection_id=str(connection_id),
             error_type=type(exc).__name__,
+        )
+
+
+def sync_grant_revocation_cache(grant_ids: Iterable[str]) -> None:
+    """Write the cached markers of grants whose rows have ended.
+
+    Best-effort, for the same reason as ``sync_connection_revocation_cache``.
+    """
+    from mcp_server.oauth_provider import _mark_grant_revoked
+
+    try:
+        for grant_id in grant_ids:
+            _mark_grant_revoked(grant_id)
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_grant_cache_sync_failed", error_type=type(exc).__name__
         )
 
 
@@ -414,6 +431,9 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
         oauth_generation=F("oauth_generation") + 1,
         oauth_disabled_at=now,
     )
+    from mcp_server.refresh_tokens import revoke_connection_refresh_families
+
+    revoke_connection_refresh_families(conn_ids, reason="api_key_revoked", now=now)
     for conn_id, generation in (
         _all_connections().filter(pk__in=conn_ids).values_list("pk", "oauth_generation")
     ):
@@ -442,6 +462,11 @@ def revoke_mcp_oauth_grants(
             oauth_refresh_token_encrypted=None,
             oauth_generation=F("oauth_generation") + 1,
             oauth_disabled_at=now,
+        )
+        from mcp_server.refresh_tokens import revoke_connection_refresh_families
+
+        revoke_connection_refresh_families(
+            conn_ids, reason="principal_revoked", now=now
         )
         for conn_id, generation in (
             _all_connections()

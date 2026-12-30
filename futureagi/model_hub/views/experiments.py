@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from temporalio.exceptions import TemporalError
 
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.utils.functions import normalize_val
 from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import (
@@ -4733,7 +4734,8 @@ class ExperimentRerunView(APIView):
 
 class DownloadExperimentsView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of the experiment's dataset cells and outputs.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(
@@ -6073,6 +6075,7 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data.get("prompt_config"),
                     graph_versions=_scoped_graph_versions(request),
+                    user=request.user,
                 )
 
             # --- Update column_id with change detection ---
@@ -6174,6 +6177,7 @@ class ExperimentsTableV2View(APIView):
                         data,
                         "update",
                         authorized_workspace=workspace,
+                        actor=request.user,
                         rerun_prompt_config_ids=rerun_prompt_ids,
                         rerun_agent_config_ids=rerun_agent_ids,
                         rerun_eval_template_ids=rerun_eval_ids,
@@ -8387,7 +8391,11 @@ class ExperimentRerunV2View(APIView):
                     )
                 target_admission.experiments_admitted(experiment_ids, request=request)
                 admissions = stage_rerun_batch(
-                    experiments, data, workspace, execution_key=execution_key
+                    experiments,
+                    data,
+                    workspace,
+                    execution_key=execution_key,
+                    actor=request.user,
                 )
                 from model_hub.services.experiment_submit import state_of
 
@@ -9612,7 +9620,7 @@ class ExperimentRerunCellsV2View(APIView):
                 ):
                     return self._gm.bad_request("Experiment not found.")
                 state = stage_subset_submission(
-                    locked[0], data, workspace, execution_key
+                    locked[0], data, workspace, execution_key, actor=request.user
                 )
         except ExecutionKeyConflict as error:
             still_running = _still_running_answer(data, error)

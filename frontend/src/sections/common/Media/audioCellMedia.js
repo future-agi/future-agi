@@ -53,9 +53,10 @@ function scheduleProbe(start) {
   };
 }
 
-// Strict CSP restricts media-src to 'self' data: blob: https: while
-// connect-src allows http: for self-hosted storage (e.g. MinIO). Only http://
-// sources hit that boundary and need a fetch -> Blob URL fallback on load error.
+// The hosted UI's CSP (vercel.json) restricts media-src to 'self' data: blob:
+// https: while connect-src allows http:. Only http:// sources hit that boundary
+// and need a fetch -> Blob URL fallback on load error. Self-hosted installs
+// (security-headers.conf) allow http: media directly.
 export const isHttpUrl = (value) => /^http:\/\//i.test(String(value ?? ""));
 
 export const finiteDurationMs = (value) =>
@@ -145,4 +146,19 @@ export function probeAudioMetadata({
     cancelled = true;
     cancelQueued();
   };
+}
+
+// Stand-in peaks for audio the backend sent no peaks for: seeded from the
+// URL so a recording always gets the same shape. Exported for tests.
+export function placeholderPeaks(seed, n = 27) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  }
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+    out.push(0.25 + ((h % 1000) / 1000) * 0.6);
+  }
+  return out;
 }

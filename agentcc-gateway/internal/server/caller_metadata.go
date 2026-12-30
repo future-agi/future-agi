@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/capability"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -38,12 +39,26 @@ func applyCallerMetadata(rc *models.RequestContext, r *http.Request, body json.R
 // middleware replaced when it folded the property, session and client
 // request id headers into it (middleware.HeaderMetadataMalformed).
 func readMetadataHeader(rc *models.RequestContext, r *http.Request) {
+	readTagsHeader(rc, r)
 	if meta := r.Header.Get("x-agentcc-metadata"); meta != "" {
 		parseMetadataHeader(meta, rc)
 	}
 	if n := r.Header.Get(middleware.HeaderMetadataMalformed); n != "" {
 		headerBytes, _ := strconv.Atoi(n)
 		flagMalformedMetadataHeader(rc, headerBytes)
+	}
+}
+
+// readTagsHeader records the tags of r's x-agentcc-tags header, as
+// parseAgentContext reads them, for the routes that do not read the agent
+// context: a tag budget holds, and Logs shows, a request with a tag whatever its
+// route. Tags that are not valid are left out here. Chat, which reads them again,
+// refuses them; these routes served such requests before they read the header.
+func readTagsHeader(rc *models.RequestContext, r *http.Request) {
+	if csv := strings.TrimSpace(r.Header.Get(otherHeaderNames[otherTags])); csv != "" {
+		if tags, err := models.ParseAgentTags(csv); err == nil {
+			rc.Agent.Tags = tags
+		}
 	}
 }
 
@@ -269,7 +284,8 @@ func isBlockedMetadataKey(key string) bool {
 // "route_reason." is the routing evidence the router records
 // (routing.RouteReason*).
 // "license_", "inspection_", and "edge_cache" are reserved for server-managed
-// license auth, inspection dispatch, and edge-cache headers/opt-in.
+// license auth, inspection dispatch, and edge-cache headers, opt-in and worker
+// markers (applyCacheHeaders).
 var reservedMetadataPrefixes = []string{
 	"auth_", "key_", "org_", "budget_", "ratelimit_",
 	"cache_", "guardrail_", "credit_", "credits_", "rbac_",
@@ -295,7 +311,7 @@ var reservedMetadataKeys = setOf(
 	"request_unavailable", "request_origin",
 	"a2a_task_id", "a2a_context_id",
 	"account_pool_id", "account_pool_scope", "account_pool_workspace_id", "account_pool_recorded",
-	"timeout_ms",
+	"timeout_ms", async.MetaGatewayTimeoutMS,
 
 	// Cost and billing. audio_seconds and input_characters are the units the
 	// cost plugin prices a transcription, translation or speech request on;
@@ -304,7 +320,7 @@ var reservedMetadataKeys = setOf(
 	// operator's alias cost factor.
 	"cost", "cost_source", "cost_base", "cost_markup_percent",
 	// The cost plugin's record of a vendor's stated cost (cost.Metadata*).
-	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero",
+	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero", "cost_fallback",
 	"billing_mode", "usage_estimated", "billing_estimate",
 	"billing_alert", // An unpriced managed hold
 	// The request log's tool-call record (capability.logTool.write): exact
@@ -346,23 +362,19 @@ var reservedMetadataKeys = setOf(
 	"outcome_class",  // The gateway's outcome class
 	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
-	"endpoint_type", "endpoint_format", "translation_drops",
-
-	// Gmail connector trigger target keys (connectortriggers/gmail_poller.go):
-	// the gateway reads the mailbox user and label from them, so a caller
-	// must not set them.
-	"labelid", "userid",
+	"endpoint_type", "endpoint_format", "translation_drops", "messages_effort",
+	"responses_store",                            // canonical /v1/responses streaming store opt-out flag set by the handler
 	"decision_format", "decision_question_count", // the decision handler's format and question count
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller
 	"gateway_log_storage_mode", "inspection_operation", // gateway-written log storage mode (ZDR) and inspection surface
 	"gateway_logs_storage_mode", "gateway_log_storage_enabled", // log-storage controls owned by the org retention (ZDR) policy, never the caller
-	"tools_requested", "tools_filtered",
+	"tools_requested", "tools_filtered", "tool_names_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",
-	// Edge worker markers, the async marker and the conditional request are
-	// set by the server from request headers (applyCacheHeaders) and gate a
-	// 304: only a current edge worker's synchronous revalidation gets one.
-	"edge_region", "edge_worker_version", "if_none_match", "async_request",
+	// The conditional request is set by the server from the If-None-Match
+	// header (applyCacheHeaders) and gates a 304: only a current edge worker's
+	// synchronous revalidation gets one.
+	"if_none_match",
 	capability.MetaNoPerfDisclosure,
 )
 

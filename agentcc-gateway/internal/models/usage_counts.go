@@ -1,5 +1,12 @@
 package models
 
+import (
+	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
+)
+
 // NewUsage preserves the provider's counter presence, including explicit zero.
 // A nil or negative counter is not a measurement. Total-only, cache-only and
 // unflagged Usage literals cannot establish either input/output dimension.
@@ -85,4 +92,78 @@ func MaxTokenCount(previous, next *int) *int {
 		return previous
 	}
 	return next
+}
+
+// ReportedCount is a token count as a provider wrote it: 1200, 1200.0 or "1200". Any
+// other value is no count, and never an error: a usage that cannot be read does not cost
+// the answer beside it.
+type ReportedCount struct{ value *int }
+
+func (c *ReportedCount) UnmarshalJSON(data []byte) error {
+	c.value = nil
+	text := string(data)
+	var quoted string
+	if json.Unmarshal(data, &quoted) == nil {
+		text = strings.TrimSpace(quoted)
+	}
+	n, err := strconv.ParseFloat(text, 64)
+	if err != nil || n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+		return nil
+	}
+	count := int(n)
+	c.value = &count
+	return nil
+}
+
+// Pointer is the count, or nil when there is none.
+func (c ReportedCount) Pointer() *int { return c.value }
+
+// Int is the count, or 0 when there is none.
+func (c ReportedCount) Int() int {
+	if c.value == nil || *c.value < 0 {
+		return 0
+	}
+	return *c.value
+}
+
+// ReportedUsage is the usage with these counts, and with total when that is more than 0.
+func ReportedUsage(prompt, completion, total ReportedCount) *Usage {
+	u := NewUsage(prompt.Pointer(), completion.Pointer())
+	if total.Int() > 0 {
+		u.TotalTokens = total.Int()
+	}
+	return u
+}
+
+// CountThinkingAsOutput adds to the output the thinking tokens of a provider that counts
+// them in total_tokens only. The provider's own count of them is taken when it states one,
+// else what the total holds beyond the input and output. A usage whose counts already add
+// up stays as it is.
+//
+// Without an output count, only a terminal reading (one no output can follow) takes the
+// output from the total. The total of an earlier one can lag, so the output stays
+// unmeasured there and the stated thinking is its floor.
+func (u *Usage) CountThinkingAsOutput(terminal bool) {
+	if u == nil || !u.promptReported || u.TotalTokens <= u.PromptTokens {
+		return
+	}
+	beyond := u.TotalTokens - u.PromptTokens - max(0, u.CompletionTokens)
+	if beyond <= 0 {
+		return
+	}
+	u.ParseDetails()
+	stated := u.CompletionDetails.ReasoningTokens
+	switch {
+	case u.completionReported && stated > 0:
+		u.CompletionTokens += min(beyond, stated)
+	case u.completionReported:
+		u.CompletionTokens += beyond
+		u.CompletionDetails.ReasoningTokens = beyond
+	case terminal:
+		u.CompletionTokens = beyond
+		u.completionReported = true
+	case stated > 0:
+		u.SetCompletionTokenFloor(min(beyond, stated))
+	}
+	u.MergeDetails()
 }

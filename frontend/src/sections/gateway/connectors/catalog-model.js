@@ -7,6 +7,10 @@
 import { APP_TOOLS } from "./app-tools.generated";
 import { serverStartTarget } from "./connect-flow";
 import {
+  INSTANT_CONNECTOR_SLUGS,
+  POPULAR_CONNECTOR_SLUGS,
+} from "./task-intents";
+import {
   UNREACHABLE_HOST_REASON,
   hasUnreachableHost,
 } from "./unreachable-hosts";
@@ -1036,15 +1040,187 @@ export function appAuthText(app) {
 
 export function isManagedInstantApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.instant === false) return false;
   if (Array.isArray(app.providers)) {
     return app.providers.some((provider) => isManagedVendorReady(provider));
   }
+  if (app.one_click_mode === "no_auth") return false;
+  if (app.one_click_mode === "instant" || app.instant === true) return true;
   if (app.supports_managed_instant === false) return false;
   if (app.supports_managed_instant === true) return true;
   if (Array.isArray(app.auth_modes) && app.auth_modes.includes("managed_vendor")) {
     return true;
   }
   return false;
+}
+
+const VALID_ONE_CLICK_MODES = new Set([
+  "instant",
+  "no_auth",
+  "oauth_platform",
+  "oauth_dcr",
+]);
+
+function providerNeedsRequiredInput(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  const vars = Array.isArray(provider.url_variables)
+    ? provider.url_variables
+    : [];
+  if (vars.some((v) => v && v.default == null)) return true;
+  const parts = Array.isArray(provider.credential?.customer_parts)
+    ? provider.credential.customer_parts
+    : [];
+  return parts.length > 0;
+}
+
+function providersSupportOneClickMode(providers, mode) {
+  if (!Array.isArray(providers)) return true;
+  if (providers.length === 0) return false;
+  if (mode === "instant") {
+    return providers.some((provider) => isManagedVendorReady(provider));
+  }
+  if (mode === "no_auth") {
+    return providers.some(
+      (provider) =>
+        !hasUnreachableHost(provider) &&
+        provider?.credential?.mode === "none" &&
+        !isManagedVendorCredential(provider?.credential),
+    );
+  }
+  if (mode === "oauth_platform" || mode === "oauth_dcr") {
+    return providers.some((provider) => isOneClickOAuthProvider(provider));
+  }
+  return false;
+}
+
+// Returns the app's 1-click quick-connect mode:
+//   "instant" | "no_auth" | "oauth_platform" | "oauth_dcr" | null.
+// Respects explicit backend `one_click` / `one_click_mode` metadata first
+// (corroborated against surviving connectable providers), and derives cleanly
+// for managed-instant and 1-click OAuth providers while never converting
+// legacy non-enriched fixtures into unexpected quick-connect calls.
+export function appOneClickMode(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return null;
+  if (app.one_click === false) return null;
+
+  const explicit =
+    typeof app.one_click_mode === "string"
+      ? app.one_click_mode.trim().toLowerCase()
+      : "";
+  if (
+    VALID_ONE_CLICK_MODES.has(explicit) &&
+    providersSupportOneClickMode(app.providers, explicit)
+  ) {
+    return explicit;
+  }
+
+  if (app.instant === true && !Array.isArray(app.providers)) return "instant";
+
+  const provider = currentProvider(app);
+  if (providerNeedsRequiredInput(provider)) return null;
+
+  if (isManagedInstantApp(app)) return "instant";
+
+  if (isOneClickOAuthProvider(provider)) {
+    const isDcr =
+      provider?.connect?.registration === "dcr" ||
+      provider?.credential?.kind === "mcp_oauth";
+    return isDcr ? "oauth_dcr" : "oauth_platform";
+  }
+
+  if (
+    app.one_click === true &&
+    provider &&
+    authType(provider.credential) === "none"
+  ) {
+    return "no_auth";
+  }
+
+  return null;
+}
+
+export function isOneClickApp(app) {
+  return appOneClickMode(app) !== null;
+}
+
+export function isInstantApp(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.instant === false) return false;
+  const mode = appOneClickMode(app);
+  if (mode === "instant" || mode === "no_auth") return true;
+  if (!Array.isArray(app.providers) && app.instant === true) return true;
+  return isManagedInstantApp(app);
+}
+
+export function hasTriggers(app) {
+  if (!app) return false;
+  if (app.has_triggers === true) return true;
+  if (Array.isArray(app.triggers) && app.triggers.length > 0) return true;
+  return (app.providers || []).some(
+    (provider) =>
+      provider?.has_triggers === true ||
+      (Array.isArray(provider?.triggers) && provider.triggers.length > 0),
+  );
+}
+
+const POPULAR_RANK_MAP = new Map(
+  POPULAR_CONNECTOR_SLUGS.map((slug, idx) => [slug, idx]),
+);
+const INSTANT_RANK_MAP = new Map(
+  INSTANT_CONNECTOR_SLUGS.map((slug, idx) => [slug, idx]),
+);
+
+function catalogRecommendationBucket(app, confirmed) {
+  if (confirmed?.(app)) return 0;
+  if (app?.status === APP_STATUS.COMING_SOON) return 6;
+  const mode = appOneClickMode(app);
+  const key = String(app?.canonicalId || app?.id || "").toLowerCase();
+  if (mode === "oauth_platform" || mode === "oauth_dcr") {
+    return POPULAR_RANK_MAP.has(key) ? 1 : 2;
+  }
+  if (mode === "instant") return 3;
+  if (mode === "no_auth") return 4;
+  return 5;
+}
+
+export function sortCatalogApps(
+  apps,
+  sortMode = "az",
+  { confirmed = () => false } = {},
+) {
+  const list = [...(apps || [])];
+  if (sortMode === "tools") {
+    return list.sort(
+      (a, b) =>
+        appToolCount(b) - appToolCount(a) ||
+        String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
+          sensitivity: "base",
+        }),
+    );
+  }
+  if (sortMode === "popular") {
+    return list.sort((a, b) => {
+      const bucketDiff =
+        catalogRecommendationBucket(a, confirmed) -
+        catalogRecommendationBucket(b, confirmed);
+      if (bucketDiff !== 0) return bucketDiff;
+      const aKey = String(a?.canonicalId || a?.id || "").toLowerCase();
+      const bKey = String(b?.canonicalId || b?.id || "").toLowerCase();
+      const aPop = POPULAR_RANK_MAP.get(aKey) ?? INSTANT_RANK_MAP.get(aKey) ?? 999;
+      const bPop = POPULAR_RANK_MAP.get(bKey) ?? INSTANT_RANK_MAP.get(bKey) ?? 999;
+      if (aPop !== bPop) return aPop - bPop;
+      const toolDiff = appToolCount(b) - appToolCount(a);
+      if (toolDiff !== 0) return toolDiff;
+      return String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
+        sensitivity: "base",
+      });
+    });
+  }
+  return list.sort((a, b) =>
+    String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
+      sensitivity: "base",
+    }),
+  );
 }
 
 // Whether an OAuth provider genuinely supports 1-Click OAuth sign-in without
@@ -1093,6 +1269,12 @@ export function isOAuthApp(app) {
   if (app.supports_one_click_oauth === false) return false;
   if (Array.isArray(app.providers)) {
     return app.providers.some((provider) => isOneClickOAuthProvider(provider));
+  }
+  if (
+    app.one_click_mode === "oauth_platform" ||
+    app.one_click_mode === "oauth_dcr"
+  ) {
+    return true;
   }
   if (
     app.supports_one_click_oauth === true ||
@@ -1503,7 +1685,8 @@ export function toolRuns(tool) {
 // Whether the app is not added yet and its catalog card lists no tools:
 // its drawer says they are listed once it is connected.
 export function toolsUnlisted(provider, server) {
-  return Boolean(provider) && !server && !provider.tools?.length;
+  const tools = Array.isArray(provider?.tools) ? provider.tools : [];
+  return Boolean(provider) && !server && tools.length === 0;
 }
 
 // The tools the bundled catalog record lists for an app (name and title),
@@ -1524,7 +1707,7 @@ export const CATALOG_LISTS_NO_TOOLS =
 export const UNLISTED_TOOLS_CAVEAT = `${CATALOG_LISTS_NO_TOOLS} ${EMPTY_TOOL_LIST_NOTE}`;
 
 export function toolSummary(provider) {
-  const tools = provider?.tools || [];
+  const tools = Array.isArray(provider?.tools) ? provider.tools : [];
   return {
     allowed: tools.filter(toolRuns).length,
     total: tools.length,
@@ -1724,7 +1907,7 @@ function inCategory(app, category) {
 
 function matchesAuthFilter(app, auth) {
   if (!auth) return true;
-  if (auth === "managed_vendor") return isManagedInstantApp(app);
+  if (auth === "managed_vendor" || auth === "instant") return isInstantApp(app);
   if (auth === "oauth") return isOAuthApp(app);
   if (auth === "byo_oauth") return isByoOAuthApp(app);
   if (auth === "api_key") {
@@ -2166,11 +2349,40 @@ export function groupCatalogVariants(apps) {
         ? primary.default_provider
         : mergedProviders[0]?.id ?? null;
 
+    const mergedTaskIntents = [
+      ...new Set(
+        variants.flatMap((v) =>
+          Array.isArray(v.task_intents) ? v.task_intents : [],
+        ),
+      ),
+    ];
+    const oneClickVariant = variants.find(
+      (v) => v.one_click === true || Boolean(v.one_click_mode),
+    );
+    const instantVariant = variants.find(
+      (v) => v.instant === true || v.one_click_mode === "instant",
+    );
+    const anyTriggers = variants.some((v) => hasTriggers(v));
+
     results.push({
       ...primary,
       name: preferredDisplayName(variants, primary),
       description: mergedDescription,
       ...(mergedIcon ? { icon: mergedIcon } : {}),
+      ...(mergedTaskIntents.length ? { task_intents: mergedTaskIntents } : {}),
+      ...(oneClickVariant
+        ? {
+            one_click: true,
+            one_click_mode:
+              primary.one_click_mode || oneClickVariant.one_click_mode || null,
+            quick_connect_url:
+              primary.quick_connect_url ||
+              oneClickVariant.quick_connect_url ||
+              undefined,
+          }
+        : {}),
+      ...(instantVariant ? { instant: true } : {}),
+      ...(anyTriggers ? { has_triggers: true } : {}),
       status: anyAvailable
         ? primary.status === APP_STATUS.COMING_SOON
           ? APP_STATUS.AVAILABLE

@@ -1035,17 +1035,63 @@ describe("TraceTable — eval cells without a score", () => {
     },
   );
 
-  it.each([
-    ["cancelled", "Not evaluated: the call was cancelled"],
-    ["failed", "Not evaluated: the call failed"],
-  ])(
-    "says a %s call was never evaluated, instead of N/A",
-    async (executionStatus, tip) => {
-      renderCell({ evalResults: [], executionStatus });
-      expect(within(evalCell()).queryByText("N/A")).toBeNull();
-      expect(await hoverText("-")).toHaveTextContent(tip);
-    },
-  );
+  it("says a cancelled call was never evaluated, instead of N/A", async () => {
+    renderCell({
+      evalResults: [],
+      status: "cancelled",
+      executionStatus: "cancelled",
+    });
+    expect(within(evalCell()).queryByText("N/A")).toBeNull();
+    expect(await hoverText("-")).toHaveTextContent(
+      "Not evaluated: the call was cancelled",
+    );
+  });
+
+  it("explains an errored call's empty cell with its reason, though its lifecycle completed", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "completed",
+      outcomeReason: "Teardown timed out",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Teardown timed out");
+    expect(tip).not.toHaveTextContent("Not applicable to this scenario");
+  });
+
+  it("names an errored call with no reason by its outcome label", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "completed",
+      outcomeReason: null,
+    });
+    expect((await hoverText("-")).textContent).toBe("Error");
+  });
+
+  it("never says a graded failed call failed to run", async () => {
+    renderCell({
+      evalResults: [],
+      status: "failed",
+      executionStatus: "completed",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Not applicable to this scenario");
+    expect(tip).not.toHaveTextContent("the call failed");
+  });
+
+  it("keeps a usage-refused call's tooltip, without the raw usage code", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "failed",
+      failureCode: "usage_exhausted",
+      outcomeReason: "usage_exhausted: workspace limit reached",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Not evaluated: the call failed");
+    expect(tip).not.toHaveTextContent("usage_exhausted");
+  });
 
   it("marks a failed eval Couldn't score and explains it with its reason", async () => {
     renderCell({

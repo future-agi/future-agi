@@ -87,7 +87,8 @@ import {
 import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindingConfig";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
-import CodeParamField from "./CodeParamField";
+import CodeParamList from "./CodeParamList";
+import useMappedCodeParams from "./hooks/useMappedCodeParams";
 import { isEvalTemplateReadOnly } from "./evalReadOnly";
 import {
   applyCompositeWeightChange,
@@ -121,6 +122,7 @@ import {
   hasNonEmptyPromptMessage,
   hostContextDefaults,
   sendableContextOptions,
+  templatePassThreshold,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
 import AllowNaSwitch from "./AllowNaSwitch";
@@ -428,6 +430,8 @@ const EvalPickerConfigFull = ({
     ),
   );
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [decisionMapping, setDecisionMapping] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
@@ -472,14 +476,18 @@ const EvalPickerConfigFull = ({
   // W1-3: a reopened card keeps its version pin ("latest" or "v3", saved
   // as config.version_pin or config.run_config.version_pin), selected once
   // the template's versions load.
+  const simulationRunConfig =
+    source === "simulation" ? bindingRunConfigOf(evalData) : null;
   const savedPin =
     evalData?.run_config?.version_pin ??
     evalData?.config?.run_config?.version_pin ??
     evalData?.config?.version_pin ??
+    simulationRunConfig?.version_pin ??
     null;
   const savedRunConfigPinId =
     evalData?.run_config?.pinned_version_id ??
     evalData?.config?.run_config?.pinned_version_id ??
+    simulationRunConfig?.pinned_version_id ??
     null;
   const [versionSelectionChanged, setVersionSelectionChanged] = useState(false);
   useEffect(() => {
@@ -490,6 +498,11 @@ const EvalPickerConfigFull = ({
           ? versions.find((v) => `v${v.version_number}` === savedPin)?.id ??
             null
           : savedRunConfigPinId;
+    const offered =
+      source !== "simulation" ||
+      (byPin === "latest"
+        ? versions.length > 0
+        : versions.some((v) => v.id === byPin));
     const pinned = Object.prototype.hasOwnProperty.call(
       evalData || {},
       "pinned_version_id",
@@ -497,7 +510,9 @@ const EvalPickerConfigFull = ({
       ? evalData.pinned_version_id
       : Object.prototype.hasOwnProperty.call(evalData || {}, "pinnedVersionId")
         ? evalData.pinnedVersionId
-        : byPin;
+        : offered
+          ? byPin
+          : null;
     if (pinned && !selectedVersionId && !isDirty && !versionSelectionChanged) {
       setSelectedVersionId(pinned);
     }
@@ -506,6 +521,7 @@ const EvalPickerConfigFull = ({
     evalData?.pinnedVersionId,
     savedPin,
     savedRunConfigPinId,
+    source,
     versions,
     selectedVersionId,
     isDirty,
@@ -638,15 +654,34 @@ const EvalPickerConfigFull = ({
   const isSystemEval = normalizedFullEval?.owner === "system";
   // User code evals: static params come from the live signature (what the
   // backend stores on save), so a renamed or removed param updates at once.
-  const functionParamsSchema = useMemo(() => {
-    if (evalType === "code" && !isSystemEval) {
-      const split = splitCodeEvaluateParams(code, codeLanguage);
-      if (split.parsed) {
-        return mergeCodeFunctionParamsSchema(split, storedFunctionParamsSchema);
-      }
-    }
-    return storedFunctionParamsSchema;
-  }, [evalType, isSystemEval, code, codeLanguage, storedFunctionParamsSchema]);
+  const ownCode = evalType === "code" && !isSystemEval ? code : "";
+  const ownCodeSplit = useMemo(
+    () => splitCodeEvaluateParams(ownCode, codeLanguage),
+    [ownCode, codeLanguage],
+  );
+  const functionParamsSchema = useMemo(
+    () =>
+      ownCodeSplit.parsed
+        ? mergeCodeFunctionParamsSchema(
+            ownCodeSplit,
+            storedFunctionParamsSchema,
+          )
+        : storedFunctionParamsSchema,
+    [ownCodeSplit, storedFunctionParamsSchema],
+  );
+  const { mappedParams, setParamMapped, sentMapping } = useMappedCodeParams({
+    configParams: ownCodeSplit.configParams,
+    savedMapping: evalData?.mapping,
+    mapping: sourceMapping,
+  });
+  // Registered functions run in the backend, not in the custom-code sandbox.
+  // Their schema parameters are editable, but they have no user-authored code.
+  const functionTypeId = fullEval?.config?.eval_type_id;
+  const isRegisteredFunction =
+    isSystemEval &&
+    evalType === "code" &&
+    !!functionTypeId &&
+    functionTypeId !== "CustomCodeEval";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
@@ -945,9 +980,6 @@ const EvalPickerConfigFull = ({
 
     if (evalType === "code") {
       const savedMapping = normalizedEvalData?.mapping || {};
-      const savedStdvars = ["input", "output", "expected"].filter(
-        (v) => v in savedMapping,
-      );
 
       // System code evals always have the canonical
       // `evaluate(input, output, expected, context, **kwargs)` signature —
@@ -955,27 +987,23 @@ const EvalPickerConfigFull = ({
       // never live-parse (would surface input/output/expected/context).
       if (isSystemEval) {
         if (requiredKeys.length > 0) return [...new Set(requiredKeys)];
-        return savedStdvars;
+        return ["input", "output", "expected"].filter((v) => v in savedMapping);
       }
 
       // User-authored code: live-parse the `def evaluate(...)` signature
       // so adding / renaming a param immediately surfaces a mapping row.
       // Fall back to saved mapping + template required_keys when the code
-      // can't be parsed (non-python language, no `def evaluate`).
+      // can't be parsed (non-python language, no `def evaluate`) or has not
+      // loaded yet: every saved key stays, because the panel drops the rest.
       // Static params (a literal default such as `max_words=100`) are set in
-      // Parameters; every other named param is a mapping row.
-      const { mappingVars, configParams } = splitCodeEvaluateParams(
-        code,
-        codeLanguage,
-      );
-      const rowKeys = requiredKeys.filter((k) => !configParams.includes(k));
-      if (mappingVars.length > 0) {
-        return [...new Set([...mappingVars, ...rowKeys])];
+      // Parameters unless they are mapped; every other named param is a
+      // mapping row.
+      const { mappingVars, configParams } = ownCodeSplit;
+      if (mappingVars.length > 0 || configParams.length > 0) {
+        const rowKeys = requiredKeys.filter((k) => !configParams.includes(k));
+        return [...new Set([...mappingVars, ...mappedParams, ...rowKeys])];
       }
-      if (configParams.length > 0) {
-        return [...new Set(rowKeys)];
-      }
-      return [...new Set([...savedStdvars, ...requiredKeys])];
+      return [...new Set([...Object.keys(savedMapping), ...requiredKeys])];
     }
 
     // System evals + Jinja mode: use static required_keys.
@@ -1011,8 +1039,8 @@ const EvalPickerConfigFull = ({
     isSystemEval,
     compositeDetail,
     templateFormat,
-    code,
-    codeLanguage,
+    ownCodeSplit,
+    mappedParams,
   ]);
 
   const hasDataInjection = useMemo(
@@ -1033,23 +1061,50 @@ const EvalPickerConfigFull = ({
     ],
   );
 
+  const savedTaskEvalUsesContext =
+    isEditMode &&
+    source === "task" &&
+    !isComposite &&
+    bindingContextOptions(bindingRunConfigOf(evalData).data_injection).some(
+      (option) => option !== "variables_only",
+    );
+
   const visibleCodeParamEntries = useMemo(() => {
     if (!functionParamsSchema) return [];
     const variableSet = new Set(Array.isArray(variables) ? variables : []);
     return canonicalEntries(functionParamsSchema).filter(
-      ([key]) => !variableSet.has(key),
+      ([key]) => !variableSet.has(key) || mappedParams.includes(key),
     );
-  }, [functionParamsSchema, variables]);
+  }, [functionParamsSchema, variables, mappedParams]);
 
   // Send only params the schema still declares: a value left from a renamed
-  // or removed param would fail the backend's unknown-params check.
+  // or removed param would fail the backend's unknown-params check. A mapped
+  // param has its value in the mapping.
   const sendableCodeParams = useMemo(() => {
     const declared = Object.keys(functionParamsSchema || {});
     if (declared.length === 0) return codeParams;
+    const values = { ...codeParams };
+    // The server fills in a default only from the evaluator's stored schema.
+    // An evaluator last saved before schemas were stored has none, and its
+    // code would get None instead of the default shown here.
+    if (Object.keys(storedFunctionParamsSchema || {}).length === 0) {
+      for (const key of ownCodeSplit.configParams) {
+        if ((values[key] ?? "") === "")
+          values[key] = functionParamsSchema[key].default;
+      }
+    }
     return Object.fromEntries(
-      Object.entries(codeParams || {}).filter(([k]) => declared.includes(k)),
+      Object.entries(values).filter(
+        ([k]) => declared.includes(k) && !mappedParams.includes(k),
+      ),
     );
-  }, [codeParams, functionParamsSchema]);
+  }, [
+    codeParams,
+    functionParamsSchema,
+    storedFunctionParamsSchema,
+    ownCodeSplit,
+    mappedParams,
+  ]);
 
   const compositeSourceModeProps = useMemo(
     () =>
@@ -1467,7 +1522,9 @@ const EvalPickerConfigFull = ({
       );
       setDecisionMapping(savedDecisionMappingOf(config));
       // Prefer user's saved run_config overrides (edit flow) over template defaults
-      setPassThreshold(config.pass_threshold ?? fullEval.pass_threshold ?? 0.5);
+      setPassThreshold(
+        config.pass_threshold ?? templatePassThreshold(fullEval),
+      );
       // W1-4: the card's saved N/A switch (run_config), else the binding's,
       // else the template's (all merged into `config` above).
       setAllowNa(Boolean(config.allow_na));
@@ -1791,7 +1848,9 @@ const EvalPickerConfigFull = ({
                   ? versions[0]?.id ?? null
                   : selectedVersionId,
             }
-          : {}),
+          : versionSelectionChanged
+            ? { pinned_version_id: null }
+            : {}),
         isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
@@ -1808,7 +1867,7 @@ const EvalPickerConfigFull = ({
       // integration S10c: a typed eval names the judge its own questions ask
       // (none for a tree of checks), never the picker's default model.
       model: isTypedEvalType(evalType) ? typedOwnJudgeOf(fullEval) : model,
-      mapping: sourceMapping,
+      mapping: sentMapping,
       evalTemplate: fullEval || evalData,
       evalType,
       templateType,
@@ -1840,7 +1899,9 @@ const EvalPickerConfigFull = ({
                 ? versions[0]?.id ?? null
                 : selectedVersionId,
           }
-        : {}),
+        : versionSelectionChanged
+          ? { pinned_version_id: null }
+          : {}),
       instructions,
       messages,
       pass_threshold: passThreshold,
@@ -1880,11 +1941,12 @@ const EvalPickerConfigFull = ({
     showInstanceDescription,
     isEditMode,
     model,
-    sourceMapping,
+    sentMapping,
     taskMapping,
     evalType,
     outputType,
     selectedVersionId,
+    versionSelectionChanged,
     instructions,
     code,
     codeLanguage,
@@ -2033,7 +2095,7 @@ const EvalPickerConfigFull = ({
     // backend's get_metrics_by_column filter would exclude the eval from the
     // optimization's eval list.
     if (requiredColumnId) {
-      const mappingValues = Object.values(sourceMapping || {});
+      const mappingValues = Object.values(sentMapping || {});
       if (!mappingValues.includes(requiredColumnId)) {
         const requiredCol = sourceColumns?.find(
           (col) => (col?.field || col?.id || col?.col?.id) === requiredColumnId,
@@ -2108,7 +2170,7 @@ const EvalPickerConfigFull = ({
     model,
     isComposite,
     requiredColumnId,
-    sourceMapping,
+    sentMapping,
     sourceColumns,
     hasValidPromptMessages,
     pinnedEditKind,
@@ -2670,7 +2732,7 @@ const EvalPickerConfigFull = ({
               disabled={
                 updateEval.isPending ||
                 createVersion.isPending ||
-                Boolean(decision.blockedReason)
+                Boolean(decision.blockedReason || choiceError)
               }
               onClick={handleSaveVersion}
               startIcon={<Iconify icon="solar:diskette-bold" width={13} />}
@@ -3206,7 +3268,16 @@ const EvalPickerConfigFull = ({
               )}
 
               {/* Code type */}
-              {!isComposite && evalType === "code" && dataReady && (
+              {isRegisteredFunction && (
+                <Typography variant="body2" color="text.secondary">
+                  Built-in function evaluator. Configure its parameters below;
+                  no custom code or model is required.
+                </Typography>
+              )}
+              {!isComposite &&
+                evalType === "code" &&
+                !isRegisteredFunction &&
+                dataReady && (
                 <CodeEvalEditor
                   key={`code-${templateId}`}
                   code={code}
@@ -3291,6 +3362,7 @@ const EvalPickerConfigFull = ({
                     setChoiceScores(v);
                     setIsDirty(true);
                   }}
+                  onChoiceErrorChange={setChoiceError}
                   multiChoice={multiChoice}
                   onMultiChoiceChange={(v) => {
                     setMultiChoice(v);
@@ -3599,6 +3671,7 @@ const EvalPickerConfigFull = ({
                     localFilters={localApiFilters}
                     onReadinessChange={handleReadinessChange}
                     taskMapping
+                    autoMapVariables={!savedTaskEvalUsesContext}
                     allowCustomFieldPath
                     evalType={evalType}
                     evalTypeId={evalTypeId}
@@ -3656,23 +3729,15 @@ const EvalPickerConfigFull = ({
 
                 {source !== "composite" &&
                   visibleCodeParamEntries.length > 0 && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Parameters
-                      </Typography>
-                      {visibleCodeParamEntries.map(([key, schema]) => (
-                        <CodeParamField
-                          key={key}
-                          name={key}
-                          schema={schema}
-                          value={codeParams[key]}
-                          helperText={
-                            configParamsDesc?.[key] || schema?.description || ""
-                          }
-                          onChange={handleCodeParamChange}
-                        />
-                      ))}
-                    </Box>
+                    <CodeParamList
+                      entries={visibleCodeParamEntries}
+                      values={codeParams}
+                      descriptions={configParamsDesc}
+                      onChange={handleCodeParamChange}
+                      mappableParams={ownCodeSplit.configParams}
+                      mappedParams={mappedParams}
+                      onMappedChange={setParamMapped}
+                    />
                   )}
               </Box>
             </Box>
@@ -3812,7 +3877,7 @@ const EvalPickerConfigFull = ({
               // own — they're driven by child evaluations + required_keys.
               // Skip the content checks; sourceReady below still applies.
             } else if (evalType === "code") {
-              if (!(code || "").trim()) {
+              if (!isRegisteredFunction && !(code || "").trim()) {
                 testDisabled = true;
                 testDisabledReason = "Write some code before running a test.";
               } else {
@@ -3911,7 +3976,7 @@ const EvalPickerConfigFull = ({
             // is defined on its own tab in Evals, not by instructions here.
             // Skip the content checks; sourceReady below still applies.
           } else if (evalType === "code") {
-            if (!(code || "").trim()) {
+            if (!isRegisteredFunction && !(code || "").trim()) {
               addDisabled = true;
               addDisabledReason = `Write some code before ${actionLabel}.`;
             } else {
@@ -3969,6 +4034,12 @@ const EvalPickerConfigFull = ({
               source === "task" && sourceBlocker
                 ? sourceBlocker
                 : `Map all variables before ${actionLabel}.`;
+          }
+          // Adding an evaluation as it was saved is never held up; only the
+          // choices edited here are.
+          if (!addDisabled && choiceError && isDirty) {
+            addDisabled = true;
+            addDisabledReason = choiceError;
           }
           if (!addDisabled && !canUpdate) {
             addDisabled = true;

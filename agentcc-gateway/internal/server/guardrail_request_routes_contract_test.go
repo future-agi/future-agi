@@ -143,11 +143,12 @@ func requestCheckProbes() []string {
 }
 
 // patternRegexp matches a concrete "METHOD path" against a route or pattern
-// of the contract: a {param} is one path segment, and a route's ":action"
-// must be the path's.
+// of the contract: a {param} is one path segment, a {param...} one or more,
+// and a route's ":action" must be the path's.
 func patternRegexp(route string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(route)
 	quoted = regexp.MustCompile(`\\\{[a-z_]+\\\}`).ReplaceAllString(quoted, `[^/]+`)
+	quoted = regexp.MustCompile(`\\\{[a-z_]+\\\.\\\.\\\.\\\}`).ReplaceAllString(quoted, `.+`)
 	return regexp.MustCompile("^" + quoted + "$")
 }
 

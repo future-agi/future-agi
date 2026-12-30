@@ -24,6 +24,10 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
 
+const GATEWAY_USAGE_LIMITS = gatewayException(
+  "AI Gateway live usage and limits of a connected account or an API key, and removal of a saved OAuth client; backend routes and Swagger pending.",
+);
+
 const modelHubException = (reason) =>
   Object.freeze({
     group: "model-hub",
@@ -60,8 +64,19 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/account-pools/oauth/client-config/{provider}/":
+    GATEWAY_USAGE_LIMITS,
+  "/agentcc/account-pools/{account_id}/usage/refresh/": GATEWAY_USAGE_LIMITS,
+  "/agentcc/api-keys/{id}/limits/": GATEWAY_USAGE_LIMITS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
+  "/simulate/api/rl-access/ready/{suite_release_id}/": Object.freeze({
+    group: "simulate",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Ready environment RL access reader (ReadyRlAccessView); the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to ReadyRlAccessView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
 });

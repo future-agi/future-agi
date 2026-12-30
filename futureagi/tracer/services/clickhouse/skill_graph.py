@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime
+from time import monotonic
 
 from django.core.cache import cache
 
@@ -58,6 +59,23 @@ def skill_graph_cache_key(
     )
 
 
+def _of_the_topic(project_id, filters):
+    """The filters with a topic's traces in its place, as the chart without a
+    split reads them; a topic too large to chart is refused as that chart is."""
+    from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
+    from tracer.services.clickhouse.exact_graph_reads import (
+        ExactGraphReadError,
+        _with_topic_units,
+    )
+    from tracer.services.topics.observe_filter import refuse_too_large
+
+    refuse_too_large(project_id, filters)
+    try:
+        return _with_topic_units(project_id, filters, monotonic())
+    except ExactGraphReadError as exc:
+        raise BoundedGraphReadError("read_budget_exceeded") from exc
+
+
 def fetch_skill_version_graph(
     *,
     analytics,
@@ -89,7 +107,7 @@ def fetch_skill_version_graph(
             return cached
     builder = TimeSeriesQueryBuilder(
         project_id=str(project_id),
-        filters=filters,
+        filters=_of_the_topic(str(project_id), filters),
         interval=interval,
         observe_type="trace",
         split_by="skill_version",
@@ -98,11 +116,11 @@ def fetch_skill_version_graph(
         analytics, deadline=ReadDeadline.start(min(timeout_ms, 3000))
     )
     sql, params = builder.build()
-    # Known limit: the skill filters here compile to the one-batch replay
-    # (SKILL_REPLAY_BATCH_SIZE = 1024 load keys); this graph is not paged. Above
-    # that the session refuses with runtime_read_too_large. Raise it as the
-    # graph error the Observe graph view answers as a typed 503 ("Too many
-    # skill matches"), not as an unhandled error (500).
+    # Known limit: this graph is not paged. The cohort and each skill filter
+    # admit up to SKILL_COHORT_KEY_LIMIT load keys. Above that the session
+    # refuses with runtime_read_too_large. Raise it as the graph error the
+    # Observe graph view answers as a typed 503 ("Too many skill matches"),
+    # not as an unhandled error (500).
     try:
         # A sentinel prevents publishing a silently truncated cohort population.
         result = session.execute((sql + " LIMIT 10001", params))

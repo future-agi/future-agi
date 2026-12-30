@@ -2,9 +2,10 @@ import structlog
 from django.db import IntegrityError, transaction
 from django.http import Http404
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.custom_property import AgentccCustomPropertySchemaSerializer
@@ -28,6 +29,14 @@ class AgentccCustomPropertySchemaViewSet(
     serializer_class = AgentccCustomPropertySchemaSerializer
     queryset = AgentccCustomPropertySchema.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read the schemas, not change or run them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         qs = super().get_queryset()

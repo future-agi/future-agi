@@ -24,8 +24,10 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // maxResponsesDeltaLineBytes bounds the stream line responsesStreamOutput
@@ -65,6 +67,15 @@ func (o *responsesStreamOutput) hasAnyOutput() bool {
 	return o.chars > 0 || o.hasHiddenWork()
 }
 
+// event takes the next event of a Messages stream.
+func (o *responsesStreamOutput) event(ev streaming.Event) {
+	if ev.TextDelta && len(ev.Raw) <= maxResponsesDeltaLineBytes {
+		o.chars += ev.TextSize
+		return
+	}
+	o.Write(ev.Raw)
+}
+
 // Write takes the next bytes of the relayed stream, which split lines
 // anywhere.
 func (o *responsesStreamOutput) Write(p []byte) {
@@ -78,9 +89,17 @@ func (o *responsesStreamOutput) Write(p []byte) {
 		if !o.skip {
 			o.readLine(o.line)
 		}
-		o.line, o.skip = o.line[:0], false
+		o.line, o.skip = emptied(o.line), false
 		p = p[end+1:]
 	}
+}
+
+// emptied is line for the next one, without the memory of a large line.
+func emptied(line []byte) []byte {
+	if !answer.Small(cap(line)) {
+		return nil
+	}
+	return line[:0]
 }
 
 func (o *responsesStreamOutput) hold(p []byte) {

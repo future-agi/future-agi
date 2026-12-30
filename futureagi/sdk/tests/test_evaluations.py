@@ -1807,9 +1807,14 @@ class TestConfigureEvaluationsAPI:
     """Tests for /sdk/api/v1/configure-evaluations/ endpoint."""
 
     def test_configure_evaluations_ambiguous_template_name_is_400_not_500(
-        self, auth_client, eval_template
+        self, auth_client, organization, workspace, eval_template
     ):
-        _make_template(eval_template.name, 999103)
+        _make_template(
+            eval_template.name,
+            999103,
+            organization=organization,
+            workspace=workspace,
+        )
 
         response = auth_client.post(
             "/sdk/api/v1/configure-evaluations/",

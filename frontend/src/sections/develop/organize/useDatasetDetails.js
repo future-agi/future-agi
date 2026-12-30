@@ -26,5 +26,8 @@ export function useDatasetDetails(datasetId, enabled = true) {
     },
     staleTime: 0,
     retry: false,
+    // Callers report a failed read themselves: the header falls back to the
+    // dataset list's name, the settings dialogs show an inline alert.
+    meta: { errorHandled: true },
   });
 }

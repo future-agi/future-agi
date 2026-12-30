@@ -7,7 +7,7 @@ import logging
 import secrets
 import tarfile
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -44,6 +44,8 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
     receipt_outcome_expressions,
+    receipt_outcome_with_evals,
+    required_evals_by_job,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
@@ -123,16 +125,53 @@ def _history(rows: list, older: bool) -> dict[str, Any]:
     }
 
 
+def unbuilt_prelaunch_closed(job: HostedHarnessJob) -> bool:
+    """Whether ``job`` ended before any build attempt ever started (reading failed,
+    design discarded, or held build check failed).
+
+    Keyed strictly on ``current_attempt_number == 0`` and never on ``READING_STAGE``
+    (``"understanding_agent"``) because launched attempts can also fail in that stage.
+    """
+    if getattr(job, "current_attempt_number", 0) != 0:
+        return False
+    from simulate.services.harness_design_review import (
+        DISCARDED,
+        READING_FAILED,
+        stored_review,
+    )
+    from simulate.services.harness_held_builds import HOLD_STAGE
+
+    review = stored_review(job)
+    if isinstance(review, Mapping) and review.get("status") in {
+        READING_FAILED,
+        DISCARDED,
+    }:
+        return True
+    failure = getattr(job, "failure", None)
+    return isinstance(failure, Mapping) and failure.get("stage") == HOLD_STAGE
+
+
 def serialize_conversation(
     conversation: HostedHarnessConversation,
     *,
     events_after: int | None = None,
     audience: str = "customer",
+    scrub_ctx: Any = None,
 ) -> dict[str, Any]:
     """The conversation with its newest messages and events. Messages change in place (a streamed reply, a state), so
     every read carries the newest ones whole. Events never change, so `events_after` limits them to the ones past the
     sequence the reader already has, oldest first, `events_has_newer` saying whether more are left to read.
     """
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_job_read_scrub_context,
+        scrub_value_for_read,
+    )
+
+    resolved_ctx = (
+        scrub_ctx
+        if scrub_ctx is not None
+        else resolve_job_read_scrub_context(conversation.job)
+    )
     messages, older_messages = _window(conversation.messages)
     if events_after is None:
         events, older_events = _window(conversation.events)
@@ -149,6 +188,7 @@ def serialize_conversation(
     terminal = conversation.job.state in _TERMINAL_JOB_STATES
     chat_available = (
         conversation.state != HostedHarnessConversation.State.RETIRED
+        and not unbuilt_prelaunch_closed(conversation.job)
         # Only a design's own process answers it: a finished design is continued or started
         # again, never chatted with.
         and not (terminal and is_design(job_metadata))
@@ -166,16 +206,22 @@ def serialize_conversation(
         "state": conversation.state,
         "stage": conversation.current_stage,
         "active_invocation_id": conversation.active_invocation_id,
-        "blocking_input": conversation.blocking_input,
+        "blocking_input": scrub_value_for_read(
+            conversation.blocking_input, resolved_ctx
+        ),
         "messages": [
             _serialize_message(
                 message,
                 acked_through=conversation.command_acked_through,
                 audience=audience,
+                scrub_ctx=resolved_ctx,
             )
             for message in messages
         ],
-        "events": [_serialize_event(event, audience=audience) for event in events],
+        "events": [
+            _serialize_event(event, audience=audience, scrub_ctx=resolved_ctx)
+            for event in events
+        ],
         "event_watermark": conversation.event_acked_through,
         "history": {
             "messages": _history(messages, older_messages),
@@ -206,10 +252,20 @@ def conversation_history(
     before: int | None = None,
     around: uuid.UUID | None = None,
     audience: str = "customer",
+    scrub_ctx: Any = None,
 ) -> dict[str, Any]:
     """One page of `EVENT_LIMIT` messages or events, oldest first: the ones just before sequence `before`, for reading
     back past the window a conversation read carries, or, with `around`, the messages around that message, so a change
     that cites it can show it in place. Raises `MessageNotInConversation` when `around` is not this conversation's."""
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_job_read_scrub_context,
+    )
+
+    resolved_ctx = (
+        scrub_ctx
+        if scrub_ctx is not None
+        else resolve_job_read_scrub_context(conversation.job)
+    )
     rows_of = conversation.messages if kind == "messages" else conversation.events
     rows: list
     if around is not None:
@@ -244,12 +300,18 @@ def conversation_history(
     return {
         "kind": kind,
         "messages": (
-            [_serialize_message(row, audience=audience) for row in rows]
+            [
+                _serialize_message(row, audience=audience, scrub_ctx=resolved_ctx)
+                for row in rows
+            ]
             if kind == "messages"
             else []
         ),
         "events": (
-            [_serialize_event(row, audience=audience) for row in rows]
+            [
+                _serialize_event(row, audience=audience, scrub_ctx=resolved_ctx)
+                for row in rows
+            ]
             if kind == "events"
             else []
         ),
@@ -709,7 +771,12 @@ def recover_stalled_conversations(
             | Q(state__in=_ACTIVE_CONVERSATION_STATES)
             | (
                 Q(job__environment__isnull=True)
-                & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                & ~Q(
+                    job__state__in=(
+                        *_TERMINAL_JOB_STATES,
+                        HostedHarnessJob.State.RECEIVED,
+                    )
+                )
                 # An uploaded bundle builds nothing: its harness is never the build. (A
                 # missing key compares as NULL, so it is matched explicitly.)
                 & (
@@ -756,6 +823,7 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and candidate.job.state != HostedHarnessJob.State.RECEIVED
             and not ((candidate.job.payload or {}).get("metadata") or {}).get(
                 "provided_bundle"
             )
@@ -1294,6 +1362,12 @@ def enqueue_message(
     """Queue a user command. ``server_payload`` holds the ``_`` keys only the platform
     sets; ``expected_revision`` is the environment revision when the caller read it."""
     _refuse_while_design_review_pending(job)
+    if unbuilt_prelaunch_closed(job):
+        raise HostedHarnessError(
+            "conversation_closed",
+            "This build stopped before an environment was started; start a new build to chat.",
+            status_code=409,
+        )
     from simulate.services.harness_build_questions import answer_build_question
 
     revision = (
@@ -3112,8 +3186,14 @@ def conversation_overview(
     """What the chat should know about its environment before the first question."""
     from simulate.services.harness_scenarios import apply_ordering, coverage_grid
     from simulate.services.harness_versioning import drafts
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_latest_attempt_read_scrub_context,
+        scrub_text_for_read,
+        scrub_value_for_read,
+    )
 
     job = conversation.job
+    scrub_ctx = resolve_latest_attempt_read_scrub_context(job)
     environment = job.environment or job
     scenarios = drafts.draft_rows(environment)
     if scenarios is None:
@@ -3178,12 +3258,19 @@ def conversation_overview(
         },
         "recent_runs": recent_runs,
         "build_changes": [
-            {key: item.get(key) for key in ("instruction", "target_stage", "status")}
+            {
+                "instruction": scrub_value_for_read(item.get("instruction"), scrub_ctx),
+                "target_stage": item.get("target_stage"),
+                "status": item.get("status"),
+            }
             for item in ((job.payload or {}).get("metadata") or {}).get("adjustments")
             or []
         ],
         "earlier_messages": [
-            {"role": message.role, "text": (message.content or "")[:800]}
+            {
+                "role": message.role,
+                "text": scrub_text_for_read(message.content or "", scrub_ctx)[:800],
+            }
             for message in reversed(
                 conversation.messages.filter(
                     role__in=(
@@ -3415,7 +3502,7 @@ def conversation_runs(
 
     The list's pass_rate comes from the v3 call classifier
     (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
-    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+    receipt rules (``receipt_outcome_with_evals``), so the two can differ.
 
     The detail lists receipts only. A cancelled call that never sealed has no
     receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
@@ -3432,16 +3519,28 @@ def conversation_runs(
         _public_failure,
         _sanitize_customer_receipt,
     )
+    from simulate.services.hosted_harness_read_scrub import (
+        RESULT_SAFE_KEYS,
+        resolve_job_read_scrub_context,
+        resolve_latest_attempt_read_scrub_context,
+        scrub_value_for_read,
+    )
 
     attr_on = attribution_enabled()
     customer_view = attr_on and audience != "staff"
 
     def run_failure(run: HostedHarnessJob) -> dict[str, Any]:
         shown = run.failure if audience == "staff" else _public_failure(run.failure)
-        return {
+        failure = {
             "failure": None if customer_view else (shown or None),
             **({"public_failure": public_failure(run)} if attr_on else {}),
         }
+        if not any(failure.values()):
+            return failure
+        cleaned: dict[str, Any] = scrub_value_for_read(
+            failure, resolve_latest_attempt_read_scrub_context(run)
+        )
+        return cleaned
 
     job = conversation.job
     environment = job.environment or job
@@ -3503,6 +3602,8 @@ def conversation_runs(
             "scenario__call_execution",
         )
     )
+    required_evals = required_evals_by_job([run]).get(run.id, {})
+    scrub_ctx = resolve_job_read_scrub_context(run)
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
         call_exec = (
@@ -3539,25 +3640,39 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": shown_status,
-                "outcome": receipt.outcome,
+                "outcome": receipt_outcome_with_evals(
+                    outcome=receipt.outcome,
+                    call_status=call_exec.status if call_exec is not None else None,
+                    eval_outputs=(
+                        call_exec.eval_outputs if call_exec is not None else None
+                    ),
+                    required_evals=required_evals,
+                    withheld=withheld,
+                ),
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
                 "turns": shown_call.get("turns"),
                 "duration_seconds": round((shown_call.get("duration_ms") or 0) / 1000),
-                "stop_reason": shown_call.get("stop_reason"),
-                "sub_goals": [
+                **scrub_value_for_read(
                     {
-                        "name": one.get("name"),
-                        "held": one.get("held"),
-                        "judged": one.get("judged"),
-                        "reason": one.get("reason"),
-                    }
-                    for one in shown_body.get("sub_goals") or []
-                    if isinstance(one, dict)
-                ],
-                "evaluations": shown_body.get("evaluations") or [],
-                "failure": shown_body.get("failure"),
+                        "stop_reason": shown_call.get("stop_reason"),
+                        "sub_goals": [
+                            {
+                                "name": one.get("name"),
+                                "held": one.get("held"),
+                                "judged": one.get("judged"),
+                                "reason": one.get("reason"),
+                            }
+                            for one in shown_body.get("sub_goals") or []
+                            if isinstance(one, dict)
+                        ],
+                        "evaluations": shown_body.get("evaluations") or [],
+                        "failure": shown_body.get("failure"),
+                    },
+                    scrub_ctx,
+                    safe_keys=RESULT_SAFE_KEYS,
+                ),
             }
         )
     return {
@@ -4415,19 +4530,30 @@ def _serialize_message(
     *,
     acked_through: int = 0,
     audience: str = "customer",
+    scrub_ctx: Any = None,
 ) -> dict[str, Any]:
+    from simulate.services.agent_fix_variations import (
+        FIX_VARIATIONS_COMMAND_KIND,
+        is_fix_command,
+    )
     from simulate.services.harness_failure_attribution import (
         attribution_enabled,
         sanitize_payload_strings,
         sanitize_public_text,
     )
-
-    content = (
-        ""
-        if (message.payload or {}).get("command_kind") == "nudge"
-        else message.content
+    from simulate.services.hosted_harness_read_scrub import (
+        scrub_text_for_read,
+        scrub_value_for_read,
     )
+
+    is_fix = is_fix_command(message)
     payload = message.payload
+    payload_dict = payload if isinstance(payload, dict) else {}
+    content = (
+        "" if payload_dict.get("command_kind") == "nudge" or is_fix else message.content
+    )
+    if is_fix and payload_dict.get("command_kind") != FIX_VARIATIONS_COMMAND_KIND:
+        payload = {**payload_dict, "command_kind": FIX_VARIATIONS_COMMAND_KIND}
     if (
         attribution_enabled()
         and audience != "staff"
@@ -4435,6 +4561,8 @@ def _serialize_message(
     ):
         content = sanitize_public_text(content, limit=2000)
         payload = sanitize_payload_strings(payload, limit=2000)
+    content = scrub_text_for_read(content, scrub_ctx)
+    payload = scrub_value_for_read(payload, scrub_ctx)
     return {
         "message_id": str(message.id),
         "sequence": message.sequence,
@@ -4442,7 +4570,7 @@ def _serialize_message(
         "kind": message.kind,
         "state": _shown_state(message, acked_through),
         "stage": message.stage,
-        # A rebuild's briefing is for its sandbox; the workspace shows its labels.
+        # A rebuild or epoch variations briefing is for its sandbox; the workspace shows its labels.
         "content": content,
         "payload": payload,
         "invocation_id": message.invocation_id,
@@ -4456,11 +4584,13 @@ def _serialize_event(
     event: HostedHarnessConversationEvent,
     *,
     audience: str = "customer",
+    scrub_ctx: Any = None,
 ) -> dict[str, Any]:
     from simulate.services.harness_failure_attribution import (
         attribution_enabled,
         sanitize_payload_strings,
     )
+    from simulate.services.hosted_harness_read_scrub import scrub_value_for_read
 
     payload = event.payload
     if (
@@ -4469,6 +4599,7 @@ def _serialize_event(
         and event.kind in _SANITIZED_CONVERSATION_KINDS
     ):
         payload = sanitize_payload_strings(payload, limit=2000)
+    payload = scrub_value_for_read(payload, scrub_ctx)
     return {
         "event_id": event.event_id,
         "sequence": event.sequence,

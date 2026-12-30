@@ -293,8 +293,9 @@ describe("PricingPage", () => {
         /^Storage is billed monthly on the data ingested\. The first 50 GB each month are included; above that, tiered rates start at \$2(\.0+)? per GB\.$/,
       ),
     ).toBeInTheDocument();
-    // Each of the three storage tiers shows its rate per GB ingested per month.
-    expect(screen.getAllByText("per GB/mo")).toHaveLength(3);
+    // The free tier has no rate; the two paid ones are per GB ingested a month.
+    expect(screen.getByText("First 50 GB")).toBeInTheDocument();
+    expect(screen.getAllByText(/^\$[\d.]+ per GB\/mo$/)).toHaveLength(2);
     expect(screen.queryByText("per GB")).not.toBeInTheDocument();
   });
 
@@ -349,6 +350,15 @@ describe("PricingPage", () => {
   };
 
   it("renders RL Environments & Simulate pricing in credits and the AI Gateway row at 1.0×", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "developer",
+          plan_v2: "developer",
+        },
+      },
+    });
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
@@ -359,9 +369,11 @@ describe("PricingPage", () => {
     );
     const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
     expect(rlRow).toHaveTextContent(
-      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+      "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
     );
-    expect(rlRow).toHaveTextContent("Includes Text & Voice Simulation");
+    expect(rlRow).toHaveTextContent(
+      "Text simulation is also priced per token, voice has no extra fee",
+    );
     expect(rateTable).not.toHaveTextContent("$0.25/min");
     expect(rateTable).not.toHaveTextContent("$0.20/min");
     expect(rlRow?.textContent || "").not.toMatch(/\$0\s*model fee|on BYOK/i);
@@ -556,7 +568,7 @@ describe("PricingPage", () => {
     );
   });
 
-  it("shows additional-organization copy on Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
+  it("promises no sign-up credit on the Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
     mockGet.mockResolvedValue({
       data: {
         result: {
@@ -572,9 +584,12 @@ describe("PricingPage", () => {
 
     expect(
       await screen.findByText(
-        /Additional organization — one-time sign-up credits/i,
+        /One-time sign-up credits are for a new customer's first organization only/i,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/\$\d+ sign-up \+ \$\d+ card-verification/i),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
   });
 
@@ -1041,7 +1056,7 @@ describe("PricingPage", () => {
     });
     expect(
       screen.getByText(
-        /The exact amount, including any proration, is shown by Stripe before you pay\./i,
+        /The exact amount cannot be shown here right now\. If you have a saved payment method, it is charged as soon as you confirm\./i,
       ),
     ).toBeInTheDocument();
   });

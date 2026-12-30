@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -80,13 +83,23 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		return true
 	}
 
-	// Parse TTL from header.
-	ttl := async.DefaultResultTTL
-	if v := r.Header.Get("x-agentcc-async-job-result-ttl"); v != "" {
-		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-			ttl = time.Duration(secs) * time.Second
-		}
+	// The job runs outside the run-budget hook, so a cost limit would be dropped.
+	run := cmp.Or(rc.Agent.BudgetScope, rc.Agent.RunID)
+	if rc.Agent.MaxCostUSD != nil || rc.Agent.BudgetRemainingUSD != nil || (rc.Agent.BudgetUSD != nil && run == "") {
+		refusal := capGateCallRefusal()
+		refusal.Message = capGateAsyncMessage
+		models.WriteError(w, refusal)
+		return true
 	}
+	if rc.Agent.BudgetUSD != nil || rc.Billing.RunBudgetRemainingUSD != nil { // from this call or an earlier one
+		refusal := capGateRunRefusal()
+		refusal.Message = fmt.Sprintf(capGateAsyncRunMessage, run)
+		models.WriteError(w, refusal)
+		return true
+	}
+
+	// Parse TTL from header.
+	ttl := asyncResultTTL(r.Header.Get("x-agentcc-async-job-result-ttl"))
 
 	// The job belongs to the org of the key KeyAuth authenticated, the same
 	// org GetAsyncJob and DeleteAsyncJob check, and to that key's principal:
@@ -104,6 +117,9 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// (async.Worker.jobTimeout). The job and its executor copy rc below, and
 	// this 202 carries no x-agentcc-timeout-ms.
 	rc.Metadata["timeout_ms"] = strconv.FormatInt(jobTimeout.Milliseconds(), 10)
+	if own := models.GatewayTimeout(r.Context()); own > 0 {
+		rc.Metadata[async.MetaGatewayTimeoutMS] = strconv.FormatInt(own.Milliseconds(), 10)
+	}
 	if rc.Provider != "" && rc.Metadata["billing_mode"] == billingBYOK {
 		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
 	}
@@ -131,6 +147,11 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// Async jobs always produce full stored responses; never replay HTTP
 	// conditional revalidation headers into the background worker.
 	stripEdgeRevalidation(jobMeta)
+	var jobRouting *models.RoutingOptions
+	if rc != nil && hasJobRoutingOptions(&rc.Routing) {
+		r := rc.Routing
+		jobRouting = &r
+	}
 	job := &async.Job{
 		ID:                 async.GenerateJobID(),
 		Status:             async.StatusQueued,
@@ -143,6 +164,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		Request:            queuedReq,
 		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		Routing:            jobRouting,
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
 		CreatedAt:          now,
 		TTL:                ttl,
@@ -157,16 +179,22 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	if err := h.asyncWorker.SubmitErr(job); err != nil {
 		if apiErr, ok := err.(*models.APIError); ok {
 			models.WriteError(w, apiErr)
+		} else if errors.Is(err, async.ErrPayloadTooLarge) {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusRequestEntityTooLarge,
+				Type:    models.ErrTypeInvalidRequest,
+				Code:    "payload_too_large",
+				Message: async.ErrPayloadTooLarge.Error(),
+			})
 		} else {
 			writeStoreUnavailable(w, "async job", err)
 		}
 		return true
 	}
-	if (h.asyncStore == nil || !h.asyncStore.Shared()) && rc != nil && rc.Metadata != nil {
-		// Ownership of any pooled-account quota reservation now belongs to the queued job's
-		// executor (jobRC); clear it on rc so ChatCompletion's defer does not release it at 202.
-		delete(rc.Metadata, accountPoolReservationKey)
-	}
+	// Ownership of any pooled-account quota reservation now belongs to the queued job: its
+	// executor (jobRC), or on a shared store the replica that claims it, which reads it from
+	// the job's metadata. Clear it on rc so ChatCompletion's defer does not release it at 202.
+	delete(rc.Metadata, accountPoolReservationKey)
 	if h.asyncStore != nil {
 		if snap := h.asyncStore.Get(jobID); snap != nil {
 			status, expiresAt = snap.Status, snap.ExpiresAt
@@ -183,6 +211,24 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	})
 
 	return true
+}
+
+// asyncResultTTL reads x-agentcc-async-job-result-ttl, whole seconds, held at
+// async.MaxResultTTL. An unreadable value, or one that is not above zero, is
+// ignored: the job keeps async.DefaultResultTTL.
+func asyncResultTTL(v string) time.Duration {
+	secs, err := strconv.ParseInt(v, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		err = nil // ParseInt returned the nearest int64, which the limit below holds
+	}
+	if err != nil || secs <= 0 {
+		return async.DefaultResultTTL
+	}
+	// Compared in seconds: a larger value would overflow time.Duration.
+	if secs > int64(async.MaxResultTTL/time.Second) {
+		return async.MaxResultTTL
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // asyncExecutor returns the job executor for an async request: it runs a copy
@@ -209,13 +255,19 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		defer h.releaseAccountPoolReservation(jobRC)
 		jobRC.StartTime = time.Now()
 		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
-		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
+		ctx, done := answer.WithOwnMemory(ctx, reqCtx)
+		defer done()
+		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(answer.WithTurnsOf(middleware.WithAuthorizationOf(ctx, admitted), reqCtx), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)
+		if err != nil {
+			err, _ = attemptLimitAnswer(jobRC, err)
+		}
 		// A job whose answer an output check withheld fails with that
 		// guardrail's error, as its synchronous request would.
 		err = pipelineErr(jobRC, err)
+		err = endedModelFailure(jobRC, err)
 		if err == nil && jobRC.Response != nil {
 			// The response checks writeChatResponse makes for a sync request.
 			presentUsageCost(jobRC)
@@ -307,23 +359,20 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	// Check ownership and delete in one step and, if the job is running,
 	// cancel its provider call. Another org's or another key's job answers
 	// 404, the same as a missing one, and is left untouched.
-	var queuedReservationID string
-	if !h.asyncStore.Shared() && h.accountPoolMgr != nil {
-		if snap, snapErr := h.asyncStore.GetForOwnerErr(jobID, caller.orgID, caller.principal); snapErr == nil && snap != nil && snap.Status == async.StatusQueued {
-			queuedReservationID = snap.Metadata[accountPoolReservationKey]
-		}
-	}
-	deleted, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
+	removed, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
 	if err != nil {
 		writeStoreUnavailable(w, "async job", err)
 		return
 	}
-	if !deleted {
+	if removed == nil {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
 	}
-	if queuedReservationID != "" && h.accountPoolMgr != nil {
-		h.accountPoolMgr.Quota().Release(queuedReservationID)
+	// A job removed while it was still queued never reaches the executor that
+	// would release its pooled-account quota reservation, so its delete does.
+	// A job that a worker had claimed keeps it until its executor returns.
+	if removed.Status == async.StatusQueued && h.accountPoolMgr != nil {
+		h.accountPoolMgr.Quota().ReleaseFor(removed.Metadata["account_pool_id"], removed.Metadata[accountPoolReservationKey])
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -338,27 +387,33 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 // asyncWorkerConfig reads the async: section of cfg. A job's org chooses
 // the provider instance it runs on, and the caller its timeout header, so
 // only the operator's config may bound how long a job holds a worker that
-// every org shares. An unset max_job_timeout is the longest timeout cfg gives
-// a request or a provider: server.default_request_timeout, any
-// routing.model_timeouts entry, any providers.*.default_timeout. A job that
-// ran on the gateway's providers before jobs ran on their org's (when the
-// provider's timeout bounded it) is not cut shorter than it was.
+// every org shares.
 func asyncWorkerConfig(cfg *config.Config) async.WorkerConfig {
-	maxJobTimeout := cfg.Async.MaxJobTimeout
-	if maxJobTimeout <= 0 {
-		maxJobTimeout = cfg.Server.DefaultRequestTimeout
-		for _, d := range cfg.Routing.ModelTimeouts {
-			maxJobTimeout = max(maxJobTimeout, d)
-		}
-		for _, p := range cfg.Providers {
-			maxJobTimeout = max(maxJobTimeout, p.DefaultTimeout)
-		}
-	}
 	return async.WorkerConfig{
 		MaxWorkers:       cfg.Async.MaxWorkers,
 		MaxWorkersPerOrg: cfg.Async.MaxWorkersPerOrg,
-		MaxJobTimeout:    maxJobTimeout,
+		MaxJobTimeout:    MaxAsyncJobTimeout(cfg),
 	}
+}
+
+// MaxAsyncJobTimeout is how long an async job may run. An unset max_job_timeout
+// is the longest timeout cfg gives a request or a provider:
+// server.default_request_timeout, any routing.model_timeouts entry, any
+// providers.*.default_timeout. A job that ran on the gateway's providers before
+// jobs ran on their org's (when the provider's timeout bounded it) is not cut
+// shorter than it was.
+func MaxAsyncJobTimeout(cfg *config.Config) time.Duration {
+	if cfg.Async.MaxJobTimeout > 0 {
+		return cfg.Async.MaxJobTimeout
+	}
+	longest := cfg.Server.DefaultRequestTimeout
+	for _, d := range cfg.Routing.ModelTimeouts {
+		longest = max(longest, d)
+	}
+	for _, p := range cfg.Providers {
+		longest = max(longest, p.DefaultTimeout)
+	}
+	return longest
 }
 
 // asyncCallerInfo identifies who submits or reads an async job.
@@ -473,9 +528,9 @@ func stripEdgeRevalidation(m map[string]string) {
 		return
 	}
 	delete(m, "if_none_match")
-	delete(m, "edge_worker_version")
-	delete(m, "edge_region")
-	m["async_request"] = "true"
+	delete(m, "edge_cache_worker_version")
+	delete(m, "edge_cache_region")
+	m["edge_cache_async"] = "true"
 }
 
 func storedJobPrincipal(keyID, orgID string) string {
@@ -497,4 +552,21 @@ func storeUnavailableAPIError(feature string, err error) *models.APIError {
 
 func writeStoreUnavailable(w http.ResponseWriter, feature string, err error) {
 	models.WriteError(w, storeUnavailableAPIError(feature, err))
+}
+
+func hasJobRoutingOptions(r *models.RoutingOptions) bool {
+	if r == nil {
+		return false
+	}
+	return r.Provider != nil ||
+		r.Gateway != nil ||
+		len(r.Models) > 0 ||
+		r.Route != "" ||
+		len(r.Plugins) > 0 ||
+		len(r.Transforms) > 0 ||
+		r.Preset != "" ||
+		len(r.Caching) > 0 ||
+		r.SessionID != "" ||
+		r.Effective.ZDR ||
+		r.Effective.DataCollection != ""
 }

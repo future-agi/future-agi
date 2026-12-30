@@ -61,33 +61,29 @@ func detailAttributes(attrs pcommon.Map, allowed []string, budget *int) map[stri
 // link or offer navigation across projects. No database migration is needed.
 func StoreDetails(span ptrace.Span) {
 	budget := MaxDetailBytes
-	qualified := String(span.Attributes(), "fi.normalization.profile") != ""
-	events := span.Events()
-	index := 0
-	dropped := 0
-	events.RemoveIf(func(ev ptrace.SpanEvent) bool {
-		index++
-		if qualified && (index > MaxEvents || len(ev.Name()) > MaxDetailString || len(ev.Name()) > budget) {
-			dropped++
-			return true
-		}
-		if qualified {
+	if String(span.Attributes(), "fi.normalization.profile") != "" {
+		events := span.Events()
+		index := 0
+		dropped := 0
+		events.RemoveIf(func(ev ptrace.SpanEvent) bool {
+			index++
+			if index > MaxEvents || len(ev.Name()) > MaxDetailString || len(ev.Name()) > budget {
+				dropped++
+				return true
+			}
 			budget -= len(ev.Name())
+			before := ev.Attributes().Len()
+			attrs := detailAttributes(ev.Attributes(), registry.EventKeys, &budget)
+			_ = ev.Attributes().FromRaw(attrs)
+			ev.SetDroppedAttributesCount(ev.DroppedAttributesCount() + uint32(before-len(attrs)))
+			return false
+		})
+		if dropped > 0 {
+			span.SetDroppedEventsCount(span.DroppedEventsCount() + uint32(dropped))
 		}
-		before := ev.Attributes().Len()
-		attrs := map[string]any{}
-		if index <= MaxEvents {
-			attrs = detailAttributes(ev.Attributes(), registry.EventKeys, &budget)
+		if span.DroppedEventsCount() > 0 {
+			span.Attributes().PutInt("fi.otel.dropped_events_count", int64(span.DroppedEventsCount()))
 		}
-		_ = ev.Attributes().FromRaw(attrs)
-		ev.SetDroppedAttributesCount(ev.DroppedAttributesCount() + uint32(before-len(attrs)))
-		return false
-	})
-	if dropped > 0 {
-		span.SetDroppedEventsCount(span.DroppedEventsCount() + uint32(dropped))
-	}
-	if span.DroppedEventsCount() > 0 {
-		span.Attributes().PutInt("fi.otel.dropped_events_count", int64(span.DroppedEventsCount()))
 	}
 
 	links := span.Links()

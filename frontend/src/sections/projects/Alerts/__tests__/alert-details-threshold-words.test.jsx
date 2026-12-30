@@ -117,11 +117,7 @@ describe("a threshold with no number is said in words on the details sheet", () 
     expect(
       screen.getByText("If Count of errors > Infinity"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Saved before the update/)).toBeNull();
   });
 
   it("keeps the numbers of an alert whose thresholds are finite", () => {

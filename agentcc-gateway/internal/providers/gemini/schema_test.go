@@ -3,6 +3,8 @@ package gemini
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestNormalizeToolSchemaForVertexFunctionDeclarations(t *testing.T) {
@@ -14,7 +16,7 @@ func TestNormalizeToolSchemaForVertexFunctionDeclarations(t *testing.T) {
 		}
 	}`)
 
-	got := normalizeToolSchema(raw)
+	got, _ := models.GeminiToolSchema(raw, true)
 	var schema map[string]any
 	if err := json.Unmarshal(got, &schema); err != nil {
 		t.Fatal(err)
@@ -44,7 +46,7 @@ func TestNormalizeToolSchemaPreservesPropertyNamesMatchingKeywords(t *testing.T)
 		"required":["default","additionalProperties","type"]
 	}`)
 
-	got := normalizeToolSchema(raw)
+	got, _ := models.GeminiToolSchema(raw, true)
 	var schema map[string]any
 	if err := json.Unmarshal(got, &schema); err != nil {
 		t.Fatal(err)

@@ -13,9 +13,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +71,10 @@ type ControlPlaneIndex interface {
 type ControlPlaneOptions struct {
 	// Tenants provides live org MCP server configuration and tenancy state.
 	Tenants TenantLookup
+	// TenantsLoaded reports whether Tenants has been filled since the start, and
+	// whether every org could be read then: until that is so, an org that is
+	// missing there is unknown, not gone. nil: both.
+	TenantsLoaded func() (loaded, complete bool)
 	// Catalog supplies the cited manifest apps and providers with trigger specs.
 	Catalog *manifest.Catalog
 	// Index stores durable org membership and endpoint reverse lookups in Redis.
@@ -97,6 +103,7 @@ type ControlPlaneOptions struct {
 // and HKDF-SHA256 domain-separated signing/verification keys.
 type ControlPlane struct {
 	tenants                  TenantLookup
+	tenantsLoaded            func() (loaded, complete bool)
 	apps                     map[string]*manifest.App
 	index                    ControlPlaneIndex
 	deliveryBaseURL          string
@@ -183,8 +190,14 @@ func NewControlPlane(opts ControlPlaneOptions) (*ControlPlane, error) {
 		}
 	}
 
+	tenantsLoaded := opts.TenantsLoaded
+	if tenantsLoaded == nil {
+		tenantsLoaded = func() (bool, bool) { return true, true }
+	}
+
 	return &ControlPlane{
 		tenants:                   opts.Tenants,
+		tenantsLoaded:             tenantsLoaded,
 		apps:                      apps,
 		index:                     opts.Index,
 		deliveryBaseURL:           deliveryBase,
@@ -397,9 +410,9 @@ func (c *ControlPlane) AdminScope(_ context.Context, r *http.Request, org, agent
 		}
 	}
 
-	orgCfg := c.tenants.Get(org)
-	if orgCfg == nil || orgCfg.Unbuilt() || orgCfg.MCP == nil || !orgCfg.MCP.Enabled {
-		return Scope{}, notFound
+	orgCfg, err := c.settings(org)
+	if err != nil {
+		return Scope{}, err
 	}
 	if connector != "" {
 		srv, ok := orgCfg.MCPServer(connector)
@@ -611,13 +624,16 @@ func (c *ControlPlane) Resolve(ctx context.Context, scope Scope, connector, even
 		return Binding{}, notFound
 	}
 
-	orgCfg := c.tenants.Get(scope.Org)
-	if orgCfg == nil || orgCfg.Unbuilt() || orgCfg.MCP == nil || !orgCfg.MCP.Enabled {
-		return Binding{}, notFound
+	orgCfg, err := c.settings(scope.Org)
+	if err != nil {
+		return Binding{}, err
 	}
 	srv, ok := orgCfg.MCPServer(connector)
-	if !ok || !srv.Enabled {
+	if !ok {
 		return Binding{}, notFound
+	}
+	if !srv.Enabled {
+		return Binding{}, switchedOff
 	}
 
 	app, provider, ok := c.lookupManifest(srv.CatalogRef)
@@ -705,6 +721,62 @@ func (c *ControlPlane) Resolve(ctx context.Context, scope Scope, connector, even
 	return b, nil
 }
 
+// ConnectedApp is a connection of an org whose events can start an agent.
+type ConnectedApp struct {
+	ConnectorID string     `json:"connectorId"`
+	Title       string     `json:"title"`
+	Events      []AppEvent `json:"events"`
+}
+
+// AppEvent is one event of a ConnectedApp. Delivery is "poll" when the gateway
+// fetches it, and "webhook" when the app has to send it here.
+type AppEvent struct {
+	EventDescriptor
+	Delivery string `json:"delivery"`
+}
+
+// ConnectedApps runs after admin authentication, like AdminScope, and lists
+// the connections of org that are signed in and have events, by their id. A
+// personal connection is not among them: it belongs to one person, and the
+// list is the org's. An org that has connected nothing, or has its apps
+// switched off, has an empty list.
+func (c *ControlPlane) ConnectedApps(ctx context.Context, r *http.Request, org string) ([]ConnectedApp, error) {
+	if c == nil || c.tenants == nil {
+		return nil, unavailable
+	}
+	if !c.authorizeAdminRequest(r) || !validSafeSegment(org) {
+		return nil, notFound
+	}
+	out := []ConnectedApp{}
+	cfg, err := c.settings(org)
+	if errors.Is(err, notFound) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.MCP.Servers)) {
+		b, err := c.Resolve(ctx, Scope{Org: org}, id, "", "")
+		if errors.Is(err, notFound) {
+			continue // Switched off, personal, or without events.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !b.Active {
+			continue
+		}
+		app := ConnectedApp{ConnectorID: id, Title: b.App.Name}
+		for _, e := range manifest.TriggerEvents(b.App, b.Provider, b.AdapterAuthorized) {
+			app.Events = append(app.Events, AppEvent{EventDescriptor{e.Event, e.Description, e.FilterSchema}, e.Delivery})
+		}
+		if len(app.Events) != 0 {
+			out = append(out, app)
+		}
+	}
+	return out, nil
+}
+
 // VendorVerificationKey returns the dedicated 32-byte vendor webhook HMAC key
 // for ep, derived strictly from persistent control-plane state keys and never
 // from upstream MCP credentials.
@@ -717,6 +789,24 @@ func (c *ControlPlane) VendorVerificationKey(ep Endpoint) ([]byte, error) {
 	}
 	info := string(lengthPrefixed(ep.Org, ep.Account, ep.ConnectorID, ep.ProviderID, ep.ID, ep.KeyEpoch, ep.Event))
 	return hkdf.Key(sha256.New, c.vendorKeyMaster, []byte(vendorKeyHKDFSalt), info, 32)
+}
+
+// settings returns the settings of an org that uses connected apps. While they
+// are not loaded, or the control plane could not build them, the answer is "try
+// again": an event that waits is not given up for that.
+func (c *ControlPlane) settings(org string) (*tenant.OrgConfig, error) {
+	_, complete := c.tenantsLoaded() // Before the lookup: a load may end between the two.
+	cfg := c.tenants.Get(org)
+	if cfg.Unbuilt() || (cfg == nil && !complete) {
+		return nil, unavailable
+	}
+	if cfg == nil || cfg.MCP == nil {
+		return nil, notFound
+	}
+	if !cfg.MCP.Enabled {
+		return nil, switchedOff
+	}
+	return cfg, nil
 }
 
 // ResolveEndpoint freshly authorizes endpointID against live tenant config and
@@ -747,9 +837,9 @@ func (c *ControlPlane) ResolveEndpoint(ctx context.Context, endpointID string) (
 		return Endpoint{}, Vendor{}, nil, notFound
 	}
 
-	orgCfg := c.tenants.Get(rec.Org)
-	if orgCfg == nil || orgCfg.Unbuilt() || orgCfg.MCP == nil || !orgCfg.MCP.Enabled {
-		return Endpoint{}, Vendor{}, nil, notFound
+	orgCfg, err := c.settings(rec.Org)
+	if err != nil {
+		return Endpoint{}, Vendor{}, nil, err
 	}
 	srv, ok := orgCfg.MCPServer(rec.ConnectorID)
 	if !ok || !srv.Enabled {
@@ -848,9 +938,9 @@ func (c *ControlPlane) SigningKey(_ context.Context, b Binding) ([]byte, error) 
 		return nil, notFound
 	}
 
-	orgCfg := c.tenants.Get(b.Endpoint.Org)
-	if orgCfg == nil || orgCfg.Unbuilt() || orgCfg.MCP == nil || !orgCfg.MCP.Enabled {
-		return nil, notFound
+	orgCfg, err := c.settings(b.Endpoint.Org)
+	if err != nil {
+		return nil, err
 	}
 	srv, ok := orgCfg.MCPServer(b.Endpoint.ConnectorID)
 	if !ok || !srv.Enabled {
@@ -884,8 +974,13 @@ func (c *ControlPlane) SigningKey(_ context.Context, b Binding) ([]byte, error) 
 // Organizations returns the sorted union of orgs currently in tenant config
 // and orgs recorded in durable Redis trigger state, ensuring delivery workers
 // still visit orgs with queued jobs even after connection or org revocation.
+// It names none until the settings are loaded: an attempt before that would
+// use up a time at which a waiting event is sent.
 func (c *ControlPlane) Organizations(ctx context.Context) ([]string, error) {
 	if c == nil || c.tenants == nil || c.index == nil {
+		return nil, unavailable
+	}
+	if loaded, _ := c.tenantsLoaded(); !loaded {
 		return nil, unavailable
 	}
 	persisted, err := c.index.ListOrgs(ctx)

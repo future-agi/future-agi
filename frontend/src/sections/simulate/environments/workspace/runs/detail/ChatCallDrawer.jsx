@@ -12,6 +12,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
+import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { ShareDialog } from "src/components/share-dialog";
 import {
@@ -50,11 +51,8 @@ import {
 import TrialChangesPanel, { TrialChangesSkeleton } from "./TrialChangesPanel";
 import { SideNote } from "./SimulatorNote";
 import { sideNoteOf } from "./sideNotes";
-import {
-  TRIAL_CHANGES_COPY,
-  TRIAL_UNDER_WAY,
-  hasSharedRecords,
-} from "./trialChanges.constants";
+import { TRIAL_CHANGES_COPY, hasSharedRecords } from "./trialChanges.constants";
+import { TRIAL_UNDER_WAY } from "src/api/simulate-environments/runLifecycle";
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
@@ -373,6 +371,9 @@ export default function ChatCallDrawer({
         >
           <IconButton
             size="small"
+            aria-label={
+              hasVisualReplay ? "Copy trial id" : "Copy conversation id"
+            }
             onClick={() => navigator.clipboard?.writeText(task.id)}
           >
             <Iconify
@@ -518,7 +519,11 @@ export default function ChatCallDrawer({
               </Typography>
             ) : null}
             {artifact === "workers" ? null : showVisualReplay ? (
-              <VisualReplayPane visualEvidence={visualEvidence} turns={turns} />
+              <VisualReplayPane
+                key={`${task.id}:${attempt ?? "latest"}`}
+                visualEvidence={visualEvidence}
+                turns={turns}
+              />
             ) : showLogs ? (
               <AgentLogsPane
                 trialLog={trialLog}
@@ -709,6 +714,12 @@ export default function ChatCallDrawer({
                           ? ` (${Math.round(r.score * 100)})`
                           : ""}
                       </Typography>
+                      {!r.removed && (r.required || r.optional) && (
+                        <EvalRequirementBadge
+                          required={r.required}
+                          tip={REQUIRED_EVAL_COPY.tip}
+                        />
+                      )}
                       {r.removed && <RemovedChip />}
                     </Stack>
                     {r.reason && (

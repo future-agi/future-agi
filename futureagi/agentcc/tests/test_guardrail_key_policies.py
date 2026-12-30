@@ -327,3 +327,77 @@ def test_global_to_key_transition_removes_global_checks(auth_client, organizatio
     guardrails = _build_payload(str(organization.id), config)["guardrails"]
     assert guardrails["checks"] == {}
     assert guardrails["key_policies"][0]["key_ids"] == [api_key.gateway_key_id]
+
+
+def test_a_save_reads_two_columns_of_the_keys(auth_client, organization):
+    """An organization can have thousands of keys, and each save reads them all."""
+    first, second = key(organization), key(organization)
+    revoked = key(organization, status=AgentccAPIKey.REVOKED)
+    unsynced = key(organization)
+    AgentccAPIKey.no_workspace_objects.filter(id=unsynced.id).update(gateway_key_id="")
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="two-keys",
+        scope="key",
+        mode="monitor",
+        runs_on_gateway=True,
+        applied_keys=[
+            str(second.id),
+            str(revoked.id),
+            str(unsynced.id),
+            "invalid",
+            str(first.id),
+            str(second.id).upper(),
+        ],
+        checks=[{"name": "pii-detection", "action": "warn"}],
+    )
+    AgentccOrgConfig.no_workspace_objects.create(organization=organization)
+
+    def save(provider):
+        with (
+            patch(
+                "agentcc.services.gateway_client.GatewayClient.set_org_config",
+                return_value={"applied": True},
+            ) as push,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = auth_client.post(
+                "/agentcc/gateways/default/update-config/",
+                {"model_map": {"alias": provider}},
+                format="json",
+            )
+        assert response.status_code == 200, response.json()
+        return push.call_args.args[1], [q["sql"] for q in queries]
+
+    pushed, few = save("openai")
+    assert pushed["guardrails"]["key_policies"] == [
+        {
+            "id": str(policy.id),
+            "name": "two-keys",
+            "mode": "monitor",
+            "priority": policy.priority,
+            "key_ids": [second.gateway_key_id, first.gateway_key_id],
+            "checks": {
+                "pii-detection": {
+                    "enabled": True,
+                    "action": "warn",
+                    "confidence_threshold": 0.8,
+                    "config": {},
+                }
+            },
+        }
+    ]
+
+    AgentccAPIKey.no_workspace_objects.bulk_create(
+        AgentccAPIKey(organization=organization, gateway_key_id=f"gk-{n}", name=f"k{n}")
+        for n in range(50)
+    )
+    again, many = save("anthropic")
+    assert again["guardrails"] == pushed["guardrails"]
+    assert len(many) == len(few)
+    # One read to validate the config and one to push it.
+    reads = [sql for sql in many if 'FROM "agentcc_api_key"' in sql]
+    assert len(reads) == 2
+    for sql in reads:
+        columns = sql.removeprefix("SELECT ").split(" FROM ")[0].split(", ")
+        assert len(columns) == 2, sql

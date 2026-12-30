@@ -72,6 +72,9 @@ const state = vi.hoisted(() => ({
   modeConfirmed: true,
   snackbars: [],
 }));
+vi.mock("../../custom-properties/hooks/useCustomProperties", () => ({
+  useCustomProperties: () => ({ data: [] }),
+}));
 
 vi.mock(
   "ag-grid-react",
@@ -94,6 +97,7 @@ vi.mock("../hooks/useApiKeys", () => ({
     error: state.error,
     refetch: state.refetch,
   }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((k) => k.id === id) || null,
     isLoading: false,
@@ -186,7 +190,10 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceRole: null }),
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
 }));
 vi.mock("src/sections/settings/BillingV2/useCentralBilling", () => ({
   useCentralBilling: ({ enabled } = {}) => ({
@@ -784,13 +791,13 @@ describe("API keys page", () => {
   );
 
   it.each([
-    ["Unknown", "org-a", true],
-    ["Viewer", "org-a", true],
-    ["Member", null, true],
-    ["Member", "org-a", false],
+    ["Unknown", "org-a", true, true],
+    ["Viewer", "org-a", true, false],
+    ["Member", null, true, false],
+    ["Member", "org-a", false, true],
   ])(
     "does not open for unavailable membership %s/%s/%s",
-    async (role, org, ready) => {
+    async (role, org, ready, keepsLink) => {
       state.role = role;
       state.organizationId = org;
       state.organizationReady = ready;
@@ -800,14 +807,14 @@ describe("API keys page", () => {
       ).toBeNull();
       expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
       expect(state.create).not.toHaveBeenCalled();
-      if (ready) {
+      if (keepsLink) {
+        expect(screen.getByTestId("where")).toHaveTextContent("?create=1");
+      } else {
         await waitFor(() =>
           expect(screen.getByTestId("where")).toHaveTextContent(
             /^\/dashboard\/gateway\/keys$/,
           ),
         );
-      } else {
-        expect(screen.getByTestId("where")).toHaveTextContent("?create=1");
       }
     },
   );
@@ -831,11 +838,11 @@ describe("API keys page", () => {
   });
 });
 
-describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
+describe("Member personal-key lifecycle", () => {
   it.each(["row", "drawer"])(
     "revokes its own key from the %s without edit/sync authority",
     async (entry) => {
-      state.role = role;
+      state.role = "Member";
       state.keys[0].user = state.userId;
       // Editable contact labels are deliberately unrelated to ownership.
       state.keys[0].owner = "Someone else's contact label";
@@ -878,7 +885,33 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
       expect(state.rotate).not.toHaveBeenCalled();
     },
   );
+});
 
+describe("Viewer personal-key lifecycle", () => {
+  it("keeps own key read-only in both the row and drawer", async () => {
+    state.role = "Viewer";
+    state.keys[0].user = state.userId;
+    state.keys[0].owner = "Someone else's contact label";
+    const user = userEvent.setup();
+    renderPage();
+    expectAdminOnly(screen.getByRole("button", { name: /Sync/ }));
+    expect(
+      within(rowFor("support-bot")).getByRole("button", {
+        name: /Actions for/,
+      }),
+    ).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "View details for support-bot" }),
+    );
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate secret" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeDisabled();
+    expect(state.revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
   it.each(["peer", "unknown", "foreign-org"])(
     "refuses %s ownership even when the contact label matches",
     async (kind) => {
@@ -1273,10 +1306,6 @@ describe("first request from a fresh key", () => {
   it.each([
     ["provider excluded", { allowedProviders: ["missing"] }],
     ["model excluded", { allowedModels: ["not-configured"] }],
-    [
-      "bare model is not a grant for the qualified request",
-      { allowedModels: ["model-b"] },
-    ],
     ["malformed model restriction", { allowedModels: "team/model-b" }],
   ])("offers discovery, not a ready call, for %s", async (_, restriction) => {
     Object.assign(state.createResult, restriction);
@@ -1292,6 +1321,27 @@ describe("first request from a fresh key", () => {
     expect(
       within(reveal).getByRole("link", { name: "Discover models" }),
     ).toHaveAttribute("href", "/dashboard/gateway/models");
+    expect(state.create).toHaveBeenCalledTimes(1);
+  });
+
+  // The gateway takes the two names for separate grants, and compares exactly.
+  it("sends a bare model that is granted, never the qualified one, which is not", async () => {
+    state.createResult.allowedModels = ["model-b"];
+    const user = userEvent.setup();
+    renderPage();
+    const reveal = await createFresh(user);
+    const select = within(reveal).getByRole("combobox", {
+      name: "Model for first request",
+    });
+    expect(await modelOptionValues(user, select)).toEqual(["", "model-b"]);
+    await chooseModel(user, select, "model-b");
+    await user.click(within(reveal).getByRole("tab", { name: "TypeScript" }));
+    await user.click(
+      within(reveal).getByRole("button", { name: "Copy TypeScript request" }),
+    );
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain('model: "model-b"');
+    expect(copied).not.toContain("team/model-b");
     expect(state.create).toHaveBeenCalledTimes(1);
   });
 

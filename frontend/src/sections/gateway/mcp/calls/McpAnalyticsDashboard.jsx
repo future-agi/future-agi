@@ -34,7 +34,12 @@ import {
   formatCompactNumber,
   useMcpAnalytics,
 } from "./mcpAnalyticsData";
+import { HELD_FOR_APPROVAL } from "./toolCalls";
 import { PageLink } from "../../components/frame";
+import { READ_TIMEOUT_CODE } from "../../analytics/analyticsPageError";
+import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
+import { OWN_CALLS_ONLY } from "./toolCalls";
 
 const NUM = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -150,7 +155,7 @@ function ScopePill({ scope }) {
 
 ScopePill.propTypes = { scope: PropTypes.string };
 
-function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
+function ByConnectorTable({ apps, range, scope, callLog, onViewCallLogs }) {
   return (
     <TableContainer
       sx={{ overflowX: "auto" }}
@@ -166,13 +171,13 @@ function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
             <TableCell align="right">p50</TableCell>
             <TableCell align="right">Guardrail blocks</TableCell>
             <TableCell align="right">Errors</TableCell>
-            <TableCell align="right">Call logs</TableCell>
+            {callLog && <TableCell align="right">Call logs</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
           {apps.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8}>
+              <TableCell colSpan={callLog ? 8 : 7}>
                 <Typography
                   typography="s2"
                   color="text.secondary"
@@ -253,20 +258,22 @@ function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
                   <TableCell align="right" sx={NUM}>
                     {Number(app.errors || 0).toLocaleString()}
                   </TableCell>
-                  <TableCell align="right">
-                    <PageLink
-                      to={href}
-                      onClick={(event) => {
-                        if (onViewCallLogs) {
-                          event.preventDefault();
-                          onViewCallLogs(target);
-                        }
-                      }}
-                      data-testid={`mcp-analytics-view-logs-connector-${id}`}
-                    >
-                      View call logs
-                    </PageLink>
-                  </TableCell>
+                  {callLog && (
+                    <TableCell align="right">
+                      <PageLink
+                        to={href}
+                        onClick={(event) => {
+                          if (onViewCallLogs) {
+                            event.preventDefault();
+                            onViewCallLogs(target);
+                          }
+                        }}
+                        data-testid={`mcp-analytics-view-logs-connector-${id}`}
+                      >
+                        View call logs
+                      </PageLink>
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })
@@ -281,6 +288,7 @@ ByConnectorTable.propTypes = {
   apps: PropTypes.arrayOf(PropTypes.object).isRequired,
   range: PropTypes.string,
   scope: PropTypes.string,
+  callLog: PropTypes.bool,
   onViewCallLogs: PropTypes.func,
 };
 
@@ -290,6 +298,7 @@ function ActorAttributionTable({
   connectorId,
   range,
   scope,
+  callLog,
   onViewCallLogs,
 }) {
   const labelHeader = kind === "user" ? "User" : "API key";
@@ -309,13 +318,13 @@ function ActorAttributionTable({
             <TableCell align="right">Guardrail blocks</TableCell>
             <TableCell>Top connector / tool</TableCell>
             <TableCell>Last called</TableCell>
-            <TableCell align="right">Call logs</TableCell>
+            {callLog && <TableCell align="right">Call logs</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8}>
+              <TableCell colSpan={callLog ? 8 : 7}>
                 <Typography
                   typography="s2"
                   color="text.secondary"
@@ -410,20 +419,22 @@ function ActorAttributionTable({
                       {formatTimestamp(row.last_called_at || row.last_used_at)}
                     </Typography>
                   </TableCell>
-                  <TableCell align="right">
-                    <PageLink
-                      to={href}
-                      onClick={(event) => {
-                        if (onViewCallLogs) {
-                          event.preventDefault();
-                          onViewCallLogs(filterTarget);
-                        }
-                      }}
-                      data-testid={`mcp-analytics-view-logs-${kind}-${id}`}
-                    >
-                      View call logs
-                    </PageLink>
-                  </TableCell>
+                  {callLog && (
+                    <TableCell align="right">
+                      <PageLink
+                        to={href}
+                        onClick={(event) => {
+                          if (onViewCallLogs) {
+                            event.preventDefault();
+                            onViewCallLogs(filterTarget);
+                          }
+                        }}
+                        data-testid={`mcp-analytics-view-logs-${kind}-${id}`}
+                      >
+                        View call logs
+                      </PageLink>
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })
@@ -440,10 +451,11 @@ ActorAttributionTable.propTypes = {
   connectorId: PropTypes.string,
   range: PropTypes.string,
   scope: PropTypes.string,
+  callLog: PropTypes.bool,
   onViewCallLogs: PropTypes.func,
 };
 
-function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
+function RecentCallsTable({ calls, range, scope, callLog, onViewCallLogs }) {
   return (
     <TableContainer
       sx={{ overflowX: "auto" }}
@@ -458,13 +470,13 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
             <TableCell>User / key</TableCell>
             <TableCell>Outcome</TableCell>
             <TableCell align="right">Latency</TableCell>
-            <TableCell align="right">Call logs</TableCell>
+            {callLog && <TableCell align="right">Call logs</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
           {calls.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={7}>
+              <TableCell colSpan={callLog ? 7 : 6}>
                 <Typography
                   typography="s2"
                   color="text.secondary"
@@ -479,6 +491,10 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
               const id = call.id || String(idx);
               const callStatus = call.outcome || call.status || "unknown";
               const isOk = callStatus === "success" || callStatus === "ok";
+              const failedTone =
+                callStatus === HELD_FOR_APPROVAL.value
+                  ? HELD_FOR_APPROVAL.tone
+                  : "error";
               const target = {
                 connectorId: call.connector_id || call.server_id || undefined,
                 callId: call.id || undefined,
@@ -524,7 +540,7 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
                   </TableCell>
                   <TableCell>
                     <GatewayStatusChip
-                      tone={isOk ? "healthy" : "error"}
+                      tone={isOk ? "healthy" : failedTone}
                       label={
                         isOk
                           ? "Success"
@@ -538,20 +554,22 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
                       ? `${Math.round(Number(call.latency_ms))} ms`
                       : "—"}
                   </TableCell>
-                  <TableCell align="right">
-                    <PageLink
-                      to={href}
-                      onClick={(event) => {
-                        if (onViewCallLogs) {
-                          event.preventDefault();
-                          onViewCallLogs(target);
-                        }
-                      }}
-                      data-testid={`mcp-analytics-recent-view-${id}`}
-                    >
-                      View call logs
-                    </PageLink>
-                  </TableCell>
+                  {callLog && (
+                    <TableCell align="right">
+                      <PageLink
+                        to={href}
+                        onClick={(event) => {
+                          if (onViewCallLogs) {
+                            event.preventDefault();
+                            onViewCallLogs(target);
+                          }
+                        }}
+                        data-testid={`mcp-analytics-recent-view-${id}`}
+                      >
+                        View call logs
+                      </PageLink>
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })
@@ -566,6 +584,7 @@ RecentCallsTable.propTypes = {
   calls: PropTypes.arrayOf(PropTypes.object).isRequired,
   range: PropTypes.string,
   scope: PropTypes.string,
+  callLog: PropTypes.bool,
   onViewCallLogs: PropTypes.func,
 };
 
@@ -576,6 +595,9 @@ export default function McpAnalyticsDashboard({
   onViewCallLogs,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  // The deployment can have the Call log off; then no link may lead to it.
+  const { explorer: callLog } = useMCPToolCallFeatures(gatewayId);
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const validRangeIds = useMemo(
     () => new Set(MCP_ANALYTICS_RANGES.map((r) => r.id)),
     [],
@@ -670,10 +692,8 @@ export default function McpAnalyticsDashboard({
     );
   };
 
-  const { data, isLoading, isError, isFetching, refetch } = useMcpAnalytics(
-    gatewayId,
-    { range, scope, connectorId },
-  );
+  const { data, isLoading, isError, error, isFetching, refetch } =
+    useMcpAnalytics(gatewayId, { range, scope, connectorId });
   const { data: allAppsData } = useMcpAnalytics(gatewayId, {
     range,
     scope,
@@ -771,29 +791,31 @@ export default function McpAnalyticsDashboard({
           >
             Refresh
           </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            component={RouterLink}
-            href={buildMcpCallLogsHref({
-              connectorId: connectorId || undefined,
-              range,
-              scope,
-            })}
-            onClick={(event) => {
-              if (onViewCallLogs) {
-                event.preventDefault();
-                onViewCallLogs({
-                  connectorId: connectorId || undefined,
-                  range,
-                  scope,
-                });
-              }
-            }}
-            data-testid="mcp-analytics-open-call-log-btn"
-          >
-            Open call log
-          </Button>
+          {callLog && (
+            <Button
+              size="small"
+              variant="outlined"
+              component={RouterLink}
+              href={buildMcpCallLogsHref({
+                connectorId: connectorId || undefined,
+                range,
+                scope,
+              })}
+              onClick={(event) => {
+                if (onViewCallLogs) {
+                  event.preventDefault();
+                  onViewCallLogs({
+                    connectorId: connectorId || undefined,
+                    range,
+                    scope,
+                  });
+                }
+              }}
+              data-testid="mcp-analytics-open-call-log-btn"
+            >
+              Open call log
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -813,8 +835,9 @@ export default function McpAnalyticsDashboard({
             </Button>
           }
         >
-          MCP analytics could not be loaded. Check your gateway connection and
-          try again.
+          {error?.code === READ_TIMEOUT_CODE
+            ? error.detail
+            : "MCP analytics could not be loaded. Check your gateway connection and try again."}
         </Alert>
       )}
 
@@ -840,9 +863,11 @@ export default function McpAnalyticsDashboard({
                 icon="mcp"
                 title="No MCP tool calls in this window"
                 description={
-                  connectorId
-                    ? "No tool calls have been recorded for this connector in the selected range."
-                    : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."
+                  readsAllCalls
+                    ? connectorId
+                      ? "No tool calls have been recorded for this connector in the selected range."
+                      : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."
+                    : `No tool call is recorded for you in the selected range. ${OWN_CALLS_ONLY}`
                 }
                 actionLabel={connectorId ? "Show all connectors" : undefined}
                 onAction={
@@ -894,6 +919,7 @@ export default function McpAnalyticsDashboard({
                   apps={data.apps || []}
                   range={range}
                   scope={scope}
+                  callLog={callLog}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -904,6 +930,7 @@ export default function McpAnalyticsDashboard({
                   connectorId={connectorId}
                   range={range}
                   scope={scope}
+                  callLog={callLog}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -914,6 +941,7 @@ export default function McpAnalyticsDashboard({
                   connectorId={connectorId}
                   range={range}
                   scope={scope}
+                  callLog={callLog}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -922,6 +950,7 @@ export default function McpAnalyticsDashboard({
                   calls={data.recent_calls || []}
                   range={range}
                   scope={scope}
+                  callLog={callLog}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}

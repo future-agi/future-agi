@@ -1108,3 +1108,34 @@ async def test_prepare_call_rejects_unsupported_sip_provider(
     assert result.error is not None
     assert "eleven_labs" in result.error
     assert result.is_outbound is True
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_rerun_meters_its_own_recording(call_execution):
+    """A rerun reuses the call execution for a new provider call and stores
+    another recording: another event id. A retry of either gives its id again."""
+    service = BlandService(api_key=_KEY)
+    ids = []
+    for call_id in ("run-1", "run-1", "run-2"):
+        call_execution.provider_call_data = {
+            "bland": {
+                "call_id": call_id,
+                "recording_url": "https://bland.example/rec.mp3",
+            }
+        }
+        await call_execution.asave(update_fields=["provider_call_data"])
+        with (
+            patch(
+                "simulate.temporal.utils.async_storage."
+                "convert_audio_url_to_s3_async_with_size",
+                new=AsyncMock(return_value=("https://s3.example/rec.mp3", 4096)),
+            ),
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+        ):
+            await service.extract_and_persist_recordings(str(call_execution.id))
+        ids.append([call.args[0].event_id for call in mock_emit.call_args_list])
+
+    first, again, rerun = ids
+    assert first == again
+    assert len(first) == 1
+    assert len({*first, *rerun}) == 2

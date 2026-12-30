@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
@@ -68,6 +69,15 @@ func mcpGuardConfig(m config.MCPConfig) map[string]interface{} {
 	}
 }
 
+// longestMCPCall is how long an MCP call may last while its answer waits for memory: as
+// any request, and no longer than the server writes to its client. 0: no limit.
+func longestMCPCall(c config.ServerConfig) time.Duration {
+	if c.WriteTimeout > 0 && c.MaxRequestTimeout > 0 {
+		return min(c.MaxRequestTimeout, c.WriteTimeout)
+	}
+	return max(c.MaxRequestTimeout, c.WriteTimeout)
+}
+
 // registerMCPRoutes builds the MCP server from cfg.MCP and registers its
 // routes: POST, GET and DELETE on the endpoint, the five /-/mcp/* admin
 // routes, then each MCP route file in mcpRouteStubs order. It does nothing
@@ -78,10 +88,14 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		return
 	}
 	endpoint := mcpEndpoint(cfg)
+	long, longOfOrg := cfg.Server.LongToolCalls()
 	mcpCfg := mcp.ServerConfig{
 		VirtualServersEnabled: cfg.MCP.VirtualServersEnabled,
 		MaxAgentDepth:         cfg.MCP.MaxAgentDepth,
 		ToolCallTimeout:       cfg.MCP.ToolCallTimeout,
+		LongCalls:             long,
+		LongCallsOfOrg:        longOfOrg,
+		MaxRequestTimeout:     longestMCPCall(cfg.Server),
 		SessionTTL:            cfg.MCP.SessionTTL,
 		Separator:             cfg.MCP.Separator,
 	}

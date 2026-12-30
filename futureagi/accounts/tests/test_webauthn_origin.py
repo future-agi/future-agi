@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.test import override_settings
 
 from accounts.services import webauthn_service
+from accounts.tests.test_webauthn_input import credential_envelope
 from tfc.settings import settings as settings_module
 
 
@@ -110,7 +111,10 @@ class TestWebAuthnOriginResolution:
         rf = APIRequestFactory()
         req = rf.post(
             "/accounts/passkeys/register/verify/",
-            {"credential": {"id": "c1"}, "name": "Laptop"},
+            {
+                "credential": credential_envelope(registration=True),
+                "name": "Laptop",
+            },
             format="json",
         )
         force_authenticate(req, user=user)
@@ -119,6 +123,10 @@ class TestWebAuthnOriginResolution:
             patch(
                 "accounts.views.webauthn_views.cache.get",
                 return_value=b"challenge",
+            ),
+            patch(
+                "accounts.views.webauthn_views.cache.delete",
+                return_value=True,
             ),
             patch(
                 "accounts.views.webauthn_views.verify_registration",

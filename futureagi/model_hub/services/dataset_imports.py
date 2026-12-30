@@ -5,13 +5,14 @@ import importlib.util
 import json
 import math
 import re
-from datetime import timedelta
+from datetime import UTC, timedelta
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
+from django.conf import settings
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import (
     APIException,
@@ -279,16 +280,23 @@ def trace_rows(request, project, source):
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.dataset_sources import preview_sources
     from tracer.tasks.dataset import _export_span_field_value
-    from tracer.views.dataset import _root_span_ids_for_trace_ids
+    from tracer.views.dataset import (
+        SelectionReadTooSlow,
+        _root_span_ids_for_trace_ids,
+    )
 
     if source.get("trace_ids"):
         try:
             ids = _root_span_ids_for_trace_ids(request, source["trace_ids"], project.id)
+        except SelectionReadTooSlow as exc:
+            raise ValidationError(str(exc)) from None
         except ValueError:
             raise NotFound("Traces not found") from None
     else:
         preview = preview_sources(
-            project, {"source_kind": "traces", "failures_only": False}, request=request
+            project,
+            {"source_kind": "traces", "failures_only": False, **_window_of(source)},
+            request=request,
         )
         if preview["limited"] or len(preview["items"]) > 100:
             raise ValidationError("Select at most 100 traces per batch.")
@@ -327,6 +335,12 @@ def _plain_id(value):
     return None if value in (None, "") else str(value)
 
 
+def _window_of(source):
+    """The window an unpinned source reads, as preview_sources takes it
+    (the newest 7 days without one)."""
+    return {"window": source["window"]} if source.get("window") else {}
+
+
 def _check_payload(spans):
     size = sum(
         len(str(span.get(field) or "").encode())
@@ -353,7 +367,7 @@ def session_rows(request, project, source):
     else:
         preview = preview_sources(
             project,
-            {"source_kind": "sessions", "failures_only": False},
+            {"source_kind": "sessions", "failures_only": False, **_window_of(source)},
             request=request,
         )
         if preview["limited"]:
@@ -406,6 +420,13 @@ def _session_export(project, ids):
             raise ValidationError("Session turns are unavailable. Nothing was read.")
         _check_payload(spans.values())
         aggregates = reader.aggregate_by_session_ids(ids, project_id=project_id)
+        askers, aliases = reader.resolve_ids("trace_session_id_remap", ids)
+    # Every id a session's spans are stored under: a merged session has several.
+    stored: dict[str, list[str]] = {}
+    for survivor, asked in askers.items():
+        raw_ids = sorted(raw for raw, kept in aliases.items() if kept == survivor)
+        for sid in asked:
+            stored[sid] = raw_ids
     users = resolve_user_ids(
         {
             str(r.end_user_id)
@@ -437,6 +458,12 @@ def _session_export(project, ids):
                 "session_id": str(
                     (sent.get(sid) or {}).get("external_session_id") or sid
                 ),
+                # The session's own id first: the one recorded and deduped on.
+                "source_session_ids": list(dict.fromkeys([sid, *stored.get(sid, [])])),
+                # Every trace the row holds: a later trace import skips them.
+                "source_trace_ids": list(
+                    dict.fromkeys(str(root.trace_id) for root in roots)
+                ),
                 "user_id": users.get(user) if user else None,
                 "metrics": aggregates.get(sid, {}),
                 "turns": turns,
@@ -463,13 +490,100 @@ def _session_value(values, column, expected):
     return values.get(field) if field in SESSION_FIELDS else None
 
 
-# Provenance metadata recorded per production row and matched on dedupe.
+# ---- one deduplication rule for production sources --------------------------------
+#
+# Every import of an Observe session or trace names its source in the row's
+# metadata, whichever route wrote the row (this service, or the Observe routes
+# in tracer.views.dataset):
+#
+#   source_session_id   the session's own id. Rows Add rows wrote before
+#                       TH-16381 hold the id the trace sent instead.
+#   source_trace_id     the trace of a row that holds one trace.
+#   source_trace_ids    every trace of a row that holds a whole session.
+#
+# A dataset already holds
+#
+#   a session  when a row names it, under any id the session has;
+#   a trace    when a row names it, or when a whole-session row written before
+#              source_trace_ids existed names its session.
+#
+# held_sources() reads that; skip_duplicates() and the Observe bulk import
+# (tracer.services.dataset_bulk) both ask it, so no route adds what another
+# already added.
 DEDUPE_FIELDS = {"source_session_id": "session_id", "source_trace_id": "trace_id"}
 SOURCE_ID_FIELDS = ("session_id", "trace_id")
+SOURCE_ID_LISTS = ("source_session_ids", "source_trace_ids")
+
+
+class HeldSources(NamedTuple):
+    """The sessions and traces a dataset's rows name as their source."""
+
+    sessions: frozenset[str]
+    traces: frozenset[str]
+    # Sessions held by a row that lists no traces: all of their traces count.
+    whole_sessions: frozenset[str]
+
+    def holds_session(self, ids):
+        return any(value in self.sessions for value in ids)
+
+    def holds_trace(self, trace_id, session_id=None):
+        return trace_id in self.traces or (
+            session_id is not None and session_id in self.whole_sessions
+        )
+
+
+NOTHING_HELD = HeldSources(frozenset(), frozenset(), frozenset())
+
+
+def held_sources(dataset, *, session_ids=(), trace_ids=()):
+    """Which of these sessions and traces ``dataset`` already holds (the rule
+    above). Pass a trace's session id along with it: an older whole-session
+    row is found by that."""
+    sessions = sorted({str(value) for value in session_ids if value})
+    traces = sorted({str(value) for value in trace_ids if value})
+    if dataset is None or not (sessions or traces):
+        return NOTHING_HELD
+    named = Q()
+    if sessions:
+        named |= Q(metadata__source_session_id__in=sessions)
+    if traces:
+        named |= Q(metadata__source_trace_id__in=traces)
+        # A whole-session row lists its traces. It is found by them too: a
+        # merged session's trace may carry another id than the row recorded.
+        named |= Q(metadata__source_trace_ids__has_any_keys=traces)
+    held_sessions: set[str] = set()
+    held_traces: set[str] = set()
+    whole: set[str] = set()
+    for metadata in (
+        Row.no_workspace_objects.filter(named, dataset=dataset, deleted=False)
+        .values_list("metadata", flat=True)
+        .iterator()
+    ):
+        if not isinstance(metadata, dict):
+            continue
+        session_id = _plain_id(metadata.get("source_session_id"))
+        trace_id = _plain_id(metadata.get("source_trace_id"))
+        listed = metadata.get("source_trace_ids")
+        context = metadata.get("source_context")
+        if isinstance(context, dict) and context.get("kind") == "span":
+            # One span of a trace is neither the trace nor its session.
+            continue
+        if session_id:
+            held_sessions.add(session_id)
+        if trace_id:
+            held_traces.add(trace_id)
+        elif isinstance(listed, list):
+            held_traces.update(str(value) for value in listed if value)
+        elif session_id:
+            whole.add(session_id)
+    return HeldSources(
+        frozenset(held_sessions), frozenset(held_traces), frozenset(whole)
+    )
 
 
 def source_items(raw_rows, mapped_rows, kind):
-    """Preview items; a session or trace row also carries its session_id / trace_id."""
+    """Preview items; a session or trace row also carries its session_id / trace_id,
+    and a session row the ids its spans are stored under and its traces."""
     items = []
     for index, (raw, cells) in enumerate(zip(raw_rows, mapped_rows, strict=True)):
         item = {"temp_id": str(index), "status": "new", "cells": cells}
@@ -478,6 +592,10 @@ def source_items(raw_rows, mapped_rows, kind):
                 value = _plain_id(raw.get(field))
                 if value:
                     item[field] = value
+            if kind == "sessions":
+                for field in SOURCE_ID_LISTS:
+                    if raw.get(field):
+                        item[field] = [str(value) for value in raw[field]]
         items.append(item)
     return items
 
@@ -487,37 +605,51 @@ def source_metadata(item):
     metadata: dict[str, Any] = {
         f"source_{field}": item[field] for field in SOURCE_ID_FIELDS if item.get(field)
     }
+    if item.get("source_session_ids"):
+        # The session's own id, as a new dataset from Observe records it; the
+        # id the trace sent stays in the session_id cell.
+        metadata["source_session_id"] = item["source_session_ids"][0]
+    if item.get("source_trace_ids"):
+        metadata["source_trace_ids"] = list(item["source_trace_ids"])
     if metadata:
         # No user metadata: keeps provenance out of the row's user fields.
         metadata["metadata"] = {}
     return metadata
 
 
+def _session_ids_of(item):
+    """Every id a row may hold the item's session under: its own ids, and the
+    id the trace sent (an import before TH-16381 recorded that one)."""
+    ids = [item.get("session_id"), *(item.get("source_session_ids") or [])]
+    return [value for value in ids if value]
+
+
 def skip_duplicates(dataset, items, dedupe):
     """(kept, skipped): drop items whose session / trace the dataset already holds,
-    or that repeat one earlier in the batch."""
+    whichever import added it, or that repeat one earlier in the batch."""
     field = DEDUPE_FIELDS.get(dedupe)
     if field is None:
         return list(items), []
-    wanted = {item[field] for item in items if item.get(field)}
-    existing: set[str] = set()
-    if wanted and dataset is not None:
-        existing = {
-            str(value)
-            for value in Row.no_workspace_objects.filter(
-                dataset=dataset,
-                deleted=False,
-                **{f"metadata__{dedupe}__in": sorted(wanted)},
-            ).values_list(f"metadata__{dedupe}", flat=True)
-        }
+    by_session = field == "session_id"
+    held = held_sources(
+        dataset,
+        session_ids=[value for item in items for value in _session_ids_of(item)],
+        trace_ids=[] if by_session else [item.get("trace_id") for item in items],
+    )
     kept, skipped, seen = [], [], set()
     for item in items:
-        value = item.get(field)
-        if value and (value in existing or value in seen):
-            skipped.append({"temp_id": item["temp_id"], field: value})
+        if by_session:
+            ids = _session_ids_of(item)
+            duplicate = held.holds_session(ids)
+        else:
+            ids = [item["trace_id"]] if item.get("trace_id") else []
+            duplicate = bool(ids) and held.holds_trace(
+                ids[0], (item.get("source_session_ids") or [item.get("session_id")])[0]
+            )
+        if duplicate or any(value in seen for value in ids):
+            skipped.append({"temp_id": item["temp_id"], field: item.get(field)})
             continue
-        if value:
-            seen.add(value)
+        seen.update(ids)
         kept.append(item)
     return kept, skipped
 
@@ -617,6 +749,9 @@ def map_rows(rows, columns, data):
 
 BASIS = ["description", "rows", "all", "kb"]
 MATCH_MAX_ITEMS = 5000
+# Roots per content read: their span and trace ids are part of the statement text,
+# which ClickHouse limits in size.
+MATCH_READ_BATCH = 1000
 MATCH_MAX_ROWS = 10000
 MATCH_LISTED = 50
 MATCH_WINDOWS = {
@@ -638,64 +773,125 @@ def _condition_holds(condition, metadata):
     return wanted in found
 
 
-def trace_match_items(request, project, source):
-    """The root span of each trace the source selects: id, input, metadata, session.
+def _utc(value):
+    """ClickHouse hands back UTC datetimes without a timezone."""
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
-    One bounded read of the project's own spans; a source that selects more than
-    MATCH_MAX_ITEMS traces is refused, never cut short."""
-    from tracer.services.clickhouse.v2 import get_reader
+
+def trace_match_items(request, project, source, *, sides=("input", "output")):
+    """The root span of each trace the source selects: ids, metadata, session and
+    the ``sides`` of its content the caller uses.
+
+    The project's own roots are listed by id first and only those spans are then
+    read, all within one wall. A source that selects more than MATCH_MAX_ITEMS
+    traces is refused, never cut short."""
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        is_read_budget_error,
+    )
+    from tracer.services.clickhouse.v2 import reader_with_server_cap
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        require_full_content,
+    )
 
     filters = source.get("filters") or {}
-    since = timezone.now() - MATCH_WINDOWS[filters.get("window", "7d")]
-    where = [
-        "project_id = %(project)s",
-        "org_id = %(org)s",
-        "parent_span_id = ''",
-        "is_deleted = 0",
-    ]
+    # These select the rows, so child spans are never grouped. An update can give
+    # a root a parent; the content read below sees that and drops it. The rest is
+    # checked on the newest version only: filtered earlier, a deleted or changed
+    # span would come back as an older version.
+    keys = ["project_id = %(project)s", "parent_span_id = ''"]
+    newest = ["root_deleted = 0", "root_org = toUUID(%(org)s)"]
     params: dict[str, Any] = {
         "project": str(project.id),
         "org": str(project.organization_id),
+        "limit": MATCH_MAX_ITEMS + 1,
     }
     if source.get("trace_ids"):
-        where.append("trace_id IN %(trace_ids)s")
+        keys.append("trace_id IN %(trace_ids)s")
         params["trace_ids"] = tuple(str(value) for value in source["trace_ids"])
     else:
-        where.append("start_time >= %(since)s")
-        params["since"] = since
+        since = timezone.now() - MATCH_WINDOWS[filters.get("window", "7d")]
+        params["since"] = since.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+        bound = "toDateTime64(%(since)s, 6, 'UTC')"
+        keys.append(f"toDate(start_time) >= toDate({bound})")
+        keys.append(f"toStartOfHour(start_time) >= toStartOfHour({bound})")
+        newest.append(f"root_start >= {bound}")
     if source.get("project_version"):
-        where.append("project_version_id = %(version)s")
+        newest.append("root_project_version = toUUID(%(version)s)")
         params["version"] = str(source["project_version"])
-    with get_reader() as reader:
-        rows = reader._client.query(
-            "SELECT id, trace_id, input, toJSONString(metadata), "
-            "toString(trace_session_id), start_time FROM spans FINAL WHERE "
-            + " AND ".join(where)
-            + " ORDER BY start_time, id LIMIT %(limit)s",
-            parameters={**params, "limit": MATCH_MAX_ITEMS + 1},
-        ).result_rows
-    if len(rows) > MATCH_MAX_ITEMS:
+    sql = (
+        "SELECT id, trace_id, toString(root_session), root_start FROM ("
+        " SELECT id, trace_id,"
+        # A tuple keeps a newest NULL: argMax skips NULL values themselves.
+        " argMax(tuple(trace_session_id), _version).1 AS root_session,"
+        " argMax(tuple(project_version_id), _version).1 AS root_project_version,"
+        " argMax(tuple(org_id), _version).1 AS root_org,"
+        " argMax(start_time, _version) AS root_start,"
+        " argMax(is_deleted, _version) AS root_deleted"
+        f" FROM spans WHERE {' AND '.join(keys)} GROUP BY trace_id, id"
+        f") WHERE {' AND '.join(newest)}"
+        " ORDER BY root_start, id LIMIT %(limit)s"
+    )
+    deadline = ReadDeadline.start(
+        getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
+    )
+    spans: dict[tuple[str, str], Any] = {}
+    try:
+        with reader_with_server_cap(deadline.remaining_ms()) as reader:
+            roots = reader._client.query(
+                sql,
+                parameters=params,
+                settings={"max_bytes_before_external_group_by": 512 * 1024 * 1024},
+            ).result_rows
+        if len(roots) > MATCH_MAX_ITEMS:
+            raise ValidationError(
+                f"More than {MATCH_MAX_ITEMS} traces match. Narrow the window or "
+                "the filters."
+            )
+        for start in range(0, len(roots), MATCH_READ_BATCH):
+            batch = roots[start : start + MATCH_READ_BATCH]
+            with reader_with_server_cap(deadline.remaining_ms()) as reader:
+                found = reader.list_by_ids(
+                    [str(root[0]) for root in batch],
+                    project_id=params["project"],
+                    org_id=params["org"],
+                    trace_ids=[str(root[1]) for root in batch],
+                    # Roots are in start order, so a batch spans few partitions.
+                    start_window=(_utc(batch[0][3]), _utc(batch[-1][3])),
+                    include_heavy=False,
+                    dedup_via_limit_by=True,
+                    columns=["id", "trace_id", "parent_span_id", "metadata", *sides],
+                )
+            require_full_content(found, consumer="dataset_trace_match", sides=sides)
+            for span in found:
+                spans[(str(span["trace_id"]), str(span["id"]))] = span
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
         raise ValidationError(
-            f"More than {MATCH_MAX_ITEMS} traces match. Narrow the window or the filters."
-        )
+            "The traces took too long to read. Narrow the window or select fewer "
+            "traces and try again."
+        ) from exc
     items = []
-    for span_id, trace_id, text, metadata, session_id, started in rows:
+    for span_id, trace_id, session_id, started in roots:
+        span = spans.get((str(trace_id), str(span_id)))
+        if span is None or span["parent_span_id"]:
+            continue  # Deleted since its id was read, or no longer a root.
         try:
-            metadata = json.loads(metadata) if metadata else {}
+            metadata = json.loads(span["metadata"]) if span["metadata"] else {}
         except ValueError:
             metadata = {}
         items.append(
             {
                 "trace_id": str(trace_id),
                 "span_id": str(span_id),
-                "input": text,
+                "input": span.get("input"),
+                "output": span.get("output"),
                 "metadata": metadata if isinstance(metadata, dict) else {},
                 "session_id": session_id
                 if session_id not in (None, "", "NULL")
                 else None,
-                "start_time": started.isoformat()
-                if hasattr(started, "isoformat")
-                else str(started),
+                "start_time": started.isoformat(),
             }
         )
     conditions = filters.get("conditions") or []
@@ -849,7 +1045,16 @@ def prepare_match_preview(request, dataset, project, data, source_record):
     wanted = data["match"].get("column")
     if wanted and wanted not in {c.name for c in columns}:
         raise ValidationError({"match": "The match column is not in the target."})
-    traces = trace_match_items(request, project, data["source"])
+    # Only the content the match rule or the mapping uses is read.
+    used = {rule["from"].get("field") for rule in data.get("mapping", [])}
+    if data["match"]["by"] == "input":
+        used.add("input")
+    traces = trace_match_items(
+        request,
+        project,
+        data["source"],
+        sides=tuple(side for side in ("input", "output") if side in used),
+    )
     items, summary = match_rows(dataset, columns, traces, data, project)
     job = DatasetImportJob.objects.create(
         dataset=dataset,
@@ -1053,7 +1258,14 @@ def prepare_new_target_preview(request, data):
 
 
 PRODUCTION_NEW_COLUMNS = {
-    "sessions": (("input", "text"), ("output", "text"), ("session_id", "text")),
+    # input / output are the first question and the last answer; conversation
+    # keeps every turn in between.
+    "sessions": (
+        ("input", "text"),
+        ("output", "text"),
+        ("session_id", "text"),
+        ("conversation", "json"),
+    ),
     "traces": (
         ("input", "text"),
         ("output", "text"),
@@ -1066,6 +1278,10 @@ PRODUCTION_NEW_COLUMNS = {
 def _production_new_target_preview(request, data, project, name):
     kind = data["source"]["kind"]
     spec = list(PRODUCTION_NEW_COLUMNS[kind])
+    if data.get("expected") == "production_output":
+        # The production output as the expected value needs a column to hold
+        # it; map_rows fills a column named "expected…" with it.
+        spec.append(("expected_output", "text"))
     v1 = {"name": name, "rows": 0, "note": f"Imported from production {kind}"}
     if data["estimate_only"]:
         v1["columns"] = len(spec)
@@ -1146,6 +1362,17 @@ def _admit_new_dataset(request, rows):
         entry.save()
 
 
+def _without_new_name(config):
+    """A new-dataset import without the dataset's name. Nothing a preview reads
+    depends on the name, so it may still change before the commit, which
+    checks it again."""
+    target = config.get("target") or {}
+    if "new" not in target:
+        return config
+    new = {k: v for k, v in target["new"].items() if k != "name"}
+    return {**config, "target": {**target, "new": new}}
+
+
 def commit_new_target(request, data):
     """Create the dataset and write the previewed rows into it in one transaction."""
     from model_hub.views.datasets.create.blank_grid import create_blank_grid
@@ -1174,7 +1401,7 @@ def commit_new_target(request, data):
             if k not in ("preview_id", "idempotency_key", "temp_ids", "edits")
         }
         preview_data["op"] = "preview"
-        if plain(preview_data) != job.config:
+        if _without_new_name(plain(preview_data)) != _without_new_name(job.config):
             raise ImportConflict()
         names = {name for name, _ in job.snapshot}
         selected = data.get("temp_ids", [item["temp_id"] for item in job.items])

@@ -37,6 +37,7 @@ from simulate.credential_validation import (
     is_valid_stored_credential_alias,
     usable_env_choices,
 )
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
@@ -51,8 +52,14 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
 from simulate.services.connected_agent_config import (
+    CHAT_TRANSPORTS,
+    PROCESS_NEEDS_CODE,
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
+    ChatTransportError,
     ConnectionFieldError,
+    chat_transport_config,
+    chat_transport_of,
+    is_chat_url,
     validate_connection,
 )
 from simulate.services.harness_build_overrides import (
@@ -75,6 +82,14 @@ from simulate.services.url_gym import (
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+# A chat endpoint's mapping: JSON structure, never a secret (`chat_transport_config`). A
+# process agent's command is never one: `validate_config` refuses the process transport.
+_CHAT_MAPPING_FIELDS = frozenset({"request_template", "sse", "frames"})
+# Every key `chat_transport_config` reads; the job forwards its checked copy of them.
+_CHAT_TRANSPORT_KEYS = frozenset(
+    {"transport", "request_template", "response_path", "sse", "frames", "session_path"}
+)
 
 HARNESS_OPERATION_KEY = openapi.Parameter(
     "Idempotency-Key",
@@ -644,6 +659,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                 f"{CHAT_CALL_TIMEOUT_KEY} must be a number of seconds above 0 and at most "
                 f"{MAX_CHAT_CALL_TIMEOUT_SECONDS}"
             )
+        if chat_transport_of(value) == "process":
+            # Before the scalar check, so a process agent's command list gets this answer.
+            raise serializers.ValidationError(PROCESS_NEEDS_CODE)
         secret_names = ("token", "secret", "password", "api_key", "private_key")
         invalid = []
         for key, item in value.items():
@@ -658,6 +676,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     continue
             if key == "tools" and _declared_tools(item):
                 # A code agent's declared tools (`validate` allows them on no other connector).
+                continue
+            if key in _CHAT_MAPPING_FIELDS and isinstance(item, (dict, list)):
+                # How a chat endpoint's turns and replies map; `validate` checks its shape.
                 continue
             if not isinstance(item, (str, int, float, bool)):
                 invalid.append(str(key))
@@ -813,10 +834,39 @@ class HarnessAgentSerializer(serializers.Serializer):
             endpoint_url = str(
                 config.get("url") or config.get("endpoint_url") or ""
             ).strip()
-            if not endpoint_url.startswith(("http://", "https://")):
+            transport = chat_transport_of(config)
+            if transport not in CHAT_TRANSPORTS:
                 raise serializers.ValidationError(
-                    {"config": "url must be an http:// or https:// endpoint"}
+                    {
+                        "config": "transport must be one of http, sse, websocket or process"
+                    }
                 )
+            if transport == "process":
+                raise serializers.ValidationError({"config": PROCESS_NEEDS_CODE})
+            if not is_chat_url(endpoint_url, transport):
+                raise serializers.ValidationError(
+                    {
+                        "config": "url must be a ws:// or wss:// endpoint"
+                        if transport == "websocket"
+                        else "url must be an http:// or https:// endpoint"
+                    }
+                )
+            try:
+                normalized = chat_transport_config(config)
+            except ChatTransportError as exc:
+                raise serializers.ValidationError(
+                    {"config": f"{exc.field}: {exc}"}
+                ) from exc
+            # Forward what was checked, so an alias ("ws", "https") or SSE rules given as
+            # `frames` reach the harness in the form `http_chat_profile` reads.
+            attrs["config"] = {
+                **{
+                    key: value
+                    for key, value in config.items()
+                    if key not in _CHAT_TRANSPORT_KEYS
+                },
+                **normalized,
+            }
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
@@ -1137,6 +1187,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "simulation_only",
             "provided_bundle",
             "admitted_agent_version_id",
+            HELD_BACK_METADATA_KEY,
+            FULL_SCOPE_READ_AT,
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",
@@ -2713,7 +2765,8 @@ class RunLimitRefusalSerializer(serializers.Serializer):
     """Structured refusal when a run credit limit or workspace policy rejects a request."""
 
     # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
-    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    # run_limit_unpriced, run_limit_unavailable, run_limit_page_outdated,
+    # usage_check_failed.
     error = serializers.CharField()
     message = serializers.CharField()
     retryable = serializers.BooleanField(required=False, default=False)

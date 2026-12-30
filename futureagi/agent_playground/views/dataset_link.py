@@ -379,7 +379,6 @@ class GraphDatasetViewSet(GenericViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             row_ids = serializer.validated_data.get("row_ids")
-            task_queue = serializer.validated_data.get("task_queue")
             max_concurrent_nodes = serializer.validated_data.get("max_concurrent_nodes")
             dataset = graph_dataset.dataset
 
@@ -407,7 +406,6 @@ class GraphDatasetViewSet(GenericViewSet):
                 graph_version=graph_version,
                 dataset=dataset,
                 row_ids=row_ids,
-                task_queue=task_queue,
                 max_concurrent_nodes=max_concurrent_nodes,
             )
 

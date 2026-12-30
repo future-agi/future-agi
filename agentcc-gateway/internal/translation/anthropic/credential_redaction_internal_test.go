@@ -41,8 +41,8 @@ func TestCallerErrorsOmitConfiguredCredential(t *testing.T) {
 
 // A provider credential belonging to the request's organization is replaced in
 // Anthropic stream error events (verbatim and JSON-escaped), even after the
-// RequestContext is released, while diagnostic text and caller key-shaped
-// tokens are preserved.
+// RequestContext is released, along with key-shaped values, while diagnostic
+// text is preserved.
 func TestStreamErrorEventOmitsRequestOrgCredential(t *testing.T) {
 	orgKey := "anthropic-org-stream-credential-" + strings.Repeat("5", 16)
 	quotedOrgKey := `anthropic"org\stream-credential-` + strings.Repeat("6", 16)
@@ -73,11 +73,11 @@ func TestStreamErrorEventOmitsRequestOrgCredential(t *testing.T) {
 			if strings.Contains(frame, orgKey) || strings.Contains(frame, quotedOrgKey) || strings.Contains(frame, escapedForm) {
 				t.Errorf("%s: stream error event kept the organization credential", name)
 			}
-			if !strings.Contains(frame, "upstream rejected key REDACTED") {
+			if !strings.Contains(frame, "upstream rejected key REDACTED") || !strings.Contains(frame, "; caller REDACTED") {
 				t.Errorf("%s: stream error event lost diagnostic detail: %s", name, frame)
 			}
-			if !strings.Contains(frame, callerKey) {
-				t.Errorf("%s: stream error event rewrote caller key-shaped token: %s", name, frame)
+			if strings.Contains(frame, callerKey) {
+				t.Errorf("%s: stream error event kept key-shaped value: %s", name, frame)
 			}
 		})
 	}

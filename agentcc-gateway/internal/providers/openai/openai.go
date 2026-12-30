@@ -13,9 +13,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -45,15 +49,24 @@ type Provider struct {
 	// configType is the provider config's type ("deepinfra", "openrouter", …),
 	// "" when the config sets none.
 	configType string
+	// askedReasoningBack has the models whose server has asked for the field
+	// reasoning_content of earlier turns (reasoning_back.go).
+	askedReasoningBack sync.Map
 	// baseURLHost is base_url's hostname, lower-cased, without a trailing dot.
 	baseURLHost string
 	// ignoreProviderCost is the config's ignore_provider_cost.
 	ignoreProviderCost bool
+	passUnknownOptions bool // MediaOptions
 }
 
 // officialAPIHost is the host of the official OpenAI API. Other upstreams speak
 // the same wire format but not the same parameter contract.
 const officialAPIHost = "api.openai.com"
+
+// officialAPIRegions are the domain prefixes of the official API's regional hosts,
+// such as eu.api.openai.com: OpenAI's guide "Data residency", read on 25 December
+// 2026. Each one is named, so that no other host counts as the official API.
+var officialAPIRegions = []string{"us", "eu", "au", "ca", "jp", "in", "sg", "kr", "gb", "ae"}
 
 // Image-generation deltas carry whole base64 images rather than text-sized
 // tokens. Match the non-streaming response budget while retaining a hard per-
@@ -66,7 +79,15 @@ func isOfficialAPI(baseURL string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Hostname(), officialAPIHost)
+	return IsOfficialHost(u.Hostname())
+}
+
+// IsOfficialHost reports whether host is the official OpenAI API or one of its
+// regional hosts.
+func IsOfficialHost(host string) bool {
+	host = strings.ToLower(host)
+	region, regional := strings.CutSuffix(host, "."+officialAPIHost)
+	return host == officialAPIHost || regional && slices.Contains(officialAPIRegions, region)
 }
 
 // New creates a new OpenAI-compatible provider.
@@ -88,31 +109,36 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
-		MaxIdleConns:        poolSize,
-		MaxIdleConnsPerHost: poolSize,
-		IdleConnTimeout:     90 * time.Second,
-		ForceAttemptHTTP2:   true,
-		DialContext:         cfg.DialContext,
-		Proxy:               cfg.Proxy,
-	}
 	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
 		slog.Warn("TLS verification disabled for provider", "provider", id)
 	}
-
-	checkRedirect := common.ProviderCheckRedirect(cfg.Headers)
-	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: checkRedirect}
+	newClient := func(cfg config.ProviderConfig) *http.Client {
+		var tlsConfig *tls.Config
+		if cfg.SkipTLS {
+			tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
+		}
+		transport := answer.Transport(&http.Transport{
+			MaxIdleConns:        poolSize,
+			MaxIdleConnsPerHost: poolSize,
+			IdleConnTimeout:     90 * time.Second,
+			ForceAttemptHTTP2:   true,
+			DialContext:         cfg.DialContext,
+			Proxy:               cfg.Proxy,
+			TLSClientConfig:     tlsConfig,
+		})
+		return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: common.ProviderCheckRedirect(cfg.Headers)}
+	}
+	client := newClient(cfg)
 	decisionClient := client
 	if cfg.DecisionProxy != nil || cfg.DecisionDialContext != nil {
-		decisionTransport := transport.Clone()
+		decision := cfg
 		if cfg.DecisionProxy != nil {
-			decisionTransport.Proxy = cfg.DecisionProxy
+			decision.Proxy = cfg.DecisionProxy
 		}
 		if cfg.DecisionDialContext != nil {
-			decisionTransport.DialContext = cfg.DecisionDialContext
+			decision.DialContext = cfg.DecisionDialContext
 		}
-		decisionClient = &http.Client{Transport: decisionTransport, Timeout: timeout, CheckRedirect: checkRedirect}
+		decisionClient = newClient(decision)
 	}
 
 	return &Provider{
@@ -131,6 +157,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		configType:         cfg.Type,
 		baseURLHost:        hostname(cfg.BaseURL),
 		ignoreProviderCost: cfg.IgnoreProviderCost,
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -191,25 +218,61 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 // message: Mistral, and DeepSeek on its beta base URL only.
 func (p *Provider) acceptsMessagePrefix() bool {
 	switch p.baseURLHost {
-	case "api.mistral.ai":
-		return true
 	case "api.deepseek.com":
 		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
 	}
-	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+	return p.isMistral()
+}
+
+func (p *Provider) resolveUpstreamModel(model string) string {
+	model = resolveModelName(model)
+	if p.openAIAPI && p.id != "" {
+		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
+			return rest
+		}
+	}
+	return model
 }
 
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
 	reqCopy := common.ChatRequestForUpstream(req, p.UsesOpenRouter())
-	reqCopy.Model = resolveModelName(req.Model)
+	reqCopy.Model = p.resolveUpstreamModel(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
-	if p.acceptsMessagePrefix() {
-		for i := range reqCopy.Messages {
-			reqCopy.Messages[i].Prefix = req.Messages[i].Prefix
+	if p.openAIAPI {
+		reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
+	}
+	if asksForMore(req) && p.isAt("groq", groqHost) {
+		reqCopy.N = nil
+	}
+	if p.isGroq() {
+		for _, message := range reqCopy.Messages {
+			if message.Role == "assistant" && message.ReasoningContent != "" {
+				reqCopy.Messages = slices.Clone(reqCopy.Messages)
+				for j := range reqCopy.Messages {
+					if reqCopy.Messages[j].Role == "assistant" {
+						reqCopy.Messages[j].ReasoningContent = ""
+					}
+				}
+				break
+			}
 		}
+		p.normalizeGroqThinking(&reqCopy)
+	}
+	if p.acceptsMessagePrefix() {
+		for i := range req.Messages {
+			if req.Messages[i].Prefix { // so the copy has a list of its own
+				reqCopy.Messages[i].Prefix = true
+			}
+		}
+	}
+	if p.wantsReasoningBack(reqCopy.Model) && !thinkingIsOff(&reqCopy) {
+		fillReasoning(&reqCopy)
+	}
+	if p.isMistral() {
+		giveThinkingBack(&reqCopy)
 	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
@@ -255,6 +318,9 @@ func (p *Provider) endpoint(path string) string {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UsesOpenRouter describes this instance's continuation representation, not
 // the billing mode or another provider configuration with the same ID.
 func (p *Provider) UsesOpenRouter() bool { return p.openRouterAPI || p.IsOpenRouter() }
@@ -264,6 +330,26 @@ func (p *Provider) ConfiguredType() string { return p.configType }
 
 // BaseURLHost is the hostname of the provider's base_url, lower-cased.
 func (p *Provider) BaseURLHost() string { return p.baseURLHost }
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	return common.VendorAt(p.baseURL, "openai", officialAPIHost, "."+officialAPIHost)
+}
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for the APIs of
+// OpenAI's form whose pages say that chat completions take a json_schema.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.OutputLimitVendor() != "" || // https://developers.openai.com/api/docs/guides/structured-outputs
+		common.VendorAt(p.baseURL, "other",
+			"api.mistral.ai", "api.eu.mistral.ai", // https://docs.mistral.ai/capabilities/structured_output/custom
+			"api.groq.com",                        // https://console.groq.com/docs/structured-outputs
+			"api.cerebras.ai",                     // https://inference-docs.cerebras.ai/capabilities/structured-outputs
+			"api.x.ai",                            // https://docs.x.ai/docs/guides/structured-outputs
+			"openrouter.ai",                       // https://openrouter.ai/docs/guides/features/structured-outputs
+			"api.together.xyz", "api.together.ai", // https://docs.together.ai/docs/json-mode
+			"api.fireworks.ai", // https://docs.fireworks.ai/structured-responses/structured-response-formatting
+		) != ""
+}
 
 // IgnoresProviderCost reports the config's ignore_provider_cost.
 func (p *Provider) IgnoresProviderCost() bool { return p.ignoreProviderCost }
@@ -280,12 +366,21 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
+
+// Through sends p's calls over rt and counts them against slots, for a host that
+// serves chat completions at addresses and with a credential of its own (Vertex AI). The
+// owner of slots closes them.
+func (p *Provider) Through(rt http.RoundTripper, slots *admission.Limiter) {
+	p.slots.Close()
+	p.httpClient.Transport = rt
+	p.slots = slots
+}
 
 // OCR forwards a /v1/ocr request to the provider's upstream. Used for
 // Mistral (which serves POST https://api.mistral.ai/v1/ocr) when aliased to
@@ -295,7 +390,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -320,7 +415,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 25*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 25*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -329,7 +424,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 
 	var out models.OCRResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &out); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &out, nil
@@ -343,9 +438,10 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
+	reqCopy.Model = p.resolveUpstreamModel(req.Model)
 	reqCopy.Stream = false
 
 	body, err := json.Marshal(&reqCopy)
@@ -372,7 +468,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -381,10 +477,143 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 
 	var result models.CompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &result, nil
+}
+
+// StreamTextCompletion streams a legacy /v1/completions request upstream for
+// plain-completions-only models (gpt-3.5-turbo-instruct, davinci-002, babbage-002).
+func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.CompletionRequest) (<-chan models.CompletionStreamChunk, <-chan error) {
+	snapshot := *req
+	chunks := make(chan models.CompletionStreamChunk, 64)
+	errs := make(chan error, 1)
+
+	go func() {
+		defer close(chunks)
+		defer close(errs)
+
+		if err := p.acquireSemaphore(ctx); err != nil {
+			errs <- err
+			return
+		}
+		defer p.releaseSemaphore(ctx)
+
+		reqCopy := snapshot
+		reqCopy.Model = p.resolveUpstreamModel(snapshot.Model)
+		reqCopy.Stream = true
+		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+
+		body, err := json.Marshal(&reqCopy)
+		if err != nil {
+			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+			return
+		}
+
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/completions"), bytes.NewReader(body))
+		if err != nil {
+			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+			return
+		}
+
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "text/event-stream")
+		if credential := p.credential(ctx); credential != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+credential)
+		}
+
+		resp, err := p.doStream(httpReq)
+		if err != nil {
+			if common.TimedOut(ctx, err) {
+				errs <- models.ErrGatewayTimeout("provider request timed out")
+			} else {
+				errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+			}
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+			if readErr != nil {
+				errs <- models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("reading error response: %v", readErr))
+				return
+			}
+			errs <- p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+			return
+		}
+
+		models.MarkStreamAccepted(ctx)
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		var sawFinishReason, sawOutput bool
+
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" || !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "[DONE]" {
+				return
+			}
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "stream read")
+				return
+			}
+
+			var chunk models.CompletionStreamChunk
+			var failure *models.APIError
+			var parseErr error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, _ = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					parseErr = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
+				errs <- failure
+				return
+			}
+			if parseErr != nil {
+				slog.Warn("failed to parse completion stream chunk",
+					models.ErrorTypeAttr(parseErr),
+					"provider", p.id,
+				)
+				continue
+			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+				}
+				if c.Text != "" {
+					sawOutput = true
+				}
+			}
+
+			select {
+			case chunks <- chunk:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			if ctx.Err() == nil {
+				if errors.Is(err, bufio.ErrTooLong) {
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
+				} else {
+					errs <- common.ReadError(err, 0, "stream read")
+				}
+			}
+			return
+		}
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+		}
+	}()
+
+	return chunks, errs
 }
 
 // ChatCompletion sends a non-streaming chat completion request.
@@ -399,6 +628,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if p.ChatNeedsResponses(req) {
 		return p.ChatCompletionViaResponses(ctx, req)
 	}
+	if p.ChatNeedsCompletions(req) {
+		return p.ChatCompletionViaCompletions(ctx, req)
+	}
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
 		return nil, policyErr
@@ -408,13 +640,29 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
+	var result *models.ChatCompletionResponse
+	err := p.withReasoningBack(ctx, req, func(ctx context.Context, filled bool) (err error) {
+		result, err = p.sendChat(ctx, req, filled)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// sendChat is one request of ChatCompletion.
+func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionRequest, filled bool) (*models.ChatCompletionResponse, error) {
 	// Project continuation state and upstream-specific parameters for this selected instance.
 	reqCopy := p.prepareChatRequest(req, false)
+	if filled {
+		fillReasoning(&reqCopy)
+	}
 	actualModel := reqCopy.Model
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
@@ -438,7 +686,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1)) // 10MB limit
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -448,12 +696,118 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
+	}
+
+	if p.thinksOutsideOutput() {
+		result.Usage.CountThinkingAsOutput(true)
+	}
+
+	if len(result.Choices) == 0 {
+		if errStatus, ok := embeddedErrorStatus(result.Extra); ok {
+			return nil, p.chatProviderError(actualModel, errStatus, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		}
+	}
+
+	for i := range result.Choices {
+		msg := &result.Choices[i].Message
+		if p.isGroq() && msg.ReasoningContent == "" && msg.Reasoning != "" {
+			msg.ReasoningContent = msg.Reasoning
+		}
+		if p.isMistral() && len(msg.Content) > 0 && bytes.HasPrefix(bytes.TrimSpace(msg.Content), []byte("[")) {
+			ex := models.ExtractContentParts(msg.Content)
+			if ex.Reasoning != "" && msg.ReasoningContent == "" {
+				msg.ReasoningContent = ex.Reasoning
+			}
+		}
 	}
 
 	return &result, nil
 }
+
+// embeddedErrorStatus reports whether an HTTP 200 chat response without choices
+// carries a top-level JSON "error" object, returning its HTTP error status code
+// (400-599) when present or 502 Bad Gateway otherwise.
+func embeddedErrorStatus(extra map[string]json.RawMessage) (int, bool) {
+	raw, ok := extra["error"]
+	if !ok {
+		return 0, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return 0, false
+	}
+	var env struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return 0, false
+	}
+	if len(env.Code) > 0 {
+		var code int
+		if err := json.Unmarshal(env.Code, &code); err == nil && code >= 400 && code <= 599 {
+			return code, true
+		}
+		var codeStr string
+		if err := json.Unmarshal(env.Code, &codeStr); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(codeStr)); err == nil && n >= 400 && n <= 599 {
+				return n, true
+			}
+		}
+	}
+	return http.StatusBadGateway, true
+}
+
+// openChatStream is one request of StreamChatCompletion. Its answer is the stream.
+func (p *Provider) openChatStream(ctx context.Context, req *models.ChatCompletionRequest, filled bool) (*http.Response, error) {
+	reqCopy := p.prepareChatRequest(req, true)
+	if filled {
+		fillReasoning(&reqCopy)
+	}
+	actualModel := reqCopy.Model
+	// Always collect accounting evidence, independently of whether the
+	// caller opted into usage chunks. Replace only the outbound copy's
+	// options; never mutate the caller's shared StreamOptions pointer.
+	reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+
+	body, err := reqCopy.MarshalJSON()
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	if credential := p.credential(ctx); credential != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+credential)
+	}
+
+	resp, err := p.doStream(httpReq)
+	if err != nil {
+		if common.TimedOut(ctx, err) {
+			return nil, models.ErrGatewayTimeout("provider request timed out")
+		}
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+		if readErr != nil {
+			return nil, models.ErrUpstreamProvider(resp.StatusCode,
+				fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
+		}
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+	}
+	return resp, nil
+}
+
+// maxGenerationIDBytes is far above the length of OpenRouter's ids.
+const maxGenerationIDBytes = 256
 
 // StreamChatCompletion sends a streaming chat completion request.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
@@ -473,6 +827,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	if p.ChatNeedsResponses(req) {
 		return p.StreamChatCompletionViaResponses(ctx, req)
 	}
+	if p.ChatNeedsCompletions(req) {
+		return p.StreamChatCompletionViaCompletions(ctx, req)
+	}
 	chunks := make(chan models.StreamChunk, 64)
 	errs := make(chan error, 1)
 
@@ -491,58 +848,32 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
-		reqCopy := p.prepareChatRequest(req, true)
-		actualModel := reqCopy.Model
-		// Always collect accounting evidence, independently of whether the
-		// caller opted into usage chunks. Replace only the outbound copy's
-		// options; never mutate the caller's shared StreamOptions pointer.
-		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
-
-		body, err := json.Marshal(&reqCopy)
+		var resp *http.Response
+		err := p.withReasoningBack(ctx, req, func(next context.Context, filled bool) (err error) {
+			ctx = next // what is read below belongs to the request that is answered
+			resp, err = p.openChatStream(ctx, req, filled)
+			return err
+		})
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
-			return
-		}
-
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-			return
-		}
-
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		if credential := p.credential(ctx); credential != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+credential)
-		}
-
-		resp, err := p.do(httpReq)
-		if err != nil {
-			if common.TimedOut(ctx, err) {
-				errs <- models.ErrGatewayTimeout("provider request timed out")
-				return
-			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+			errs <- err
 			return
 		}
 		defer resp.Body.Close()
 
-		if resp.StatusCode != http.StatusOK {
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
-			if readErr != nil {
-				errs <- models.ErrUpstreamProvider(resp.StatusCode,
-					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
-				return
-			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
-			return
+		if id := resp.Header.Get("X-Generation-Id"); id != "" && len(id) <= maxGenerationIDBytes && p.UsesOpenRouter() {
+			models.MarkStreamCostLookup(ctx, models.CostLookup{GenerationID: id, Credential: p.InclusiveCredentialIdentity(ctx)})
 		}
-
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		var sawFinishReason, sawOutput bool
+		var end common.StreamEnd
+		var thinking *streamedThinking
+		if p.thinksOutsideOutput() {
+			thinking = newStreamedThinking(req)
+		}
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -560,8 +891,20 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if data == "[DONE]" {
 				return
 			}
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "stream read")
+				return
+			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			var chunk, evidence models.StreamChunk
+			var failure *models.APIError
+			var err error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					err = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -572,13 +915,33 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- failure
 				return
 			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
+			}
+			end.Sees(&chunk)
+			if thinking != nil {
+				thinking.count(&chunk)
+			}
+			for i := range chunk.Choices {
+				c := &chunk.Choices[i]
+				if p.isGroq() && c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
+					v := *c.Delta.Reasoning
+					c.Delta.ReasoningContent = &v
+				}
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+				}
+				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					(c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") ||
+					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
+					sawOutput = true
+				}
 			}
 
 			select {
@@ -586,16 +949,29 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {
 					errs <- common.ReadError(err, 0, "stream read")
 				}
 			}
+			return
+		}
+		// Clean EOF without [DONE]:
+		// - Streams that closed before sending any model output are left to
+		//   waitForManagedStreamStart / awaitCanonicalStreamStart so pre-output
+		//   clean closes stay void (502) rather than network-drop (provider_0).
+		// - OpenAI-compatible upstreams that emitted the finish_reason of every
+		//   choice without a trailing [DONE] sentinel still complete normally.
+		// - Clean EOF without [DONE] while a choice has no finish_reason fails,
+		//   also when another choice has one.
+		if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
 
@@ -624,7 +1000,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	}
 
 	var result models.ModelListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &result); err != nil {
 		return nil, err
 	}
 
@@ -636,7 +1012,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
 	reqCopy.Model = resolveModelName(req.Model)
@@ -665,7 +1041,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -675,7 +1051,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	var result models.ImageResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing image response: %v", err))
 	}
 
@@ -694,13 +1070,13 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("marshaling speech request: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/audio/speech"), bytes.NewReader(body))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("creating speech request: %v", err))
 	}
 
@@ -709,9 +1085,9 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
@@ -720,7 +1096,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -738,7 +1114,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	// Wrap the body to release semaphore on close.
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, contentType, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, contentType, nil
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -758,7 +1134,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	// Build multipart form.
 	var buf bytes.Buffer
@@ -796,6 +1172,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
 	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
+	}
 
 	if err := writer.Close(); err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
@@ -820,7 +1201,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -829,7 +1210,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing transcription response: %v", err))
 	}
@@ -841,7 +1225,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
@@ -862,7 +1246,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
@@ -883,7 +1267,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal(fmt.Sprintf("creating streaming responses request: %v", err))
 	}
 
@@ -893,9 +1277,9 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming responses request timed out")
 		}
@@ -904,7 +1288,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -916,7 +1300,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
 // CreateTranslation sends an audio translation request (Whisper — translates to English).
@@ -924,7 +1308,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	// Build multipart form.
 	var buf bytes.Buffer
@@ -980,7 +1364,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
@@ -989,7 +1373,10 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing translation response: %v", err))
 	}
@@ -1001,7 +1388,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
 	reqCopy.Model = resolveModelName(req.Model)
@@ -1030,7 +1417,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -1040,7 +1427,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	var result models.EmbeddingResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing embedding response: %v", err))
 	}
 
@@ -1158,7 +1545,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
@@ -1190,7 +1577,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
@@ -1240,7 +1627,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, nil, requestBuildError("streaming assistants", p.baseURL)
 	}
 
@@ -1251,9 +1638,9 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("streaming assistants request timed out")
 		}
@@ -1262,7 +1649,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -1274,7 +1661,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		return nil, resp.StatusCode, nil, p.assistantsError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // ProxyVectorStoresRequest forwards a Vector Stores API request (no OpenAI-Beta header).
@@ -1282,7 +1669,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
@@ -1313,7 +1700,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
@@ -1353,7 +1740,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		var response models.ChatCompletionResponse
 		if result != nil && json.Unmarshal(body, &response) == nil {
 			result.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationFromResponse(&response), Usage: response.Usage,
+				Generation: models.GenerationFromResponse(&response), Usage: response.UsageAtTier(),
 			}
 		}
 	}()
@@ -1366,11 +1753,12 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// (accepting string or numeric code, and array-wrapped Google RPC envelopes).
 	type openAIErrorEnvelope struct {
 		Error struct {
-			Message string          `json:"message"`
-			Type    string          `json:"type"`
-			Code    json.RawMessage `json:"code"`
-			Status  string          `json:"status"`
-			Param   *string         `json:"param"`
+			Message  string          `json:"message"`
+			Type     string          `json:"type"`
+			Code     json.RawMessage `json:"code"`
+			Status   string          `json:"status"`
+			Param    *string         `json:"param"`
+			Metadata json.RawMessage `json:"metadata"`
 		} `json:"error"`
 	}
 	var errResp openAIErrorEnvelope
@@ -1422,26 +1810,44 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
-			Status:          mapProviderStatus(status),
-			Type:            errType,
-			Code:            errCode,
-			SynthesizedType: synthesizedType,
-			SynthesizedCode: synthesizedCode,
-			Message:         withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
-			UpstreamStatus:  status,
-			ProviderStatus:  status,
+			Status:           mapProviderStatus(status),
+			Type:             errType,
+			Code:             errCode,
+			SynthesizedType:  synthesizedType,
+			SynthesizedCode:  synthesizedCode,
+			Message:          withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
+			UpstreamStatus:   status,
+			ProviderStatus:   status,
+			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
 		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
+		}
+		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
+		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)
+		e.RecordRemovedSecrets(codeStr, secrets...)
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e
 	}
 
 	// Fallback: use raw body as message.
-	// When the raw body will be cut at 500 bytes, withhold it if it contains a
-	// registered credential so cutting at byte 500 cannot leave an unmatched prefix.
-	if len(body) > 500 && models.ContainsRegisteredValue(body) {
-		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
-		e.ProviderStatus = status
+	// When a non-JSON upstream error body quotes a registered or provider key
+	// (raw, escaped, or shortened across the 500-byte cut), withhold the body
+	// and answer with the fixed error while keeping the fallback 502 status
+	// and upstream status metadata.
+	if nonJSONBodyContainsSecret(body, secrets...) {
+		e := &models.APIError{
+			Status:          http.StatusBadGateway,
+			Type:            models.ErrTypeUpstream,
+			Code:            fmt.Sprintf("provider_%d", status),
+			SynthesizedType: true,
+			SynthesizedCode: true,
+			Message:         "The provider returned an error whose details are not shown.",
+			UpstreamStatus:  status,
+			ProviderStatus:  status,
+		}
+		e.RecordRemovedSecrets(string(body), secrets...)
 		return e
 	}
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
@@ -1452,6 +1858,12 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	} else if common.IsRateLimited(status, body) {
+		e.Status, e.Type = http.StatusTooManyRequests, models.ErrTypeRateLimit
+	}
+	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }
 
@@ -1479,6 +1891,18 @@ func streamErrorChunk(chunk models.StreamChunk) bool {
 // so the caller's req.Model is already the upstream-native identifier.
 func resolveModelName(model string) string {
 	return model
+}
+
+func nonJSONBodyContainsSecret(body []byte, secrets ...string) bool {
+	if models.ContainsRegisteredValue(body) {
+		return true
+	}
+	for _, secret := range secrets {
+		if models.ContainsSecretValue(body, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapProviderStatus(status int) int {

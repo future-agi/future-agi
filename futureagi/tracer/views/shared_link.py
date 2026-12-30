@@ -3,7 +3,8 @@ import uuid
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, models
+from django.db import DatabaseError, models, transaction
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import (
@@ -12,6 +13,7 @@ from rest_framework.decorators import (
     permission_classes,
     renderer_classes,
 )
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -111,9 +113,9 @@ def _can_manage_link(user, link):
     return _user_is_link_admin(user, link)
 
 
-# Reissue stays out of the public schema until the dataset link shapes are
-# contracted; the frontend calls it directly.
-@hide_swagger_schema_for_actions("reissue")
+# Reissue and rotate stay out of the public schema until the link shapes are
+# contracted; the frontend calls them directly.
+@hide_swagger_schema_for_actions("reissue", "rotate")
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
@@ -139,7 +141,25 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         if not workspace or not dataset_share.admin(self.request, workspace):
             qs = qs.exclude(resource_type=ResourceType.DATASET.value)
-        return _scope_shared_links_for_caller(qs, self.request)
+        qs = _scope_shared_links_for_caller(qs, self.request)
+        raw_project_id = self.request.query_params.get("project_id")
+        if raw_project_id and resource_type == ResourceType.TRACE.value and resource_id:
+            try:
+                project_id = uuid.UUID(raw_project_id)
+                uuid.UUID(resource_id)
+            except ValueError:
+                raise DRFValidationError(
+                    {"project_id": "project_id and resource_id must be UUIDs."}
+                ) from None
+            qs = qs.filter(
+                models.Q(trace_project_id=project_id)
+                | models.Q(
+                    pk__in=_legacy_trace_link_ids(
+                        qs, resource_id, project_id, self.request
+                    )
+                )
+            )
+        return qs
 
     def list(self, request, *args, **kwargs):
         if request.query_params.get("resource_type") == ResourceType.DATASET.value:
@@ -181,7 +201,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             if organization is not None and not reads_no_workspace_rows(request):
                 try:
                     trace_project_id = _get_shared_trace_project_id(
-                        data["resource_id"], organization, workspace
+                        data["resource_id"],
+                        organization,
+                        workspace,
+                        data.get("project_id"),
                     )
                 except (TypeError, ValueError, ValidationError):
                     trace_project_id = None
@@ -219,7 +242,11 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             created_by=request.user,
             organization=organization,
             workspace=_resolve_link_workspace(
-                workspace, data["resource_type"], data["resource_id"], organization
+                workspace,
+                data["resource_type"],
+                data["resource_id"],
+                organization,
+                trace_project_id=trace_project_id,
             ),
         )
 
@@ -268,6 +295,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         denied = self._deny_change(request, link)
         if denied is not None:
             return denied
+        if link.revoked_at or not link.is_active:
+            return self._gm.bad_request(
+                "This link was revoked. Create a new link to share again."
+            )
         serializer = SharedLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -290,7 +321,8 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         if denied is not None:
             return denied
         link.is_active = False
-        link.save(update_fields=["is_active"])
+        link.revoked_at = link.revoked_at or timezone.now()
+        link.save(update_fields=["is_active", "revoked_at"])
         return self._gm.success_response({"message": "Link revoked"})
 
     @action(detail=True, methods=["post"], url_path="reissue")
@@ -300,6 +332,33 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         if link.resource_type != ResourceType.DATASET.value:
             return self._gm.bad_request("Only dataset links can be reissued")
         return dataset_public_links.reissue(request, link)
+
+    @action(detail=True, methods=["post"], url_path="rotate")
+    def rotate(self, request, pk=None):
+        """Replace a link's token; the new token is returned once."""
+        link = self.get_object()
+        if link.resource_type not in HASHED_RESOURCE_TYPES:
+            return self._gm.bad_request("Only trace and session links can be rotated")
+        denied = self._deny_acl_change(request, link)
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            # Lock the link row only: SharedLink.objects can add a nullable
+            # outer join on workspace, which FOR UPDATE refuses. get_object()
+            # above already applied the caller's scope.
+            link = (
+                SharedLink.no_workspace_objects.select_for_update(of=("self",))
+                .filter(pk=link.pk)
+                .first()
+            )
+            if link is None:
+                return self._gm.not_found("Shared link not found")
+            if not link.is_accessible:
+                return self._gm.bad_request("This link is revoked or expired.")
+            link.rotate_token()
+        return self._gm.success_response(
+            SharedLinkDetailSerializer(link, context={"request": request}).data
+        )
 
     @action(detail=True, methods=["post"], url_path="access")
     @dataset_share.respond_to_refusal
@@ -401,6 +460,19 @@ def _check_shared_link_access(request, token):
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Shared link resolver is temporarily unavailable.",
             code="service_unavailable",
+        )
+
+    # A dedicated MCP key counts reads in its own organization only. A link
+    # resolves in the link's organization, so a key of another organization
+    # would read cases whose reads are never counted, public link or not.
+    org_api_key = getattr(request, "org_api_key", None)
+    if (
+        org_api_key is not None
+        and getattr(org_api_key, "type", None) == "mcp"
+        and link.organization_id != org_api_key.organization_id
+    ):
+        return None, _gm.forbidden_response(
+            "You don't have access to this shared resource"
         )
 
     if link.resource_type == ResourceType.DATASET.value:
@@ -587,7 +659,7 @@ class SharedIssueSidebarView(APIView):
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
-            cluster_id, project_ids, _ = scope
+            cluster_id, project_ids, group = scope
             result = feed_service.get_sidebar(
                 cluster_id,
                 project_ids,
@@ -595,7 +667,14 @@ class SharedIssueSidebarView(APIView):
                 organization=link.organization,
                 memo=request_recording_memo(request),
             )
-            return FeedSidebarSerializer(result).data if result is not None else None
+            if result is None:
+                return None
+            from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+            sidebar = FeedSidebarSerializer(result).data
+            return project_shared_feed_payload({"sidebar": sidebar}, group.project_id)[
+                "sidebar"
+            ]
 
         try:
             data = _in_link_workspace(link, _build)
@@ -721,7 +800,9 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         # No call the trace names can be checked in an organization that is
         # unknown, so the trace is served with no URL at all.
         withhold_every_url(cast(dict, detail))
-    return detail
+    from tracer.utils.shared_trace_projection import project_shared_trace_detail
+
+    return project_shared_trace_detail(detail, str(group.project_id))
 
 
 def _resolve_resource(link):
@@ -782,6 +863,13 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                trace_summary_from_span_dicts,
+            )
+
+            # The same rollup the in-app trace detail serves; None (a repeated
+            # span id) leaves the totals unknown.
+            rollup = trace_summary_from_span_dicts(spans_data) or {}
             # The mark and run fields of each span's resource attributes, in
             # the order of ``spans_data``: gate input only, never served.
             span_resources = [
@@ -850,13 +938,23 @@ def _resolve_resource(link):
                 )
                 withhold_every_url(header)
 
-            return {
-                "trace": header,
-                "observation_spans": roots,
-                "summary": {
-                    "total_spans": len(spans_data),
+            from tracer.utils.shared_trace_projection import (
+                project_shared_trace_detail,
+            )
+
+            return project_shared_trace_detail(
+                {
+                    "trace": header,
+                    "observation_spans": roots,
+                    "summary": {
+                        "total_spans": len(spans_data),
+                        "total_duration_ms": rollup.get("total_duration_ms"),
+                        "total_tokens": rollup.get("total_tokens"),
+                        "total_cost": rollup.get("total_cost"),
+                    },
                 },
-            }
+                project_id,
+            )
 
         elif link.resource_type == "dashboard":
             dashboard = _get_shared_dashboard(
@@ -1052,7 +1150,7 @@ def _resolve_shared_error_issue(link):
     scope = _shared_issue_scope(link)
     if scope is None:
         return None
-    cluster_id, project_ids, _ = scope
+    cluster_id, project_ids, group = scope
 
     # The issue's traces are served under their recording gate in the link's
     # organization, whoever opens the link, and with no URL at all where it
@@ -1093,35 +1191,43 @@ def _resolve_shared_error_issue(link):
                 rca_trace, many=True
             ).data
 
-    return {
-        "issue": issue_data,
-        "overview": _tab(
-            "overview",
-            OverviewResponseSerializer,
-            feed_service.get_overview_tab,
-            rep_limit=20,
-            organization=link.organization,
-        ),
-        "traces": _tab(
-            "traces",
-            TracesTabResponseSerializer,
-            feed_service.get_traces_tab,
-            # Same page size the issue page's Traces tab asks for.
-            limit=200,
-            offset=0,
-            organization=link.organization,
-        ),
-        "trends": _tab(
-            "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
-        ),
-        "sidebar": _tab(
-            "sidebar",
-            FeedSidebarSerializer,
-            feed_service.get_sidebar,
-            organization=link.organization,
-            memo={},
-        ),
-    }
+    from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+    return project_shared_feed_payload(
+        {
+            "issue": issue_data,
+            "overview": _tab(
+                "overview",
+                OverviewResponseSerializer,
+                feed_service.get_overview_tab,
+                rep_limit=20,
+                organization=link.organization,
+            ),
+            "traces": _tab(
+                "traces",
+                TracesTabResponseSerializer,
+                feed_service.get_traces_tab,
+                # The shared snapshot: its first 200 linked traces, no search.
+                limit=200,
+                offset=0,
+                organization=link.organization,
+            ),
+            "trends": _tab(
+                "trends",
+                TrendsTabResponseSerializer,
+                feed_service.get_trends_tab,
+                days=14,
+            ),
+            "sidebar": _tab(
+                "sidebar",
+                FeedSidebarSerializer,
+                feed_service.get_sidebar,
+                organization=link.organization,
+                memo={},
+            ),
+        },
+        group.project_id,
+    )
 
 
 def _shared_resource_exists(resource_type, resource_id, organization, workspace):
@@ -1206,6 +1312,34 @@ def _get_shared_trace_project_id(
         if row.get("project_id") is not None and not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _legacy_trace_link_ids(qs, resource_id, project_id, request) -> list:
+    """Null-pinned links for this trace that resolve would bind to project_id."""
+    if reads_no_workspace_rows(request):
+        return []
+    legacy = list(
+        qs.filter(trace_project_id__isnull=True).select_related(
+            "organization", "workspace"
+        )
+    )
+    if not legacy:
+        return []
+    bound = {}
+    keep = []
+    for link in legacy:
+        scope = (link.organization_id, link.workspace_id)
+        if scope not in bound:
+            try:
+                bound[scope] = _get_shared_trace_project_id(
+                    resource_id, link.organization, link.workspace
+                )
+            except Exception:
+                logger.warning("shared_link_legacy_lookup_failed", exc_info=True)
+                bound[scope] = None
+        if str(bound[scope] or "") == str(project_id):
+            keep.append(link.pk)
+    return keep
 
 
 def _resolve_bound_shared_trace_project_id(
@@ -1443,11 +1577,15 @@ def _serialize_shared_dashboard(dashboard):
     full saved query (project ids, filter values, eval and label ids), none of
     which a link holder needs.
     """
+    from tracer.sql_workbench.service import live_sql_widget_presentation
+
+    rows = list(
+        dashboard.widgets.filter(deleted=False).order_by("position", "created_at")
+    )
+    shown = live_sql_widget_presentation(rows)
     widgets = [
-        _serialize_shared_dashboard_widget(widget)
-        for widget in dashboard.widgets.filter(deleted=False).order_by(
-            "position", "created_at"
-        )
+        _serialize_shared_dashboard_widget(widget, *shown[str(widget.id)])
+        for widget in rows
     ]
     return {
         "name": dashboard.name,
@@ -1457,14 +1595,14 @@ def _serialize_shared_dashboard(dashboard):
     }
 
 
-def _serialize_shared_dashboard_widget(widget):
+def _serialize_shared_dashboard_widget(widget, name: str, chart: dict):
     from tracer.serializers.dashboard import (
         DASHBOARD_CHART_TYPES,
         DASHBOARD_TIME_RANGE_PRESETS,
     )
 
     query_config = _json_object(widget.query_config)
-    chart_config = _json_object(widget.chart_config)
+    chart_config = _json_object(chart)
     metrics = query_config.get("metrics")
     if not isinstance(metrics, list):
         metrics = []
@@ -1476,7 +1614,7 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "name": widget.name,
+        "name": name,
         "description": widget.description,
         "width": widget.width,
         "height": widget.height,
@@ -1579,16 +1717,16 @@ def _get_shared_call_execution(resource_id, organization, workspace):
 
 
 def _serialize_shared_project(project):
+    """The project fields the read-only shared view renders, and no others.
+
+    The project's metadata, eval column config, session config, tags and
+    organization are never sent to a link holder.
+    """
     return {
         "id": str(project.id),
         "name": project.name,
         "trace_type": project.trace_type,
         "model_type": project.model_type,
-        "metadata": project.metadata,
-        "config": project.config,
-        "session_config": project.session_config,
-        "tags": project.tags,
-        "organization": str(project.organization_id),
         "workspace": str(project.workspace_id) if project.workspace_id else None,
         "created_at": str(project.created_at) if project.created_at else None,
         "updated_at": str(project.updated_at) if project.updated_at else None,
@@ -1602,9 +1740,22 @@ def _shared_project_url_path(project):
     return f"/dashboard/prototype/{project.id}"
 
 
-def _resolve_link_workspace(workspace, resource_type, resource_id, organization):
+def _resolve_link_workspace(
+    workspace, resource_type, resource_id, organization, *, trace_project_id=None
+):
     if workspace is not None:
         return workspace
+    if trace_project_id is not None and organization is not None:
+        from tracer.models.project import Project
+
+        project = (
+            Project.no_workspace_objects.filter(
+                id=trace_project_id, organization=organization
+            )
+            .select_related("workspace")
+            .first()
+        )
+        return project.workspace if project is not None else None
     _, resolved = _shared_resource_workspace(resource_type, resource_id, organization)
     return resolved
 

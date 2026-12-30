@@ -178,7 +178,7 @@ func TestProbeLeasePointerIsolation(t *testing.T) {
 }
 
 func TestProbeLeaseCancellationClassification(t *testing.T) {
-	for _, mode := range []string{"client", "raw-cancel", "deadline", "deadline-with-canceled-adapter", "http504"} {
+	for _, mode := range []string{"client", "caller-limit", "raw-cancel", "deadline", "deadline-with-canceled-adapter", "http504"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := probeLeaseConfig(1)
 			cfg.OnStatusCodes = []int{500}
@@ -194,6 +194,11 @@ func TestProbeLeaseCancellationClassification(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 				err = serverErr()
+			case "caller-limit":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadlineCause(ctx, time.Now().Add(-time.Second), models.ErrRequestTimeLimit)
+				defer cancel()
+				err = models.ErrGatewayTimeout("the adapter's own error")
 			case "deadline", "deadline-with-canceled-adapter":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
@@ -355,6 +360,19 @@ func TestProbeLateFailureAfterReadmission(t *testing.T) {
 	if !healthy.Load() {
 		t.Fatal("obsolete failure delayed the newer epoch's cooldown")
 	}
+}
+
+// A skipped hop was never sent: the 503 it carries came from the provider
+// before it.
+func TestProbeSkippedHopIsNotTheProvidersFailure(t *testing.T) {
+	cb := NewCircuitBreaker("p", probeLeaseConfig(1), nil)
+	tripProbeCircuit(t, cb)
+	before := models.ErrServiceUnavailable("another provider's error")
+	mustAcquireProbe(t, cb).Complete(context.Background(), SkipHop(before, models.ReasonSkippedBudget))
+	if cb.State() != StateHalfOpen {
+		t.Fatal("a hop that was not sent changed the provider's health")
+	}
+	mustAcquireProbe(t, cb) // the slot was given back
 }
 
 func TestProbeDispatchRejectionIsNotAnUpstream503(t *testing.T) {

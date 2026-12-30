@@ -11,6 +11,7 @@ const NULLABLE_CALL_FIELDS = new Set([
   "failure_code",
   "trial_index",
 ]);
+const NULLABLE_EVAL_FIELDS = new Set(["passed", "pass_threshold"]);
 // The generated schema reads "any JSON" as an object, so an evaluation's plain
 // value, and its null `passed`, are the server's own shape there.
 const isNullTypeIssue = (issue) =>
@@ -25,7 +26,8 @@ const generatorGap = (issue) => {
   }
   if (issue.path.includes("evaluations")) {
     return (
-      field === "value" || (field === "passed" && isNullTypeIssue(issue))
+      field === "value" ||
+      (NULLABLE_EVAL_FIELDS.has(field) && isNullTypeIssue(issue))
     );
   }
   return (
@@ -62,8 +64,9 @@ describe("compare runs fixture", () => {
 
   it("allows a call the harness never tagged with a trial", () => {
     const response = compareScenarioRunsResponse();
-    response.rows[0].trials[0].calls[response.baseline_execution_id][0].trial_index =
-      null;
+    response.rows[0].trials[0].calls[
+      response.baseline_execution_id
+    ][0].trial_index = null;
 
     expect(issuesOf(response)).toEqual([]);
   });

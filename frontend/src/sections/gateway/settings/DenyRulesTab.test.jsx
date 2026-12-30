@@ -1,7 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, within } from "src/utils/test-utils";
+import { act, render, screen, waitFor, within } from "src/utils/test-utils";
 
 import DenyRulesTab from "./DenyRulesTab";
 
@@ -269,6 +269,96 @@ describe("Deny rules tab", () => {
         virtual_servers: { docs: { access: { rules: [RULE_2] } } },
       },
     });
+  });
+
+  describe("when someone else changes the rules during an edit", () => {
+    const RULE_3 = { match: { user_ids: ["user_b"] }, deny: ["crm/write"] };
+    const listed = (version, rules) => ({
+      ...CONFIG,
+      version,
+      mcp: {
+        ...CONFIG.mcp,
+        virtual_servers: {
+          docs: {
+            ...CONFIG.mcp.virtual_servers.docs,
+            access: { keys: ["k"], rules },
+          },
+        },
+      },
+    });
+    const OPENED = listed(3, [RULE_2, RULE_3]);
+    const NEWER = listed(4, [RULE_3]);
+    const open = (index, name) =>
+      userEvent.click(
+        within(screen.getByTestId(`access-rule-docs-${index}`)).getByRole(
+          "button",
+          { name },
+        ),
+      );
+    const inDialog = (name) =>
+      userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name }),
+      );
+    const sentRules = (patch) =>
+      patch.mcp.virtual_servers.docs.access.rules.map(
+        ({ allow, deny }) => allow || deny,
+      );
+
+    beforeEach(() => {
+      state.org.data = OPENED;
+    });
+
+    it.each([
+      [
+        "an edit",
+        async (rerender) => {
+          await open(0, "Edit");
+          state.org = { ...state.org, data: NEWER };
+          rerender(<DenyRulesTab />);
+          await userEvent.type(
+            screen.getByRole("textbox", { name: "Allowed tools" }),
+            "{Enter}crm/list",
+          );
+          await inDialog("Save rule");
+        },
+        [["crm/read", "crm/list"], ["crm/write"]],
+      ],
+      [
+        "a removal",
+        async (rerender) => {
+          await open(0, "Remove");
+          state.org = { ...state.org, data: NEWER };
+          rerender(<DenyRulesTab />);
+          await inDialog("Remove rule");
+        },
+        [["crm/write"]],
+      ],
+    ])(
+      "saves %s against the rules it was opened on, and closes it when refused",
+      async (_, change, rules) => {
+        const { rerender } = render(<DenyRulesTab />);
+        await change(rerender);
+
+        const [{ patch, saved }, callbacks] = state.mutate.mock.lastCall;
+        expect(saved).toBe(OPENED);
+        expect(sentRules(patch)).toEqual(rules);
+
+        act(() => callbacks.onError({ statusCode: 400 }));
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        act(() => callbacks.onError({ statusCode: 409 }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(
+          within(screen.getByTestId("access-rule-docs-0")).getByText(
+            "crm/write",
+          ),
+        ).toBeInTheDocument();
+
+        // A second try starts from the rules shown now.
+        await open(0, "Edit");
+        await inDialog("Save rule");
+        expect(state.mutate.mock.lastCall[0].saved).toBe(NEWER);
+      },
+    );
   });
 
   it("keeps the rule when the removal is cancelled", async () => {

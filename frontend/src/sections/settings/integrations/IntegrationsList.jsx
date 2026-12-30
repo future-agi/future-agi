@@ -36,6 +36,7 @@ import { reportInstallOutcome } from "./useGitHubInstallWindow";
 import useIntegrationOAuthWindow, {
   reportOAuthInstallOutcome,
 } from "./useIntegrationOAuthWindow";
+import SlackForDeploymentsEntry from "./SlackForDeploymentsEntry";
 import WebhooksSection from "./webhooks/WebhooksSection";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
@@ -592,6 +593,8 @@ export default function IntegrationsList() {
           </Section>
         ))}
       </Box>
+
+      <SlackForDeploymentsEntry workspaceRouteId={workspaceRouteId} />
 
       <WebhooksSection workspaceRouteId={workspaceRouteId} />
 

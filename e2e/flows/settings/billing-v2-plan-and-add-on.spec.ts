@@ -33,6 +33,7 @@ const TEST_CARD = { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 
 const PLANS = '/usage/v2/plans-and-addons/';
 const UPGRADE = '/usage/v2/upgrade-to-payg/';
 const ADD_ADDON = '/usage/v2/add-addon/';
+const ADDON_PREVIEW = '/usage/v2/addon/preview/';
 // frontend/src/routes/paths.js (paths.dashboard.settings.*).
 const PRICING_PATH = /\/dashboard\/settings\/pricing$/;
 
@@ -75,7 +76,7 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
       'open Plans & Pricing: Developer is the current plan and the Security Pack cannot be added on it',
       'upgrade to Team: read the charge and renewal in the preview, confirm, pay on the test checkout page and come back to Plans & Pricing with Team current',
       'add the Security Pack: read its charge, renewal and contents, confirm, and see it Active',
-      'open Billing: the current period lists the Team minimum, the Security Pack, the sign-up credit and the total, and the checkout card is the default payment method',
+      'open Billing: the current period lists the Team minimum, the Security Pack, the sign-up credit and the total, the workspace costs have no usage to split yet, and the checkout card is the default payment method',
       'open Usage & Billing: the plan reads Team with the platform and add-on fees included',
     ],
     backendChecks: [
@@ -84,10 +85,11 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
       'Plans & Pricing posts exactly one add-on purchase (security_pack); the plans route then answers the Security Pack enabled with its monthly fee in the add-on fees',
     ],
     browserChecks: [
-      'Usage & Billing shows the Developer plan before and the Team plan after, with "Includes $40 platform fee" and "Includes $50 add-on fees"',
+      'Usage & Billing shows the Developer plan before and the Team plan after, with "Includes $40.00 left of your $40.00 monthly commitment" and "Includes $50.00 add-on fees"',
       'the upgrade preview reads Charged today $40 and Next renewal on the 1st of next month at $40/mo; the checkout page names Team at $40 per month',
       'after checkout the Team card is the current plan and the Security Pack card offers Add Security Pack; after the purchase it is Active with Remove add-on',
       'Billing lists Team plan minimum $40, Security Pack $50, Sign-up credit -$10 and Total $80, and visa •••• 4242 as the Default card',
+      'Billing shows the owner a Cost by workspace section, which reads "No workspace spend yet" before any billed usage',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -174,7 +176,9 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
   await test.step('add the Security Pack', async () => {
     sent.length = 0;
     await packCard.getByRole('button', { name: 'Add Security Pack' }).click();
-    await expect(page.getByTestId('addon-preview-fallback')).toBeVisible({ timeout: UI_READY });
+    const charge = page.getByTestId('exact-charge');
+    await expect(charge).toBeVisible({ timeout: UI_READY });
+    await expect(charge.getByText('Charged now', { exact: true }).locator('..')).toContainText(PACK_MONTHLY);
     await expect(page.getByTestId('security-pack-contents')).toHaveText('Turns on SAML SSO and audit-log export.');
     const purchased = page.waitForResponse(
       r => new URL(r.url()).pathname === ADD_ADDON && r.request().method() === 'POST', { timeout: UI_READY });
@@ -183,7 +187,12 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(packCard.getByText('Active', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(packCard.getByRole('button', { name: 'Remove add-on' })).toBeVisible();
     expect(sent).toEqual([
-      { method: 'POST', path: ADD_ADDON, body: { plan: 'security_pack' } },
+      { method: 'POST', path: ADDON_PREVIEW, body: { addon: 'security_pack' } },
+      {
+        method: 'POST', path: ADD_ADDON, body: {
+          plan: 'security_pack', agreed_amount_cents: 5000, agreed_currency: 'usd', proration_date: expect.any(Number),
+        },
+      },
     ]);
     const plans = (await actor.api.get<{ result: PlansReply }>(PLANS)).result;
     expect(plans).toMatchObject({ plan_v2: 'team', security_pack_enabled: true, addon_fees_usd: 50 });
@@ -193,10 +202,13 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await openSettingsPage(page, 'Billing');
     await expect(main.getByRole('heading', { name: 'Billing', exact: true })).toBeVisible({ timeout: UI_READY });
     const rows = main.getByRole('row');
-    await expect(rows.filter({ hasText: 'Team plan minimum' })).toHaveText(`Team plan minimum${TEAM_MONTHLY}`, { timeout: UI_READY });
-    await expect(rows.filter({ hasText: 'Security Pack' })).toHaveText(`Security Pack${PACK_MONTHLY}`);
-    await expect(rows.filter({ hasText: 'Sign-up credit' })).toHaveText(`Sign-up credit${SIGNUP_CREDIT}`);
-    await expect(rows.filter({ hasText: 'Total' })).toHaveText(`Total${PERIOD_TOTAL}`);
+    await expect(rows.filter({ hasText: 'Team plan minimum' })).toHaveText(`Team plan minimum${TEAM_MONTHLY}.00`, { timeout: UI_READY });
+    await expect(rows.filter({ hasText: 'Security Pack' })).toHaveText(`Security Pack${PACK_MONTHLY}.00`);
+    await expect(rows.filter({ hasText: 'Sign-up credit' })).toHaveText(`Sign-up credit${SIGNUP_CREDIT}.00`);
+    await expect(rows.filter({ hasText: 'Total' })).toHaveText(`Total${PERIOD_TOTAL}.00`);
+    // The fixture bills no metered usage, so the split itself is covered by WorkspaceCostSection.test.jsx.
+    await expect(main.getByRole('heading', { name: 'Cost by workspace' })).toBeVisible({ timeout: UI_READY });
+    await expect(main.getByText('No workspace spend yet')).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText(`visa •••• ${TEST_CARD.last4}`)).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText('Default', { exact: true })).toBeVisible();
   });
@@ -205,7 +217,8 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await openSettingsPage(page, 'Usage & Billing');
     await expect(main.getByRole('heading', { name: 'Usage & Billing' })).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText('Team', { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(main.getByText(`Includes ${TEAM_MONTHLY} platform fee`)).toBeVisible();
-    await expect(page.getByTestId('usage-addon-fee')).toHaveText(`Includes ${PACK_MONTHLY} add-on fees`);
+    await expect(page.getByTestId('usage-platform-fee')).toHaveText(
+      `Includes ${TEAM_MONTHLY}.00 left of your ${TEAM_MONTHLY}.00 monthly commitment`);
+    await expect(page.getByTestId('usage-addon-fee')).toHaveText(`Includes ${PACK_MONTHLY}.00 add-on fees`);
   });
 });

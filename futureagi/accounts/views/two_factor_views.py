@@ -69,6 +69,7 @@ from accounts.services.totp_service import (
     verify_totp_code,
 )
 from accounts.services.two_factor_challenge import (
+    begun_with_current_password,
     consume_challenge,
     hashed_user_id,
     log_challenge_outcome,
@@ -359,6 +360,15 @@ class TwoFactorVerifyTOTPView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
+        if not begun_with_current_password(challenge_data, user):
+            consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="totp")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+
         # Verify TOTP code
         if not verify_totp_code(user, code):
             log_challenge_outcome("failed", user.id, method="totp")
@@ -419,6 +429,8 @@ class TwoFactorVerifyRecoveryView(APIView):
         try:
             with transaction.atomic():
                 user = lock_current_user(user)
+                if not begun_with_current_password(challenge_data, user):
+                    raise CredentialStateChanged("Credentials changed; sign in again.")
                 if not verify_recovery_code(user, code):
                     log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
@@ -527,6 +539,8 @@ class TwoFactorVerifyPasskeyView(APIView):
                 credential_response = json.loads(credential_response)
             except (json.JSONDecodeError, TypeError):
                 return self._gm.bad_request("Invalid credential data.")
+        if not isinstance(credential_response, dict):
+            return self._gm.bad_request("Invalid credential data.")
 
         # ``session_id`` keys the one-time WebAuthn challenge in Redis.
         # Clients send it at the top level; the ``_session_id`` fallback
@@ -534,18 +548,27 @@ class TwoFactorVerifyPasskeyView(APIView):
         session_id = request.validated_data.get(
             "session_id", ""
         ) or credential_response.pop("_session_id", "")
+        if not begun_with_current_password(challenge_data, user):
+            consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+
         challenge_cache_key = WEBAUTHN_AUTH_CHALLENGE_KEY.format(session_id)
         raw_challenge_data = cache.get(challenge_cache_key)
-        if not raw_challenge_data:
+        # Invalidate the challenge atomically the moment we read it — only the
+        # request that actually removes the key may proceed with verification.
+        if not raw_challenge_data or not cache.delete(challenge_cache_key):
             return self._gm.bad_request("WebAuthn challenge expired.")
-
-        # Invalidate the challenge the moment we read it — matches the
-        # one-time-use contract regardless of whether verification below
-        # succeeds, and narrows the replay window to a single request.
-        cache.delete(challenge_cache_key)
 
         try:
             webauthn_challenge_data = json.loads(raw_challenge_data)
+            bound_user_id = webauthn_challenge_data.get("user_id")
+            if bound_user_id is not None and str(bound_user_id) != str(user.id):
+                raise ValueError("Challenge bound to a different user.")
             expected_challenge = base64url_to_bytes(
                 webauthn_challenge_data["challenge"]
             )

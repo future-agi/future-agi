@@ -1,0 +1,60 @@
+schema: connector-manifest/v1#provider
+app: google-maps
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/google-maps/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: api_key
+  credentialParts:
+  - in: header
+    name: X-Goog-Api-Key
+    secret: true
+    label: Google Maps Platform API key
+    help: Google Maps Platform API key with Places API (New) enabled, sent in the X-Goog-Api-Key header.
+    helpUrl: https://developers.google.com/maps/documentation/places/web-service/overview
+  verify:
+    tool: autocomplete_places
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://places.googleapis.com/$discovery/rest?version=v1
+    format: google-discovery
+    sha256: 69ef4244eaa7dc7279afa5aaa92831005bacbd0535f646538335a9a17b758680
+    licence: Vendor API specification at googleapis.com
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://places.googleapis.com/$discovery/rest?version=v1
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

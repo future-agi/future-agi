@@ -15,9 +15,13 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state/ErrorState";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { useEarlierLocks } from "src/api/rl-training/support";
-import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
+import {
+  isReadyEnvId,
+  useTrainingRuns,
+} from "src/api/rl-training/trainingRuns";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
+import loadErrorDetail from "../../helpers/loadErrorDetail";
 import RlRunsTable from "./RlRunsTable";
 import RlRunsTableSkeleton from "./RlRunsTableSkeleton";
 import { TextLink } from "./RlTrainingGuide";
@@ -26,6 +30,7 @@ import RlEarlierLocksDrawer from "./RlEarlierLocksDrawer";
 import RlRunView from "./RlRunView";
 import RlCompareView from "./RlCompareView";
 import {
+  RL_COMPARE_LOCK_PARAM,
   RL_COMPARE_MAX,
   RL_COMPARE_PARAM,
   RL_COPY,
@@ -37,8 +42,9 @@ import {
   RL_SETUP_PARAM,
   compareIds,
   lockSpan,
+  oldestFirst,
 } from "./rl.constants";
-import { runsPollMs } from "./rlPolling";
+import { listAccessPollMs, runsPollMs } from "./rlPolling";
 
 // The runs skeleton's height (header, ten rows, pager), so an error in its place keeps the foot still.
 const SKELETON_HEIGHT = 33 + 10 * ROW_HEIGHT.default + 44;
@@ -51,20 +57,25 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(RL_PAGE_SIZE);
   const [selected, setSelected] = useState([]);
+  const isReady = isReadyEnvId(env.id);
   // Earlier locks; How grading works opens from the tab bar's ?rlHelp=grading.
   const [earlierOpen, setEarlierOpen] = useState(false);
-  const locks = useEarlierLocks(env.id);
-  const earlier = locks.data ?? [];
+  const locks = useEarlierLocks(isReady ? null : env.id);
+  const earlier = isReady ? [] : locks.data ?? [];
 
   const runId = params.get(RL_RUN_PARAM);
   const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
   const inPlace = Boolean(runId || comparing);
 
-  const access = useRlAccess(env.id);
-  const listeningFor = Boolean(access.data?.locked && access.data.trainerKey);
+  const access = useRlAccess(isReady ? null : env.id, {
+    refetchInterval: ({ state }) => listAccessPollMs(state.data, { inPlace }),
+  });
+  const runsCanStart = isReady || Boolean(access.data?.locked);
+  const listeningFor =
+    !isReady && Boolean(access.data?.locked && access.data.trainerKey);
   // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
   // nothing picked: its own page 2 may not exist.
-  const lockId = access.data?.lock?.id;
+  const lockId = isReady ? null : access.data?.lock?.id;
   const [listLock, setListLock] = useState(lockId);
   if (listLock !== lockId) {
     setListLock(lockId);
@@ -74,23 +85,27 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const runs = useTrainingRuns(env.id, {
     page,
     pageSize,
+    enabled: !inPlace,
     keepPage: true,
     refetchInterval: ({ state }) =>
-      runsPollMs(state.data, { listening: listeningFor, inPlace }),
+      runsPollMs(state.data, { listening: listeningFor, runsCanStart }),
   });
   const data = runs.data;
   const empty = Boolean(data) && !data.count;
 
-  const setParam = (name, value, { push = false } = {}) =>
+  const setQuery = (changes, { push = false } = {}) =>
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (value) next.set(name, value);
-        else next.delete(name);
+        Object.entries(changes).forEach(([name, value]) => {
+          if (value) next.set(name, value);
+          else next.delete(name);
+        });
         return next;
       },
       { replace: !push },
     );
+  const setParam = (name, value) => setQuery({ [name]: value });
   const openSetup = () => setParam(RL_SETUP_PARAM, "1");
 
   // A run or a comparison opens at its top; Back returns to where the list was scrolled.
@@ -115,11 +130,11 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
     return () => cancelAnimationFrame(frame);
   }, [inPlace]);
   // Pushed, so the browser's Back returns to the list as the prototype does.
-  const openInPlace = (name, value) => {
+  const openInPlace = (changes) => {
     listScroll.current = scroller()?.scrollTop ?? 0;
-    setParam(name, value, { push: true });
+    setQuery(changes, { push: true });
   };
-  const openRun = (id) => openInPlace(RL_RUN_PARAM, id);
+  const openRun = (id) => openInPlace({ [RL_RUN_PARAM]: id });
 
   const toggle = (run) =>
     setSelected((current) => {
@@ -134,7 +149,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
 
   // runs/ waits on rl-access for the active lock, so a failed rl-access fails the list too.
   // A failed background poll keeps what loaded; only a read with nothing to show fails.
-  const failed = [runs, access].filter(
+  const failed = (isReady ? [runs] : [runs, access]).filter(
     (read) => read.isError && read.data === undefined,
   );
   const loading = !data;
@@ -156,6 +171,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
       >
         <ErrorState
           title={RL_RUNS_COPY.loadError}
+          detail={loadErrorDetail(failed[0].error)}
           action={
             <Button
               variant="outlined"
@@ -208,7 +224,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
           {listening ? RL_RUNS_COPY.listening : RL_RUNS_COPY.empty}
         </Typography>
-        {!listening && (
+        {!listening && !isReady && (
           <Button
             size="small"
             variant="outlined"
@@ -297,6 +313,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlRunView
           env={env}
           runId={runId}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_RUN_PARAM, null)}
         />
       )}
@@ -304,7 +321,14 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlCompareView
           env={env}
           runIds={comparing}
-          onBack={() => setParam(RL_COMPARE_PARAM, null)}
+          lockId={params.get(RL_COMPARE_LOCK_PARAM) ?? undefined}
+          runsCanStart={runsCanStart}
+          onBack={() =>
+            setQuery({
+              [RL_COMPARE_PARAM]: null,
+              [RL_COMPARE_LOCK_PARAM]: null,
+            })
+          }
           onChangeRuns={(ids) => setParam(RL_COMPARE_PARAM, ids.join(","))}
         />
       )}
@@ -333,16 +357,12 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
               size="small"
               disabled={selected.length < 2}
               onClick={() => {
-                // Oldest first: compare/ measures the last run against the first.
-                openInPlace(
-                  RL_COMPARE_PARAM,
-                  [...selected]
-                    .sort((a, b) =>
-                      (a.startedAt ?? "").localeCompare(b.startedAt ?? ""),
-                    )
+                openInPlace({
+                  [RL_COMPARE_PARAM]: oldestFirst(selected)
                     .map((one) => one.id)
                     .join(","),
-                );
+                  [RL_COMPARE_LOCK_PARAM]: lockId,
+                });
                 setSelected([]);
               }}
             >
@@ -378,15 +398,15 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
       )}
       {!inPlace && body}
       {/* The earlier-locks line holds a bar while either read loads, so nothing below the table jumps. */}
-      {!inPlace && foot && <Box sx={{ mt: 2 }}>{foot}</Box>}
+      {!inPlace && !isReady && foot && <Box sx={{ mt: 2 }}>{foot}</Box>}
       <RlGradingDrawer
         envId={env.id}
-        open={params.get(RL_HELP_PARAM) === "grading"}
+        open={!isReady && params.get(RL_HELP_PARAM) === "grading"}
         onClose={() => setParam(RL_HELP_PARAM, null)}
       />
       <RlEarlierLocksDrawer
         envId={env.id}
-        open={earlierOpen}
+        open={!isReady && earlierOpen}
         onClose={() => setEarlierOpen(false)}
       />
     </Box>

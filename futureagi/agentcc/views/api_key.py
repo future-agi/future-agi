@@ -9,11 +9,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models import Organization
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
+    GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE,
+    GATEWAY_KEY_WORKSPACE_REQUIRED,
+    GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
     CanManageGatewayAPIKeys,
     GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+    active_workspace,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -21,6 +27,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyDetailResponseSerializer,
     AgentccAPIKeyDetailSerializer,
     AgentccAPIKeyEndGracePeriodResponseSerializer,
+    AgentccAPIKeyLimitsResponseSerializer,
     AgentccAPIKeyListResponseSerializer,
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
@@ -29,11 +36,33 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
 )
-from agentcc.services import auth_bridge, ee_agent_key_policy
-from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services import (
+    auth_bridge,
+    deployment_grants,
+    ee_agent_key_policy,
+    key_replacement,
+    org_config_writer,
+)
+from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.key_budget_follow import (
+    follow_key_budget_after_rename,
+    follow_key_budget_on_rotation,
+    key_name_budget_conflict,
+    owner_budget_refusal,
+    prepare_key_budget_before_rename,
+)
+from agentcc.services.key_metadata import (
+    KEY_LIMITS,
+    KEY_LIMITS_ENFORCED,
+    MAX_KEY_LIMIT,
+    edited_limits,
+    key_allowed_ips,
+    with_new_limits,
+)
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
@@ -48,8 +77,21 @@ logger = structlog.get_logger(__name__)
 # Fields that decide what a key may reach. Only an organization Owner or Admin
 # changes them, also on a key that belongs to the caller.
 ADMIN_ONLY_KEY_FIELDS = frozenset(
-    {"allowed_models", "allowed_providers", "metadata_enforcement", "expires_at"}
+    {
+        "allowed_models",
+        "allowed_providers",
+        "allowed_ips",
+        "metadata_enforcement",
+        "expires_at",
+        *KEY_LIMITS,
+    }
 )
+
+
+def _key_field_value(api_key, field):
+    if field == "allowed_ips":
+        return key_allowed_ips(api_key.metadata)
+    return getattr(api_key, field)
 
 
 class AgentccAPIKeyViewSet(
@@ -74,6 +116,8 @@ class AgentccAPIKeyViewSet(
             "sync",
         ):
             permissions.append(IsNotViewer())
+        if self.action == "sync":
+            permissions.append(IsOrgGatewayAdmin())
         if self.action in (
             "create",
             "update",
@@ -88,6 +132,29 @@ class AgentccAPIKeyViewSet(
             # retire, move, create or load keys, only to match stored state.
             permissions.append(RefusesSupportSession())
         return permissions
+
+    @swagger_auto_schema(responses={200: AgentccAPIKeyLimitsResponseSerializer})
+    @action(detail=True, methods=["get"], url_path="limits")
+    def limits(self, request, pk=None):
+        try:
+            key = self.get_object()
+            payload = get_gateway_client().key_limits(
+                str(key.id), org_id=str(key.organization_id)
+            )
+            if not isinstance(payload, dict):
+                payload = {}
+            payload = {**payload, "object": "gateway.limits"}
+            payload.setdefault("rate_limits", {})
+            payload.setdefault("budgets", [])
+            payload.setdefault("credits", {})
+            payload.setdefault("account_pools", [])
+            return self._gm.success_response(payload)
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except GatewayClientError as e:
+            return self._gm.custom_error_response(
+                e.status_code or 503, e.public_message, code=e.code
+            )
 
     def get_queryset(self):
         """The organization's API keys visible to this request's workspace.
@@ -146,13 +213,17 @@ class AgentccAPIKeyViewSet(
         metadata = dict(data.get("metadata") or {})
         if data.get("log_content"):
             metadata["log_content"] = data["log_content"]
-        if data.get("rate_limit_rpm") is not None:
-            metadata["rate_limit_rpm"] = str(data["rate_limit_rpm"])
-        if data.get("rate_limit_tpm") is not None:
-            metadata["rate_limit_tpm"] = str(data["rate_limit_tpm"])
         if data.get("allowed_ips"):
             metadata["allowed_ips"] = ",".join(data["allowed_ips"])
-        return metadata
+        metadata.pop(KEY_LIMITS_ENFORCED, None)
+        return with_new_limits(
+            metadata,
+            {
+                name: str(min(int(data[name]), MAX_KEY_LIMIT))
+                for name in KEY_LIMITS
+                if data.get(name) is not None
+            },
+        )
 
     def create(self, request, *args, **kwargs):
         try:
@@ -168,9 +239,14 @@ class AgentccAPIKeyViewSet(
             source_key = None
             rotates_key_id = data.get("rotates_key_id")
             revoke_rotated_key = bool(data.get("revoke_rotated_key"))
-            effective_metadata_enforcement = data["metadata_enforcement"]
-            effective_expires_at = data.get("expires_at")
+            given = request.data if isinstance(request.data, dict) else {}
             expiry_copied = False
+
+            # Only a key that takes the place of an organization-wide one can be
+            # made without a workspace.
+            workspace = active_workspace(request)
+            if workspace is None and not revoke_rotated_key:
+                return self._workspace_required()
 
             if rotates_key_id is not None:
                 source_key = self.get_queryset().get(id=rotates_key_id)
@@ -184,34 +260,39 @@ class AgentccAPIKeyViewSet(
                 ):
                     return self._gm.bad_request("Cannot rotate an expired API key.")
 
-                raw_input = request.data if isinstance(request.data, dict) else {}
-                if "metadata_enforcement" not in raw_input:
-                    effective_metadata_enforcement = (
-                        source_key.metadata_enforcement or "off"
-                    )
+                if reason := key_replacement.refusal(source_key):
+                    return self._not_replaced(reason)
 
-                if not is_gateway_admin(request):
-                    changed_admin_fields = set()
-                    if list(data.get("allowed_models") or []) != list(
-                        source_key.allowed_models or []
-                    ):
-                        changed_admin_fields.add("allowed_models")
-                    if list(data.get("allowed_providers") or []) != list(
-                        source_key.allowed_providers or []
-                    ):
-                        changed_admin_fields.add("allowed_providers")
-                    if effective_metadata_enforcement != (
-                        source_key.metadata_enforcement or "off"
-                    ):
-                        changed_admin_fields.add("metadata_enforcement")
-                    if refusal := self._refuse_key_change(
-                        request, source_key, changed_admin_fields
-                    ):
-                        return refusal
+                # What the request does not give comes from the old key.
+                kept = key_replacement.settings_of(source_key)
+                data = {
+                    **data,
+                    **{name: kept[name] for name in kept if name not in given},
+                }
+                if refusal := self._refuse_key_change(
+                    request,
+                    source_key,
+                    key_replacement.changed_limits(source_key, data),
+                ):
+                    return refusal
+                if data["expires_at"] is None:
+                    data["expires_at"] = source_key.expires_at
+                # True for a key without an expiry too: the new one has none.
+                expiry_copied = data["expires_at"] == source_key.expires_at
 
-                if effective_expires_at is None and source_key.expires_at is not None:
-                    effective_expires_at = source_key.expires_at
-                    expiry_copied = True
+            if conflict := key_name_budget_conflict(
+                org,
+                data["name"],
+                allow_name=source_key.name if source_key is not None else None,
+            ):
+                return self._gm.bad_request(conflict)
+            if refusal := owner_budget_refusal(
+                is_gateway_admin(request),
+                org,
+                old_owner=source_key.owner if source_key is not None else "",
+                new_owner=data.get("owner", ""),
+            ):
+                return self._gm.forbidden_response(refusal)
 
             project = None
             if data.get("project_id"):
@@ -222,54 +303,108 @@ class AgentccAPIKeyViewSet(
                 ).get(
                     id=data["project_id"],
                 )
+            elif source_key is not None and "project_id" not in given:
+                project = source_key.project
+
+            # A new key belongs to the active workspace, also when it is made beside
+            # a key that stays. A replacement belongs to the workspace of the key
+            # that it ends, whatever project the request gives it. The replacement
+            # of an organization-wide key is organization-wide too, unless the
+            # request gives it a project of a workspace: then it belongs to the
+            # active workspace.
+            key_workspace = workspace
+            if source_key is not None and revoke_rotated_key:
+                key_workspace = workspace_of(source_key)
+                if (
+                    key_workspace is None
+                    and project is not None
+                    and project.workspace_id is not None
+                ):
+                    if workspace is None:
+                        return self._workspace_required()
+                    key_workspace = workspace
+
+            # A replacement stays with the person of the key that it ends. A key
+            # made beside one that stays belongs to whoever makes it.
+            person = (
+                source_key.user
+                if source_key is not None and revoke_rotated_key
+                else request.user
+            )
 
             provision_kwargs = {
                 "name": data["name"],
                 "owner": data.get("owner", ""),
-                "user": request.user,
+                "user": person,
                 "project": project,
                 "models": data.get("allowed_models"),
                 "providers": data.get("allowed_providers"),
+                "allowed_ips": data.get("allowed_ips"),
                 "metadata": self._fold_create_settings_into_metadata(data),
-                "metadata_enforcement": effective_metadata_enforcement,
+                "metadata_enforcement": data["metadata_enforcement"],
                 "organization": org,
             }
-            if effective_expires_at is not None:
-                provision_kwargs["expires_at"] = effective_expires_at
+            if data.get("expires_at") is not None:
+                provision_kwargs["expires_at"] = data["expires_at"]
 
-            api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
+            # The row and the gateway both take the key's workspace from the context.
+            with restored_workspace_context(workspace=key_workspace):
+                api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
 
             gateway_failed = False
             gateway_revocation_confirmed = False
             revoke_warning = None
 
-            if source_key is not None and revoke_rotated_key:
-                already_revoked = False
-                with transaction.atomic():
-                    locked_source = (
-                        AgentccAPIKey.no_workspace_objects.select_for_update().get(
-                            pk=source_key.pk
-                        )
+            if source_key is not None:
+                refusal = None
+                replaced_key = source_key
+                # The new key is live on the gateway by now. Its budget follows
+                # in the transaction that ends the old key, so a failure leaves
+                # the old key and its budget as they were.
+                try:
+                    with transaction.atomic():
+                        if revoke_rotated_key:
+                            replaced_key, refusal = self._end_replaced_key(
+                                org, source_key
+                            )
+                        if refusal is None:
+                            follow_key_budget_on_rotation(
+                                org,
+                                replaced_key,
+                                api_key,
+                                revoke_rotated_key=revoke_rotated_key,
+                                user=request.user,
+                            )
+                except Exception as exc:  # noqa: BLE001 - any failure must end the new key, which no budget holds
+                    logger.exception(
+                        "key_budget_follow_on_rotation_failed",
+                        org_id=str(org.id),
+                        source_key_id=str(source_key.id),
+                        key_id=str(api_key.id),
+                        error_class=type(exc).__name__,
                     )
-                    if (
-                        locked_source.deleted
-                        or locked_source.status != AgentccAPIKey.ACTIVE
-                    ):
-                        already_revoked = True
-                    else:
-                        locked_source.status = AgentccAPIKey.REVOKED
-                        locked_source.save(update_fields=["status", "updated_at"])
-                        source_key = locked_source
-                if already_revoked:
-                    try:
-                        auth_bridge.revoke_key(api_key)
-                    except Exception as cleanup_exc:
-                        logger.exception(
-                            "api_key_rotate_cleanup_error", error=str(cleanup_exc)
-                        )
-                    return self._gm.bad_request("Cannot rotate a revoked API key.")
+                    refusal = (
+                        status.HTTP_409_CONFLICT,
+                        key_replacement.BUDGET_NOT_MOVED,
+                        key_replacement.BUDGET_NOT_MOVED_CODE,
+                    )
+                if refusal is not None:
+                    return self._refuse_replacement(api_key, *refusal)
+                source_key = replaced_key
 
-                source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+            if source_key is not None and revoke_rotated_key:
+                # The old key is revoked and the new secret is only in this
+                # response: any failure here is the gateway missing the revoke,
+                # never an error that loses the secret.
+                try:
+                    source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                except Exception as exc:  # noqa: BLE001 - after the commit: logged, reported as gateway_failed
+                    logger.exception(
+                        "gateway_unreachable_on_key_rotation",
+                        key_id=source_key.gateway_key_id,
+                        error_class=type(exc).__name__,
+                    )
+                    gateway_failed = True
                 gateway_revocation_confirmed = not gateway_failed
                 if gateway_failed:
                     revoke_warning = (
@@ -305,6 +440,7 @@ class AgentccAPIKeyViewSet(
                     target_id=source_key.id,
                     changes={"status": source_key.status},
                     metadata={
+                        "key_name": source_key.name,
                         "key_prefix": source_key.key_prefix,
                         "gateway_key_id": source_key.gateway_key_id,
                         "rotated_to_key_id": str(api_key.id),
@@ -332,20 +468,125 @@ class AgentccAPIKeyViewSet(
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
         except GatewayClientError as e:
-            logger.exception("api_key_create_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def _workspace_required(self):
+        return self._gm.custom_error_response(
+            status.HTTP_403_FORBIDDEN,
+            GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
+            code=GATEWAY_KEY_WORKSPACE_REQUIRED,
+        )
+
+    def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT, reason, code=code
+        )
+
+    def _refuse_replacement(
+        self, new_key: AgentccAPIKey, status_code: int, reason: str, code: str | None
+    ) -> Response:
+        """The refusal of a replacement whose new key exists already: ends that
+        key, and says so when the gateway did not confirm it."""
+        try:
+            ended = auth_bridge.discard_new_key(new_key)
+        except Exception as exc:  # noqa: BLE001 - the refusal is answered in any case, without the secret
+            logger.exception(
+                "replacement_key_not_ended",
+                key_id=str(new_key.id),
+                gateway_key_id=new_key.gateway_key_id,
+                error_class=type(exc).__name__,
+            )
+            ended = False
+        else:
+            if not ended:
+                logger.error(
+                    "replacement_key_end_unconfirmed",
+                    key_id=str(new_key.id),
+                    gateway_key_id=new_key.gateway_key_id,
+                )
+        if not ended:
+            reason = f"{reason} {key_replacement.NEW_KEY_NOT_CONFIRMED_ENDED}"
+        response: Response = self._gm.custom_error_response(
+            status_code, reason, code=code
+        )
+        return response
+
+    def _gateway_failed(self, event, error):
+        """The answer when the gateway did not make a change.
+
+        A gateway that is down or not ready yet is a 503: the same request works
+        later. Any other refusal is a 400 with the reason of the gateway.
+        """
+        logger.exception(event, error=str(error))
+        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The gateway is not available right now. Try again in a moment.",
+                code="gateway_unavailable",
+            )
+        return self._gm.bad_request(f"Gateway error: {error}")
+
+    def _end_replaced_key(
+        self, org: Organization, source_key: AgentccAPIKey
+    ) -> tuple[AgentccAPIKey, tuple[int, str, str | None] | None]:
+        """Mark the key that a new one replaces as revoked, inside the caller's
+        transaction. Returns the locked key, and the status, reason and code of
+        the refusal if it cannot be replaced any more."""
+        # The lock of every settings change, before the key's own.
+        org_config_writer.lock_org(org.pk)
+        deployment_grants.lock_grant_of(source_key)
+        locked = AgentccAPIKey.no_workspace_objects.select_for_update().get(
+            pk=source_key.pk
+        )
+        if locked.deleted or locked.status != AgentccAPIKey.ACTIVE:
+            return locked, (
+                status.HTTP_400_BAD_REQUEST,
+                "Cannot rotate a revoked API key.",
+                None,
+            )
+        if reason := key_replacement.refusal(locked):
+            return locked, (
+                status.HTTP_409_CONFLICT,
+                reason,
+                key_replacement.REFUSED_CODE,
+            )
+        if key_replacement.settings_of(locked) != key_replacement.settings_of(
+            source_key
+        ):
+            return locked, (
+                status.HTTP_409_CONFLICT,
+                "This key was changed while it was being replaced, so "
+                "it was not replaced. Try again.",
+                key_replacement.CHANGED_CODE,
+            )
+        locked.status = AgentccAPIKey.REVOKED
+        locked.save(update_fields=["status", "updated_at"])
+        deployment_grants.key_revoked(locked)
+        return locked, None
+
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
 
-        An organization Owner or Admin changes every key. Anyone else changes
-        only a key that was created for them, and not its limits.
+        A key of a workspace is changed only from that workspace while it is
+        active: an organization Owner or Admin without an active workspace
+        reads it and does not change it. Otherwise an Owner or Admin changes
+        every key. Anyone else needs an active workspace, and changes only a key
+        that was created for them, and not its limits.
         """
+        # For a request with an active workspace, get_queryset already leaves out
+        # the keys of the other workspaces.
+        workspace = active_workspace(request)
+        if workspace is None and workspace_of(api_key) is not None:
+            return self._gm.forbidden_response(GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE)
         if is_gateway_admin(request):
             return None
+        if workspace is None:
+            return self._gm.forbidden_response(
+                "Choose or join a workspace to change or revoke a gateway API key."
+            )
         if api_key.user_id is None or api_key.user_id != request.user.pk:
             return self._gm.forbidden_response(
                 "Only an organization Owner or Admin can change or revoke a "
@@ -392,18 +633,57 @@ class AgentccAPIKeyViewSet(
                 return refusal
 
             data = serializer.validated_data
+            if "metadata" in data:
+                limits = edited_limits(data["metadata"], api_key.metadata)
+                if refusal := self._refuse_key_change(request, api_key, limits):
+                    return refusal
             if "expires_at" in data and (
                 refusal := self._refuse_expiry_change(api_key, data["expires_at"])
             ):
                 return refusal
 
-            # Read first: update_key changes api_key in place.
-            before = {field: getattr(api_key, field) for field in data}
-            api_key = auth_bridge.update_key(api_key, **data)
-            changed = sorted(
-                field for field in data if getattr(api_key, field) != before[field]
-            )
             org = getattr(request, "organization", None) or api_key.organization
+            if "name" in data and (
+                conflict := key_name_budget_conflict(
+                    org, data["name"], allow_name=api_key.name
+                )
+            ):
+                return self._gm.bad_request(conflict)
+            if "owner" in data and (
+                refusal := owner_budget_refusal(
+                    is_gateway_admin(request),
+                    org,
+                    old_owner=api_key.owner,
+                    new_owner=data["owner"],
+                )
+            ):
+                return self._gm.forbidden_response(refusal)
+
+            # Read first: update_key changes api_key in place.
+            before = {field: _key_field_value(api_key, field) for field in data}
+            old_name = api_key.name
+            moved_before = False
+            if (
+                "name" in data
+                and (data["name"] or "").strip() != (old_name or "").strip()
+            ):
+                moved_before = prepare_key_budget_before_rename(
+                    org, api_key, old_name, data["name"], user=request.user
+                )
+            api_key = auth_bridge.update_key(api_key, **data)
+            if (
+                not moved_before
+                and "name" in data
+                and (api_key.name or "").strip() != (old_name or "").strip()
+            ):
+                follow_key_budget_after_rename(
+                    org, api_key, old_name, api_key.name, user=request.user
+                )
+            changed = sorted(
+                field
+                for field in data
+                if _key_field_value(api_key, field) != before[field]
+            )
             if org is not None and changed:
                 from accounts.models.audit_log import AuditAction, AuditScope
                 from tfc.utils.audit import log_audit
@@ -426,8 +706,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_update_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -442,8 +721,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_destroy_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_destroy_gateway_error", e)
 
         from accounts.models.audit_log import AuditAction, AuditScope
         from tfc.utils.audit import log_audit
@@ -659,8 +937,7 @@ class AgentccAPIKeyViewSet(
             count = auth_bridge.sync_keys(org=org)
             return self._gm.success_response({"synced": count})
         except GatewayClientError as e:
-            logger.exception("api_key_sync_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_sync_error", e)
         except Exception as e:
             logger.exception("api_key_sync_error", error=str(e))
             return self._gm.bad_request(str(e))

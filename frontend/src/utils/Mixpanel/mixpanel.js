@@ -6,6 +6,8 @@ import { Events } from "./EventNames";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { scrubAnalyticsProperties } from "src/utils/analytics-scrub";
 import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
+import { AUTH_OUTCOME_PROPERTIES } from "src/utils/authOutcomeEvents";
 
 export { pageViewPath };
 
@@ -99,16 +101,22 @@ const customModelEventProperties = (properties) => ({
   operation: properties?.operation === "edit" ? "edit" : "create",
 });
 
+// Events listed here send only the properties their function returns; every
+// other event goes through the scrubber.
+const EVENT_PROPERTIES = new Map([
+  [Events.customModelAdded, customModelEventProperties],
+  [Events.apiError, apiErrorEventProperties],
+  ...AUTH_OUTCOME_PROPERTIES,
+]);
+
 export const trackEvent = (eventName, properties) => {
   try {
-    trackPostHogEvent(
-      eventName,
-      eventName === Events.customModelAdded
-        ? customModelEventProperties(properties)
-        : scrubAnalyticsProperties(properties),
-    );
+    const eventProperties =
+      EVENT_PROPERTIES.get(eventName) ?? scrubAnalyticsProperties;
+    return trackPostHogEvent(eventName, eventProperties(properties));
   } catch (error) {
     logger.error("Failed to track event:", error);
+    return false;
   }
 };
 

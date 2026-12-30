@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -29,10 +30,13 @@ type bedrockStreamState struct {
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	inputs                    common.CallInputs
+	begun                     bool // the model has begun, if only to think, which gives no chunk
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	cacheSplit       json.RawMessage // message_start's split of the cache writes by lifetime
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -45,6 +49,19 @@ func newBedrockStreamState(model string, secrets ...string) *bedrockStreamState 
 		blockIndexToToolCallIndex: make(map[int]int),
 		secrets:                   secrets,
 	}
+}
+
+// maxEventStreamMessage bounds one message, its headers and payload included,
+// as streaming.MaxEventBytes bounds an event of the other formats.
+const maxEventStreamMessage = 32 << 20
+
+// readLength reads the next n bytes of r.
+func readLength(r io.Reader, n int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, n))
+	if err == nil && int64(len(data)) < n {
+		err = io.ErrUnexpectedEOF
+	}
+	return data, err
 }
 
 // readEventStreamMessage reads a single message from the AWS event stream.
@@ -75,12 +92,16 @@ func readEventStreamMessage(r io.Reader) (*eventStreamMessage, error) {
 		return nil, fmt.Errorf("prelude CRC mismatch: expected %d, got %d", expectedCRC, actualCRC)
 	}
 
+	// Both lengths are the sender's word: what is allocated follows the bytes
+	// that arrive.
+	if totalLen > maxEventStreamMessage || headersLen > totalLen {
+		return nil, answer.ErrTooLarge
+	}
+
 	// Read headers.
-	headersBytes := make([]byte, headersLen)
-	if headersLen > 0 {
-		if _, err := io.ReadFull(r, headersBytes); err != nil {
-			return nil, fmt.Errorf("reading headers: %w", err)
-		}
+	headersBytes, err := readLength(r, int64(headersLen))
+	if err != nil {
+		return nil, fmt.Errorf("reading headers: %w", err)
 	}
 
 	headers := parseHeaders(headersBytes)
@@ -92,11 +113,12 @@ func readEventStreamMessage(r io.Reader) (*eventStreamMessage, error) {
 		payloadLen = 0
 	}
 
-	payload := make([]byte, payloadLen)
-	if payloadLen > 0 {
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return nil, fmt.Errorf("reading payload: %w", err)
-		}
+	payload, err := readLength(r, int64(payloadLen))
+	if err != nil {
+		return nil, fmt.Errorf("reading payload: %w", err)
+	}
+	if err := answer.Check(payload); err != nil {
+		return nil, err
 	}
 
 	// Read message CRC (4 bytes).
@@ -198,13 +220,27 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 	}
 
+	isChunkEvent := msg.Headers[":event-type"] == "chunk"
 	data := msg.Payload
-	if msg.Headers[":event-type"] == "chunk" {
+	if isChunkEvent {
 		var env struct {
-			Bytes []byte `json:"bytes"`
+			Bytes json.RawMessage `json:"bytes"`
 		}
-		if err := json.Unmarshal(data, &env); err == nil && len(env.Bytes) > 0 {
-			data = env.Bytes
+		if err := json.Unmarshal(data, &env); err != nil {
+			return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
+		}
+		if len(env.Bytes) > 0 {
+			var decoded []byte
+			if err := json.Unmarshal(env.Bytes, &decoded); err != nil {
+				return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
+			}
+			if len(decoded) == 0 {
+				return nil, false, fmt.Errorf("bedrock: empty chunk payload")
+			}
+			if err := answer.Check(decoded); err != nil {
+				return nil, false, err
+			}
+			data = decoded
 		}
 	}
 
@@ -219,6 +255,9 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 	}
 
 	if err := json.Unmarshal(data, &event); err != nil {
+		if isChunkEvent {
+			return nil, false, fmt.Errorf("bedrock: malformed chunk event JSON")
+		}
 		return nil, false, nil
 	}
 
@@ -241,6 +280,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			s.inputTokens = msgStart.Usage.InputTokens
 			s.cacheReadTokens = msgStart.Usage.CacheReadInputTokens
 			s.cacheWriteTokens = msgStart.Usage.CacheCreationInputTokens
+			s.cacheSplit = msgStart.Usage.CacheCreation
 			inputOnly := *msgStart.Usage
 			inputOnly.OutputTokens = nil // message_start is not the final output count.
 			startUsage = inputOnly.toUsage()
@@ -260,6 +300,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		}, false, nil
 
 	case "content_block_delta":
+		s.begun = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}
@@ -291,6 +332,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			if !ok {
 				tcIdx = 0
 			}
+			s.inputs.Reads(tcIdx, inputJSONDelta.PartialJSON)
 			return &models.StreamChunk{
 				ID:      s.messageID,
 				Object:  "chat.completion.chunk",
@@ -307,26 +349,24 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "content_block_start":
+		s.begun = true
 		if event.Message != nil {
 			return nil, false, nil
 		}
-		var block struct {
-			Type string `json:"type"`
-			ID   string `json:"id,omitempty"`
-			Name string `json:"name,omitempty"`
-		}
 		var payload struct {
 			ContentBlock struct {
-				Type string `json:"type"`
-				ID   string `json:"id,omitempty"`
-				Name string `json:"name,omitempty"`
+				Type  string          `json:"type"`
+				ID    string          `json:"id,omitempty"`
+				Name  string          `json:"name,omitempty"`
+				Input json.RawMessage `json:"input,omitempty"`
 			} `json:"content_block"`
 		}
 		json.Unmarshal(data, &payload)
-		block = payload.ContentBlock
+		block := payload.ContentBlock
 		if block.Type == "tool_use" {
 			idx := s.toolCallIndex
 			s.toolCallIndex++
+			s.inputs.BeginsWith(block.Input)
 			s.blockIndexToToolCallIndex[event.Index] = idx
 			return &models.StreamChunk{
 				ID:      s.messageID,
@@ -361,7 +401,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			Model:   s.model,
 			Created: s.created,
 			Choices: []models.StreamChoice{
-				{Index: 0, FinishReason: &finishReason},
+				{Index: 0, Delta: models.Delta{ToolCalls: s.inputs.Empty(finishReason)}, FinishReason: &finishReason},
 			},
 		}
 		// message_delta carries the output count, and may repeat the input
@@ -371,7 +411,11 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 				InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
 				CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 				CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
+				CacheCreation:            event.Usage.CacheCreation,
 				OutputTokens:             event.Usage.OutputTokens,
+			}
+			if len(u.CacheCreation) == 0 {
+				u.CacheCreation = s.cacheSplit
 			}
 			chunk.Usage = u.toUsage()
 		}

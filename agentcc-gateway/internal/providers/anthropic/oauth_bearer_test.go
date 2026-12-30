@@ -21,14 +21,14 @@ func TestMergeAnthropicBeta(t *testing.T) {
 		required string
 		want     string
 	}{
-		{"empty", "", "oauth-2025-04-20", "oauth-2025-04-20"},
-		{"adds required preserving order", "prompt-caching-2024-07-31, files-api-2025-04-14", "oauth-2025-04-20", "prompt-caching-2024-07-31,files-api-2025-04-14,oauth-2025-04-20"},
-		{"deduplicates existing and required", "oauth-2025-04-20, prompt-caching-2024-07-31, oauth-2025-04-20", "oauth-2025-04-20", "oauth-2025-04-20,prompt-caching-2024-07-31"},
+		{"empty", "", "oauth-2025-04-20", "claude-code-20250219,oauth-2025-04-20"},
+		{"adds required preserving order", "prompt-caching-2024-07-31, files-api-2025-04-14", "oauth-2025-04-20", "claude-code-20250219,oauth-2025-04-20,prompt-caching-2024-07-31,files-api-2025-04-14"},
+		{"deduplicates existing and required", "oauth-2025-04-20, prompt-caching-2024-07-31, oauth-2025-04-20", "oauth-2025-04-20", "claude-code-20250219,oauth-2025-04-20,prompt-caching-2024-07-31"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mergeAnthropicBeta(tc.existing, tc.required); got != tc.want {
-				t.Fatalf("mergeAnthropicBeta(%q, %q) = %q, want %q", tc.existing, tc.required, got, tc.want)
+			if got := mergeOAuthAnthropicBetas(tc.existing); got != tc.want {
+				t.Fatalf("mergeOAuthAnthropicBetas(%q) = %q, want %q", tc.existing, got, tc.want)
 			}
 		})
 	}
@@ -103,16 +103,16 @@ func TestOAuthBearerHeadersAcrossAllMethods(t *testing.T) {
 	nativeBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
 	nativeHeaders := map[string]string{
 		"x-api-key":      "caller-api-key-must-be-dropped",
-		"anthropic-beta": "files-api-2025-04-14,oauth-2025-04-20",
+		"anthropic-beta": "claude-code-20250219,oauth-2025-04-20,files-api-2025-04-14",
 	}
 
 	// 3. CreateAnthropicMessage
-	if _, status, err := p.CreateAnthropicMessage(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.CreateAnthropicMessage(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
 		t.Fatalf("CreateAnthropicMessage status=%d err=%v", status, err)
 	}
 
 	// 4. CountAnthropicTokens
-	if _, status, err := p.CountAnthropicTokens(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.CountAnthropicTokens(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
 		t.Fatalf("CountAnthropicTokens status=%d err=%v", status, err)
 	}
 
@@ -135,11 +135,11 @@ func TestOAuthBearerHeadersAcrossAllMethods(t *testing.T) {
 		t.Fatalf("recorded %d requests (%v), want 5", len(headers), paths)
 	}
 	wantBetas := []string{
-		"prompt-caching-2024-07-31,oauth-2025-04-20",
-		"prompt-caching-2024-07-31,oauth-2025-04-20",
-		"files-api-2025-04-14,oauth-2025-04-20",
-		"files-api-2025-04-14,oauth-2025-04-20",
-		"files-api-2025-04-14,oauth-2025-04-20",
+		"claude-code-20250219,oauth-2025-04-20,prompt-caching-2024-07-31",
+		"claude-code-20250219,oauth-2025-04-20,prompt-caching-2024-07-31",
+		"claude-code-20250219,oauth-2025-04-20,files-api-2025-04-14",
+		"claude-code-20250219,oauth-2025-04-20,files-api-2025-04-14",
+		"claude-code-20250219,oauth-2025-04-20,files-api-2025-04-14",
 	}
 	for i, h := range headers {
 		if got := h.Get("Authorization"); got != "Bearer "+token {

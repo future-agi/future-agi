@@ -130,7 +130,10 @@ async def recover_or_release_hosted_harness_launch(
     from django.db import transaction
 
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
-    from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+    from simulate.services.hosted_harness import (
+        TERMINAL_JOB_STATES,
+        attempt_displaced,
+    )
     from simulate.services.hosted_harness_gateway import (
         _release_remote_browser_semaphore_best_effort,
     )
@@ -168,6 +171,7 @@ async def recover_or_release_hosted_harness_launch(
                     attempt
                     and attempt.provider_ref
                     and attempt.cleanup_verified_at is None
+                    and not attempt_displaced(attempt, job)
                 ):
                     return (
                         HostedHarnessLaunchRecoveryOutput(
@@ -449,11 +453,17 @@ async def record_hosted_harness_launch_failure(
                     CallExecution.CallStatus.ONGOING,
                 ),
             ).update(error_message=job.failure["message"])
+        # No launch of the job goes on from here, so a claim it still holds is released.
         release_certify_claim_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
     def _recover() -> HostedHarnessLaunchRecoveryOutput:
+        from simulate.services.hosted_harness import (
+            attempt_displaced,
+            attempt_replaced,
+            later_launch_pending,
+        )
         from simulate.services.hosted_harness_gateway import (
             HostedHarnessGateway,
             _release_remote_browser_semaphore_best_effort,
@@ -509,14 +519,31 @@ async def record_hosted_harness_launch_failure(
                 # A launch response can be lost with the sandbox still live. Let its
                 # attempt protocol finish cleanup before projecting a terminal state.
                 attempt = job.attempts.order_by("-attempt_number").first()
+                moved_on = attempt_displaced
+                if job.cancel_requested_at is not None:
+                    # No launch follows a Stop: it ends a superseded attempt as well.
+                    moved_on = attempt_replaced
                 if (
                     attempt
                     and attempt.provider_ref
                     and attempt.cleanup_verified_at is None
+                    and not moved_on(attempt, job)
                 ):
                     return HostedHarnessLaunchRecoveryOutput(
                         state=job.state, attempt_id=str(attempt.id)
                     )
+                if job.cancel_requested_at is None and later_launch_pending(
+                    job.id, input.slot_id
+                ):
+                    # The job, its claim and its browser slot are a later launch's by
+                    # now, which has its own recovery. Only this launch's slot ends.
+                    release_slot(
+                        input.slot_id,
+                        reason="superseded",
+                        fence_expired=True,
+                        allow_active=False,
+                    )
+                    return HostedHarnessLaunchRecoveryOutput(state="superseded")
                 release_slot(
                     input.slot_id,
                     reason="launch_failed",
@@ -723,6 +750,7 @@ async def cancel_hosted_harness_attempt(
 ) -> HostedHarnessPollOutput:
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
     from simulate.services.harness_cancel import record_overdue_cleanup_failure
+    from simulate.services.hosted_harness import attempt_replaced
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _cancel() -> str:
@@ -735,13 +763,14 @@ async def cancel_hosted_harness_attempt(
             HostedHarnessJob.State.COMPLETED,
             HostedHarnessJob.State.FAILED,
         }
-        if attempt.attempt_number < job.current_attempt_number or (
+        if attempt_replaced(attempt, job) or (
             attempt.cleanup_verified_at is not None
             and job.cancel_requested_at is None
             and job.state not in ended_states
         ):
             # A stale cancel activity must not stop a job that was already resumed onto
-            # a newer attempt or cleared cancellation after cleanup completed.
+            # a newer attempt or cleared cancellation after cleanup completed. One for a
+            # superseded attempt, with none registered after it, is not stale.
             return str(HostedHarnessJob.State.CANCELED)
         reason = job.cancel_reason or "user_canceled"
         job = HostedHarnessGateway(require_provider=False).cancel(

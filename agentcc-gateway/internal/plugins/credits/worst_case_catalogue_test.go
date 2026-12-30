@@ -6,6 +6,8 @@ package credits
 // fields absent from the stock binary, never reimplements catalogue policy.
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +16,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +42,7 @@ type holdRow struct {
 	N            int                 `json:"n"`
 	Images       int                 `json:"images"`
 	GoMicros     int64               `json:"go_micros"`
+	HoldMicros   int64               `json:"hold_micros,omitempty"`
 	Modalities   []string            `json:"modalities,omitempty"`
 	InputImages  int                 `json:"input_images"`
 	ProviderOnly string              `json:"provider_only,omitempty"`
@@ -308,31 +313,51 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 	p.SetSettings(settings)
 	p.SetPrices(store.PriceCard)
 	p.SetMaxOutput(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.MaxOutputTokens })
+	p.SetContextLength(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.ContextLength })
+	orgLedger := NewOrgLedger(billing.NewMemoryLedger())
+	orgLedger.SetMicros("synthetic-audit", 1_000_000_000_000)
+	p.SetOrgLedger(orgLedger, true)
+	var holdSeq atomic.Int64
 	org := &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{Enabled: true}}
 	var sample holdRaceSet
 	if raceEnabled {
 		sample = holdRaceSample(t, cat, now)
 	}
-	var rows []holdRow
-	blocked := map[string]string{}
+	// The listings run at the same time: each one re-reads a full-context prompt.
+	var (
+		mu       sync.Mutex
+		rows     []holdRow
+		blocked  = map[string]string{}
+		listings []func(t *testing.T)
+	)
+	block := func(id, why string) {
+		mu.Lock()
+		defer mu.Unlock()
+		blocked[id] = why
+	}
+	add := func(row holdRow) {
+		mu.Lock()
+		defer mu.Unlock()
+		rows = append(rows, row)
+	}
 	for _, snap := range cat.Snapshots() {
 		ids := make([]string, 0, len(snap.Models))
 		for id := range snap.Models {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
-		for _, id := range ids {
+		sweep := func(t *testing.T, id string) {
 			m := snap.Models[id]
 			if !cat.ServesManaged(snap.ProviderID, id) || !m.Servable(now) {
-				blocked[id] = "blocked/expired/unpriced/unsupported (ServesManaged + Servable)"
-				continue
+				block(id, "blocked/expired/unpriced/unsupported (ServesManaged + Servable)")
+				return
 			}
 			card, ok := cat.PriceCard(snap.ProviderID, id, "")
 			if !ok {
 				t.Fatalf("eligible listing has no admission card: %s", id)
 			}
 			if raceEnabled && !sample.keep[id] {
-				continue
+				return
 			}
 			q := holdInclusiveFields(card)
 			for _, scenario := range []string{"default-output", "max-output"} {
@@ -364,7 +389,7 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 					Managed: true, Aggregator: true, Entry: m, Org: org, Request: req, Now: now, Shutdowns: shutdowns, Host: "openrouter"}
 				verdict := eligibility.Check(&policy)
 				if !verdict.OK {
-					blocked[id] = verdict.Code + ": " + verdict.Reason
+					block(id, verdict.Code+": "+verdict.Reason)
 					continue
 				}
 				rc := &models.RequestContext{Provider: snap.ProviderID, Model: id, Request: req, Metadata: map[string]string{"org_id": "synthetic-audit"}}
@@ -374,21 +399,40 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 						t.Fatal(err)
 					}
 					var best holdRow
+					tokens := billing.EstimateInputTokens(req)
 					for _, set := range holdEligibleSets(policy, verdict) {
 						// server/hook_policy.go:judge attaches the trusted model card
 						// AFTER eligibility.Check, including its explicit-free marker.
 						set.Verdict.Price = &card
 						rc.Billing.ReservePrice = set.Verdict.Price
 						rc.Billing.EndpointSet = holdEndpointRefs(set.Verdict, cat.ID())
-						micros, admitted := p.primaryEstimate(rc)
-						if !admitted {
+						epSet := set.Verdict.EndpointSet(eligibility.MaxEndpointSet)
+						rc.Billing.EndpointMaxOutput, rc.Billing.EndpointContext = eligibility.LowestLimits(epSet)
+						est := p.primaryEstimate(rc)
+						if !est.Priced {
 							t.Fatalf("eligible token model refused: %s pin=%s", id, set.Only)
 						}
-						if best.Model == "" || micros > best.GoMicros {
-							best = holdRow{Model: id, Scenario: scenario, Input: billing.EstimateInputTokens(req), Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: micros, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+						seq := holdSeq.Add(1)
+						reqCopy := *req
+						holdRC := models.AcquireRequestContext()
+						holdRC.Provider, holdRC.Model, holdRC.RequestID, holdRC.Request = snap.ProviderID, id, fmt.Sprintf("audit-hold-%d", seq), &reqCopy
+						holdRC.Metadata["org_id"], holdRC.Metadata["billing_mode"] = "synthetic-audit", models.BillingModeManaged
+						holdRC.Billing.ReservePrice = rc.Billing.ReservePrice
+						holdRC.Billing.EndpointSet = rc.Billing.EndpointSet
+						holdRC.Billing.EndpointMaxOutput = rc.Billing.EndpointMaxOutput
+						holdRC.Billing.EndpointContext = rc.Billing.EndpointContext
+						if res := p.ProcessRequest(context.Background(), holdRC); res.Error != nil {
+							holdRC.Release()
+							t.Fatalf("eligible token model hold refused: %s pin=%s: %v", id, set.Only, res.Error)
+						}
+						actualHold := holdRC.Billing.HoldMicros
+						p.Void(holdRC, "audit")
+						holdRC.Release()
+						if best.Model == "" || est.Micros > best.GoMicros {
+							best = holdRow{Model: id, Scenario: scenario, Input: tokens, Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: est.Micros, HoldMicros: actualHold, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 					}
-					rows = append(rows, best)
+					add(best)
 					continue
 				}
 				// reqopts/managed_allowlist.go:78-95 is stricter than inclusive.Bound:
@@ -420,10 +464,10 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 				low, high := 1, maxOutput
 				for low <= high {
 					out = low + (high-low)/2
-					micros, admitted := p.primaryEstimate(rc)
-					if admitted {
-						if best.Model == "" || micros > best.GoMicros || (micros == best.GoMicros && out > best.Output) {
-							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+					est := p.primaryEstimate(rc)
+					if est.Priced {
+						if best.Model == "" || est.Micros > best.GoMicros || (est.Micros == best.GoMicros && out > best.Output) {
+							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: est.Micros, HoldMicros: est.Micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 						low = out + 1
 					} else {
@@ -431,15 +475,42 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 					}
 				}
 				if best.Model == "" {
-					blocked[id] = "inclusive envelope refused"
+					block(id, "inclusive envelope refused")
 				} else {
-					rows = append(rows, best)
+					add(best)
 				}
 			}
 		}
+		for _, id := range ids {
+			listings = append(listings, func(t *testing.T) { sweep(t, id) })
+		}
 	}
+	if !t.Run("listings", func(t *testing.T) {
+		for _, listing := range listings {
+			t.Run("", func(t *testing.T) {
+				t.Parallel()
+				listing(t)
+			})
+		}
+	}) {
+		t.FailNow()
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		return cmp.Or(cmp.Compare(rows[i].Model, rows[j].Model), cmp.Compare(rows[i].Scenario, rows[j].Scenario)) < 0
+	})
 	if len(rows) == 0 {
 		t.Fatal("empty enabled catalogue")
+	}
+	swept := map[string]bool{}
+	for _, row := range rows {
+		swept[row.Model] = true
+	}
+	for _, snap := range cat.Snapshots() {
+		for id := range snap.Models {
+			if !swept[id] && blocked[id] == "" && !raceEnabled {
+				t.Errorf("listing %s is neither in the export nor excluded", id)
+			}
+		}
 	}
 	if raceEnabled {
 		sample.logUncovered(t, rows)
@@ -461,6 +532,7 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cachedHoldExport = data
 	path := os.Getenv("HOLD_EXPORT")
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "catalogue.json")

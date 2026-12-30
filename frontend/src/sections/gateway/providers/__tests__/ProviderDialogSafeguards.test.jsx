@@ -171,4 +171,73 @@ describe("AddProviderDialog safeguards", () => {
       expect(mockUpdateReset).toHaveBeenCalled();
     });
   });
+
+  it("treats a connected 'Google' provider as already connected for the 'Google (Gemini)' preset", () => {
+    renderDialog({
+      existingNames: ["openai", "anthropic", "Google"],
+      existingProviders: {
+        openai: { base_url: "https://api.openai.com/v1", api_format: "openai" },
+        anthropic: {
+          base_url: "https://api.anthropic.com",
+          api_format: "anthropic",
+        },
+        Google: {
+          base_url: "https://generativelanguage.googleapis.com",
+          api_format: "google",
+          models: ["gemini-2.5-flash"],
+          key_hint: "AIza...1234",
+        },
+      },
+    });
+
+    // Must not default to "Google (Gemini)" when "Google" is already connected.
+    expect(screen.queryByDisplayValue("google")).toBeNull();
+    expect(screen.queryByText(/Already connected/i)).toBeNull();
+  });
+
+  it("hydrates an existing 'Google' provider instead of creating a duplicate when 'google' preset is selected", async () => {
+    mockSavedModels.current = ["gemini-2.5-flash"];
+    renderDialog({
+      initialPreset: "google",
+      existingNames: ["Google"],
+      existingProviders: {
+        Google: {
+          base_url: "https://generativelanguage.googleapis.com",
+          api_format: "google",
+          models: ["gemini-2.5-flash"],
+          key_hint: "AIza...1234",
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("gemini-2.5-flash")).toBeTruthy();
+    });
+    const saveBtn = screen.getByRole("button", { name: /save changes/i });
+    fireEvent.click(saveBtn);
+
+    expect(mockUpdateMutate).toHaveBeenCalledTimes(1);
+    const [payload] = mockUpdateMutate.mock.calls[0];
+    expect(payload.name).toBe("Google");
+    expect(payload.config.create_only).toBeUndefined();
+  });
+
+  it("blocks adding 'google' preset when a turned-off 'Google' provider exists", () => {
+    renderDialog({
+      initialPreset: "google",
+      existingNames: ["Google"],
+      existingProviders: {
+        Google: {
+          enabled: false,
+          base_url: "https://generativelanguage.googleapis.com",
+          api_format: "google",
+          models: ["gemini-2.5-flash"],
+        },
+      },
+    });
+
+    expect(screen.getByTestId("disabled-provider-collision-alert")).toBeTruthy();
+    const saveBtn = screen.getByRole("button", { name: /add provider|save/i });
+    expect(saveBtn.disabled).toBe(true);
+  });
 });

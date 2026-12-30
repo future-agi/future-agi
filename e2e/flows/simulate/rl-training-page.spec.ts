@@ -22,12 +22,12 @@ const SUBTITLE = 'Every training run across your environments.';
 const setupFor = (name: string) => `Set up RL training for ${name}`;
 const NO_RUNS_NOT_LOCKED = 'No runs yet · Not locked';
 // frontend/src/utils/axios.js endpoints.rlTraining.workspaceRuns, read by api/rl-training/trainingRuns.js
-// useWorkspaceRuns with { page, page_size }; RL_TRAINING_PAGE_SIZE is 10.
+// useWorkspaceRuns with { page, page_size }; RL_TRAINING_PAGE_SIZE is 25.
 const WORKSPACE_RUNS = '/simulate/api/rl-ui/workspace/runs/';
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 25;
 
 // futureagi/simulate/serializers/rl_ui.py RlUiWorkspaceRunRowSerializer.
-interface RunRow { environment_id: string; environment_name: string; active_lock: unknown; run: unknown }
+interface RunRow { environment_id: string | null; suite_release_id: string | null; environment_name: string; active_lock: unknown; environment_run_count: number; run: unknown }
 interface RunPage { count: number; results: RunRow[] }
 
 const isRunsRead = (response: Response) =>
@@ -49,7 +49,7 @@ test(
         'read the page header and the environment\'s rows in the RL training table',
       ],
       backendChecks: [
-        'GET /simulate/api/rl-ui/workspace/runs/ (page 1, page_size 10, as the page reads it) lists the seeded environment once, with its name, no active lock and no run',
+        'GET /simulate/api/rl-ui/workspace/runs/ (page 1, page_size 25, as the page reads it) lists the seeded environment once, with its name, no active lock and no run',
         'the page\'s own read of /simulate/api/rl-ui/workspace/runs/ answers 200',
       ],
       browserChecks: [
@@ -80,7 +80,8 @@ test(
     const runs = await actor.api.get<RunPage>(WORKSPACE_RUNS, { page: 1, page_size: PAGE_SIZE });
     await testInfo.attach('workspace-runs', { contentType: 'application/json', body: JSON.stringify(runs) });
     expect(runs.results.filter((row) => row.environment_id === environment.environmentId)).toEqual([{
-      environment_id: environment.environmentId, environment_name: name, active_lock: null, run: null,
+      environment_id: environment.environmentId, suite_release_id: null, environment_name: name, active_lock: null,
+      environment_run_count: 0, run: null,
     }]);
 
     await test.step('sign in through the sign-in page', async () => {

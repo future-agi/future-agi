@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics import change_dimensions as dims
 from tracer.services.topics import unit_data
 from tracer.services.why import deployment_sample
@@ -14,6 +15,7 @@ from tracer.services.why import deployment_sample
 START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
 END = START + timedelta(hours=1)
 SHA = "a7b8c9d" * 5 + "fedcb"
+ID_KEY, TEMPLATE_KEY = dims.PROMPT_VERSION_ID, dims.PROMPT_TEMPLATE
 
 
 def test_code_is_a_sha_on_an_explicit_key_only():
@@ -46,6 +48,94 @@ def test_code_is_a_sha_on_an_explicit_key_only():
     }
     assert "code_sha" not in dims.canonical_dimensions({"service.version": SHA})
     assert set(dims.CHANGE_KEYS) <= set(unit_data.SYSTEM_DIMS)
+
+
+def test_a_linked_prompt_version_keeps_its_id_next_to_its_name():
+    linked = uuid4()
+    for prompt_id in (linked, str(linked)):
+        found = dims.span_dimensions(
+            {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": prompt_id}
+        )
+        assert found == {"prompt_version": "v2", ID_KEY: str(linked)}
+    # No link: no id, and the NIL id is never taken for one.
+    for prompt_id in ("", None, "00000000-0000-0000-0000-000000000000"):
+        found = dims.span_dimensions(
+            {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": prompt_id}
+        )
+        assert found == {"prompt_version": "v2"}
+    # A span with no link next to one that linked keeps the link; two links
+    # of one name are ambiguous and keep neither.
+    nil = dims.span_dimensions({"prompt_id": "00000000-0000-0000-0000-000000000000"})
+    llm = dims.span_dimensions({"prompt_id": str(linked)})
+    assert dims.combine([nil, llm], [])[ID_KEY] == str(linked)
+    other = dims.span_dimensions(
+        {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": str(uuid4())}
+    )
+    first = dims.span_dimensions(
+        {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": str(linked)}
+    )
+    assert dims.combine([first, other], []) == {"prompt_version": "v2"}
+    assert ID_KEY in unit_data.SYSTEM_DIMS
+
+
+def test_a_span_never_linked_keeps_the_template_it_names():
+    name = {"gen_ai.prompt.template.version": "v2"}
+    found = dims.span_dimensions(
+        {"strings": {**name, "gen_ai.prompt.template.name": "Billing desk"}}
+    )
+    assert found == {"prompt_version": "v2", TEMPLATE_KEY: "Billing desk"}
+    # A linked span keeps its id instead; a template name with no version, an
+    # empty one or one too long is not kept.
+    linked = str(uuid4())
+    assert dims.span_dimensions(
+        {
+            "strings": {**name, "gen_ai.prompt.template.name": "Billing"},
+            "prompt_id": linked,
+        }
+    ) == {"prompt_version": "v2", ID_KEY: linked}
+    for strings in (
+        {"gen_ai.prompt.template.name": "Billing"},
+        {**name, "gen_ai.prompt.template.name": " "},
+        {**name, "gen_ai.prompt.template.name": "x" * 129},
+    ):
+        assert TEMPLATE_KEY not in dims.span_dimensions({"strings": strings})
+    # Two templates in one session name neither.
+    support, billing = (
+        dims.span_dimensions(
+            {"strings": {**name, "gen_ai.prompt.template.name": template}}
+        )
+        for template in ("Support", "Billing")
+    )
+    assert dims.combine([support, billing], []) == {"prompt_version": "v2"}
+    assert TEMPLATE_KEY in unit_data.SYSTEM_DIMS
+    # The child spans' read keeps the attribute.
+    _, params = dims.deployment_query("p", START, END, 9)
+    assert "gen_ai.prompt.template.name" in params["keys"]
+
+
+def test_a_linked_id_is_never_listed_or_grouped_by():
+    from tracer.services.topics import map_lobes, split, transcript
+    from tracer.services.topics.explore import hurt
+
+    attrs = {
+        "prompt_version": "v2",
+        ID_KEY: str(uuid4()),
+        TEMPLATE_KEY: "Billing",
+    }
+    assert [c["key"] for c in transcript.chips_for(attrs)] == ["prompt_version"]
+    parts = list(map_lobes._attr_values({"attrs": attrs}, set()))
+    assert parts == [("prompt_version", "v2")]
+    listed = {entry["key"] for entry in hurt.catalog_from_sample([attrs])}
+    assert "prompt_version" in listed and ID_KEY not in listed
+    assert TEMPLATE_KEY not in listed
+    for key in (ID_KEY, TEMPLATE_KEY):
+        assert split.eligible({"key": key})[0] is False
+        assert key in split.NOT_GROUPS
+    # A customer's own attributes of the plain names are listed as before.
+    own = {**attrs, "prompt_template": "Raw", "prompt_version_id": "v2"}
+    listed = {entry["key"] for entry in hurt.catalog_from_sample([own])}
+    assert {"prompt_template", "prompt_version_id"} <= listed
+    assert not {"prompt_template", "prompt_version_id"} & split.NOT_GROUPS
 
 
 @pytest.mark.parametrize(
@@ -257,7 +347,7 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
     def read(sql, params):
         assert params["config_id"] == cid and params["cap"] == 11 and cid not in sql
         assert sql.index("LIMIT 1 BY id") < sql.index(
-            "WHERE row_live AND row_scored AND row_completed"
+            f"WHERE row_live AND {EVAL_COUNTED[output]}"
         )
         assert ("_peerdb_is_deleted" in sql) == (table == "tracer_eval_logger")
         assert (
@@ -306,8 +396,8 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
     ]
 
 
-def test_overfull_eval_join_never_returns_a_prefix(monkeypatch):
-    metric = {"type": "eval_metric", "id": str(uuid4()), "output": "PASS_FAIL"}
+@pytest.fixture
+def evals_of_501_traces(monkeypatch):
     monkeypatch.setattr(deployment_sample.eval_lane, "_configs", lambda p, c: {c: {}})
     monkeypatch.setattr(
         deployment_sample.eval_lane, "_has_hash_column", lambda *a: False
@@ -315,14 +405,45 @@ def test_overfull_eval_join_never_returns_a_prefix(monkeypatch):
     monkeypatch.setattr(
         deployment_sample.events,
         "connected_rows",
-        lambda *a: [{"trace_key": str(i)} for i in range(501)],
+        lambda *a: [
+            {"trace_key": f"t{i:03d}", "observed_at": START, "failed": i % 2}
+            for i in range(501)
+        ],
     )
+    return {"type": "eval_metric", "id": str(uuid4()), "output": "PASS_FAIL"}
+
+
+def test_evals_of_many_traces_are_joined_a_batch_at_a_time(
+    monkeypatch, evals_of_501_traces
+):
+    asked, deadlines = [], set()
+
+    def batch(project, ids, window, deadline):
+        assert window == (START - timedelta(days=1), END)
+        asked.append(ids)
+        deadlines.add(id(deadline))
+        return {trace: {"model": trace} for trace in ids}
+
+    monkeypatch.setattr(deployment_sample, "trace_batch", batch)
+    records = deployment_sample.sample_eval(
+        SimpleNamespace(pk=uuid4()), evals_of_501_traces, START, END, 501
+    )
+    assert [len(ids) for ids in asked] == [500, 1]
+    # One deadline for the whole comparison, not one a batch.
+    assert len(deadlines) == 1
+    assert [r["attrs"]["model"] for r in records] == [f"t{i:03d}" for i in range(501)]
+
+
+def test_overfull_eval_join_never_returns_a_prefix(monkeypatch, evals_of_501_traces):
+    # The second batch can't be read whole: nothing is compared.
     monkeypatch.setattr(
-        deployment_sample, "trace_batch", lambda *a: pytest.fail("partial read")
+        deployment_sample,
+        "trace_batch",
+        lambda project, ids, *a: {} if len(ids) == 500 else None,
     )
-    with pytest.raises(ValueError, match="Too many traces"):
+    with pytest.raises(ValueError, match="incomplete"):
         deployment_sample.sample_eval(
-            SimpleNamespace(pk=uuid4()), metric, START, END, 501
+            SimpleNamespace(pk=uuid4()), evals_of_501_traces, START, END, 501
         )
 
 

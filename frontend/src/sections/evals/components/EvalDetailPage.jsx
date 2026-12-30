@@ -41,6 +41,10 @@ import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 import {
   useEvalDetail,
@@ -180,6 +184,7 @@ const EvalDetailPage = () => {
   const { role } = useAuthContext();
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  const canCreateAlerts = useCanCreateAlerts();
   const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so gated controls
@@ -224,6 +229,8 @@ const EvalDetailPage = () => {
   const [passThreshold, setPassThreshold] = useState(0.5);
   const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
   const [checkInternet, setCheckInternet] = useState(false);
@@ -299,7 +306,7 @@ const EvalDetailPage = () => {
   const handleTestResult = useCallback((success, result) => {
     clearTimeout(testTimeoutRef.current);
     testTimeoutRef.current = null;
-    setTestPassed(true);
+    setTestPassed(Boolean(success));
     setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
       success
@@ -1567,15 +1574,22 @@ const EvalDetailPage = () => {
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {evalData?.name && (
-            <Button
-              variant="outlined"
-              color="inherit"
-              size="small"
-              startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
-              onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
-            >
-              Create alert
-            </Button>
+            <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+              <span>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canCreateAlerts}
+                  startIcon={
+                    <Iconify icon="solar:bell-bing-linear" width={16} />
+                  }
+                  onClick={() => navigate(buildEvalAlertCreateUrl(evalId))}
+                >
+                  Create alert
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">
@@ -2043,6 +2057,7 @@ const EvalDetailPage = () => {
                         setChoiceScores(v);
                         markDirty();
                       }}
+                      onChoiceErrorChange={setChoiceError}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);
@@ -2431,8 +2446,8 @@ const EvalDetailPage = () => {
                   </Tooltip>
                   {!isSystemEval && !isComposite && (
                     <CustomTooltip
-                      show={!!variableTooltip}
-                      title={variableTooltip}
+                      show={!!(variableTooltip || choiceError)}
+                      title={variableTooltip || choiceError}
                       arrow
                       size="small"
                       type="black"
@@ -2445,6 +2460,7 @@ const EvalDetailPage = () => {
                           onClick={handleSaveVersion}
                           disabled={
                             Boolean(jevError) ||
+                            Boolean(choiceError) ||
                             isSaving ||
                             !hasUnsavedChanges ||
                             needsTemplateVariable ||
@@ -2523,7 +2539,10 @@ const EvalDetailPage = () => {
       {/* ═══ Alerts Tab ═══ */}
       {activeTab === "alerts" && (
         <Box sx={{ flex: 1, minHeight: 0 }}>
-          <EvalAlertsTab evalName={evalData?.name || ""} />
+          <EvalAlertsTab
+            evalId={evalId || ""}
+            evalName={evalData?.name || ""}
+          />
         </Box>
       )}
 

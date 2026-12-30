@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: luma
+version: 1.0.0
+name: SF & NYC Tech Events (Ryne Labs)
+description: Search upcoming SF and NYC tech events from Luma by keyword, topic, date and price.
+vendor:
+  name: SF & NYC Tech Events (Ryne Labs)
+  domains:
+  - rynelabs.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://rynelabs.com/luma
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rynelabs.com/luma
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

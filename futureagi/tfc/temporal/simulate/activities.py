@@ -15,6 +15,7 @@ import json
 import threading
 import types
 import uuid
+from collections import Counter
 from typing import Any
 
 import json_repair
@@ -28,8 +29,12 @@ from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    combined_usage_cost,
+)
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
     usage_cost as _usage_cost,
 )
+from simulate.models import AgentVersion, Scenarios
 from simulate.services.scenario_failure import (
     apply_failure_reason,
     record_failure_reason,
@@ -68,7 +73,6 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import Scenarios
 from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creation; Graph Scenario Sub-Activity Types (v2+v3)
     AddScenarioColumnsInput,
     CategorizeAndValidateInput,
@@ -175,6 +179,27 @@ def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     """``UsageEvent`` keyword arguments for ``event_id``: none when it is
     unknown, so the event gets a fresh id."""
     return {"event_id": event_id} if event_id else {}
+
+
+def _combined_usage(
+    parts: list[tuple[str, dict, dict]], *, source: str
+) -> tuple[float, dict[str, str], dict[str, int]]:
+    """The dollars, the unknown-price properties and the token counts of one
+    usage event that bills several model objects, each given as the part of the
+    work it did, its cost and its token usage."""
+    tokens: Counter[str] = Counter()
+    for _part, _cost, token_usage in parts:
+        tokens.update(
+            {
+                k: v
+                for k, v in (token_usage or {}).items()
+                if isinstance(v, (int, float))
+            }
+        )
+    cost, flag = combined_usage_cost(
+        [(part, part_cost) for part, part_cost, _tokens in parts], source=source
+    )
+    return cost, flag, dict(tokens)
 
 
 # =============================================================================
@@ -1374,6 +1399,50 @@ def _resolve_scenario_agent(scenario, source_type):
     return scenario.agent_definition
 
 
+def _scoped_agent_version(scenario, validated_data):
+    """Return the agent version chosen in the workflow input, if there is one.
+
+    Graph generation also reads a version id from the scenario's metadata. Both
+    ids must name a version of the scenario's own organization and agent. Any
+    other id raises ValueError, so callers run this ahead of generation.
+    """
+    metadata = scenario.metadata or {}
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    key = "agent_definition_version_id"
+    chosen_id, stored_id = (
+        uuid.UUID(str(source[key])) if source.get(key) else None
+        for source in (validated_data, metadata)
+    )
+    wanted = {version_id for version_id in (chosen_id, stored_id) if version_id}
+    if not wanted:
+        return None
+
+    agent_ids = {
+        uuid.UUID(str(agent_id))
+        for agent_id in (
+            scenario.agent_definition_id,
+            validated_data.get("agent_definition_id"),
+        )
+        if agent_id
+    }
+    versions = {}
+    if len(agent_ids) == 1:
+        versions = AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=agent_ids.pop(),
+            organization_id=scenario.organization_id,
+        ).in_bulk(wanted)
+    if len(versions) != len(wanted):
+        raise ValueError("Agent version not found or not accessible.")
+    return versions.get(chosen_id)
+
+
 def _create_dataset_scenario_sync(
     user_id: str,
     scenario_id: str,
@@ -1416,6 +1485,8 @@ def _create_dataset_scenario_sync(
         )
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
+
+        _scoped_agent_version(scenario, validated_data)
 
         # Scope by scenario.organization: the workspace-context thread-local is
         # unset inside Temporal workers, and user.organization can differ from it.
@@ -1729,6 +1800,8 @@ def _create_dataset_scenario_sync(
 
         # Create SyntheticDataAgent once for all branches (reuse across parallel generations)
         shared_agent = SyntheticDataAgent()
+        # The categorisation model is made inside the event loop below.
+        category_llms = []
 
         # Wrap all async operations in a single async function
         async def run_async_generation():
@@ -1891,6 +1964,7 @@ def _create_dataset_scenario_sync(
                     provider="vertex_ai",
                     api_key=None,
                 )
+                category_llms.append(llm)
 
                 async def categorize_single_branch(
                     branch_name: str, situations: list
@@ -2019,8 +2093,15 @@ def _create_dataset_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost, _cost_flag = _usage_cost(
-                    graph_generator.sda.llm.cost,
+                _total_cost, _cost_flag, _token_usage = _combined_usage(
+                    [
+                        (part, llm.cost, llm.token_usage)
+                        for part, llm in (
+                            ("graph", graph_generator.sda.llm),
+                            ("rows", shared_agent.llm),
+                            *(("categories", llm) for llm in category_llms),
+                        )
+                    ],
                     source="simulate_dataset_scenario_creation",
                 )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
@@ -2037,9 +2118,7 @@ def _create_dataset_scenario_sync(
                             "source_id": str(scenario_id),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
-                            **token_usage_properties(
-                                graph_generator.sda.llm.token_usage
-                            ),
+                            **token_usage_properties(_token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
                     )
@@ -2160,6 +2239,8 @@ def _create_script_scenario_sync(
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
 
+        _scoped_agent_version(scenario, validated_data)
+
         no_of_rows = validated_data.get("no_of_rows", 20)
         script_url = validated_data.get("script_url")
         agent_definition_id = validated_data.get("agent_definition_id")
@@ -2190,6 +2271,7 @@ def _create_script_scenario_sync(
 
         # Handle graph generation or use provided graph data
         generated_graph_data = None
+        graph_generator = None
         if agent_definition_id:
             # Generate graph using ConversationGraphGenerator
             try:
@@ -2238,8 +2320,12 @@ def _create_script_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost, _cost_flag = _usage_cost(
-                    enhanced_agent.llm.cost, source="simulate_dataset_scenario"
+                _parts = enhanced_agent.model_costs()
+                if graph_generator is not None:
+                    _graph_llm = graph_generator.sda.llm
+                    _parts.append(("graph", _graph_llm.cost, _graph_llm.token_usage))
+                _cost, _cost_flag, _token_usage = _combined_usage(
+                    _parts, source="simulate_dataset_scenario"
                 )
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(), "script_scenario", str(scenario_id)
@@ -2254,7 +2340,7 @@ def _create_script_scenario_sync(
                             "source_id": scenario_id,
                             "raw_cost_usd": str(_cost),
                             **_cost_flag,
-                            **token_usage_properties(enhanced_agent.llm.token_usage),
+                            **token_usage_properties(_token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
                     )
@@ -2575,6 +2661,8 @@ def _create_graph_scenario_sync(
         usage_check = check_synthetic_data_usage("_create_graph_scenario_sync", _org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
+
+        _scoped_agent_version(scenario, validated_data)
 
         agent_definition_id = validated_data.get("agent_definition_id")
         source_type = validated_data.get("source_type", "agent_definition")
@@ -3024,6 +3112,8 @@ def _setup_graph_scenario_sync(
                 "error": "agent_definition_id is required.",
             }
 
+        agent_version = _scoped_agent_version(scenario, validated_data)
+
         property_list = convert_personas_to_property_list(persona_ids)
 
         # Build agent_definition object
@@ -3181,15 +3271,9 @@ def _setup_graph_scenario_sync(
             "mode": mode,
         }
 
-        # Load configuration_snapshot from AgentVersion if available
-        configuration_snapshot = None
-        version_id = validated_data.get("agent_definition_version_id")
-        if version_id:
-            from simulate.models.agent_version import AgentVersion
-
-            version = AgentVersion.objects.filter(id=version_id).first()
-            if version:
-                configuration_snapshot = version.configuration_snapshot
+        configuration_snapshot = (
+            agent_version.configuration_snapshot if agent_version else None
+        )
 
         # Usage emit (graph generation LLM cost)
         try:
@@ -3893,6 +3977,9 @@ def _generate_cases_for_intent_sync(
                 custom_columns=custom_columns,
                 property_list=property_list,
                 graph_id=graph_id,
+                usage_event_id=_scenario_usage_event_id(
+                    usage_scope, "generate_cases_for_intent", intent_id
+                ),
             )
 
             # v3: Categorize branches inline (ThreadPoolExecutor)
@@ -4838,9 +4925,11 @@ def _process_single_branch_sync(
 
         branch_metadata, _branch_llm_cost = create_branch_metadata_dict(detailed_branch)
 
-        # Usage emit
+        # Usage emit. The cost is empty when the description call failed and the
+        # fixed text was used: nothing to bill. An answered call always has one,
+        # also on a model without a known price.
         try:
-            if _psb_org_id:
+            if _psb_org_id and _branch_llm_cost:
                 try:
                     from ee.usage.schemas.event_types import BillingEventType
                 except ImportError:

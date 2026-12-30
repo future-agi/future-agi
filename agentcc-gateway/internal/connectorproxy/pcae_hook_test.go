@@ -1,6 +1,7 @@
 package connectorproxy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
 
 func TestConnectorProxyPCAEFailClosedIrreversibleHook(t *testing.T) {
@@ -27,7 +29,7 @@ func TestConnectorProxyPCAEFailClosedIrreversibleHook(t *testing.T) {
 	gate := pcae.NewGate(verifier, "ledger_balanced")
 
 	upstreamCalls := 0
-	h, _, _ := proxyHarness(t, func(r *http.Request) (*http.Response, error) {
+	h, _, auth := proxyHarness(t, func(r *http.Request) (*http.Response, error) {
 		upstreamCalls++
 		return proxyResponse(200, `{"wire":"sent"}`), nil
 	})
@@ -76,6 +78,21 @@ func TestConnectorProxyPCAEFailClosedIrreversibleHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeCertificateHeader: %v", err)
 	}
+
+	// A limit refuses first, so the certificate is still good for the next try.
+	auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+		return nil, nil, &mcp.Denial{Code: "tool_rate_limited"}
+	}
+	reqLimited := httptest.NewRequest(http.MethodPost, "/v1/connectors/mine/proxy", strings.NewReader(payload))
+	reqLimited.Header.Set(pcae.HeaderTenantID, "tenant-fin")
+	reqLimited.Header.Set(pcae.HeaderStateRoot, stateRoot)
+	reqLimited.Header.Set(pcae.HeaderCertificate, encoded)
+	wLimited := httptest.NewRecorder()
+	h.Serve(wLimited, reqLimited, "mine")
+	if wLimited.Code != http.StatusTooManyRequests || upstreamCalls != 0 {
+		t.Fatalf("call over a limit: code=%d body=%s upstreamCalls=%d", wLimited.Code, wLimited.Body.String(), upstreamCalls)
+	}
+	auth.Admit = nil
 
 	reqValid := httptest.NewRequest(http.MethodPost, "/v1/connectors/mine/proxy", strings.NewReader(payload))
 	reqValid.Header.Set(pcae.HeaderTenantID, "tenant-fin")

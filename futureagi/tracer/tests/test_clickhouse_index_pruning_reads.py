@@ -198,16 +198,16 @@ def test_cluster_rca_logical_reads_preserve_trace_id_bloom_index():
     assert projection in trace_search
     assert "toString(trace_id)" not in span_search
     # The span page orders by the start_time column, not the toString() alias.
-    assert "ORDER BY trace_id, spans.start_time" in span_search
+    assert "ORDER BY trace_id, rca_rows.start_time" in span_search
     assert "toString(trace_id)" not in trace_search.replace(projection, "", 1)
     for sql in (span_search, trace_search):
         assert sql.startswith(cluster_rca_spans._RCA_TRACE_SCOPE_CTE)
         assert "trajectory_items" in sql
         assert "trace_id IN %(tids)s" not in sql
-        # Outer rows.
-        assert f"AND {scope}" in sql
+        # Outer rows filter on the trace scope in PREWHERE.
+        assert f"PREWHERE project_id = %(pid)s AND {scope}" in sql
         # Row scope ANDed into the failure markers.
-        assert f"AND (project_id = %(pid)s AND is_deleted = 0 AND {scope})" in sql
+        assert f"AND ({cluster_rca_spans._RCA_ROW_SCOPE})" in sql
         # The rebuild's span reads.
         assert f"AND ({scope})" in sql
         # Every use of the trace set is the bare form.

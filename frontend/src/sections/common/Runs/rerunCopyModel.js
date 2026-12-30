@@ -29,6 +29,20 @@ const nextsOf = (runs = []) => runs.map(nextRunLabel).filter(Boolean);
 const keep = (labels) =>
   `${joinAnd(labels)} ${labels.length === 1 ? "keeps its" : "keep their"} results.`;
 
+// A run read without its number (`label`) cannot be named, nor can the run it
+// starts: a sentence names the runs only when every one of them has its label.
+const named = (runs = []) =>
+  runs.length > 0 && nextsOf(runs).length === runs.length;
+
+/**
+ * An experiment in a dialog or toast: `experiment #3`, else its name, else
+ * "this experiment" (the number is missing until the server numbers it).
+ */
+export function experimentLabel({ ordinal, name } = {}) {
+  if (ordinal != null && ordinal !== "") return `experiment #${ordinal}`;
+  return name ? `“${name}”` : "this experiment";
+}
+
 /** The experiment header's Rerun button tooltip (ExperimentRow). */
 export const RERUN_TOOLTIP =
   "Every rerun starts a new run; the runs it starts from keep their results. To change something and compare, use Test a fix.";
@@ -36,19 +50,28 @@ export const RERUN_TOOLTIP =
 /** Experiment header `Rerun ▾` → Re-run all (ExperimentRow). */
 export function rerunAllBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `Every run runs again on every ${rowNoun}${detail} as a new run: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))}`;
+  const lead = `Every run runs again on every ${rowNoun}${detail} as a new run`;
+  return named(runs)
+    ? `${lead}: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))}`
+    : `${lead}. The current runs keep their results.`;
 }
 
 /** Re-run all when some runs can't be started here (external CI runs). */
 export function rerunSomeBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `${joinAnd(labelsOf(runs))} run again on every ${rowNoun}${detail} as new runs: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))} The other runs keep theirs: Future AGI cannot start them again.`;
+  const others =
+    "The other runs keep theirs: Future AGI cannot start them again.";
+  return named(runs)
+    ? `${joinAnd(labelsOf(runs))} run again on every ${rowNoun}${detail} as new runs: ${joinAnd(nextsOf(runs))}. ${keep(labelsOf(runs))} ${others}`
+    : `The runs Future AGI can start again run on every ${rowNoun}${detail} as new runs. The current runs keep their results. ${others}`;
 }
 
 /** Experiment header `Rerun ▾` → Rerun failed rows (ExperimentRow). */
 export function rerunFailedBody({ rowNoun = "row", runs = [] }) {
   const nexts = nextsOf(runs);
   const labels = labelsOf(runs);
+  if (!named(runs))
+    return `Only the ${rowNoun}s that failed a check or errored run again, in ${runs.length === 1 ? "a new run" : "new runs"}. The ${rowNoun}s that passed are carried over, and the current results stay as they were.`;
   if (runs.length === 1)
     return `Only the ${rowNoun}s that failed a check or errored run again, in a new run ${nexts[0]}. The ${rowNoun}s that passed are carried over from ${labels[0]}, so ${nexts[0]} is complete and ${labels[0]} stays as it was.`;
   return `Only the ${rowNoun}s that failed a check or errored run again, in new runs ${joinAnd(nexts)}. The ${rowNoun}s that passed are carried over from ${joinAnd(labels)}, so the new runs are complete and ${joinAnd(labels)} stay as they were.`;
@@ -61,7 +84,7 @@ export function rerunChangedBody({
   runs = [],
 }) {
   const lead = secondary ? `${secondary}. ` : "";
-  return `${lead}Each runs again on every ${rowNoun} as a new run (${joinAnd(nextsOf(runs))}); the other runs keep their results.`;
+  return `${lead}Each runs again on every ${rowNoun} as a new run${named(runs) ? ` (${joinAnd(nextsOf(runs))})` : ""}; the other runs keep their results.`;
 }
 
 /** useRunActions rerunAll: the whole experiment. */
@@ -70,7 +93,7 @@ export const rerunExperimentBody = () =>
 
 /** useRunActions rerunRun: one run on every example. */
 export const rerunRunBody = (run) =>
-  `Every example runs again in a new run, ${nextRunLabel(run)}. ${run?.label ?? "This run"} keeps its results.`;
+  `Every example runs again in a new run${nextRunLabel(run) ? `, ${nextRunLabel(run)}` : ""}. ${run?.label ?? "This run"} keeps its results.`;
 
 /** Leaderboard row menu / selection bar: Re-run. */
 export const leaderboardRerunBody = (runs = []) =>

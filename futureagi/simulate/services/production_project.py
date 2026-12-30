@@ -24,18 +24,30 @@ from typing import Any
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Q
+from django.db.models import (
+    BooleanField,
+    Case,
+    IntegerField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_setup import agent_summary
 from tfc.routers import force_primary
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.services.clickhouse.read_budget import ReadDeadline, WallCappedAnalytics
+from tracer.services.clickhouse.v2.project_live_spans import project_has_live_span
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.observability_switch import (
     _workspace_lock_key,
@@ -316,6 +328,50 @@ def _reserved_project_source(agent_definition: AgentDefinition) -> str:
 
 def _is_source_agent(agent_definition: AgentDefinition) -> bool:
     return agent_summary(agent_definition.id).kind == "source"
+
+
+def linked_agents(project_id: Any, organization_id: Any) -> QuerySet[AgentDefinition]:
+    """Agents linked to a project, best first.
+
+    A ``production_project`` link ranks ahead of an active hosted
+    ``observability_provider`` link; code agents (``agent_kind == "source"``)
+    are left out of the provider branch since their provider is the simulation
+    export project. ``live_provider_link`` says whether the provider branch
+    matched. Ties break by ``-updated_at`` then ``-id``. Both arguments may be
+    ``OuterRef`` expressions.
+    """
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+    live_provider = Q(
+        observability_provider__project_id=project_id,
+        observability_provider__enabled=True,
+        observability_provider__deleted=False,
+    ) & (Q(_agent_kind__isnull=True) | ~Q(_agent_kind="source"))
+    return (
+        AgentDefinition.no_workspace_objects.annotate(
+            _agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        )
+        .filter(
+            Q(production_project_id=project_id) | live_provider,
+            organization_id=organization_id,
+        )
+        .annotate(
+            _link_priority=Case(
+                When(production_project_id=project_id, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            live_provider_link=Case(
+                When(live_provider, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
+        .order_by("_link_priority", "-updated_at", "-id")
+    )
 
 
 def _has_active_hosted_poller(
@@ -873,9 +929,10 @@ def selection_writes_existing_agent(
 def project_has_traces(project_id: uuid.UUID | str) -> bool | None:
     """Whether an Observe project has at least one trace in ClickHouse.
 
-    Bounded detail-only read (never called from list endpoints). Checks
-    ``trace_count_rollup`` first and falls back to ``spans`` if empty so
-    projects whose traces predate the 90-day rollup TTL still read as active.
+    Bounded detail-only read (never called from list endpoints).
+    ``trace_count_rollup`` says whether the project ever had a trace, but never
+    takes a deleted one back, so ``project_has_live_span`` decides. When that
+    read fails or cannot tell, a project that had traces reads as active.
     Fails open to ``None`` on ClickHouse error or timeout so callers render a
     neutral state instead of falsely claiming zero traces.
     """
@@ -886,21 +943,30 @@ def project_has_traces(project_id: uuid.UUID | str) -> bool | None:
             raise RuntimeError("has_traces requires enforced per-query limits")
         deadline = ReadDeadline.start(_HAS_TRACES_TIMEOUT_MS)
         capped = WallCappedAnalytics(service, deadline, floor_ms=25)
-        rollup = capped.execute_ch_query(
-            "SELECT 1 AS hit FROM trace_count_rollup PREWHERE project_id = %(pid)s LIMIT 1",
-            {"pid": pid},
-            timeout_ms=deadline.remaining_ms(),
-            settings=_HAS_TRACES_READ_SETTINGS,
+
+        def read(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+            return list(
+                capped.execute_ch_query(
+                    sql,
+                    params,
+                    timeout_ms=deadline.remaining_ms(),
+                    settings=_HAS_TRACES_READ_SETTINGS,
+                ).data
+            )
+
+        had_traces = bool(
+            read(
+                "SELECT 1 AS hit FROM trace_count_rollup PREWHERE project_id = %(pid)s LIMIT 1",
+                {"pid": pid},
+            )
         )
-        if rollup.data:
-            return True
-        fallback = capped.execute_ch_query(
-            "SELECT 1 AS hit FROM spans PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
-            {"pid": pid},
-            timeout_ms=deadline.remaining_ms(),
-            settings=_HAS_TRACES_READ_SETTINGS,
-        )
-        return bool(fallback.data)
+        live: bool | None = None
+        try:
+            live = project_has_live_span(read, pid)
+        except Exception:  # noqa: BLE001 - the rollup answers when this read can't
+            if not had_traces:
+                raise
+        return True if live is None else live
     except Exception as exc:  # noqa: BLE001 - intentional fail-open boundary with logging
         logger.warning(
             "project_has_traces_unavailable",

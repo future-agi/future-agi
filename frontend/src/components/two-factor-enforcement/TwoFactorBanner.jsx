@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Alert, alpha, Box, Button, Typography } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
@@ -14,11 +14,22 @@ const ENFORCEMENT_BLOCK_EVENT = "2fa-enforcement-block";
 
 export default function TwoFactorBanner() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { logout, user } = useAuthContext();
 
   const [graceEnds, setGraceEnds] = useState(null);
   const [blocked, setBlocked] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+
+  const has2faEnabled = Boolean(user?.has_2fa_enabled ?? user?.has2faEnabled);
+  const org2faRequired = Boolean(
+    user?.org_2fa_required ?? user?.org2faRequired,
+  );
+  const org2faGraceEndsAt =
+    user?.org_2fa_grace_ends_at ?? user?.org2faGraceEndsAt ?? null;
+  const isOn2faSetupRoute = location.pathname.startsWith(
+    paths.dashboard.settings.root,
+  );
 
   // Restore dismissed state from sessionStorage on mount
   useEffect(() => {
@@ -27,30 +38,41 @@ export default function TwoFactorBanner() {
     }
   }, []);
 
-  // Check user-info for org 2FA requirement (grace period) and listen for
-  // 403 enforcement-block events dispatched by the axios interceptor.
+  // Sync user-info for org 2FA requirement (grace period or expired block).
+  // Depend on primitive fields so unrelated user object identity changes do
+  // not clear a 403 enforcement-block event.
   useEffect(() => {
-    const org2faRequired = user?.org_2fa_required ?? user?.org2faRequired;
-    const org2faGraceEndsAt =
-      user?.org_2fa_grace_ends_at ?? user?.org2faGraceEndsAt;
-    if (org2faRequired && org2faGraceEndsAt) {
+    if (!org2faRequired || has2faEnabled) {
+      setGraceEnds(null);
+      setBlocked(false);
+    } else if (org2faGraceEndsAt) {
       const graceEnd = new Date(org2faGraceEndsAt);
       if (graceEnd > new Date()) {
         setGraceEnds(graceEnd);
+        setBlocked(false);
       } else {
-        // Grace period has already expired — clear it so the banner
-        // doesn't flash before the blocking overlay appears.
+        // Grace period has expired — block access immediately.
         setGraceEnds(null);
+        setBlocked(true);
       }
-    }
-
-    const handler = () => {
+    } else {
+      // Org requires 2FA with no active grace period.
+      setGraceEnds(null);
       setBlocked(true);
+    }
+  }, [org2faRequired, org2faGraceEndsAt, has2faEnabled]);
+
+  // Listen for 403 enforcement-block events dispatched by the axios interceptor.
+  useEffect(() => {
+    const handler = () => {
+      if (!has2faEnabled) {
+        setBlocked(true);
+      }
     };
 
     window.addEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
     return () => window.removeEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
-  }, [user]);
+  }, [has2faEnabled]);
 
   // ------------------------------------------------------------------
   // Handlers
@@ -62,7 +84,6 @@ export default function TwoFactorBanner() {
   }, []);
 
   const handleNavigateToSecurity = useCallback(() => {
-    setBlocked(false);
     navigate(paths.dashboard.settings.root);
   }, [navigate]);
 
@@ -79,10 +100,21 @@ export default function TwoFactorBanner() {
     : null;
 
   // ------------------------------------------------------------------
-  // Access restricted — full-screen blocking overlay
+  // Access restricted — blocking overlay (or inline banner on 2FA setup page)
   // ------------------------------------------------------------------
 
-  if (blocked) {
+  if (blocked && !has2faEnabled) {
+    if (isOn2faSetupRoute) {
+      return (
+        <Alert severity="error" sx={{ flexShrink: 0 }}>
+          <Typography variant="body2">
+            Your organization requires two-factor authentication. Set up an
+            authenticator app or passkey below to restore full access.
+          </Typography>
+        </Alert>
+      );
+    }
+
     return (
       <Box
         sx={{
@@ -148,25 +180,26 @@ export default function TwoFactorBanner() {
   // Grace period banner — dismissible warning
   // ------------------------------------------------------------------
 
-  if (
-    graceEnds &&
-    !dismissed &&
-    !(user?.has_2fa_enabled ?? user?.has2faEnabled)
-  ) {
+  if (graceEnds && !dismissed && !has2faEnabled) {
     return (
       <Alert
         severity="warning"
         onClose={handleDismiss}
         sx={{
+          flexShrink: 0,
           "& .MuiAlert-message": {
             width: "100%",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            // On a phone the button takes its own line under the words.
+            flexWrap: "wrap",
+            columnGap: 2,
+            rowGap: 1,
           },
         }}
       >
-        <Typography variant="body2">
+        <Typography variant="body2" sx={{ flex: "1 1 240px" }}>
           Your organization requires two-factor authentication. You have{" "}
           <strong>
             {daysRemaining} day{daysRemaining !== 1 ? "s" : ""}
@@ -179,7 +212,7 @@ export default function TwoFactorBanner() {
           variant="outlined"
           color="warning"
           onClick={() => navigate(paths.dashboard.settings.root)}
-          sx={{ ml: 2, whiteSpace: "nowrap" }}
+          sx={{ whiteSpace: "nowrap" }}
         >
           Set up 2FA now
         </Button>

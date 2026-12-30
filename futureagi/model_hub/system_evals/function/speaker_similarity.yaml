@@ -1,0 +1,188 @@
+eval_id: 256
+name: speaker_similarity
+display_name: "Speaker Similarity"
+description: Computes cosine similarity in [0, 1] between a generated voice embedding and a target speaker embedding or audio reference.
+criteria: Measures speaker identity preservation via cosine similarity mapped into [0, 1]; identical speaker embeddings score 1.0.
+eval_tags:
+- Voice
+- Audio
+- Hybrid
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.75
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Audio path, JSON dict with embedding/target_embedding or audio_path/reference_audio_path, or precomputed speaker_similarity.
+    expected: Target speaker embedding vector or reference audio path.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _finite(val):
+            if isinstance(val, bool) or val is None:
+                return None
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if text.startswith("{") or text.startswith("["):
+                    try:
+                        return json.loads(text)
+                    except (json.JSONDecodeError, ValueError):
+                        return val
+            return val
+
+        def _as_vector(val):
+            if not isinstance(val, list) or not val:
+                return None
+            nums = []
+            for item in val:
+                num = _finite(item)
+                if num is None:
+                    return None
+                nums.append(num)
+            return nums
+
+        payload = _load_json(output)
+        expected_val = _load_json(expected)
+
+        direct = _clamp01(kwargs.get("speaker_similarity"))
+        if direct is None and isinstance(payload, dict):
+            direct = _clamp01(payload.get("speaker_similarity"))
+        if direct is not None:
+            score = round(direct, 4)
+            return {
+                "score": score,
+                "reason": f"Speaker similarity: {score:.4f}",
+            }
+
+        emb_a = _as_vector(
+            kwargs.get("embedding")
+            or (payload.get("embedding") if isinstance(payload, dict) else None)
+            or (payload if isinstance(payload, list) else None)
+        )
+        emb_b = _as_vector(
+            kwargs.get("target_embedding")
+            or (payload.get("target_embedding") if isinstance(payload, dict) else None)
+            or (
+                expected_val.get("embedding")
+                if isinstance(expected_val, dict)
+                else expected_val
+            )
+        )
+        if emb_a is not None and emb_b is not None:
+            if len(emb_a) != len(emb_b):
+                raise ValueError(
+                    f"Embedding dimensions must match ({len(emb_a)} != {len(emb_b)})"
+                )
+            norm_a = math.hypot(*emb_a)
+            norm_b = math.hypot(*emb_b)
+            if not (math.isfinite(norm_a) and math.isfinite(norm_b)):
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): embedding norm overflowed finite precision",
+                }
+            if norm_a == 0.0 or norm_b == 0.0:
+                return {
+                    "score": 0.0,
+                    "reason": "Speaker similarity: 0.0000 (zero-norm embedding)",
+                }
+            dot = sum((x / norm_a) * (y / norm_b) for x, y in zip(emb_a, emb_b))
+            cos = _finite(dot)
+            if cos is None:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): cosine similarity was non-finite",
+                }
+            clamped = _clamp01((cos + 1.0) / 2.0)
+            score = round(clamped, 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Speaker similarity: {score:.4f} (cosine {cos:.4f}, "
+                    f"{len(emb_a)}-d embeddings)"
+                ),
+            }
+
+        audio_path = kwargs.get("audio_path")
+        ref_path = kwargs.get("reference_audio_path") or kwargs.get("target_audio_path")
+        if isinstance(payload, dict):
+            audio_path = audio_path or payload.get("audio_path")
+            ref_path = (
+                ref_path
+                or payload.get("reference_audio_path")
+                or payload.get("target_audio_path")
+            )
+        if not audio_path and isinstance(output, str) and output.strip():
+            audio_path = output.strip()
+        if not ref_path and isinstance(expected, str) and expected.strip():
+            ref_path = expected.strip()
+
+        if not audio_path or not ref_path:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": (
+                    "Skipped (N/A): embeddings or audio_path and reference_audio_path "
+                    "are required"
+                ),
+            }
+
+        try:
+            from fi.evals.local.voice.speaker import compute_speaker_similarity
+        except ImportError:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": (
+                    "Skipped (N/A): local voice speaker model package is not installed "
+                    "and no precomputed embeddings were provided"
+                ),
+            }
+
+        res = compute_speaker_similarity(
+            reference_audio=str(ref_path),
+            candidate_audio=str(audio_path),
+        )
+        norm = None
+        if hasattr(res, "normalized_score"):
+            norm = _clamp01(res.normalized_score)
+        if norm is None and hasattr(res, "cosine_similarity"):
+            cos = _finite(res.cosine_similarity)
+            if cos is not None:
+                norm = _clamp01((cos + 1.0) / 2.0)
+        if norm is None and not hasattr(res, "normalized_score") and not hasattr(res, "cosine_similarity"):
+            norm = _clamp01(res)
+        if norm is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): speaker model returned a non-finite similarity",
+            }
+        score = round(norm, 4)
+        return {
+            "score": score,
+            "reason": f"Speaker similarity: {score:.4f}",
+        }

@@ -4,6 +4,7 @@ import {
   useQueryClient,
   keepPreviousData,
 } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axios, { endpoints } from "src/utils/axios";
 
 import { rotateApiKey } from "../rotate";
@@ -31,6 +32,8 @@ export function normalizeApiKey(key) {
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
     allowedProviders: key.allowedProviders ?? key.allowed_providers ?? [],
+    // null when the reply does not carry it: unknown, not "any address".
+    allowedIps: key.allowedIps ?? key.allowed_ips ?? null,
     createdAt: key.createdAt ?? key.created_at ?? null,
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
@@ -45,8 +48,11 @@ export function normalizeApiKey(key) {
     secretRotatedAt: key.secretRotatedAt ?? key.secret_rotated_at ?? null,
     previousSecretLastUsedAt:
       key.previousSecretLastUsedAt ?? key.previous_secret_last_used_at ?? null,
+    // null when the organization stores no request logs: unknown, not 0.
     previousSecretRequestCount:
-      key.previousSecretRequestCount ?? key.previous_secret_request_count ?? 0,
+      key.previousSecretRequestCount ??
+      key.previous_secret_request_count ??
+      null,
   };
 }
 
@@ -87,6 +93,106 @@ export function useApiKeyDetail(keyId) {
     },
     enabled: Boolean(keyId),
     staleTime: 15000,
+  });
+}
+
+const numberOrNull = (value) =>
+  value == null || value === "" || !Number.isFinite(Number(value))
+    ? null
+    : Number(value);
+const plainObject = (value) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value : {};
+
+const RATE_DIMENSIONS = ["rpm", "tpm", "rps", "concurrency"];
+
+// One rate limit as { limit, used, remaining, in_flight, resets_at }, or null
+// when the key has none. A gateway answers either with an entry per limit or
+// with flat fields (rpm, used_rpm, remaining_rpm) and one shared reset.
+function normalizeRateLimit(rates, name) {
+  const raw = rates[name];
+  const nested = raw !== null && typeof raw === "object";
+  const entry = nested
+    ? raw
+    : {
+        limit: raw,
+        used: rates[`used_${name}`],
+        remaining: rates[`remaining_${name}`],
+        resets_at: rates.resets_at ?? rates.reset_at,
+      };
+  const limit = numberOrNull(entry.limit);
+  if (!(limit > 0)) return null;
+  const inFlight = numberOrNull(entry.in_flight);
+  const used = numberOrNull(entry.used);
+  const remaining = numberOrNull(entry.remaining);
+  return {
+    limit,
+    used,
+    remaining: remaining ?? (used === null ? null : Math.max(0, limit - used)),
+    in_flight: inFlight,
+    resets_at: entry.resets_at ?? entry.reset_at ?? null,
+  };
+}
+
+function normalizeLimitBudgets(budgets) {
+  const list = Array.isArray(budgets)
+    ? budgets
+    : Object.entries(plainObject(budgets)).map(([scope, budget]) => ({
+        scope,
+        ...plainObject(budget),
+      }));
+  return list
+    .filter((b) => numberOrNull(b?.limit_usd) > 0)
+    .map((b) => ({
+      scope: b.scope || "key",
+      id: b.id || "",
+      period: b.period || "",
+      limit_usd: Number(b.limit_usd),
+      spent_usd: numberOrNull(b.spent_usd),
+      remaining_usd: numberOrNull(b.remaining_usd),
+      in_flight_hold_usd: numberOrNull(b.in_flight_hold_usd),
+      resets_at: b.resets_at ?? b.reset_at ?? null,
+    }));
+}
+
+export function normalizeKeyLimits(payload) {
+  const raw = plainObject(payload);
+  const rates = plainObject(raw.rate_limits);
+  const credits = plainObject(raw.credits);
+  return {
+    supported: true,
+    rate_limits: Object.fromEntries(
+      RATE_DIMENSIONS.map((name) => [name, normalizeRateLimit(rates, name)]),
+    ),
+    budgets: normalizeLimitBudgets(raw.budgets),
+    credits: {
+      enabled: credits.enabled === true,
+      available: credits.available === true,
+      balance_usd: numberOrNull(credits.balance_usd),
+    },
+  };
+}
+
+// A key's live rate limits, budgets and resets, by the key's own ID (not its
+// gateway ID). { supported: false } from a server or gateway without the read.
+export function useApiKeyLimits(gatewayId, keyId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: [QUERY_KEY, "limits", gatewayId, keyId],
+    queryFn: async () => {
+      try {
+        const { data } = await axios.get(
+          uncontractedApiPath("/agentcc/api-keys/{id}/limits/", { id: keyId }),
+        );
+        return normalizeKeyLimits(data?.result ?? data);
+      } catch (error) {
+        const status = error?.statusCode ?? error?.response?.status;
+        if (status === 404 || status === 501) return { supported: false };
+        throw error;
+      }
+    },
+    enabled: Boolean(enabled && keyId),
+    staleTime: 10000,
+    retry: false,
+    meta: { errorHandled: true },
   });
 }
 
@@ -162,6 +268,8 @@ export function useRotateApiKey() {
   const mutation = useMutation({
     // Unmounting must not retain the show-once reply for the default cache TTL.
     gcTime: 0,
+    // The page says itself why a key was not replaced: no app-wide toast too.
+    meta: { errorHandled: true },
     mutationFn: async (key) => {
       if (typeof key?.id !== "string" || !key.id) {
         throw new Error("Key rotation is not permitted");

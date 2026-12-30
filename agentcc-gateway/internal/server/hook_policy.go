@@ -80,6 +80,7 @@ func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.Or
 	if !auto {
 		h.applyVerdict(rc, &v)
 	}
+	h.noteEndedModel(rc, orgCfg, providerID, model)
 	return nil
 }
 
@@ -127,6 +128,7 @@ func (h *Handlers) fallbackHopAllowed(rc *models.RequestContext, orgCfg *tenant.
 		return false
 	}
 	h.applyVerdict(rc, &v)
+	h.noteEndedModel(rc, orgCfg, providerID, model)
 	return true
 }
 
@@ -152,34 +154,27 @@ func (h *Handlers) judge(rc *models.RequestContext, orgCfg *tenant.OrgConfig, pr
 func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, bindings []models.NativeRouteBinding, source *modeldb.ComputerUseCapabilities, selected ...providers.Provider) eligibility.Verdict {
 	managed := h.managedCandidate(rc, orgCfg, providerID, auto)
 	cat := h.catalog.Load()
-	entry, _ := cat.Get(providerID, model)
-	in := eligibility.Input{
-		Model:               model,
-		ComputerUse:         rc.Routing.ComputerUse,
-		ComputerUseBindings: append([]models.NativeRouteBinding(nil), bindings...),
-		ComputerUseSource:   source,
-		ACLModel:            aclModel,
-		ProviderID:          providerID,
-		Auto:                auto,
-		Key: eligibility.KeyACL{
-			AllowedModels:    rc.Metadata[metaKeyAllowedModels],
-			AllowedProviders: rc.Metadata[metaKeyAllowedProviders],
-			Internal:         rc.Metadata["key_type"] == "internal",
-		},
-		Org:             orgCfg,
-		Managed:         managed,
-		Aggregator:      h.aggregatorProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...),
-		Entry:           entry,
-		Request:         rc.Request,
-		Prefs:           rc.Routing.Provider,
-		Env:             rc.Agent.Env,
-		ModeRestriction: rc.Billing.ModeRestriction,
-		// As the operator set it; nil keeps the engine's rule.
-		ThoughtSignatureModels: h.thoughtSignatureModels,
-		// The calendar, looked up by the serving provider's type.
-		Shutdowns: h.deprecations,
-		Host:      h.deprecationHost(orgCfg, providerID),
+	p := h.policyProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...)
+	in := h.orgPolicyInput(rc, orgCfg, cat, providerID, model, managed, p)
+	in.Aggregator = h.aggregatorProviderFrom(rc, providerID, p)
+	in.SupportsThoughtSignatureFallback = providers.SupportsThoughtSignatureFallback(p)
+	in.ComputerUse = rc.Routing.ComputerUse
+	in.ComputerUseBindings = append([]models.NativeRouteBinding(nil), bindings...)
+	in.ComputerUseSource = source
+	in.ACLModel = aclModel
+	in.Auto = auto
+	in.Key = eligibility.KeyACL{
+		AllowedModels:    rc.Metadata[metaKeyAllowedModels],
+		AllowedProviders: rc.Metadata[metaKeyAllowedProviders],
+		Internal:         rc.Metadata["key_type"] == "internal",
 	}
+	in.Request = rc.Request
+	in.ModeRestriction = rc.Billing.ModeRestriction
+	// As the operator set it; nil keeps the engine's rule.
+	in.ThoughtSignatureModels = h.thoughtSignatureModels
+	// The calendar, looked up by the serving provider's host in it.
+	in.Shutdowns = h.deprecations
+	in.Host = h.deprecationHost(orgCfg, providerID)
 	if groups := rc.Metadata["key_access_groups"]; groups != "" && h.accessGroupChecker.IsEnabled() {
 		in.Key.Groups, in.Key.GroupCheck = splitCSV(groups), h.accessGroupChecker
 	}
@@ -189,13 +184,6 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 	// one; without a catalog, Now stays unset and Check uses time.Now.
 	if h.catalog != nil {
 		in.Now = h.catalog.Now()
-	}
-	if pc := orgProviderConfig(orgCfg, providerID); pc != nil && !managed {
-		in.ZDRAttested = pc.ZDRAttested
-		in.DataRegion = pc.DataRegion
-		if in.DataRegion == "" {
-			in.DataRegion = pc.AWSRegion
-		}
 	}
 	v := eligibility.Check(&in)
 	if v.OK && managed {
@@ -214,8 +202,129 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 	return v
 }
 
-// deprecationHost is providerID's host in the model shutdown calendar
-// the provider's type, never its gateway ID. An
+// orgPolicyInput is the part of the engine's input that the org's own
+// provider rules read (eligibility.CheckOrgPolicy), without Aggregator, which
+// each caller sets for the instance it judges.
+//
+// An organization's ZDRAttested and DataRegion attestations describe its own
+// contract with the provider and apply only when the call uses the
+// organization's credentials (providers.IsOrgInstance). A call served on the
+// operator's credentials is judged by the operator's own values from
+// config.yaml.
+func (h *Handlers) orgPolicyInput(rc *models.RequestContext, orgCfg *tenant.OrgConfig, cat *catalog.Catalog, providerID, model string, managed bool, p providers.Provider) eligibility.Input {
+	entry, _ := cat.Get(providerID, model)
+	in := eligibility.Input{
+		Model:      model,
+		ProviderID: providerID,
+		Org:        orgCfg,
+		Managed:    managed,
+		Entry:      entry,
+		Prefs:      rc.Routing.Provider,
+		Env:        rc.Agent.Env,
+	}
+	if !managed {
+		switch {
+		case p != nil && providers.IsOrgInstance(p, rc.Metadata["org_id"]):
+			if pc := orgProviderConfig(orgCfg, providerID); pc != nil {
+				in.ZDRAttested = pc.ZDRAttested
+				in.DataRegion = pc.DataRegion
+				if in.DataRegion == "" {
+					in.DataRegion = pc.AWSRegion
+				}
+			}
+		case p != nil:
+			if h.isOperatorInstance(providerID, p) {
+				if op, ok := h.operatorPolicies[providerID]; ok {
+					in.ZDRAttested = op.zdrAttested
+					in.DataRegion = op.dataRegion
+				}
+			}
+		default:
+			if pc := orgProviderConfig(orgCfg, providerID); pc != nil && rc.Metadata["key_type"] != "internal" {
+				in.ZDRAttested = pc.ZDRAttested
+				in.DataRegion = pc.DataRegion
+				if in.DataRegion == "" {
+					in.DataRegion = pc.AWSRegion
+				}
+			} else if op, ok := h.operatorPolicies[providerID]; ok {
+				in.ZDRAttested = op.zdrAttested
+				in.DataRegion = op.dataRegion
+			}
+		}
+	}
+	return in
+}
+
+type operatorProviderPolicy struct {
+	zdrAttested bool
+	dataRegion  string
+}
+
+func operatorPoliciesFor(cfg *config.Config) map[string]operatorProviderPolicy {
+	if cfg == nil || len(cfg.Providers) == 0 {
+		return nil
+	}
+	policies := make(map[string]operatorProviderPolicy, len(cfg.Providers))
+	for id, pc := range cfg.Providers {
+		region := pc.DataRegion
+		if region == "" {
+			region = pc.AWSRegion
+		}
+		if pc.ZDRAttested || region != "" {
+			policies[id] = operatorProviderPolicy{
+				zdrAttested: pc.ZDRAttested,
+				dataRegion:  region,
+			}
+		}
+	}
+	return policies
+}
+
+func (h *Handlers) isOperatorInstance(providerID string, p providers.Provider) bool {
+	if p == nil || h.registry == nil {
+		return false
+	}
+	gp, ok := h.registry.GetProvider(providerID)
+	return ok && gp == p
+}
+
+// orgPolicyRefusal holds a call to the org's provider lock and data policy
+// where the eligibility engine does not run: an endpoint that is not routed,
+// and a failover target. p is the instance that would be called, on
+// providerID with model. The refusal is the one an explicit chat route gets.
+// It changes nothing on rc: what the engine's verdict sets there
+// (applyVerdict) is how a chat attempt is held and paid. An org with neither
+// rule ends here at once, and so does a call that only removes an object or
+// stops a run (onlyRemoves).
+func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
+	if !orgCfg.RestrictsProviders() || onlyRemoves(rc) {
+		return nil
+	}
+	in := h.orgPolicyInput(rc, orgCfg, h.catalog.Load(), providerID, model, h.managedCandidate(rc, orgCfg, providerID, false), p)
+	in.Aggregator = h.aggregatorProviderFrom(rc, providerID, p)
+	if code, reason := eligibility.CheckOrgPolicy(&in); code != "" {
+		return (&Verdict{Code: code, Message: reason}).apiError()
+	}
+	return nil
+}
+
+// ownKeyPolicyRefusal is orgPolicyRefusal for a call that goes out on a
+// provider key whatever the request was billed as so far: a mirror copy, or a
+// pick among the org's own providers.
+func (h *Handlers) ownKeyPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
+	if !orgCfg.RestrictsProviders() {
+		return nil
+	}
+	if mode := rc.Metadata["billing_mode"]; mode == billingManaged {
+		rc.Metadata["billing_mode"] = billingBYOK
+		defer func() { rc.Metadata["billing_mode"] = mode }()
+	}
+	return h.orgPolicyRefusal(rc, orgCfg, providerID, model, p)
+}
+
+// deprecationHost is providerID's host in the model shutdown calendar:
+// OpenAI's own API by its name, any other provider by its type, never by its
+// gateway ID (providers.DeprecationHost). An
 // org's own provider is judged by its own config when it names a base URL or
 // a service account, or no configured provider has its ID (as
 // OrgProviderCache builds it); otherwise the configured provider's host,
@@ -224,26 +333,49 @@ func (h *Handlers) deprecationHost(orgCfg *tenant.OrgConfig, providerID string) 
 	host, configured := h.providerHosts[providerID]
 	if pc := orgProviderConfig(orgCfg, providerID); pc != nil && (!configured || pc.BaseURL != "" || pc.ServiceAccountJSON != "") {
 		format := providers.EffectiveAPIFormat(providerID, pc.APIFormat, pc.BaseURL)
-		return modeldb.DeprecationHost(format, pc.BaseURL)
+		return providers.DeprecationHost(providerID, format, pc.BaseURL)
 	}
 	return host
 }
 
-// providerHostsFor is each configured provider's calendar host: its
-// api_format and base URL for a config provider, its type for a managed one.
+// providerHostsFor is each configured provider's calendar host, from its
+// api_format and base URL for a config provider, from its type and the address
+// of its model list for a managed one.
 func providerHostsFor(cfg *config.Config, registry *providers.Registry) map[string]string {
 	hosts := make(map[string]string, len(cfg.Providers))
 	for id, pc := range cfg.Providers {
-		hosts[id] = modeldb.DeprecationHost(pc.APIFormat, pc.BaseURL)
+		hosts[id] = providers.DeprecationHost(id, pc.APIFormat, pc.BaseURL)
 	}
 	if registry != nil {
 		for _, mp := range registry.ManagedProviders() {
 			if _, ok := hosts[mp.ID]; !ok {
-				hosts[mp.ID] = modeldb.DeprecationHost(mp.Type, mp.CatalogURL)
+				hosts[mp.ID] = providers.DeprecationHost(mp.ID, mp.Type, mp.CatalogURL)
 			}
 		}
 	}
 	return hosts
+}
+
+// endedModel is model's entry in the shutdown calendar when it is past its day at
+// providerID's host, whether the gateway refuses a call for it or not.
+func (h *Handlers) endedModel(orgCfg *tenant.OrgConfig, providerID, model string) (modeldb.Deprecation, bool) {
+	if h.deprecations == nil || model == "" {
+		return modeldb.Deprecation{}, false
+	}
+	return h.deprecations.Ended(h.deprecationHost(orgCfg, providerID), strings.TrimPrefix(model, providerID+"/"), h.deprecationNow())
+}
+
+// noteEndedModel keeps for providerFailure what the client is told when providerID,
+// the attempt's provider, answers that model is gone.
+func (h *Handlers) noteEndedModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string) {
+	rc.Ended = models.EndedModel{}
+	d, ended := h.endedModel(orgCfg, providerID, model)
+	if ended {
+		rc.Ended.Reason = d.Reason()
+	}
+	if ended || h.endedAtOpenAI(model) {
+		rc.Ended.Provider, rc.Ended.At = providerID, goneAt(rc, orgCfg, providerID, model)
+	}
 }
 
 // shutDownModel is the 410 model_expired answer for model on providerID when
@@ -279,18 +411,21 @@ func (h *Handlers) managedCandidate(rc *models.RequestContext, orgCfg *tenant.Or
 		h.registry.IsManaged(providerID) && !orgHasCredentials(orgCfg, providerID)
 }
 
-// aggregatorProvider asks the serving instance about its wire format. An
-// enabled same-ID org config is not evidence that the org instance was chosen:
-// an internal key may have resolved the global instance instead.
-func (h *Handlers) aggregatorProvider(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, selected ...providers.Provider) bool {
+// policyProvider resolves the provider instance that will serve model on
+// providerID so data-policy and aggregator checks inspect the actual
+// credentials/adapter rather than assuming an enabled org config was chosen.
+func (h *Handlers) policyProvider(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, selected ...providers.Provider) providers.Provider {
 	var p providers.Provider
 	if len(selected) > 0 {
 		// A model fallback may deliberately select a different instance under
 		// the primary's provider ID. Its resolved pointer wins over markers.
 		p = selected[0]
 	} else if !auto && rc.Provider == providerID && (rc.Request == nil || rc.Request.Model == model) {
-		if orgProviderConfig(orgCfg, providerID) != nil {
+		if pc := orgProviderConfig(orgCfg, providerID); pc != nil {
 			p, _ = h.servingProvider(rc)
+			if p == nil && rc.Flags.AdmissionDryRun != nil && h.orgProviderCache != nil && rc.Metadata["org_id"] != "" {
+				p, _ = h.orgProviderCache.GetOrCreateWithTenantConfig(rc.Metadata["org_id"], providerID, pc.APIKey, pc, true)
+			}
 		} else if h.registry != nil {
 			// A stale cache entry for a now-disabled org provider was not
 			// selected by applyOrgProviderOverride.
@@ -319,6 +454,18 @@ func (h *Handlers) aggregatorProvider(rc *models.RequestContext, orgCfg *tenant.
 			p, _ = h.registry.GetProvider(providerID)
 		}
 	}
+	return p
+}
+
+// aggregatorProvider asks the serving instance about its wire format. An
+// enabled same-ID org config is not evidence that the org instance was chosen:
+// an internal key may have resolved the global instance instead.
+func (h *Handlers) aggregatorProvider(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, selected ...providers.Provider) bool {
+	p := h.policyProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...)
+	return h.aggregatorProviderFrom(rc, providerID, p)
+}
+
+func (h *Handlers) aggregatorProviderFrom(rc *models.RequestContext, providerID string, p providers.Provider) bool {
 	if upstream, ok := p.(interface{ UsesOpenRouter() bool }); ok {
 		return upstream.UsesOpenRouter()
 	}
@@ -370,6 +517,7 @@ func (h *Handlers) applyVerdict(rc *models.RequestContext, v *eligibility.Verdic
 		rc.SetResponseHeader(headerModelDeprecated, v.Deprecated)
 	}
 	set := v.EndpointSet(eligibility.MaxEndpointSet)
+	rc.Billing.EndpointMaxOutput, rc.Billing.EndpointContext = eligibility.LowestLimits(set)
 	if len(set) == 0 {
 		rc.Billing.EndpointSet, rc.Billing.EndpointID, rc.Billing.UpstreamProvider = nil, "", ""
 		return

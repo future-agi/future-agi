@@ -236,7 +236,7 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 
 	forbiddenPrimary := &scriptedChatProvider{
 		id:      "prov-403",
-		failErr: models.ErrForbidden("upstream model forbidden"),
+		failErr: &models.APIError{Status: 403, ProviderStatus: 403, Code: "forbidden", Message: "upstream model forbidden"},
 	}
 	healthy := &scriptedChatProvider{id: "prov-healthy"}
 
@@ -346,11 +346,11 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 	t.Run("models[] falls through on 404 model_not_found and provider 404 no endpoints", func(t *testing.T) {
 		notFoundProv := &scriptedChatProvider{
 			id:      "prov-404-model",
-			failErr: models.ErrNotFound("model_not_found", "model not found"),
+			failErr: &models.APIError{Status: 404, ProviderStatus: 404, Code: "model_not_found", Message: "model not found"},
 		}
 		noEndpointsProv := &scriptedChatProvider{
 			id:      "prov-404-no-endpoints",
-			failErr: models.ErrNotFound("provider_error", "No endpoints found for requested model"),
+			failErr: &models.APIError{Status: 404, ProviderStatus: 404, Code: "provider_error", Message: "No endpoints found for requested model"},
 		}
 		reg.RegisterProvider(notFoundProv.ID(), notFoundProv, []string{"no-such/upstream-model"})
 		reg.RegisterProvider(noEndpointsProv.ID(), noEndpointsProv, []string{"no-endpoints/model"})

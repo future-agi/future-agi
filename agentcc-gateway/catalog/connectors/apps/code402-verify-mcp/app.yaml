@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: code402-verify-mcp
+version: 1.0.0
+name: Code402 Free XDR-1 Receipt Verifier MCP
+description: Stateless XDR-1 cryptographic receipt verification over Streamable HTTP MCP. Free forever.
+vendor:
+  name: Code402 Free XDR-1 Receipt Verifier MCP
+  domains:
+  - code402.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://verify.code402.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://verify.code402.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

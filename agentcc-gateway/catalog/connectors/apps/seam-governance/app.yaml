@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: seam-governance
+version: 1.0.0
+name: Gantlett Systems - AI Governance Seam Pilots & Executive.
+description: Scope 14-day AI governance seam pilots, brownfield executive briefs, and SLSA/SARIF compliance.
+vendor:
+  name: Gantlett Systems - AI Governance Seam Pilots & Executive.
+  domains:
+  - gantlett.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://gantlett.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gantlett.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

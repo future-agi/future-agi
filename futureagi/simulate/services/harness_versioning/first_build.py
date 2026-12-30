@@ -688,7 +688,7 @@ def answer_first_build(
                 status_code=409,
                 details={"piece": "agent"},
             )
-        browser_gate(_side_row(version.id))
+        browser_gate(_side_row(version.id), payload=locked.payload)
         move_first_build(locked, version, user=user, answered=True)
         rebased = rebase_on(locked, version, reuse=reuse, request=request)
     if rebased.orphan_key:

@@ -27,8 +27,8 @@ func logprobsVariant(rc *models.RequestContext) string {
 }
 
 // qualifyLogprobsKey wraps both generated and caller-chosen keys, retaining
-// their tenant/namespace partition. Unrequested logprobs keep the existing v2
-// key space and cross-route reuse. Requested logprobs use a new domain so old
+// their tenant/namespace partition. Unrequested logprobs keep the base key and
+// cross-route reuse. Requested logprobs use a new domain so old
 // entries without route/option provenance expire naturally, without migration.
 func qualifyLogprobsKey(key string, rc *models.RequestContext) string {
 	variant := logprobsVariant(rc)

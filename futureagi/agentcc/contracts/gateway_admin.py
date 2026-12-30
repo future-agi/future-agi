@@ -91,6 +91,7 @@ class ProviderConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     max_concurrent: int | None = Field(None, validation_alias=AliasChoices('max_concurrent', 'maxConcurrent'))
     conn_pool_size: int | None = Field(None, validation_alias=AliasChoices('conn_pool_size', 'connPoolSize'))
+    pass_unknown_options: bool | None = Field(None, validation_alias=AliasChoices('pass_unknown_options', 'passUnknownOptions'))
     aws_access_key_id: str | None = Field(None, validation_alias=AliasChoices('aws_access_key_id', 'awsAccessKeyId', 'awsAccessKeyID'))
     aws_secret_access_key: str | None = Field(None, validation_alias=AliasChoices('aws_secret_access_key', 'awsSecretAccessKey'))
     aws_region: str | None = Field(None, validation_alias=AliasChoices('aws_region', 'awsRegion'))
@@ -562,6 +563,7 @@ class BudgetLevelConfig(GatewayAdminContractModel):
     include_byok: bool | None = Field(None, validation_alias=AliasChoices('include_byok', 'includeByok'))
     alert_thresholds: list[Annotated[float, Field(gt=0)]] | None = Field(None, validation_alias=AliasChoices('alert_thresholds', 'alertThresholds'))
     throttle_rpm: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('throttle_rpm', 'throttleRpm', 'throttleRPM'))
+    request_tags: bool | None = Field(None, validation_alias=AliasChoices('request_tags', 'requestTags'))
 
 
 class AdmissionCapRefusalMetadata(GatewayAdminContractModel):
@@ -602,6 +604,7 @@ class BudgetsConfig(GatewayAdminContractModel):
     tags: dict[str, BudgetLevelConfig] | None = None
     fail_mode: Literal["closed", "open"] | None = Field(None, validation_alias=AliasChoices('fail_mode', 'failMode'))
     no_max_tokens: Literal["reserve_default", "clamp"] | None = Field(None, validation_alias=AliasChoices('no_max_tokens', 'noMaxTokens'))
+    admission_estimate: bool | None = Field(None, validation_alias=AliasChoices('admission_estimate', 'admissionEstimate'))
 
 
 class CustomPricing(GatewayAdminContractModel):
@@ -643,6 +646,8 @@ class AlertChannelConfig(GatewayAdminContractModel):
     type: str | None = None
     url: str | None = None
     headers: dict[str, str] | None = None
+    signing_secret: str | None = Field(None, validation_alias=AliasChoices('signing_secret', 'signingSecret'))
+    routing_key: str | None = Field(None, validation_alias=AliasChoices('routing_key', 'routingKey'))
 
 
 class AlertingConfig(GatewayAdminContractModel):
@@ -800,6 +805,7 @@ class MCPVirtualServerAccess(GatewayAdminContractModel):
 class MCPApprovalConfig(GatewayAdminContractModel):
     require: Literal["none", "write", "destructive", "listed"] | None = None
     tools: list[str] | None = None
+    also_tools: list[str] | None = Field(None, validation_alias=AliasChoices('also_tools', 'alsoTools'))
     validity: Literal["once", "ttl", "step"] | None = None
     ttl_seconds: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('ttl_seconds', 'ttlSeconds'))
 
@@ -943,6 +949,7 @@ class MCPAdminServerStatus(GatewayAdminContractModel):
 class MCPAdminStatus(GatewayAdminContractModel):
     enabled: bool
     org_enabled: bool = Field(..., validation_alias=AliasChoices('org_enabled', 'orgEnabled'))
+    access_default: Literal["deny", "allow"] = Field(..., validation_alias=AliasChoices('access_default', 'accessDefault'))
     servers: list[MCPAdminServerStatus]
     sessions: Annotated[int, Field(ge=0)]
     tools: Annotated[int, Field(ge=0)]
@@ -1299,6 +1306,7 @@ class OrgConfig(GatewayAdminContractModel):
 
 
 class CreateKeyRequest(GatewayAdminContractModel):
+    key_type: Literal["platform_sandbox"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     name: str
     owner: str | None = None
@@ -1306,6 +1314,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
@@ -1315,6 +1324,7 @@ class UpdateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class KeyResponse(GatewayAdminContractModel):
@@ -1329,6 +1339,7 @@ class KeyResponse(GatewayAdminContractModel):
     providers: list[str] | None = None
     allowed_models: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_models', 'allowedModels'))
     allowed_providers: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_providers', 'allowedProviders'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     updated_at: str | None = Field(None, validation_alias=AliasChoices('updated_at', 'updatedAt'))
@@ -1365,6 +1376,7 @@ class SyncedKey(GatewayAdminContractModel):
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
     previous_key_hash: str | None = Field(None, validation_alias=AliasChoices('previous_key_hash', 'previousKeyHash'))
     previous_key_expires_at: str | None = Field(None, validation_alias=AliasChoices('previous_key_expires_at', 'previousKeyExpiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

@@ -14,6 +14,7 @@ import pytest
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.services.topics import transcript
 from tracer.services.why import (
     events,
     explanations,
@@ -55,9 +56,11 @@ ARRIVED = DAY + timedelta(hours=2)
 BETTER = range(0, 3)
 WORSE = range(3, 15)
 MODELS = 20
+# The fact attributes a session keeps its linked version and template under.
+LINKED, TEMPLATE = topic_compare.PROMPT_VERSION_ID, topic_compare.PROMPT_TEMPLATE
 
 
-def _fact(project, topic, at, outcome, attrs, broke_turn=None):
+def _fact(project, topic, at, outcome, attrs, broke_turn=None, sub_topic=None):
     unit_id = str(uuid4())
     fact = TopicSessionFact.no_workspace_objects.create(
         project=project,
@@ -75,6 +78,7 @@ def _fact(project, topic, at, outcome, attrs, broke_turn=None):
         unit_id=unit_id,
         started_at=at,
         topic=topic,
+        sub_topic=sub_topic,
     )
     return unit_id
 
@@ -287,6 +291,65 @@ def test_the_other_side_marks_its_reply_to_the_same_tool(pairs_story, monkeypatc
     assert [turn["text"] for turn in marked] == ["Done, I've refunded you."]
 
 
+REFUNDED, PENDING = (
+    "Done, I've refunded you.",
+    "It is pending and settles in 2 days.",
+)
+
+
+@pytest.mark.parametrize(
+    ("quoted", "asked_the_tool", "marked"),
+    [
+        (REFUNDED, True, (PENDING, REFUNDED)),
+        # No reply of the failing call is quoted.
+        ("Where is my refund?", True, None),
+        # The other call never got to the refund tool.
+        (REFUNDED, False, None),
+    ],
+)
+def test_two_calls_are_compared_where_the_failing_one_broke(
+    pairs_story, monkeypatch, quoted, asked_the_tool, marked
+):
+    """A recorded call is one exchange that most often ends with a goodbye:
+    two goodbyes are never the example."""
+    units = pairs_story["units"]
+    failing = [units[(k, "b")] for k in WORSE]
+    TopicSessionFact.no_workspace_objects.filter(unit_id__in=failing).update(
+        broke_turn=1, quotes=[{"quote": quoted, "turn": 1}]
+    )
+    run, texts = _loaded(pairs_story, set(units.values()))
+    by_id = {unit: key for key, unit in units.items()}
+
+    def calls(project, unit, unit_ids):
+        found = texts(project, unit, unit_ids)
+        for uid in unit_ids:
+            side = by_id[uid][1]
+            said = [transcript.CALL_NOTE, "[Turn 1] User: Where is my refund?"]
+            if side == "b" or asked_the_tool:
+                said.append('Tool refund.create {} -> {"status": "pending"}')
+            said += [
+                f"Assistant: {REFUNDED if side == 'b' else PENDING}",
+                "User: Thanks.",
+                "Tool survey.send {} -> ok",
+                "Assistant: Thank you for calling, goodbye.",
+            ]
+            text = {**vars(found[uid]), "content": "\n\n".join(said)}
+            found[uid] = SimpleNamespace(**text)
+        return found
+
+    monkeypatch.setattr(topic_pairs, "_texts", calls)
+    example = _compare(pairs_story, run)["example_pair"]
+    if marked is None:
+        assert example is None
+        return
+    assert marked == tuple(
+        turn["text"]
+        for side in ("before", "after")
+        for turn in example[side]["turns"]
+        if turn["differs"]
+    )
+
+
 def test_a_pair_whose_spans_are_gone_is_passed_over(pairs_story, monkeypatch):
     units = pairs_story["units"]
     # Only the seventh model's two sessions still have spans.
@@ -476,18 +539,27 @@ def test_a_topic_guard_refuses_a_report_sample(pairs_story, editor):
 
 
 def test_a_failing_sessions_root_is_the_exchange_it_broke_on(monkeypatch):
+    from contextlib import nullcontext
+
     from tracer.services import analysis_retention
-    from tracer.services.topics import unit_data
 
-    def root(trace, span, minute):
+    def root(session, trace, span, minute):
         at = DAY + timedelta(minutes=minute)
-        return SimpleNamespace(trace_id=trace, id=span, start_time=at)
+        return SimpleNamespace(
+            trace_session_id=session, trace_id=trace, id=span, start_time=at
+        )
 
-    found = {
-        "s1": [root("t1", "r1", 1), root("t2", "r2", 2), root("t3", "r3", 3)],
-        "s2": [root("t4", "r4", 1), root("t5", "r5", 2)],
-    }
-    monkeypatch.setattr(unit_data, "roots_for_units", lambda *_args: found)
+    found = [
+        root("s1", "t1", "r1", 1),
+        root("s1", "t2", "r2", 2),
+        root("s1", "t3", "r3", 3),
+        root("s2", "t4", "r4", 1),
+        root("s2", "t5", "r5", 2),
+    ]
+    reader = SimpleNamespace(roots_by_session_ids=lambda ids, *, project_id: found)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+    )
     # The retention sweep has taken the second session's last root.
     monkeypatch.setattr(
         analysis_retention,
@@ -539,6 +611,53 @@ def test_restoring_reaches_the_other_topics_the_version_ran_in(pairs_story):
     # A mean is not split this way.
     cost = {**pairs_story["metric"], "id": "cost_per_session"}
     assert topic_compare.elsewhere(project, cost, DAY, NEXT, kind, got, other) == []
+
+
+def test_restoring_a_subtopic_leaves_out_its_own_parent_rows(pairs_story):
+    project = pairs_story["project"]
+    billing = Topic.no_workspace_objects.create(
+        project=project, lens="want", name="Billing"
+    )
+    late_fees, refund_fees = (
+        Topic.no_workspace_objects.create(
+            project=project, lens="want", name=name, parent=billing
+        )
+        for name in ("Late fees", "Refund fees")
+    )
+    on_new = {"prompt_version": "v2.4", "model": "m0"}
+    on_old = {"prompt_version": "v2.3", "model": "m0"}
+    for i in range(30):
+        at = DAY + timedelta(hours=3, minutes=i)
+        outcome = "resolved" if i % 2 else "unresolved"
+        _fact(project, billing, at, outcome, on_new, sub_topic=late_fees)
+        _fact(project, billing, at, outcome, on_old, sub_topic=late_fees)
+    metric = topic_series.resolve(
+        project,
+        {
+            "type": topic_series.TYPE,
+            "id": "resolution_rate",
+            "topic_id": str(late_fees.pk),
+            "lens": "want",
+        },
+    )
+    kind, got, other = topic_pairs.lane_values(
+        project, pairs_story["event"], pairs_story["peers"]
+    )
+
+    def listed() -> dict[str, dict]:
+        found = topic_compare.elsewhere(project, metric, DAY, NEXT, kind, got, other)
+        return {row["topic_id"]: row for row in found}
+
+    # The subtopic's own sessions sit under its parent; they are not another
+    # topic the change reached.
+    assert str(billing.pk) not in listed()
+    # The parent's other sessions still count, and only those.
+    for i in range(25):
+        at = DAY + timedelta(hours=4, minutes=i)
+        _fact(project, billing, at, "resolved", on_new, sub_topic=refund_fees)
+        _fact(project, billing, at, "unresolved", on_old, sub_topic=refund_fees)
+    row = listed()[str(billing.pk)]
+    assert (row["n_with"], row["n"]) == (25, 50)
 
 
 def test_a_topics_cost_per_session_splits_into_tokens_and_price(pairs_story):
@@ -600,3 +719,267 @@ def test_the_turns_keep_the_marked_one_in_a_long_conversation():
     assert len(turns) == pairs.MAX_TURNS
     assert [turn["text"] for turn in turns if turn["differs"]] == ["t9"]
     assert turns[-1]["text"] == "t10"
+
+
+def _billing(story, organization, workspace, user, *, linked):
+    """A second template whose versions have the same names as Support's,
+    with sessions on the same day and models: every v2.4 one failed. With
+    ``linked`` the sessions keep the version they linked, as facts built
+    now do; without, only the name, as facts built before and as facts of
+    spans never linked that sent no template name still do."""
+    template = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=workspace, created_by=user
+    )
+    ids = {
+        v: str(
+            PromptVersion.objects.create(
+                original_template=template, template_version=v
+            ).id
+        )
+        for v in ("v2.3", "v2.4")
+    }
+    units = set()
+    for k in range(MODELS):
+        at = DAY + timedelta(hours=1, minutes=k)
+        for version, outcome in (("v2.3", "resolved"), ("v2.4", "unresolved")):
+            attrs = {"prompt_version": version, "model": f"m{k}"}
+            if linked:
+                attrs[LINKED] = ids[version]
+            units.add(_fact(story["project"], story["topic"], at, outcome, attrs))
+    return units
+
+
+def _link_support(story):
+    """Support's sessions keep the version they linked, by its name."""
+    ids = {"v2.3": story["peers"][0], "v2.4": story["event"]["ref"]}
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=story["project"]):
+        version = fact.attrs.get("prompt_version")
+        if version in ids:
+            fact.attrs = {**fact.attrs, LINKED: ids[version]}
+            fact.save(update_fields=["attrs"])
+
+
+def test_another_templates_version_of_the_same_name_is_never_paired(
+    pairs_story, organization, workspace, user, monkeypatch
+):
+    _link_support(pairs_story)
+    billing = _billing(pairs_story, organization, workspace, user, linked=True)
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    found = _compare(pairs_story, run)
+    assert found["flips"] == {
+        "worse": len(WORSE),
+        "better": len(BETTER),
+        "same": MODELS - len(WORSE) - len(BETTER),
+        "matched_on": "same day, topic and model",
+    }
+    example = found["example_pair"]
+    # The example names the versions, never their ids.
+    assert example["before"]["label"] == "v2.3 · Resolved"
+    assert example["after"]["label"] == "v2.4 · Unresolved"
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=200,
+    )
+    units = pairs_story["units"]
+    saved = {units[(k, "b")] for k in WORSE} | {pairs_story["unpaired"]}
+    assert {item["unit_id"] for item in failing} == saved
+    assert not billing & {item["unit_id"] for item in failing}
+
+
+def test_a_name_two_templates_share_is_on_neither_side_without_the_link(
+    pairs_story, organization, workspace, user
+):
+    run, _ = _loaded(pairs_story, set())
+    # While the names are Support's alone, its sessions pair by name.
+    assert _compare(pairs_story, run, worse_change=False)["flips"] is not None
+    _billing(pairs_story, organization, workspace, user, linked=False)
+    found = _compare(pairs_story, run)
+    # Sessions that kept only a shared name (old facts, or spans never linked
+    # that sent no template name) are on neither side: no pairs, never
+    # Billing's failures counted against Support. A known limit, failing
+    # closed.
+    assert found["flips"] is None
+    assert found["pairs_reason"] == pairs.TOO_FEW_PAIRS
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=200,
+    )
+    assert failing == []
+
+
+def test_sessions_never_linked_pair_by_their_templates_name(
+    pairs_story, organization, workspace, user, monkeypatch
+):
+    # Support's spans were never linked but named their template.
+    for fact in TopicSessionFact.no_workspace_objects.filter(
+        project=pairs_story["project"]
+    ):
+        if fact.attrs.get("prompt_version"):
+            fact.attrs = {**fact.attrs, TEMPLATE: "Support"}
+            fact.save(update_fields=["attrs"])
+    billing = _billing(pairs_story, organization, workspace, user, linked=False)
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    found = _compare(pairs_story, run)
+    # Support's sessions pair as when the names were its own; Billing's,
+    # which kept only the shared name, are never paired or saved.
+    assert found["flips"] == {
+        "worse": len(WORSE),
+        "better": len(BETTER),
+        "same": MODELS - len(WORSE) - len(BETTER),
+        "matched_on": "same day, topic and model",
+    }
+    assert found["example_pair"]["after"]["label"] == "v2.4 · Unresolved"
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=200,
+    )
+    units = pairs_story["units"]
+    saved = {units[(k, "b")] for k in WORSE} | {pairs_story["unpaired"]}
+    assert {item["unit_id"] for item in failing} == saved
+    assert not billing & {item["unit_id"] for item in failing}
+
+
+def _link_guard_agent(project, organization, workspace):
+    from simulate.models import AgentDefinition
+    from simulate.models.agent_definition import AgentTypeChoices, ProviderCredentials
+
+    return AgentDefinition.no_workspace_objects.create(
+        agent_name="Guard Test Agent",
+        agent_type=AgentTypeChoices.VOICE,
+        inbound=True,
+        description="Guard test agent",
+        provider=ProviderCredentials.ProviderType.VAPI.value,
+        organization=organization,
+        workspace=workspace,
+        production_project=project,
+    )
+
+
+def test_a_restricted_org_guard_saves_a_dataset_without_a_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    from simulate.models import Scenarios
+
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = organization.created_at
+    project = pairs_story["project"]
+    _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    cell_calls = []
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+    monkeypatch.setattr(
+        why_actions,
+        "create_new_cells",
+        lambda *args, **kwargs: cell_calls.append((args, kwargs)),
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    dataset_id = result["dataset_id"]
+    assert result["scenario_id"] is None
+    assert result["simulate_url"] is None
+    assert result["dataset_url"] == f"/dashboard/develop/{dataset_id}?tab=data"
+    assert len(cell_calls) == 1
+    assert not Scenarios.no_workspace_objects.filter(
+        name=result["dataset_name"], organization=organization, deleted=False
+    ).exists()
+
+
+def test_an_unrestricted_org_guard_still_makes_a_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = None
+    project = pairs_story["project"]
+    _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+    scenario_uuid = str(uuid4())
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+    monkeypatch.setattr(why_actions, "_write_cells_now", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        why_actions.scenario_service,
+        "create_scenario",
+        lambda **kwargs: {"id": scenario_uuid},
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["scenario_id"] == scenario_uuid
+    assert result["simulate_url"] == f"/dashboard/simulate/scenarios/{scenario_uuid}"
+
+
+def test_a_restricted_org_repeat_guard_does_not_link_an_old_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    from model_hub.models.develop_dataset import Dataset
+    from simulate.models import Scenarios
+
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = organization.created_at
+    project = pairs_story["project"]
+    agent = _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+
+    lead = saved.result["events"][0]
+    label = " ".join(str(lead.get("label") or lead["kind"]).split())
+    guard_name = f"Guard · {label} · {str(saved.id)[:8]}"[:255]
+    Dataset.no_workspace_objects.create(
+        name=guard_name,
+        organization=organization,
+        workspace=workspace,
+    )
+    Scenarios.no_workspace_objects.create(
+        name=guard_name,
+        source="Legacy scenario",
+        source_type=Scenarios.SourceTypes.AGENT_DEFINITION,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["existing"] is True
+    assert result["scenario_id"] is None
+    assert result["simulate_url"] is None

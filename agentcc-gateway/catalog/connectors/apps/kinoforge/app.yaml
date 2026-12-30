@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kinoforge
+version: 1.0.0
+name: Kinoforge
+description: Make narrated AI films, whiteboard lessons, stick cartoons and clips, then publish them.
+vendor:
+  name: Kinoforge
+  domains:
+  - kinoforge.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://kinoforge.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kinoforge.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

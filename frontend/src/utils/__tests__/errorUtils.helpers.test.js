@@ -61,4 +61,24 @@ describe("errorUtils gateway, throttled, and inline load helpers", () => {
       ),
     ).toBe("Failed to load folders");
   });
+
+  it("shows a permission denial for an inline load only when asked to", () => {
+    const denied = {
+      response: {
+        status: 403,
+        data: {
+          code: "permission_denied",
+          message: "Ask an Admin for access.",
+        },
+      },
+    };
+    expect(getInlineLoadErrorMessage(denied, "Failed to load")).toBe(
+      "Failed to load",
+    );
+    expect(
+      getInlineLoadErrorMessage(denied, "Failed to load", {
+        allowPermissionDenied: true,
+      }),
+    ).toBe("Ask an Admin for access.");
+  });
 });

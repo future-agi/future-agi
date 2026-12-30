@@ -136,6 +136,9 @@ func TestStreamParseWarningsOmitProviderText(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprintf(w, "data: {%s,\"detail\":\"sample-frame-text\"}\n\ndata: %s\n\n", tc.badField, tc.nextEvent)
+				if tc.route != "responses" {
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}
 			}))
 			defer srv.Close()
 			p, err := createProvider("test-provider", configFor(tc.format, srv.URL))

@@ -82,6 +82,9 @@ func (h *Handlers) attachNativeEntry(ctx context.Context, rc *models.RequestCont
 	if rc.Request != nil || view == nil {
 		return nativeHooksUnavailable()
 	}
+	if ctx.Err() != nil { // out of time: the checks below could not read the body
+		return models.ErrEndedBeforeCall(ctx)
+	}
 	required, err := view.ComputerUseRequirement(ctx)
 	if err != nil {
 		return computerUseUnavailable()
@@ -97,8 +100,8 @@ func (h *Handlers) attachNativeEntry(ctx context.Context, rc *models.RequestCont
 	if required.Required {
 		// The route is chosen: fix the identity the request's fallback plan is
 		// judged for, just before admission judges it (fallback_plan.go).
-		fixFallbackRoute(rc)
-		if v := h.checkEligibility(rc, cfg, rc.Provider, sentModel); v != nil {
+		h.fixFallbackRoute(rc)
+		if v := h.checkEligibility(rc, cfg, rc.Provider, sentModel, provider); v != nil {
 			err := v.apiError()
 			err.Message = "native route is not eligible"
 			return err
@@ -121,6 +124,7 @@ func (h *Handlers) attachNativeEntry(ctx context.Context, rc *models.RequestCont
 // beforeNativeDispatch returns only the sealed attempt bytes/context for a
 // controlled call. Uncontrolled native compatibility keeps its existing path.
 func (h *Handlers) beforeNativeDispatch(ctx context.Context, rc *models.RequestContext, view models.NativeBody, actual any, headers map[string]string, sentModel string) (context.Context, []byte, capbudget.NativeAttempt, *models.APIError) {
+	rc.EndSelectedGuardrailRequest()
 	_, cfg := h.resolveOrgConfig(rc)
 	if h.nativeCaps == nil {
 		if nativeControlRequired(rc, cfg) {

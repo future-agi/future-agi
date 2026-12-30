@@ -158,8 +158,12 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
 
     await test.step('open task detail page and verify V2 chip renders only on the pinned eval card', async () => {
       await page.goto(`/dashboard/tasks/${taskId}`);
-      await expect(page.getByText(pinnedEvalName, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByText(unpinnedEvalName, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(
+        page.getByTestId('task-settings-scroll').getByText(pinnedEvalName, { exact: true }),
+      ).toBeVisible({ timeout: UI_READY });
+      await expect(
+        page.getByTestId('task-settings-scroll').getByText(unpinnedEvalName, { exact: true }),
+      ).toBeVisible({ timeout: UI_READY });
 
       const versionChips = page.getByTestId('configured-eval-version');
       await expect(versionChips).toHaveCount(1);

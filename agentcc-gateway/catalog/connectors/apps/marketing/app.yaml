@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marketing
+version: 1.0.0
+name: SharksAPI.AI
+description: 'Marketing data and actions for AI agents: GA4, Search Console, ads, social, SEO and WordPress.'
+vendor:
+  name: SharksAPI.AI
+  domains:
+  - sharksapi.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://sharksapi.ai/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sharksapi.ai/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

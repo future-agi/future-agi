@@ -440,3 +440,19 @@ def test_invalid_load_via_denylist_refuses_to_load(value):
     )
     assert loaded.returncode != 0
     assert "ImproperlyConfigured: SKILLS_LOAD_VIA_DENYLIST must be" in loaded.stderr
+
+
+def test_mails_about_blocked_evals_are_off_when_unset(monkeypatch):
+    monkeypatch.delenv("EVAL_BLOCK_EMAILS_ENABLED", raising=False)
+    loaded = _load_settings(["EVAL_BLOCK_EMAILS_ENABLED"])
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("value, expected", [("", "False"), ("True", "True")])
+def test_mails_about_blocked_evals_follow_the_switch(value, expected):
+    loaded = _load_settings(
+        ["EVAL_BLOCK_EMAILS_ENABLED"], EVAL_BLOCK_EMAILS_ENABLED=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == expected

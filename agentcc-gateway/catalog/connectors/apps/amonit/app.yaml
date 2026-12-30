@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: amonit
+version: 1.0.0
+name: Amonit
+description: 'On-call alerting: who''s on call, open alerts, ack, resolve, overrides. Free plan up to 5 users'
+vendor:
+  name: Amonit
+  domains:
+  - amonit.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.amonit.dev/docs/ai-assistant/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.amonit.dev/docs/ai-assistant/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

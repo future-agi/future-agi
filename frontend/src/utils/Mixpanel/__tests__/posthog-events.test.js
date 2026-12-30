@@ -137,7 +137,7 @@ describe("product events sent through PostHog", () => {
     mocks.capture.mockImplementationOnce(() => {
       throw new Error("synthetic transport failure");
     });
-    expect(() => trackEvent("unrelated", { count: 1 })).not.toThrow();
+    expect(trackEvent("unrelated", { count: 1 })).toBe(false);
     expect(mocks.logger.error).toHaveBeenCalledTimes(1);
   });
 });

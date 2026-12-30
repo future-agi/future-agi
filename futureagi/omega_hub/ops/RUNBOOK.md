@@ -2,7 +2,7 @@
 
 ## Running a Hub operator command
 
-Every `omega_hub_*` command below writes (or may write), so the platform's mutation-free startup
+Every `omega_hub_*` command in this list writes (or may write), so the platform's mutation-free startup
 guard (`model_hub/apps.py`) admits it only as an operator job or in the explicit local mode, like
 the other backfills. Run it in a backend process with the operator prefix:
 
@@ -22,7 +22,20 @@ NO_STARTUP_DB_MUTATIONS=false python manage.py omega_hub_storage status
 
 Without the prefix the guard refuses the command and nothing runs. The commands are
 `omega_hub_storage`, `omega_hub_outbox`, `omega_hub_retention`, `omega_hub_rules_notify`,
-`omega_hub_maintainer`, `omega_hub_ensure_official_publisher` and `omega_hub_import_official`.
+`omega_hub_maintainer`, `omega_hub_ensure_official_publisher`, `omega_hub_import_official` and
+`omega_hub_start_lines`.
+
+`omega_hub_reserved_handles` only reads and needs no prefix. It lists the publishers whose handle or
+display name is reserved today, for example because a word was added to the list. Rename a handle on
+the Hub if need be. A display name stays until its owner changes it.
+
+`python manage.py omega_hub_other_scripts` only reads too and needs no prefix. It lists the versions on
+the Hub with a script that is not on the short list of today, with a settings file of a package
+manager, or with an Omega package that its `package.json` does not ask for by the published name, such as
+`@omega/core ^1`. Look at each of them, and yank it if need be. Then run
+`python manage.py omega_hub_start_lines --again` with the prefix: a page whose version has another
+script shows no install line any more. A version that was taken off the Hub is not listed. Run both
+again after one is put back.
 
 ### Bootstrap the Official publisher
 
@@ -101,12 +114,24 @@ activity emails the Hub maintainers (through the outbox, at most once an hour pe
   this deploy's credential cannot fix it (`omega_hub_storage_ready 0`);
 - `omega_hub_bundle_lock_renewal_overdue` (warning): a live entry's bundle lock lapses within 14
   days, or an approval more than two days old was never renewed (`omega_hub_bundle_locks_overdue`):
-  the nightly retention run has stopped.
+  the nightly retention run has stopped;
+- `omega_hub_email_dead` (warning): an email ran out of attempts and no page that arrived has named
+  it yet (`omega_hub_email_outbox_dead_untold`; `omega_hub_email_outbox_dead` counts every one that
+  waits for a replay). See "Email delivery failure". While mail is away the pages are lost too, so
+  this one comes within about an hour after mail works again. A lost page does not count itself.
 
 Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 (`omega_hub_ops_alert_recipients`). An expired RUNNING lease is reaped by the same activity even
 with no checker alive. A page with nobody to receive it is logged as `omega_hub_ops_alert_unrouted`
 on every check, and is not counted as paged.
+
+The security clock starts again when a maintainer asks the publisher about the report; the report
+stays open until a maintainer picks an outcome.
+
+The same activity sends one more email, `waiting`, to the same people: how many reports and
+verification requests are open, and how many submissions are in review. It goes out once a day at
+most, inside the support hours above, and only while a report or a request is open. The database
+row of the email is what stops a second one, so nothing needs cleaning up.
 
 The Hub records when each checker last called it: one row per `OMEGA_HUB_CHECKER_ID` in
 `omega_hub_checker_presence`, written at most every 30 seconds per checker. Every authenticated
@@ -117,7 +142,8 @@ only the most recent time across them is read.
 `omega_hub_checker_seconds_since_seen` is the time since any checker was last seen (0 until one
 has called, like `omega_hub_checker_seconds_since_last_claim`). A checker is alive when one called
 within the last 90 seconds, or a check job is RUNNING under a lease that has not ended (a busy
-checker calls only every 5 minutes). While none is alive, uploads are still accepted; a received
+checker calls only every 5 minutes); this also counts when the upload was withdrawn meanwhile, until
+the lease ends. While none is alive, uploads are still accepted; a received
 submission says "Received. The checks are not running right now. This upload is checked when they
 start." and a checking one says "The checks stopped because no Hub checker is running. They start
 again when one is running." Both go back to their usual sentences once a checker is alive again.
@@ -143,7 +169,8 @@ never restarted (services/omega-hub-checker/README.md).
 5. An abandoned job's lease is reaped within five minutes of expiring; it is requeued, and after
    three attempts the submission becomes `check_error` and the maintainers get an email. While no
    checker is alive, its submission stays `checking` and says the checks stopped because no Hub
-   checker is running.
+   checker is running. "Run the checks again" is off for maintainers until a checker is alive
+   (503 `OMEGA_HUB_CHECKER_NOT_RUNNING`).
 
 ## Email delivery failure
 
@@ -154,7 +181,8 @@ the process stops trying for 30 seconds (later wake-ups return at once) and the 
 `omega-hub-outbox-drain` schedule delivers the row, so a Temporal outage costs a decision at most
 one bounded wake-up. Delivery
 retries with backoff (8 attempts, up to an hour apart) and never changes a committed decision.
-A row that runs out of attempts becomes a dead letter:
+A row that runs out of attempts becomes a dead letter, is logged as the error `omega_hub_email_dead`
+and pages the maintainers, at most once an hour, until a page about it has arrived:
 
 ```sh
 python manage.py omega_hub_outbox --list         # id, template, attempts, last error; no bodies

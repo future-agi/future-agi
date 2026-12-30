@@ -1,0 +1,41 @@
+schema: connector-manifest/v1#provider
+app: assignments
+id: vendor-mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.consultant.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Consultant.dev account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://consultant.dev/mcp/docs?utm_source=mcp_registry&utm_medium=directory&utm_campaign=mcp_distribution
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://mcp.consultant.dev/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

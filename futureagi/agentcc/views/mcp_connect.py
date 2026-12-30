@@ -104,10 +104,10 @@ _REASONS = {
 
 
 def _is_callback_path(path):
-    # Match slashless redirects and SCRIPT_NAME prefixes as well as the route.
-    return isinstance(path, str) and unquote(path).removesuffix("/").endswith(
-        connect.CALLBACK_PATH.removesuffix("/")
-    )
+    # Match slashless redirects and SCRIPT_NAME prefixes as well as the routes,
+    # and whatever else is asked for below the callback's address. The path of an
+    # end user's callback is also the end of the console's.
+    return isinstance(path, str) and connect.HOSTED_CALLBACK_PATH in f"{unquote(path)}/"
 
 
 def _redact_callback_request(sender, request, log_kwargs, **kwargs):
@@ -427,11 +427,26 @@ def _end_user_callback_page(result, status):
     )
 
 
-def _console_callback_copy(result):
-    app = result.app_name or "this app"
+def _console_origin():
+    try:
+        console = urlsplit(getattr(settings, "FRONTEND_BASE_URL", "") or "")
+        if (
+            console.scheme in {"http", "https"}
+            and console.hostname
+            and console.username is None
+        ):
+            return (console.scheme, console.netloc)
+    except ValueError:
+        pass
+    return ("", "")
+
+
+def _console_callback_copy(result, *, app_id="", app_name=""):
+    resolved_name = app_name or result.app_name
+    app = resolved_name or "this app"
     if result.stored and result.reason in {"gateway_unreachable", "cleanup_pending"}:
         subject = "The organization's" if result.account_mode == "shared" else "Your"
-        account = f"{app} account" if result.app_name else "account for this app"
+        account = f"{app} account" if resolved_name else "account for this app"
         return (
             "Connection not confirmed",
             f"{subject} {account} has a saved sign-in, but the gateway can't use it. "
@@ -440,6 +455,13 @@ def _console_callback_copy(result):
             "gateway_unreachable",
         )
     if result.stored and result.ok:
+        if app_id and resolved_name:
+            return (
+                f"{resolved_name} account connected",
+                f"Opening your {resolved_name} MCP page.",
+                "saved",
+                "saved",
+            )
         return (
             "Account saved",
             "We haven't checked whether agents can use this account.",
@@ -462,34 +484,52 @@ def _console_callback_copy(result):
     )
 
 
-def _console_callback_return(app_id, outcome):
+def _console_callback_return(app_id, outcome, *, return_to=""):
     # The API and Console may have different deployment origins. The path is
-    # fixed and the only variation is an authorized app and an allowlisted
-    # outcome. No header or query string can supply origin, path or app.
-    try:
-        console = urlsplit(getattr(settings, "FRONTEND_BASE_URL", "") or "")
-        if (
-            console.scheme in {"http", "https"}
-            and console.hostname
-            and console.username is None
-        ):
-            origin = (console.scheme, console.netloc)
+    # fixed (or an HMAC-signed cookie value restricted under /dashboard/gateway/)
+    # and the only variation is an authorized app and an allowlisted outcome.
+    # No header or query string can supply origin, path or app.
+    origin = _console_origin()
+    if (
+        isinstance(return_to, str)
+        and return_to.startswith("/dashboard/gateway/")
+        and "//" not in return_to
+    ):
+        base_path, _, existing_q = return_to.partition("?")
+        if app_id:
+            extra = urlencode({"app": app_id, "signin": outcome})
+            query = f"{existing_q}&{extra}" if existing_q else extra
         else:
-            origin = ("", "")
-    except ValueError:
-        origin = ("", "")
+            query = existing_q
+        return urlunsplit((*origin, base_path, query, ""))
     query = urlencode({"app": app_id, "signin": outcome}) if app_id else ""
     return urlunsplit((*origin, _RETURN_PATH, query, ""))
 
 
+def _console_managed_return(app_id):
+    if not app_id or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", str(app_id)):
+        return ""
+    origin = _console_origin()
+    return urlunsplit((*origin, f"/dashboard/gateway/connectors/{app_id}", "", ""))
+
+
 @require_GET
-def connect_callback(request):
+def connect_callback(request, part=""):
     """The vendor's redirect back. Answers a page, never a redirect, so the
-    code in this URL goes nowhere else."""
+    code in this URL goes nowhere else. ``part`` tells which vendor's address
+    was called (``connect.issuer_part``)."""
+    from agentcc.services.connector_quick_connect import (  # noqa: PLC0415
+        QUICK_CONNECT_CTX_COOKIE,
+        read_quick_connect_context_cookie,
+    )
+
     if connect.callback_hidden(request.GET.get("state")):
         return mcp_features.not_found()
+    qc_ctx = read_quick_connect_context_cookie(
+        request.COOKIES, request.GET.get("state")
+    )
     try:
-        result = connect.complete(request.GET, request.COOKIES)
+        result = connect.complete(request.GET, request.COOKIES, part)
         status = 200 if result.ok else 400
         if not result.ok and result.reason == "gateway_unreachable":
             status = 502
@@ -503,15 +543,34 @@ def connect_callback(request):
         if result.cookie_name:
             response.delete_cookie(result.cookie_name, path="/", samesite="Lax")
         return response
-    heading, detail, icon, outcome = _console_callback_copy(result)
+    effective_app_id = result.app_id or (qc_ctx["app_id"] if qc_ctx else "")
+    effective_app_name = result.app_name or (qc_ctx["app_name"] if qc_ctx else "")
+    effective_return_to = (qc_ctx.get("return_to") or "") if qc_ctx else ""
+    heading, detail, icon, outcome = _console_callback_copy(
+        result,
+        app_id=effective_app_id,
+        app_name=effective_app_name,
+    )
+    managed_url = (
+        _console_managed_return(effective_app_id)
+        if icon == "saved" and effective_app_id
+        else ""
+    )
     body = render_to_string(
         "agentcc/mcp_connect_callback.html",
         {
             "heading": heading,
             "detail": detail,
             "icon": icon,
-            "app": (result.app_name or "this app") if icon == "saved" else "",
-            "return_url": _console_callback_return(result.app_id, outcome),
+            "brand_app": effective_app_name if effective_app_id else "",
+            "app": (effective_app_name or "this app")
+            if icon == "saved" or result.server_host
+            else "",
+            "server_host": result.server_host,
+            "return_url": _console_callback_return(
+                effective_app_id, outcome, return_to=effective_return_to
+            ),
+            "managed_url": managed_url,
         },
     )
     response = HttpResponse(
@@ -523,12 +582,15 @@ def connect_callback(request):
         response[name] = value
     if result.cookie_name:
         response.delete_cookie(result.cookie_name, path="/", samesite="Lax")
+    if QUICK_CONNECT_CTX_COOKIE in request.COOKIES:
+        response.delete_cookie(QUICK_CONNECT_CTX_COOKIE, path="/", samesite="Lax")
     return response
 
 
 @require_GET
-def client_metadata_document(request):
-    """Our client metadata document: the client id is this URL."""
-    response = JsonResponse(connect.client_metadata())
+def client_metadata_document(request, part=""):
+    """Our client metadata document: the client id is this URL. ``part``: the
+    document for one authorization server (``connect.issuer_part``)."""
+    response = JsonResponse(connect.client_metadata(part))
     response["Cache-Control"] = "public, max-age=300"
     return response

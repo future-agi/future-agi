@@ -130,9 +130,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     labels = QueueLabelNestedSerializer(
         source="queue_labels", many=True, read_only=True
     )
-    annotators = QueueAnnotatorNestedSerializer(
-        source="queue_annotators", many=True, read_only=True
-    )
+    annotators = serializers.SerializerMethodField()
     label_count = serializers.IntegerField(read_only=True, required=False)
     annotator_count = serializers.IntegerField(read_only=True, required=False)
     item_count = serializers.IntegerField(read_only=True, required=False)
@@ -223,7 +221,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                 scope_kwargs["project_id"] = initial.get("project_id")
                 scope_kwargs["dataset_id"] = initial.get("dataset_id")
                 scope_kwargs["agent_definition_id"] = initial.get("agent_definition_id")
-            qs = AnnotationQueue.objects.filter(
+            qs = AnnotationQueue.no_workspace_objects.filter(
                 name__iexact=value,
                 organization=organization,
                 deleted=False,
@@ -351,14 +349,72 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .values_list("id", flat=True)
                 }
 
-            if requested - visible:
-                raise serializers.ValidationError(
-                    {
-                        "annotator_ids": "One or more annotators are not active members of this workspace."
+            missing = requested - visible
+            if missing:
+                instance = self.instance
+                if instance is not None and getattr(instance, "organization_id", None):
+                    # Previously assigned members who left the workspace or were
+                    # deactivated are dropped on save instead of blocking edits.
+                    existing_assigned = {
+                        str(user_id)
+                        for user_id in instance.queue_annotators.filter(
+                            deleted=False, user_id__in=missing
+                        ).values_list("user_id", flat=True)
                     }
-                )
+                else:
+                    existing_assigned = set()
+
+                if missing - existing_assigned:
+                    raise serializers.ValidationError(
+                        {
+                            "annotator_ids": "One or more annotators are not active members of this workspace."
+                        }
+                    )
+
+                attrs["annotator_ids"] = [
+                    aid for aid in annotator_ids if str(aid) not in existing_assigned
+                ]
+                if "annotator_roles" in attrs and isinstance(
+                    attrs["annotator_roles"], dict
+                ):
+                    attrs["annotator_roles"] = {
+                        uid: roles
+                        for uid, roles in attrs["annotator_roles"].items()
+                        if str(uid) not in existing_assigned
+                    }
 
         return attrs
+
+    @swagger_serializer_method(
+        serializer_or_field=QueueAnnotatorNestedSerializer(many=True)
+    )
+    def get_annotators(self, obj):
+        prefetched = getattr(obj, "_prefetched_objects_cache", {}).get(
+            "queue_annotators"
+        )
+        if prefetched is not None:
+            members = [m for m in prefetched if not m.deleted]
+        else:
+            members = list(
+                obj.queue_annotators.filter(deleted=False).select_related("user")
+            )
+        if not members:
+            return []
+        if getattr(obj, "organization_id", None):
+            scope_key = (obj.organization_id, obj.workspace_id)
+            cache = getattr(self, "_annotator_scope_cache", None)
+            if cache is None:
+                cache = {}
+                self._annotator_scope_cache = cache
+            if scope_key not in cache:
+                cache[scope_key] = set(
+                    annotation_queue_scope_users(obj).values_list("id", flat=True)
+                )
+            in_scope_ids = cache[scope_key]
+            members = [m for m in members if m.user_id in in_scope_ids]
+        return QueueAnnotatorNestedSerializer(
+            members, many=True, context=self.context
+        ).data
 
     def _viewer_membership(self, obj, user):
         if not user:
@@ -1081,6 +1137,11 @@ class BulkRemoveItemsSerializer(StrictInputSerializer):
         child=serializers.UUIDField(),
         min_length=1,
     )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Only count the items and answers a removal takes; remove nothing.",
+    )
 
 
 class EmptyRequestSerializer(StrictInputSerializer):
@@ -1635,6 +1696,10 @@ class AutomationRuleEvaluateResultSerializer(serializers.Serializer):
     duplicates = serializers.IntegerField()
     truncated = serializers.BooleanField(required=False)
     error = serializers.CharField(required=False, allow_blank=True)
+    sampled = serializers.IntegerField(required=False)
+    failed = serializers.IntegerField(required=False)
+    deferred = serializers.IntegerField(required=False)
+    outcome = serializers.ChoiceField(choices=["complete", "partial"], required=False)
 
 
 class AutomationRuleEvaluateResponseSerializer(serializers.Serializer):
@@ -1647,6 +1712,13 @@ class QueueExportToDatasetResultSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     rows_created = serializers.IntegerField()
     columns = serializers.ListField(child=serializers.CharField())
+    rows_refused = serializers.IntegerField(
+        help_text=(
+            "Items not written because their full input or output is "
+            "unavailable (only a preview is stored)."
+        )
+    )
+    refused_item_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class QueueExportToDatasetResponseSerializer(serializers.Serializer):
@@ -1745,6 +1817,12 @@ class QueueAddItemsResponseSerializer(serializers.Serializer):
 
 class QueueBulkRemoveItemsResultSerializer(serializers.Serializer):
     removed = serializers.IntegerField()
+    answers_removed = serializers.IntegerField(
+        help_text="Answers given in this queue, which go with their items."
+    )
+    answers_kept = serializers.IntegerField(
+        help_text="Answers that stay on their trace, session or row."
+    )
 
 
 class QueueBulkRemoveItemsResponseSerializer(serializers.Serializer):
@@ -2765,6 +2843,11 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        disable_only = (
+            self.instance is not None
+            and attrs.get("enabled") is False
+            and set(attrs) <= {"enabled"}
+        )
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
@@ -2805,6 +2888,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"destination": "Dataset mapping requires a dataset destination."}
                 )
+            if disable_only:
+                return attrs
             req_user = getattr(request, "user", None)
             organization = getattr(request, "organization", None) or getattr(
                 req_user, "organization", None
@@ -2827,6 +2912,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             return attrs
 
         if destination == "dataset":
+            if disable_only:
+                return attrs
             from django.core.exceptions import ValidationError as DjangoValidationError
 
             from model_hub.services.automation_destinations import (

@@ -150,9 +150,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if strategy, ok := rc.Metadata["routing_strategy"]; ok {
 		w.Header().Set("x-agentcc-routing-strategy", strategy)
 	}
-	if drops := rc.Metadata["translation_drops"]; drops != "" {
-		w.Header().Set("x-agentcc-translation-drops", drops)
-	}
+	setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 	if timeout, ok := rc.Metadata["timeout_ms"]; ok {
 		w.Header().Set("x-agentcc-timeout-ms", appliedTimeoutMs(provider, timeout))
 	}
@@ -224,12 +222,16 @@ const (
 // gets the 403 guardrail_error, which names the check. With no result it
 // does nothing and allocates nothing.
 func setGuardrailOutcomeHeaders(h http.Header, rc *models.RequestContext) {
-	if len(rc.GuardrailResults) == 0 {
+	shown := func(r models.GuardrailResult) bool { return !r.LogOnly }
+	if !slices.ContainsFunc(rc.GuardrailResults, shown) {
 		return
 	}
 	action := "log"
 	names := make([]string, 0, len(rc.GuardrailResults))
 	for _, r := range rc.GuardrailResults {
+		if !shown(r) {
+			continue
+		}
 		switch r.Action {
 		case "block":
 			return

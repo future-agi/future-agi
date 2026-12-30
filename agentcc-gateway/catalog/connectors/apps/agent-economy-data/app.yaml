@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agent-economy-data
+version: 1.0.0
+name: Agent Economy Data
+description: MCP server counts from the official registry, new servers per day, and MCP/A2A spec changes. As is.
+vendor:
+  name: Agent Economy Data
+  domains:
+  - unstuckagents.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://unstuckagents.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://unstuckagents.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

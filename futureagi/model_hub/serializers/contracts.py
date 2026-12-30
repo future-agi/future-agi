@@ -2,6 +2,7 @@ import json
 import math
 
 from django.conf import settings
+from django.core.validators import RegexValidator
 from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
@@ -13,6 +14,7 @@ from model_hub.constants import (
 )
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
+from model_hub.models.custom_models import CustomAIModel
 from model_hub.serializers.experiments import _ExtraFieldsMixin
 from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
@@ -343,6 +345,24 @@ class AIEvalWriterResponseSerializer(serializers.Serializer):
     result = AIEvalWriterResultSerializer()
 
 
+def _match_pattern_field() -> serializers.CharField:
+    """The model column's rule: its max length and its pattern validator."""
+    field = CustomAIModel._meta.get_field("match_pattern")
+    assert field.max_length is not None
+    return serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=field.max_length,
+        validators=[v for v in field.validators if isinstance(v, RegexValidator)],
+    )
+
+
+def _match_priority_field() -> serializers.IntegerField:
+    return serializers.IntegerField(
+        required=False, min_value=-(2**31), max_value=2**31 - 1
+    )
+
+
 class CustomAIModelCreateRequestSerializer(serializers.Serializer):
     model_provider = serializers.CharField()
     model_name = serializers.CharField()
@@ -350,6 +370,8 @@ class CustomAIModelCreateRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    match_pattern = _match_pattern_field()
+    match_priority = _match_priority_field()
 
 
 class _TokenPriceField(serializers.FloatField):
@@ -365,8 +387,9 @@ class _TokenPriceField(serializers.FloatField):
 
 
 class CustomAIModelPriceRequestSerializer(serializers.Serializer):
-    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
-    the input rate and a null reasoning rate the output rate."""
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
 
     effective_from = serializers.DateTimeField()
     input_token_cost = _TokenPriceField()
@@ -433,6 +456,8 @@ class CustomAIModelEditRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    match_pattern = _match_pattern_field()
+    match_priority = _match_priority_field()
 
 
 class CustomAIModelCreateResponseDataSerializer(serializers.Serializer):
@@ -460,6 +485,8 @@ class CustomAIModelEditResultSerializer(serializers.Serializer):
     model_provider = serializers.CharField()
     key = serializers.JSONField(required=False)
     config_json = serializers.JSONField(required=False)
+    match_pattern = serializers.CharField(allow_blank=True)
+    match_priority = serializers.IntegerField()
 
 
 class CustomAIModelEditResponseSerializer(serializers.Serializer):
@@ -1630,6 +1657,8 @@ class DatasetColumnDetailItemSerializer(serializers.Serializer):
     name = serializers.CharField()
     data_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     source = serializers.CharField(required=False, allow_blank=True, allow_null=True)  # type: ignore[assignment]  # shadows Field.source
+    # What the column is marked as (DATASET_COLUMN_ROLES); left out without one.
+    role = serializers.CharField(required=False)
 
 
 class DatasetColumnDetailResultSerializer(serializers.Serializer):
@@ -3688,6 +3717,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

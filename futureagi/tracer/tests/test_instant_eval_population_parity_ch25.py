@@ -20,6 +20,7 @@ import pytest
 
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.services import instant_eval_users as users_service
+from tracer.services.clickhouse import exact_graph_reads
 from tracer.services.clickhouse.list_cursor import ListCursor
 from tracer.services.clickhouse.v2.dispatch import get_v2_class
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
@@ -70,6 +71,13 @@ def _more_than(column_id, value):
             "filter_value": value,
         },
     }
+
+
+def _hash_filter(op, value=None):
+    config = {"filter_type": "text", "filter_op": op, "col_type": "SYSTEM_METRIC"}
+    if value is not None:
+        config["filter_value"] = value
+    return {"column_id": "user_id_hash", "filter_config": config}
 
 
 @pytest.fixture
@@ -274,6 +282,68 @@ def test_traces_spans_and_sessions_equal_their_lists_total(
     assert len(picked) == truth
 
 
+def _created(op, start_hour, end_hour):
+    """A date filter between two times, given in hours from WINDOW_START."""
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": op,
+            "filter_value": [
+                (WINDOW_START + timedelta(hours=hour)).isoformat()
+                for hour in (start_hour, end_hour)
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("filters", "truth"),
+    [
+        # The seeded traces start on the hour: those of hours 2 to 10.
+        ([_created("between", 1.5, 10.5)], 9),
+        # Inside hour 2, after the trace that starts it.
+        ([_created("between", 2.25, 2.75)], 0),
+        # Hours 5 and 6 are left out of the same nine.
+        ([_created("between", 1.5, 10.5), _created("not_between", 4.5, 6.5)], 7),
+    ],
+)
+def test_traces_in_a_window_off_the_hour_equal_their_lists_total(
+    seeded, observe_project, filters, truth
+):
+    project_id = str(observe_project.id)
+    population = users_service.count_view(project_id, "traces", filters)
+    assert population.count == truth
+    assert _list_total("TRACE_LIST", project_id, filters) == truth
+    picked = users_service.pick_view(
+        project_id, "traces", population.filters, n=100, after=None
+    )
+    assert len(picked) == truth
+
+
+def test_a_trace_deleted_since_it_was_counted_is_left_out(
+    seeded, ch_client, observe_project
+):
+    # Both versions in one insert: the table keeps only the newest, deleted
+    # one, and the hourly rollup has counted the live one for good.
+    project_id, trace_id = str(observe_project.id), str(uuid.uuid4())
+    start = WINDOW_START + timedelta(hours=1)
+    ch_client.execute(
+        "INSERT INTO spans (project_id, observation_type, service_name, "
+        "start_time, trace_id, id, name, is_deleted, _version) VALUES",
+        [
+            (observe_project.id, "agent", "svc", start, trace_id, "root", "agent", *row)
+            for row in ((0, 1), (1, 2))
+        ],
+    )
+    population = users_service.count_view(project_id, "traces", [WINDOW])
+    assert population.count == 13
+    picked = users_service.pick_view(
+        project_id, "traces", population.filters, n=100, after=None
+    )
+    assert len(picked) == 13 and trace_id not in dict(picked)
+
+
 def test_users_decided_in_the_lists_statement_equal_its_page_total(
     seeded, observe_project, auth_client
 ):
@@ -281,7 +351,11 @@ def test_users_decided_in_the_lists_statement_equal_its_page_total(
     for filters, truth in [
         ([WINDOW], {"U1", "U2", "U3", "U4"}),
         ([WINDOW, _more_than("num_traces", 2)], {"U1", "U4"}),
+        # Every seeded user stores the empty hash, which means no hash.
+        ([WINDOW, _hash_filter("is_null")], {"U1", "U2", "U3", "U4"}),
+        ([WINDOW, _hash_filter("is_not_null")], set()),
     ]:
+        assert users_service._UsersView(project_id, filters, None).in_sql
         population = users_service.count_users(project_id, filters)
         listed = _users_manager(observe_project, filters).list_payload(
             page_size=50, current_page=0
@@ -296,6 +370,55 @@ def test_users_decided_in_the_lists_statement_equal_its_page_total(
             == {str(r["end_user_id"]) for r in listed["table"]}
             == {seeded[name] for name in truth}
         )
+
+
+def test_users_hash_filters_select_the_same_users_on_the_list_and_graph(
+    ch_client, seeded, observe_project
+):
+    project_id = str(observe_project.id)
+    # U1 gets a hash; every other user keeps the empty default.
+    ch_client.execute(
+        "INSERT INTO end_users (project_id, end_user_id, organization_id, "
+        "user_id, user_id_type, user_id_hash, first_seen, version) VALUES",
+        [
+            (
+                observe_project.id,
+                uuid.UUID(seeded["U1"]),
+                observe_project.organization_id,
+                "user-U1",
+                "string",
+                "hash-1",
+                WINDOW_START - timedelta(days=10),
+                datetime.now(UTC) + timedelta(days=1),
+            )
+        ],
+    )
+
+    def listed(filters):
+        payload = _users_manager(observe_project, filters).list_payload(
+            page_size=50, current_page=0
+        )
+        return {str(row["end_user_id"]) for row in payload["table"]}
+
+    def graph(filters):
+        sql, params, _ = exact_graph_reads._user_id_membership_sql(
+            project_id=project_id,
+            filters=filters,
+            start_date=WINDOW_START,
+            end_date=WINDOW_END,
+            all_snapshot_users=True,
+        )
+        return {str(row[0]) for row in ch_client.execute(sql, params)}
+
+    everyone = {seeded[name] for name in ("U1", "U2", "U3", "U4")}
+    assert listed([WINDOW]) == graph([WINDOW]) == everyone
+    for op, value, truth in [
+        ("is_null", None, everyone - {seeded["U1"]}),
+        ("is_not_null", None, {seeded["U1"]}),
+        ("not_equals", "hash-1", set()),
+    ]:
+        filters = [WINDOW, _hash_filter(op, value)]
+        assert listed(filters) == graph(filters) == truth, op
 
 
 def test_users_decided_per_user_equal_every_user_the_list_publishes(

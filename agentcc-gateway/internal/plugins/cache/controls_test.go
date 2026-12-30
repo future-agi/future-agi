@@ -165,7 +165,7 @@ func TestCacheKeyHeader(t *testing.T) {
 		plain := newCacheCall(t, "org-a", "what is the capital of France")
 		plain.request(p)
 		plain.respond(p, "france-plain")
-		near := newCacheCall(t, "org-a", "what is the capital of france?", HeaderCacheKey, "k-2")
+		near := newCacheCall(t, "org-a", "what is the capital of france.", HeaderCacheKey, "k-2")
 		if res := near.request(p); res.Action != pipeline.Continue {
 			t.Fatalf("a near-duplicate under its own key %q was served by the fuzzy layer (%s)", "k-2", near.rc.Response.ID)
 		}
@@ -300,7 +300,7 @@ func TestCacheStatusHeader(t *testing.T) {
 		want  string
 	}{
 		{"exact hit", func(c *cacheCall) {}, "HIT"},
-		{"fuzzy hit", func(c *cacheCall) { c.rc.Request = makeReq("gpt-4o", "what is the capital of france?") }, "HIT"},
+		{"fuzzy hit", func(c *cacheCall) { c.rc.Request = makeReq("gpt-4o", "what is the capital of france.") }, "HIT"},
 		{"miss", func(c *cacheCall) {
 			c.rc.Request = makeReq("gpt-4o", "something else entirely, about quantum entanglement")
 		}, "MISS"},
@@ -379,7 +379,7 @@ func TestFuzzyCacheSkippedForAgentTrafficStoreAndSearch(t *testing.T) {
 	seed.request(p)
 	seed.respond(p, "france")
 
-	agent := newCacheCall(t, "org-a", "what is the capital of france?")
+	agent := newCacheCall(t, "org-a", "what is the capital of france.")
 	agent.rc.Metadata["agent_tagged"] = "true"
 	if res := agent.request(p); res.Action != pipeline.Continue || agent.status() != "MISS" {
 		t.Fatalf("agent near-duplicate: action %v status %q, want a MISS", res.Action, agent.status())
@@ -389,13 +389,13 @@ func TestFuzzyCacheSkippedForAgentTrafficStoreAndSearch(t *testing.T) {
 		t.Fatalf("after the agent call: fuzzy %d, exact %d entries; want the agent response in the exact layer only", sem.Len(), store.Len())
 	}
 
-	again := newCacheCall(t, "org-a", "what is the capital of france?")
+	again := newCacheCall(t, "org-a", "what is the capital of france.")
 	again.rc.Metadata["agent_tagged"] = "true"
 	if res := again.request(p); res.Action != pipeline.ShortCircuit || again.rc.Response.ID != "agent" || again.status() != "HIT" {
 		t.Fatalf("agent exact repeat: action %v status %q, want an exact HIT", res.Action, again.status())
 	}
 
-	untagged := newCacheCall(t, "org-a", "What is the capital of France!")
+	untagged := newCacheCall(t, "org-a", "What is  the capital of France.")
 	if res := untagged.request(p); res.Action != pipeline.ShortCircuit || untagged.rc.Metadata["cache_status"] != "hit_semantic" {
 		t.Fatalf("untagged near-duplicate: action %v cache_status %q, want a fuzzy hit", res.Action, untagged.rc.Metadata["cache_status"])
 	}

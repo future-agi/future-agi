@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: psychotherapy
+version: 1.0.0
+name: Psychotherapy
+description: 'Camila Fonseca psychotherapy: IFS, DBR, SE, EFT, pricing, booking — English, Portuguese, Spanish.'
+vendor:
+  name: Psychotherapy
+  domains:
+  - camilafonseca.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://camilafonseca.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://camilafonseca.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -10,7 +10,7 @@ import {
   useMyEnvironments,
   useDeleteEnvironment,
   myEnvironmentsQueryKey,
-  myEnvironmentsListKey,
+  refreshAfterEnvironmentDelete,
 } from "src/api/simulate-environments/environments";
 import { deleteHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import SelectionBar from "src/components/selection-bar";
@@ -19,6 +19,7 @@ import { hasActiveFilters } from "src/api/simulate-environments/environmentListP
 import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import useEnvironmentFilters from "./hooks/useEnvironmentFilters";
 import useDeleteRefusal from "./hooks/useDeleteRefusal";
+import loadErrorDetail from "./helpers/loadErrorDetail";
 import MyEnvironmentsTable from "./MyEnvironmentsTable";
 import EnvironmentFilters from "./components/EnvironmentFilters";
 import InlineBuildCatalog from "./buildDrawer/InlineBuildCatalog";
@@ -137,7 +138,10 @@ export default function MyEnvironmentsTab({
       const results = await Promise.allSettled(
         targets.map((env) => deleteHarnessEnvironment(env.id)),
       );
-      const deletedCount = results.filter((r) => r.status === "fulfilled").length;
+      const deletedIds = targets
+        .filter((_, idx) => results[idx].status === "fulfilled")
+        .map((env) => env.id);
+      const deletedCount = deletedIds.length;
       const failed = results
         .map((r, idx) =>
           r.status === "rejected" ? { env: targets[idx], error: r.reason } : null,
@@ -145,12 +149,7 @@ export default function MyEnvironmentsTab({
         .filter(Boolean);
 
       if (deletedCount > 0) {
-        queryClient.invalidateQueries({
-          queryKey:
-            typeof myEnvironmentsListKey === "function"
-              ? myEnvironmentsListKey()
-              : ["simulate-environments", "list"],
-        });
+        refreshAfterEnvironmentDelete(queryClient, deletedIds);
       }
 
       if (failed.length === 0) {
@@ -248,8 +247,16 @@ export default function MyEnvironmentsTab({
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               Couldn&apos;t load your environments.
             </Typography>
-            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              Something went wrong.
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.subtitle",
+                maxWidth: 480,
+                textAlign: "center",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {loadErrorDetail(error, "Something went wrong.")}
             </Typography>
             <Box sx={{ pt: 1 }}>
               <LoadingButton

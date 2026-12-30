@@ -6,6 +6,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
@@ -164,6 +165,24 @@ def test_graph_split_preserves_all_skill_items_and_returns_nonadditive_series(
     assert result["series"][0]["data"][0]["latency_p95"] is None
 
 
+def test_whole_trace_replay_names_its_cohort_in_prewhere(cohort_catalog):
+    # ClickHouse leaves WHERE conditions out of a PREWHERE that is written out,
+    # so a cohort named only in WHERE reads every column of the whole project.
+    sql, _ = TimeSeriesQueryBuilder(
+        project_id=PROJECT,
+        observe_type="trace",
+        split_by="skill_version",
+        start_date=START,
+        end_date=END,
+        filters=[skill("version_id", VERSION)],
+    ).build()
+    replay = " ".join(sql.split()).split("AS cohort_span_state FROM spans ", 1)[1]
+    assert replay.startswith(
+        "PREWHERE project_id = %(project_id)s AND (project_id, trace_id) IN "
+        "( SELECT project_id, trace_id FROM skill_cohorts ) GROUP BY "
+    )
+
+
 def test_dashboard_filter_qualifier_does_not_rewrite_nested_scope():
     builder = dashboard(breakdowns=[])
     filters = [skill("id", SKILL), skill("version", 3)]
@@ -277,6 +296,40 @@ def test_live_overlapping_cohorts_count_roots_not_loads_or_child_errors(
     assert result[OTHER_VERSION]["traces"] == 1
     assert result[OTHER_VERSION]["failed_requests"] == 0
     assert result[OTHER_VERSION]["latency_p95"] == 100
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("filtered", [False, True], ids=["every-load", "one-version"])
+def test_cohort_graph_counts_past_one_replay_batch(
+    skill_query_client, cohort_catalog, monkeypatch, filtered
+):
+    # 1,025 distinct load keys over two traces: one more than a paged batch.
+    project = str(uuid4())
+    insert_rows(
+        skill_query_client,
+        [span_row(project, "busy" if i else "quiet") for i in range(1025)],
+    )
+
+    def read():
+        sql, params = TimeSeriesQueryBuilder(
+            project_id=project,
+            observe_type="trace",
+            split_by="skill_version",
+            start_date=START,
+            end_date=END,
+            filters=[skill("version_id", VERSION)] if filtered else [],
+        ).build()
+        result = skill_query_client.query(sql, parameters=params)
+        return [(row["cohort_key"], row["traces"]) for row in result.named_results()]
+
+    assert read() == [(VERSION, 2)]
+    # Past its own limit the graph refuses; it never counts a prefix.
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.query_builders.filters.SKILL_COHORT_KEY_LIMIT",
+        1024,
+    )
+    with pytest.raises(DatabaseError, match="Skill load replay key budget exceeded"):
+        read()
 
 
 @pytest.mark.integration

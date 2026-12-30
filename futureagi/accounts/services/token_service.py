@@ -6,7 +6,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    access_token_cache_digest,
+    generate_encrypted_message,
+)
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
@@ -115,7 +118,7 @@ def _mint_with_row(
     transaction.on_commit(
         lambda: cache.set(
             f"{token_type.value}_token_{row.pk}",
-            {"token": token, "user": user},
+            {"token_digest": access_token_cache_digest(token), "user": user},
             timeout=timeout,
         ),
         robust=True,
@@ -155,9 +158,9 @@ def issue_tokens(
 ):
     """Rotate refresh credentials under the same user lock as password changes.
 
-    ``interactive`` is True only where this request itself checked the
-    person's password, passkey or second factor: the access row then records
-    that check (``AuthToken.interactive_auth_at``).
+    ``interactive`` is True only where this request itself checked or set the
+    person's password, or checked a passkey or second factor: the access row
+    then records that (``AuthToken.interactive_auth_at``).
     """
     user = lock_current_user(user)
     if accept_invites:

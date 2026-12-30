@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rattle-registry
+version: 1.0.0
+name: Maraca Rattle Package Registry & Rewrite Everything MCP
+description: Search 3,370+ verified Rattle seeds, /rankings, Couplet 0.8.0 + rattle-guard 0.12.0, Preview 3
+vendor:
+  name: Maraca Rattle Package Registry & Rewrite Everything MCP
+  domains:
+  - maraca.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://maraca.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://maraca.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

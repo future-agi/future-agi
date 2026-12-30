@@ -25,6 +25,27 @@ export function formatBytes(bytes) {
   return `${bytes} bytes`;
 }
 
+const KEPT_UNITS = [
+  [86400, "day"],
+  [3600, "hour"],
+  [60, "minute"],
+  [1, "second"],
+];
+
+// "24 hours", "7 days", "90 minutes": the largest unit that gives a whole
+// number. One day stays "24 hours".
+export function formatKeptFor(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0)
+    return NOT_REPORTED;
+  const [size, unit] =
+    KEPT_UNITS.find(
+      ([each, name]) =>
+        seconds % each === 0 && !(name === "day" && seconds === each),
+    ) ?? KEPT_UNITS.at(-1);
+  const count = seconds / size;
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 export const onOff = (value, on, off) =>
   typeof value === "boolean" ? (value ? on : off) : NOT_REPORTED;
 

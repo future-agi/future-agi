@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   configuredRouteCandidates,
   discoverySnippets,
+  hasUnhealthyProvider,
   quickstartChoice,
   quickstartModel,
   quickstartSnippets,
@@ -41,6 +42,29 @@ describe("configured quickstart routes", () => {
     ]);
     expect(quickstartChoice(providers)).toMatchObject({ provider: "measured", model: "team/model" });
     expect(quickstartModel(providers)).toBe("measured/team/model");
+  });
+
+  it("still offers a degraded provider, after every other route", () => {
+    const candidates = configuredRouteCandidates([
+      provider({ id: "degraded", status: "degraded", request_count: 20 }),
+      provider({ id: "quiet" }),
+      provider({ id: "measured", request_count: 6 }),
+    ]);
+    expect(candidates.map((route) => route.id)).toEqual([
+      "measured/team/model", "quiet/team/model", "degraded/team/model",
+    ]);
+    expect(candidates[2]).toMatchObject({
+      health: "degraded",
+      healthLabel: "Degraded",
+      readinessLabel: "Configured; some recent requests to this provider failed",
+    });
+  });
+
+  it("knows a failing provider from one the gateway does not have", () => {
+    expect(hasUnhealthyProvider([provider({ status: "unhealthy" })])).toBe(true);
+    expect(hasUnhealthyProvider([provider({ pushed: false, status: "unhealthy" })])).toBe(false);
+    expect(hasUnhealthyProvider([provider({ status: "degraded" })])).toBe(false);
+    expect(hasUnhealthyProvider(undefined)).toBe(false);
   });
 
   it("keeps colliding model names distinct and never fabricates metadata from a name", () => {

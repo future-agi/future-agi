@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brewmark
+version: 1.0.0
+name: Brewmark
+description: Grind settings for 200+ home coffee grinders, conversion between them, and help choosing one.
+vendor:
+  name: Brewmark
+  domains:
+  - brewmark.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://brewmark.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brewmark.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

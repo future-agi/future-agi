@@ -308,6 +308,65 @@ func TestTranslateRequest_ToolsTranslation(t *testing.T) {
 	}
 }
 
+func TestTranslateRequest_ParallelToolResultsCoalesced(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Run both tools"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{
+				{ID: "functions.get_weather:0", Type: "function", Function: models.FunctionCall{Name: "get_weather", Arguments: `{}`}},
+				{ID: "functions.get_time:0", Type: "function", Function: models.FunctionCall{Name: "get_time", Arguments: `{}`}},
+			}},
+			{Role: "tool", ToolCallID: "functions.get_weather:0", Content: json.RawMessage(`"sunny"`)},
+			{Role: "tool", ToolCallID: "functions.get_time:0", Content: json.RawMessage(`"noon"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(ar.Messages); got != 3 {
+		t.Fatalf("messages = %d, want 3 (user, assistant, coalesced tool turn)", got)
+	}
+	if ar.Messages[2].Role != "user" {
+		t.Fatalf("coalesced role = %q, want user", ar.Messages[2].Role)
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[2].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "tool_result" || blocks[1].Type != "tool_result" {
+		t.Fatalf("coalesced blocks = %#v", blocks)
+	}
+	if blocks[0].ToolUseID == blocks[1].ToolUseID || len(blocks[0].ToolUseID) > 64 || len(blocks[1].ToolUseID) > 64 {
+		t.Fatalf("tool IDs not distinct and bounded: %q %q", blocks[0].ToolUseID, blocks[1].ToolUseID)
+	}
+}
+
+func TestTranslateRequest_ToolResultMergesImmediatelyPrecedingUser(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Prompt"`)},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ar.Messages) != 1 {
+		t.Fatalf("messages = %d, want 1", len(ar.Messages))
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[0].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "text" || blocks[1].Type != "tool_result" {
+		t.Fatalf("merged blocks = %#v", blocks)
+	}
+}
+
 // decodeTool reads back one entry of the raw tools array.
 func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 	t.Helper()
@@ -1688,6 +1747,9 @@ func TestMapStopReason(t *testing.T) {
 		{"max_tokens", "length"},
 		{"stop_sequence", "stop"},
 		{"tool_use", "tool_calls"},
+		{"refusal", "content_filter"},
+		{"model_context_window_exceeded", "length"},
+		{"schema_enforcement_failed", "length"},
 		{"", "stop"},
 		{"something_unknown", "stop"},
 	}
@@ -2166,21 +2228,53 @@ func TestTranslateRequest_PreservesCacheControl(t *testing.T) {
 		t.Errorf("system[1].cache_control = %s, want empty", decoded.System[1].CacheControl)
 	}
 
-	if len(decoded.Messages) != 3 {
-		t.Fatalf("messages = %d, want 3", len(decoded.Messages))
+	if len(decoded.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(decoded.Messages))
 	}
 	if len(decoded.Messages[0].Content) != 2 || string(decoded.Messages[0].Content[0].CacheControl) != `{"type":"ephemeral"}` {
 		t.Errorf("user text cache_control not preserved: %+v", decoded.Messages[0].Content)
 	}
-	if len(decoded.Messages[1].Content) != 2 || string(decoded.Messages[1].Content[0].CacheControl) != `{"type":"ephemeral"}` {
+	if len(decoded.Messages[1].Content) != 3 || string(decoded.Messages[1].Content[0].CacheControl) != `{"type":"ephemeral"}` {
 		t.Errorf("vision text cache_control not preserved: %+v", decoded.Messages[1].Content)
 	}
 
 	var toolBlocks []anthropicContentBlock
-	if err := json.Unmarshal(decoded.Messages[2].Content[0].Content, &toolBlocks); err != nil {
+	if len(decoded.Messages[1].Content) != 3 || decoded.Messages[1].Content[2].Type != "tool_result" {
+		t.Fatalf("merged user/tool blocks = %+v", decoded.Messages[1].Content)
+	}
+	if err := json.Unmarshal(decoded.Messages[1].Content[2].Content, &toolBlocks); err != nil {
 		t.Fatalf("unmarshal tool_result content: %v", err)
 	}
 	if len(toolBlocks) != 1 || string(toolBlocks[0].CacheControl) != `{"type":"ephemeral"}` {
 		t.Errorf("tool_result cache_control not preserved: %+v", toolBlocks)
+	}
+}
+
+func TestTranslateRequest_UserFollowupAfterToolResultCoalesced(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Initial"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_1", Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: `{}`}}}},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+			{Role: "user", Content: json.RawMessage(`"Follow up"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(ar.Messages); got != 3 {
+		t.Fatalf("messages = %d, want 3 (user, assistant, coalesced user turn)", got)
+	}
+	if ar.Messages[2].Role != "user" {
+		t.Fatalf("coalesced role = %q, want user", ar.Messages[2].Role)
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[2].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "tool_result" || blocks[1].Type != "text" || blocks[1].Text != "Follow up" {
+		t.Fatalf("coalesced blocks = %#v", blocks)
 	}
 }

@@ -836,6 +836,9 @@ class TestVerify:
             _verify(environment, _second_agent(environment))
 
         assert refused.value.code == "held_back_empty"
+        assert refused.value.message == (
+            "this environment's scenarios include no held-back case to verify on"
+        )
 
 
 def test_a_held_back_trial_failed_only_by_a_check_its_proof_never_verified_is_not_counted_failed(
@@ -1562,6 +1565,8 @@ class TestWhatACodingAgentReads:
         chosen = held_back(environment)
         hidden = chosen.scenario_keys[0]
         every = _suite_keys(environment)
+        assert set(chosen.read_keys) == set(every) - {hidden}
+        assert "full_scope_read_at" not in environment.payload["metadata"]
         assert {row["scenario_key"] for row in person.json()["scenarios"]} == set(every)
         assert {row["scenario_key"] for row in coder.json()["scenarios"]} == set(
             every
@@ -2086,7 +2091,7 @@ class TestWhatACodingAgentReads:
 
         assert response.status_code == 200, response.content
         rows = {row["id"]: row for row in response.json()["results"]}
-        assert rows[str(calls[0].id)]["failure_domain"] == "simulator"
+        assert rows[str(calls[0].id)]["failure_domain"] == "artifact"
         assert rows[str(calls[0].id)]["failure_code"] == "evidence_missing"
         # A code that is not a code is free text; it is left out.
         assert rows[str(calls[1].id)]["failure_domain"] == "simulator"

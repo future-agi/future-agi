@@ -5,5 +5,5 @@ Reason: {{ reason }}
 Note from the maintainer:
 {{ note }}
 {% endif %}
-To appeal, reply to {{ security }} within 30 days, quoting {{ ref }}.
-Until that address exists, reply to this email. Another maintainer handles appeals.
+To appeal, write to {{ security }} within 30 days, quoting {{ ref }}.
+Another maintainer handles appeals.

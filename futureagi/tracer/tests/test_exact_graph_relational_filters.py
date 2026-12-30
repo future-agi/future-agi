@@ -14,9 +14,13 @@ import pytest
 from tracer.services.clickhouse.query_builders.agent_graph import AgentGraphQueryBuilder
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
+    match_condition_terms,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
+)
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
 )
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
@@ -211,10 +215,29 @@ def test_has_annotation_with_no_configured_labels_is_exact(
         annotation_label_ids=[],
     )
 
-    assert plan.predicates == ("1 = 1",)
+    assert plan.predicates == ("0 = 1",)
     assert plan.required_matches == (wants_complete,)
     assert plan.match_condition_groups == (((0, wants_complete),),)
     assert plan.params == {}
+
+    query, _params = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), has_annotation],
+        interval="day",
+        exact_snapshot=True,
+        observe_type=observe_type,
+        start_date=START,
+        end_date=END,
+        annotation_label_ids=[],
+    ).build()
+
+    assert "model_hub_score" not in query
+    assert "toUInt8(ifNull((0 = 1), 0))" in query
+    expected_flag = "1" if wants_complete else "0"
+    if observe_type == "trace":
+        assert f"HAVING graph_match_0 = {expected_flag}" in query
+    else:
+        assert f"graph_row_match_0 = {expected_flag}" in query
 
 
 @pytest.mark.unit
@@ -326,6 +349,19 @@ def test_agent_graph_uses_the_same_missing_label_or_contract():
 
 
 @pytest.mark.unit
+def test_match_condition_terms_render_one_term_per_and_group():
+    groups = (((0, True),), ((1, False),), ((2, False), (3, True)))
+
+    assert match_condition_terms(groups, "graph_row_match_") == (
+        "graph_row_match_0 = 1",
+        "graph_row_match_1 = 0",
+        "(graph_row_match_2 = 0 OR graph_row_match_3 = 1)",
+    )
+    assert match_condition_terms(groups[:1], "graph_match_") == ("graph_match_0 = 1",)
+    assert match_condition_terms((), "graph_match_") == ()
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("observe_type", ["trace", "span"])
 def test_score_identity_prefers_the_view_authoritative_key(observe_type):
     plan = compile_exact_graph_row_predicates(
@@ -364,6 +400,57 @@ def test_end_user_filter_expands_curated_and_remapped_ids_without_spans_subquery
 
 
 @pytest.mark.unit
+def test_user_id_hash_filter_reads_end_users_without_spans_subquery():
+    hash_filter = {
+        "column_id": "user_id_hash",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "hash-abc",
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), hash_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM end_users AS eu FINAL") == 1
+    assert "user_id_hash =" in predicate
+    assert "FROM spans" not in predicate
+    assert "hash-abc" in plan.params.values()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "column_id", sorted(ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS)
+)
+def test_every_end_user_string_column_compiles_on_the_exact_graph(column_id):
+    end_user_filter = {
+        "column_id": column_id,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "value-1",
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), end_user_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    assert "FROM end_users AS eu FINAL" in plan.predicates[0]
+
+
+@pytest.mark.unit
 def test_negative_end_user_filter_requires_no_matching_sibling():
     negative_filter = _end_user_filter()
     negative_filter["filter_config"]["filter_op"] = "not_equals"
@@ -397,6 +484,36 @@ def test_null_end_user_filter_uses_direct_presence_without_relation_scan():
     assert plan.required_matches == (False,)
     assert "NOT isNull(end_user_id)" in plan.predicates[0]
     assert "FROM end_users" not in plan.predicates[0]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "filter_op,required", [("is_not_null", True), ("is_null", False)]
+)
+def test_user_id_hash_null_ops_test_the_hash_on_end_users(filter_op, required):
+    null_filter = {
+        "column_id": "user_id_hash",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": filter_op,
+            "filter_value": None,
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), null_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    assert plan.required_matches == (required,)
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM end_users AS eu FINAL") == 1
+    assert "notEmpty(ifNull(user_id_hash, ''))" in predicate
+    assert "NOT isNull(end_user_id)" not in predicate
+    assert plan.params["graph_filter_1_relation_project_id"] == PROJECT_ID
 
 
 @pytest.mark.unit
@@ -464,6 +581,41 @@ def test_datetime_complements_are_contribution_predicates_not_trace_flags(
         "graph_datetime_0_start",
         "graph_datetime_0_end",
     }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("observe_type", "bars"),
+    [
+        (
+            "trace",
+            "uniqExactIf(trace_id, (parent_span_id IS NULL OR parent_span_id = ''))",
+        ),
+        ("span", "count()"),
+    ],
+)
+def test_left_out_dates_keep_what_the_bars_of_a_graph_count(observe_type, bars):
+    left_out = {
+        "column_id": "start_time",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "not_between",
+            "filter_value": ["2026-01-10T00:00:00Z", "2026-01-12T00:00:00Z"],
+        },
+    }
+    query, _params = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), left_out],
+        interval="day",
+        exact_snapshot=True,
+        observe_type=observe_type,
+        start_date=START,
+        end_date=END,
+    ).build()
+
+    assert "graph_contribution_match_0 = 1" in query
+    assert f"{bars} AS traffic_count" in query
 
 
 @pytest.mark.unit

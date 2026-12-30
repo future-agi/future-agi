@@ -182,3 +182,18 @@ func TestStore_PutReusesAnExpiredId(t *testing.T) {
 		t.Error("org B could not reuse an expired id")
 	}
 }
+
+func TestStore_ARefusedOrganizationStoresNothingUntilItMayAgain(t *testing.T) {
+	s := NewStore(time.Hour)
+	s.RefuseOrg("acme", true)
+	if s.Put("resp_1", "acme", []byte("answer")) || s.Get("resp_1", "acme") != nil {
+		t.Fatal("a response of the refused organization is stored")
+	}
+	if !s.Put("resp_1", "beta", []byte("answer")) {
+		t.Fatal("another organization is refused too")
+	}
+	s.RefuseOrg("acme", false)
+	if !s.Put("resp_1", "acme", []byte("answer")) || s.Get("resp_1", "acme") == nil {
+		t.Fatal("the organization is still refused")
+	}
+}

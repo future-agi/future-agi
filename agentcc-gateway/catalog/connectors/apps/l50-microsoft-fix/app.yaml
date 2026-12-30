@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: l50-microsoft-fix
+version: 1.0.0
+name: L50 Microsoft Fix
+description: 'Diagnose Windows, Microsoft 365, Entra, Intune and Azure errors: codes, fixes, outages, tenants.'
+vendor:
+  name: L50 Microsoft Fix
+  domains:
+  - l50automation.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://microsoft.l50automation.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://microsoft.l50automation.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

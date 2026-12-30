@@ -1,5 +1,11 @@
 import { API_KEY_ENV } from "../../models/snippets";
+import {
+  clientInstalls,
+  isPlaceholderGatewayUrl,
+} from "../../mcp/connect/clientInstalls";
+import { SLUG_PATTERN } from "../../mcp/virtual/virtualServers";
 import { PLACEHOLDER_BASE_URL } from "../../utils/snippetBaseUrl";
+import { accessDefaultOf } from "../../settings/mcpAccessRules";
 
 // Resolves effective MCP tool exposure for UniversalMcpModal matching
 // agentcc-gateway/internal/tenant/config_mcp.go (MCPDefaultVirtualServer)
@@ -378,8 +384,11 @@ export function resolveEffectiveMcpEndpoint({
       return catalogRef === "";
     });
 
+  const deniedByDefault =
+    compatMembers.length > 0 && accessDefaultOf(mcpConfig) === "deny";
+
   let effectiveTools = 0;
-  for (const memberId of compatMembers) {
+  for (const memberId of deniedByDefault ? [] : compatMembers) {
     const count = meta.counts.get(memberId);
     if (count === null || count === undefined) {
       effectiveTools = null;
@@ -392,6 +401,7 @@ export function resolveEffectiveMcpEndpoint({
     mode: "compat",
     endpointPath: "/mcp",
     virtualServer: null,
+    deniedByDefault,
     effectiveTools,
     effectiveServerCount: compatMembers.length,
     virtualServerOptions,
@@ -477,6 +487,47 @@ export function omegaOAuthClientIdNote(registrationEndpoint) {
   return `# Omega CLI OAuth needs an OAuth client ID: ${where}, then enter it above to get the command.`;
 }
 
+const FALLBACK_INSTALL_ORIGIN = "https://gateway.invalid";
+
+function oauthClientInstallFromTable(clientId, mcpUrl, clientOAuth) {
+  let origin = FALLBACK_INSTALL_ORIGIN;
+  let slug = "hub";
+  let isHub = true;
+  try {
+    const parsed = new URL(String(mcpUrl));
+    const match = parsed.pathname.match(/^\/mcp\/v\/([^/]+)\/?$/);
+    if (match) {
+      const decoded = decodeURIComponent(match[1]);
+      if (SLUG_PATTERN.test(decoded)) {
+        slug = decoded;
+        isHub = false;
+      }
+    }
+    if (
+      ["https:", "http:"].includes(parsed.protocol) &&
+      !isPlaceholderGatewayUrl(parsed.origin)
+    ) {
+      origin = parsed.origin;
+    }
+  } catch {
+    // Keep fallback origin so clientInstalls still provides the authoritative note.
+  }
+
+  try {
+    const rows = clientInstalls(origin, slug, { clientOAuth });
+    const row = rows.find((item) => item.id === clientId);
+    if (!row) return null;
+    if (row.oauthUnavailable) {
+      return `# ${row.name}\n# ${row.note}`;
+    }
+    const targetUrl =
+      origin === FALLBACK_INSTALL_ORIGIN || isHub ? mcpUrl : row.snippet;
+    return `# ${row.name}\n# ${row.note}\n${targetUrl}`;
+  } catch {
+    return null;
+  }
+}
+
 export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
@@ -487,6 +538,11 @@ export function buildUniversalClientSnippet({
   // One server name for every client. Access is set by the gateway key (or
   // the virtual server in the URL), not by a scope choice in this dialog.
   const serverName = "future-agi-mcp";
+
+  if (clientId === "claude" || clientId === "chatgpt") {
+    const fromTable = oauthClientInstallFromTable(clientId, mcpUrl, isOAuth);
+    if (fromTable) return fromTable;
+  }
 
   if (clientId === "claude-code") {
     if (isOAuth) {

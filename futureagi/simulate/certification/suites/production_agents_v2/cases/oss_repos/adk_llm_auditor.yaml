@@ -1,0 +1,22 @@
+case_key: adk_llm_auditor
+name: Google ADK LLM Auditor sample
+tiers:
+- full
+source:
+  kind: github
+  repository: google/adk-samples
+  commit_sha: ce78ae88bda82d7be685fc3373a764d8aae3b9e2
+  subfolder: contrib/python/llm-auditor
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  env_preset: agentcc-gemini
+  env:
+    MODEL_NAME: gemini-2.5-flash
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14910
+  reason: validate_timeout_adk_llm_auditor

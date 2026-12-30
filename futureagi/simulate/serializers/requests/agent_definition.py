@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from simulate.constants.agent_filters import (
     AGENT_ENVIRONMENT_FILTERS,
+    AGENT_LIST_VIEWS,
     AGENT_OBSERVE_FILTERS,
     AGENT_SOURCE_FILTERS,
 )
@@ -23,8 +24,15 @@ from simulate.serializers.harness_job import (
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
+from simulate.serializers.websocket_fields import ChatEndpointUrlField
+from simulate.services.agent_definition import MASKED_VALUE, mask_websocket_url
 from simulate.services.connected_agent_config import (
+    PROCESS_NEEDS_CODE,
+    ChatTransportError,
     ConnectionFieldError,
+    chat_transport_config,
+    chat_transport_of,
+    is_websocket_url,
     validate_connection,
 )
 from simulate.services.livekit_url_policy import (
@@ -118,7 +126,54 @@ def validate_contact_number_value(contact_number: str) -> str:
     return cleaned
 
 
+def _check_url_fits_transport(url: Any, websocket: bool) -> None:
+    if is_websocket_url(url) != websocket and (url or websocket):
+        raise serializers.ValidationError(
+            {
+                "websocket_url": "Use a ws:// or wss:// URL for a WebSocket agent"
+                if websocket
+                else "Enter a valid URL."
+            }
+        )
+
+
+def _unchanged_websocket_url(url: object, stored: object) -> bool:
+    if url == stored:
+        return True
+    if not isinstance(stored, str) or not stored:
+        return False
+    masked = mask_websocket_url(stored)
+    return masked != MASKED_VALUE and url == masked
+
+
+def _check_edited_chat_url(agent: Any, validated: dict[str, Any]) -> None:
+    from simulate.services.harness_releases import chat_endpoint_config
+
+    url = validated["websocket_url"]
+    stored_url = getattr(agent, "websocket_url", None)
+    if _unchanged_websocket_url(url, stored_url):
+        return
+    provider = _text(validated.get("provider", agent.provider)).lower()
+    agent_type = validated.get("agent_type", agent.agent_type)
+    if provider != "others" or agent_type != AgentTypeChoices.TEXT:
+        return
+    version = getattr(agent, "active_version", None) or getattr(
+        agent, "latest_version", None
+    )
+    config = chat_endpoint_config(version) if version else None
+    current = config["url"] if config else stored_url
+    websocket = (
+        chat_transport_of(config) == "websocket"
+        if config and "transport" in config
+        else is_websocket_url(current)
+    )
+    _check_url_fits_transport(url, websocket)
+
+
 def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
+    if agent is not None and "websocket_url" in validated:
+        _check_edited_chat_url(agent, validated)
+
     if "livekit_url" in validated:
         cleaned_url = str(validated.get("livekit_url") or "").strip()
         if cleaned_url:
@@ -286,11 +341,30 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         required=False, allow_blank=True, allow_null=True, default=None
     )
     model_details = serializers.JSONField(required=False, allow_null=True, default=None)
-    websocket_url = serializers.URLField(
+    # An http(s) URL, or a ws(s) URL for a chat agent connected with transport websocket.
+    websocket_url = ChatEndpointUrlField(
         required=False, allow_blank=True, allow_null=True, default=None
     )
     websocket_headers = serializers.JSONField(
         required=False, allow_null=True, default=None
+    )
+    chat_transport = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "How a chat endpoint is talked to: transport (http, sse, websocket or "
+            "process) and its mapping: request_template, response_path, sse or frames "
+            "(completion and text rules), session_path. Omit for plain HTTP."
+        ),
+    )
+    check_connection = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Chat endpoints only: run the two-turn connection check against the "
+            "endpoint and return its result as connection_check, without saving."
+        ),
     )
     replay_session_id = serializers.UUIDField(
         required=False, allow_null=True, default=None
@@ -400,11 +474,21 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value)
 
+    def validate_chat_transport(self, value):
+        try:
+            return chat_transport_config(value)
+        except ChatTransportError as exc:
+            raise serializers.ValidationError({exc.field: str(exc)}) from exc
+
     # -- Cross-field validation --
 
     def validate(self, attrs):
         """Object-level validations that depend on multiple fields."""
         attrs = super().validate(attrs)
+        transport = chat_transport_of(attrs.get("chat_transport") or {})
+        if transport == "process":
+            raise serializers.ValidationError({"chat_transport": PROCESS_NEEDS_CODE})
+        _check_url_fits_transport(attrs.get("websocket_url"), transport == "websocket")
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)
@@ -559,7 +643,7 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     knowledge_base = serializers.UUIDField(required=False, allow_null=True)
     model = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     model_details = serializers.JSONField(required=False, allow_null=True)
-    websocket_url = serializers.URLField(
+    websocket_url = ChatEndpointUrlField(
         required=False, allow_blank=True, allow_null=True
     )
     websocket_headers = serializers.JSONField(required=False, allow_null=True)
@@ -705,6 +789,11 @@ class AgentDefinitionFilterSerializer(serializers.Serializer):
         required=False,
     )
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
+    view = serializers.ChoiceField(
+        choices=AGENT_LIST_VIEWS,
+        required=False,
+        help_text="options: only each agent's id and agent_name, for a picker.",
+    )
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1)
 

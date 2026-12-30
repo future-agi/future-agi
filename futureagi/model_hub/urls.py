@@ -85,7 +85,6 @@ from model_hub.views.develop_annotations import (
 from model_hub.views.develop_dataset import *  # noqa: F403
 from model_hub.views.develop_dataset import (
     ColumnConfigView,
-    CreateKnowledgeBaseView,
     GetCellDataView,
     GetDatasetsView,
     GetEmbeddingsListView,
@@ -177,6 +176,7 @@ from model_hub.views.experiments import (
 from model_hub.views.expression_columns import ExpressionColumnView
 from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
+from model_hub.views.knowledge_base import KnowledgeBaseView
 from model_hub.views.leaderboards import (
     LeaderboardDetailView,
     LeaderboardsView,
@@ -1228,7 +1228,7 @@ urlpatterns = [
         name="get-eval-template-names",
     ),
     path("get-eval-config", GetEvalConfigView.as_view(), name="get-eval-config"),
-    path("knowledge-base/", CreateKnowledgeBaseView.as_view(), name="knowledge-base"),
+    path("knowledge-base/", KnowledgeBaseView.as_view(), name="knowledge-base"),
     path(
         "knowledge-base/list/",
         ListKnowledgeBaseDetailsView.as_view(),  # noqa: F405

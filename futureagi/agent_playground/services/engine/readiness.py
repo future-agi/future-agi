@@ -13,6 +13,8 @@ Readiness Rules:
 
 Skip Rules:
     A node should be skipped when:
+    - An unconnected input port has no valid data and no default value. Inputs are
+      injected before the first check, so waiting cannot change that.
     - A connected upstream node failed, was skipped, or finished without valid data
     - AND the affected input port has no default value
     A node with a dead input from an untaken conditional branch is skipped with
@@ -23,6 +25,8 @@ Skip Rules:
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
+
+from django.db.models import JSONField, Value
 
 from agent_playground.models import ExecutionData, NodeExecution
 from agent_playground.models.choices import NodeExecutionStatus, PortDirection
@@ -76,6 +80,32 @@ def _dead_port(
         upstream_status=NodeExecutionStatus(upstream_status),
         reason=BRANCH_NOT_TAKEN_REASON,
     )
+
+
+def _input_problems(ports: list["Port"], graph_execution_id: UUID) -> str:
+    """Name the unconnected inputs a node cannot run without, for its error."""
+    invalid: set[UUID] = set(
+        ExecutionData.no_workspace_objects.filter(
+            node_execution__graph_execution_id=graph_execution_id,
+            port_id__in=[port.id for port in ports],
+        )
+        .exclude(payload=Value(None, JSONField()))
+        .values_list("port_id", flat=True)
+    )
+    names = sorted((f"'{p.display_name or p.key}'", p.id in invalid) for p in ports)
+    missing = [name for name, is_invalid in names if not is_invalid]
+    wrong = [name for name, is_invalid in names if is_invalid]
+    problems = []
+    if missing:
+        noun = "input" if len(missing) == 1 else "inputs"
+        problems.append(f"Missing required {noun}: {', '.join(missing)}")
+    if wrong:
+        noun = "input" if len(wrong) == 1 else "inputs"
+        problems.append(
+            f"Invalid value for {noun}: {', '.join(wrong)} "
+            "(the value does not match the type the node expects)"
+        )
+    return ". ".join(problems)
 
 
 def _get_port_data(
@@ -140,6 +170,7 @@ def check_node_readiness(
 
     unsatisfied_ports: list[PortSatisfactionInfo] = []
     dead_ports: list[PortSatisfactionInfo] = []
+    unusable_inputs: list[Port] = []
     should_skip = False
     skip_reason = None
 
@@ -155,6 +186,7 @@ def check_node_readiness(
                 continue  # Satisfied with valid injected data
             elif has_data and not is_valid:
                 # Data exists but fails schema validation
+                unusable_inputs.append(port)
                 unsatisfied_ports.append(
                     PortSatisfactionInfo(
                         port_id=port.id,
@@ -170,6 +202,7 @@ def check_node_readiness(
             elif has_default:
                 continue  # Satisfied with default
             else:
+                unusable_inputs.append(port)
                 unsatisfied_ports.append(
                     PortSatisfactionInfo(
                         port_id=port.id,
@@ -315,6 +348,10 @@ def check_node_readiness(
                     reason=f"Upstream still {upstream_status}",
                 )
             )
+
+    if unusable_inputs:
+        should_skip = True
+        skip_reason = _input_problems(unusable_inputs, graph_execution_id)
 
     if dead_ports and not should_skip and not unsatisfied_ports:
         if on_taken_branches(node_id, topology, graph_execution_id):

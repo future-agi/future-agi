@@ -36,6 +36,7 @@ import {
 import { formatExactMoney } from "src/sections/common/format/money";
 import { positiveUsd, useRawBillingSettings } from "./useRawBillingSettings";
 import { hasBillingV2DetailsWriteSupport } from "./retentionConstants";
+import { AMOUNT_IN_WORDS, typedDollars } from "./spendLimitAmount";
 
 const usd = (value) => formatExactMoney(value, { grouping: true });
 
@@ -88,9 +89,8 @@ function EditSpendLimitDialog({ open, onClose, savedCap, savedThresholds, sugges
   };
 
   const trimmed = capInput.trim();
-  const parsedCap = Number(trimmed);
-  const capInvalid =
-    trimmed === "" || !Number.isFinite(parsedCap) || parsedCap <= 0;
+  const parsedCap = typedDollars(trimmed);
+  const capInvalid = parsedCap == null;
   const capChanged = !capInvalid && parsedCap !== savedCap;
   const thresholdsChanged = !sameList(thresholds, savedThresholds);
   const busy = updateMutation.isPending;
@@ -148,7 +148,7 @@ function EditSpendLimitDialog({ open, onClose, savedCap, savedThresholds, sugges
             error={trimmed !== "" && capInvalid}
             helperText={
               trimmed !== "" && capInvalid
-                ? "Enter a positive dollar amount"
+                ? AMOUNT_IN_WORDS
                 : "Usage pauses when this cycle's spend reaches the cap."
             }
             InputProps={{

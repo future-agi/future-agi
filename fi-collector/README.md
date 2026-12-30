@@ -229,6 +229,20 @@ before writing spans. Set `off` only on an operator's explicit decision: it
 turns redaction off for every project. Without authentication there is no
 project setting to enforce; the collector binary requires authentication to start.
 
+`FI_PII_PHONE_MATCHER=superset|parity` chooses how redaction finds phone
+numbers, once for the whole process. The default, `superset` (also when the
+variable is unset), masks every 7–15 digit phone shape without checking that
+the number exists anywhere. It masks more than the Python scrubber, never
+less, and is what production runs. `parity` ports python-phonenumbers' matcher
+onto `github.com/nyaruka/phonenumbers` v1.5.0, so a number that the Python
+scrubber would not mask is stored as sent; the collector logs a warning at
+start-up when it is selected. Its metadata comes from that library (last
+updated in its v1.4.4) and is older than the Python scrubber's phonenumbers
+9.0.26, its parser differs in places, and the national-prefix check is the
+collector's own port because the library's never fails; see
+[pkg/piiscrub/DIVERGENCES.md](pkg/piiscrub/DIVERGENCES.md). Any other value
+stops the collector at start-up, like an unknown `FI_PII_SCRUB` value.
+
 Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
 replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
 measured from the start of the last successful read. Active projects refresh
@@ -247,6 +261,8 @@ restart the age clock.
 | No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
 | The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
 
+A skipped or failed settings refresh keeps end-user identity resolution intact rather than omitting end-user identities, so raw `user.id` stays as sent within the grace window and redacted values in `user.id` are replaced with tokens past the grace window.
+
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
 
@@ -255,10 +271,12 @@ search, not the number of distinct strings. Separately, the collector admits
 up to 80,000 candidate findings per export attempt and 10,000 per text value, before
 deduplication. At 16 MiB that is about one candidate per 210 bytes. The
 near-limit coding-batch regression fixture needs 65,536 candidates just for
-namespace separators and phone-shaped numeric log fields, before any contact
+namespace separators and phone numbers in log fields, before any contact
 details. Denser batches can still hit the limit even without personal data.
-Only candidates submitted for validation or anonymization cost a unit. A
-candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+Only candidates submitted for validation or anonymization cost a unit. With
+the default phone matcher each phone range left after other entities costs a
+unit; with `parity` a phone candidate costs one unit however many default
+regions parse it. A candidate-free scan costs nothing. A cache hit reuses the result at no cost,
 even after exhaustion. This includes a cached marker for an identical value
 that exceeded the per-value cap; each occurrence still counts as masked.
 Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
@@ -596,6 +614,12 @@ following process-wide series have no labels:
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
 | `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_writer_batches_inserted_total` | counter | always: span batches whose insert completed successfully |
+| `fi_collector_writer_batches_retried_total` | counter | always: span batch retry attempts |
+| `fi_collector_writer_batches_failed_total` | counter | always: span batches that ended without a confirmed insert, including dead-letter write failures |
+| `fi_collector_writer_queue_depth` | gauge | always: span rows accepted and still waiting in the server's pending batch |
+| `fi_collector_writer_last_batch_flush_duration_seconds` | gauge | always: duration of the most recent span batch flush |
+| `fi_collector_writer_ingest_lag_seconds` | gauge | always: age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty |
 | `fi_collector_auth_enabled` | gauge | always: 1 when the collector checks API keys, 0 when auth is disabled (the refusal counters below then stay 0) |
 | `fi_collector_auth_http_refused_invalid_key_total` | counter | always: HTTP requests refused with 401 at initial authentication because the presented key pair was not accepted for collector ingestion (unknown key, wrong secret, deleted or disabled key, or disallowed key type such as `coding_agent`). Expiry refusals are counted separately |
 | `fi_collector_auth_http_refused_expired_key_total` | counter | always: HTTP requests refused with 401 because the API key has expired |
@@ -603,8 +627,9 @@ following process-wide series have no labels:
 | `fi_collector_auth_grpc_refused_invalid_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED, as for HTTP |
 | `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
 | `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
-| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
-| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, 10,000 events already waiting, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed: given up at shutdown, given up because Redis refused the event three times while it took others, no room among the 10,000 that wait, or a write that is not tried again |
+| `fi_collector_usage_events_kept` | gauge | usage events enabled: not taken by Redis, waiting in memory to be sent again. At most 10,000; beyond that new ones are dropped, and a collector that is killed loses them |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
 
@@ -646,10 +671,12 @@ While usage events are enabled, the collector also checks those counters every
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
-A claimed storage usage event (written with its billed claim) is never
-discarded before a write is attempted, but it is not retried or spooled: when
-Redis is unavailable or refuses the write it is lost, as ordinary usage is.
-Such a failure is in `failed_total` and is also logged as a `usage loss` line
+A claimed storage usage event (written with its billed claim) waits in memory
+and is sent again as ordinary usage is when the worker could not write it. It is
+lost when 10,000 events already wait, when Redis refused it three times while it
+took others, when the collector stops while Redis is away, or when its caller had
+to write it (the queue was full) and that write failed.
+Such a loss is in `failed_total` and is also logged as a `usage loss` line
 with a `reason` (`claimed_batch_write_failed`, `claimed_inline_write_failed` or
 `claimed_close_write_failed`, for the worker batch, the caller's synchronous
 write, or the write at the shutdown deadline) and the fields
@@ -667,11 +694,12 @@ without loss both keys are absent. The counters are totals since the process
 started, so the body stays degraded until the collector restarts.
 
 Lost rows never change the `/healthz` status code, which stays 200 unless more
-than half of over 100 span batches failed. A 503 for lost rows would take the
-pod out of service while ClickHouse is down, the time rows are most likely to
-be lost, and the remaining pods would refuse more data, not less. Alert on the
-counters instead, with one rule per counter (the expressions are separate
-rules, not one query):
+than half of over 100 span batches failed. `stats.BatchesFailed` includes batches
+whose dead-letter writes failed, while readiness excludes those batches through
+the writer health snapshot. A 503 for lost rows would take the pod out of service
+while ClickHouse is down, the time rows are most likely to be lost, and the
+remaining pods would refuse more data, not less. Alert on the counters instead,
+with one rule per counter (the expressions are separate rules, not one query):
 
 ```yaml
 - alert: FiCollectorRowsLost
@@ -776,6 +804,10 @@ like the collector, and:
   ones: the rollup views on `spans` would count a re-inserted row twice.
   Span inserts are sent once, never retried: a failed batch goes to the
   remainder, whose replay checks again;
+- stamps each span it inserts with a new `_version`, the time of the replay.
+  Continuous evaluation tasks and live sampling policies find new spans by
+  that clock and have passed the time of the failed insert, so the replayed
+  spans are evaluated like newly arrived ones. Curated rows keep theirs;
 - keeps in the remainder (`trace_deleted`) the spans and `traces` rows of a
   trace with a tombstoned span, so a trace a user deleted is not brought back;
 - refuses rows older than `--max-age` (120 days by default), which retention
@@ -801,16 +833,23 @@ pod's memory limit. On replicated ClickHouse, point `FI_CH_URL` at one
 replica, not a load balancer, so the existence check sees the run's own
 inserts.
 
-By hand, use `clickhouse-client`, setting both input settings explicitly
+By hand, use `clickhouse-client`, passing all three settings explicitly
 rather than relying on the server's or the user profile's defaults, and
-reconcile the file against the table first (see below):
+reconcile the file against the table first (see below). Spans inserted this
+way keep their old `_version`, so continuous evaluation tasks do not pick them
+up; use the tool when they should be evaluated:
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \
   --input_format_skip_unknown_fields=1 \
   --input_format_null_as_default=1 \
+  --type_json_skip_duplicated_paths=1 \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
+
+`type_json_skip_duplicated_paths=1` stores the first value of a path that a row
+repeats in a JSON column (`resource_attrs`); without it, ClickHouse refuses the
+whole insert.
 
 A row that could not be JSON-encoded (a NaN or infinite number, an
 unsupported value) is written with those values as null and an extra

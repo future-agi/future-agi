@@ -134,6 +134,18 @@ describe("exchange refusals", () => {
     });
   });
 
+  it("tells a session that must be confirmed apart from one that ended", async () => {
+    const mint = createAssertionMinter({
+      post: async () => {
+        throw { statusCode: 401, code: "omega_reauthentication_required" };
+      },
+    });
+    await expect(mint()).rejects.toMatchObject({
+      state: MINT_STATE.REAUTH,
+      status: 401,
+    });
+  });
+
   it("keeps other 403s refused, 401 signed out, and 429 unavailable with its wait", async () => {
     const refused = await failureOf(
       createAssertionMinter({

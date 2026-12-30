@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: basalt
+version: 1.0.0
+name: Basalt
+description: Design, refine and compliance-check cloud and OT/ICS architecture diagrams (IEC 62443, Purdue).
+vendor:
+  name: Basalt
+  domains:
+  - basaltarch.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://basaltarch.io/connectors
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://basaltarch.io/connectors
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -20,12 +20,14 @@ approve a connected app turn it away with ``support_session``.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -36,6 +38,7 @@ from accounts.models.user import OrgApiKey
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import RequiresUserSignIn
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
+from accounts.tests.test_webauthn_input import credential_envelope
 from accounts.views.two_factor_views import (
     TwoFactorVerifyPasskeyOptionsView,
     TwoFactorVerifyPasskeyView,
@@ -69,7 +72,7 @@ APPROVAL_REQUEST_ID = "synthetic-approval-request"
 PASSKEY_REGISTER_OPTIONS_URL = "/accounts/passkey/register/options/"
 PASSKEY_REGISTER_VERIFY_URL = "/accounts/passkey/register/verify/"
 PASSKEY_REGISTER_BODY = {
-    "credential": {"id": "synthetic", "type": "public-key"},
+    "credential": credential_envelope(registration=True),
     "name": "Spare",
 }
 
@@ -361,7 +364,7 @@ def account(signed_in_client, user, organization, workspace):
     """
     _, _, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    assert confirm_totp_device(user, totp.at(timezone.now() - timedelta(seconds=30)))
     passkey = WebAuthnCredential.objects.create(
         user=user,
         name="Synthetic Key",

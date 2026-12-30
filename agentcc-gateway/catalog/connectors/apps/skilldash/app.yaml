@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: skilldash
+version: 1.0.0
+name: SkillDash
+description: Search and inspect source-pinned agent skills, plugins and tools through a free public MCP.
+vendor:
+  name: SkillDash
+  domains:
+  - maqamagent.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://github.com/AjnasNB/skill-dash
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/AjnasNB/skill-dash
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,61 @@
+schema: connector-manifest/v1#provider
+app: agentmail
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/agentmail/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: api_key
+  credentialParts:
+  - in: header
+    name: Authorization
+    prefix: 'Bearer '
+    secret: true
+    label: AgentMail API key
+    help: API key from your AgentMail console.
+    helpUrl: https://docs.agentmail.to/
+  verify:
+    tool: list_inboxes
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://docs.agentmail.to/openapi.json
+    format: openapi-3
+    sha256: 81b41d8d3828b0bb13295bafb790d89004403b5de4e53d20a567a2f7e2a4281b
+    licence: Vendor API specification at agentmail.to
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://docs.agentmail.to/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke
