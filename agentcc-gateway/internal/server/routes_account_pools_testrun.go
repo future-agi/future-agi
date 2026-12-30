@@ -194,7 +194,8 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 		writePoolTestError(w, http.StatusBadRequest, "invalid_request", "Send a JSON body with model", nil)
 		return
 	}
-	req.Model = strings.TrimSpace(req.Model)
+	// The console names a connected model "pool:<provider>/<model>".
+	req.Model = strings.TrimPrefix(strings.TrimSpace(req.Model), "pool:")
 	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.System = strings.TrimSpace(req.System)
@@ -475,11 +476,7 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 	if err != nil || p == nil {
 		return nil, "", errPoolProviderBuild
 	}
-	upstream := model
-	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, sel.Account.Provider) {
-		upstream = suffix
-	}
-	return p, upstream, nil
+	return p, accountUpstreamModel(sel.Account.Provider, model), nil
 }
 
 func poolTestMessages(system, prompt string) []models.Message {

@@ -24,6 +24,9 @@ import (
 const (
 	billingManaged = "managed"
 	billingBYOK    = "byok"
+	// billingBYOS is what a client is told of a call on a connected account
+	// (servedBillingMode); a request's own billing_mode is byok then.
+	billingBYOS = "byos"
 )
 
 // ManagedSettings is what the server needs to offer managed models.
