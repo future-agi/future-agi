@@ -221,7 +221,7 @@ func (p *Plugin) Stop() {
 
 func (p *Plugin) Name() string { return "ratelimit" }
 
-// Priority 38: after cache (37) and validation (35), before budget (40).
+// Priority 38: after cache (37), before budget (40) and validation (70).
 // An answer served from the cache is neither counted nor refused here.
 func (p *Plugin) Priority() int { return 38 }
 

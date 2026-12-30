@@ -141,7 +141,7 @@ func TestCanonicalLimitsDoesNotTrustOwnerForPersonalPools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = mgr.CreateAccount(accountpool.Caller{WorkspaceID: "org-a", UserID: "victim-user"}, accountpool.CreateAccountRequest{Provider: "google", Label: "victim", AuthType: accountpool.AuthTypeOAuth2, Scope: accountpool.ScopePersonal, OAuthAccessToken: "token", Models: []string{"victim-model"}})
+	_, err = mgr.CreateAccount(accountpool.Caller{WorkspaceID: "org-a", UserID: "victim-user"}, accountpool.CreateAccountRequest{Provider: "google", Label: "victim", AuthType: accountpool.AuthTypeOAuth2, Scope: accountpool.ScopePersonal, OAuthAccessToken: "token", Models: []string{"gemini-2.5-flash"}})
 	if err != nil {
 		t.Fatal(err)
 	}

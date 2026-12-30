@@ -326,11 +326,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Never store an answer that was cut while the gateway's own output limit was
 	// sent: the key does not hold that limit. This includes an answer cut at the
 	// model's maximum, when the limit is that maximum.
-	if slices.ContainsFunc(rc.Response.Choices, func(c models.Choice) bool { return c.FinishReason == "length" }) {
-		// An organization model override can add max_tokens only for the upstream attempt.
-		if rc.Billing.OutputLimit > 0 {
-			return pipeline.ResultContinue()
-		}
+	if rc.Billing.OutputLimit > 0 && slices.ContainsFunc(rc.Response.Choices, func(c models.Choice) bool { return c.FinishReason == "length" }) {
+		return pipeline.ResultContinue()
 	}
 
 	if rc.Response.SchemaMissed {
