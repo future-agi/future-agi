@@ -94,7 +94,7 @@ func (g *BlocklistGuardrail) remediateRequestMessages(ctx context.Context, messa
 		if ctx.Err() != nil {
 			break
 		}
-		content, found := g.remediateMessageContent(ctx, messages[i].Content, rem, matchedIdx)
+		content, found, _ := g.remediateMessageContent(ctx, messages[i].Content, rem, matchedIdx)
 		messages[i].Content = content
 		spans = append(spans, found...)
 		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
@@ -113,11 +113,11 @@ func (g *BlocklistGuardrail) remediateRequestMessages(ctx context.Context, messa
 // the texts joined with a space, as the check reads them (guardrails.ContentText),
 // so a match can run over several parts: the first gets its replacement, and it
 // is taken out of the others. A pattern may also match a part alone.
-func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation, matchedIdx []bool) (json.RawMessage, []MatchSpan) {
+func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation, matchedIdx []bool) (json.RawMessage, []MatchSpan, bool) {
 	var texts []string
 	models.EachText(raw, func(text string) { texts = append(texts, text) })
 	if len(texts) == 0 {
-		return raw, nil
+		return raw, nil, false
 	}
 	found := g.detectSpans(ctx, strings.Join(texts, " "), rem, matchedIdx)
 	if len(texts) > 1 {
@@ -138,7 +138,7 @@ func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw js
 		}
 	}
 	spans, start := mergeSpans(found), 0
-	content, _ := models.RewriteContent(raw, func(text string) string {
+	content, changed := models.RewriteContent(raw, func(text string) string {
 		for len(spans) > 0 && spans[0].End <= start {
 			spans = spans[1:]
 		}
@@ -146,7 +146,14 @@ func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw js
 		start += len(text) + 1
 		return rewritten
 	})
-	return content, found
+	return content, found, changed
+}
+
+// detectAndReplaceText detects matches in text and returns the rewritten text
+// alongside all matched spans.
+func (g *BlocklistGuardrail) detectAndReplaceText(ctx context.Context, text string, rem Remediation, matchedIdx []bool) (string, []MatchSpan) {
+	found := g.detectSpans(ctx, text, rem, matchedIdx)
+	return applySpans(text, 0, mergeSpans(found)), found
 }
 
 // mergeSpans is matches in order and without overlaps: the ones that overlap

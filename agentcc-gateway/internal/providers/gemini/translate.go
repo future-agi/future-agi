@@ -562,7 +562,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	leadingSystem := true
 	blankUser := false // the latest turn of the chat is a user's without content
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)
 				if text != "" {

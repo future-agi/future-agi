@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -15,6 +16,15 @@ import (
 // keepsAlive reports whether an upstream sent ev only to keep the connection
 // open: such an event (common.KeepsAlive), or comments. A relayed stream has not
 // begun with it, and does not end with it.
+func keepsAliveToken(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "ping", "keepalive", "heartbeat":
+		return true
+	default:
+		return false
+	}
+}
+
 func keepsAlive(ev streaming.Event) bool {
 	if ev.TextDelta {
 		return false
@@ -22,6 +32,18 @@ func keepsAlive(ev streaming.Event) bool {
 	for line := range bytes.Lines(ev.Raw) {
 		if !eventLine(line) {
 			return common.KeepsAlive(ev.Name, line)
+		}
+	}
+	if keepsAliveToken(ev.Name) {
+		return true
+	}
+	data := bytes.TrimSpace(ev.Data())
+	if ev.Name == "" && len(data) > 0 && data[0] == '{' {
+		var frame struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &frame) == nil && keepsAliveToken(frame.Type) {
+			return true
 		}
 	}
 	return common.KeepsAlive(ev.Name, ev.Data())

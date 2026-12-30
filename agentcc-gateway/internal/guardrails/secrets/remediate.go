@@ -179,6 +179,18 @@ func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, message
 	return all
 }
 
+// remediateMessageContent rewrites the secrets in raw using rewriteContent and
+// returns the rewritten content, all matches, and whether content changed.
+func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation) (json.RawMessage, []secretMatch, bool) {
+	var all []secretMatch
+	updated, changed := rewriteContent(raw, func(text string) []secretMatch {
+		found := g.detectSpans(ctx.Done(), text, rem)
+		all = append(all, found...)
+		return found
+	})
+	return updated, all, changed
+}
+
 // rewriteContent is raw, a message's content, with what find matches in its
 // text (models.ContentText: the string, or the texts of its parts joined with
 // a space) replaced where it is. A match that runs over several texts is

@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -34,8 +35,15 @@ type RedisClient interface {
 	Pipeline() redis.Pipeliner
 }
 
+// ResilientRunner executes Redis work through a circuit breaker. The callback
+// receives the underlying client and must return any transport error.
+type ResilientRunner interface {
+	Run(func(redis.UniversalClient) error) error
+}
+
 type Plugin struct {
 	rdb     RedisClient
+	runner  ResilientRunner
 	enabled bool
 	timeout time.Duration
 	places  *places // set by TakePlaces; nil when requests take none
@@ -44,6 +52,17 @@ type Plugin struct {
 
 func New(rdb RedisClient, enabled bool) *Plugin {
 	return &Plugin{rdb: rdb, enabled: enabled, timeout: redisCmdTimeout}
+}
+
+// NewResilient is New with all request quota reads guarded by the shared Redis
+// circuit breaker. The runner must also expose Redis() (as redisstate.Client
+// does); that keeps place bookkeeping on the same connection pool.
+func NewResilient(client ResilientRunner, enabled bool) *Plugin {
+	p := &Plugin{runner: client, enabled: enabled, timeout: redisCmdTimeout}
+	if provider, ok := client.(interface{ Redis() redis.UniversalClient }); ok {
+		p.rdb, _ = provider.Redis().(RedisClient)
+	}
+	return p
 }
 
 // WaitForTurn makes the check of a request wait for take before it asks Redis. Its time
@@ -157,16 +176,21 @@ func pausesRead(err error, pauses ...*redis.StringCmd) error {
 // blocked by a check gets this 429, which says why the org is refused.
 func (p *Plugin) Priority() int { return 33 }
 
+// ProcessRequest runs the quota pipeline through the breaker when configured.
+// An open circuit returns immediately with the same fail-closed 503 as a timed
+// out Redis read.
 func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if !p.enabled || p.rdb == nil {
+	if !p.enabled || (p.runner == nil && p.rdb == nil) {
 		return pipeline.ResultContinue()
 	}
-
 	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 	if orgID == "" {
 		return pipeline.ResultContinue()
 	}
 
+	// Acquire the request turn before entering the shared Redis breaker. Local
+	// semaphore contention and caller cancellation are request-local conditions;
+	// they must not consume or trip the gateway-wide breaker.
 	endTurn := func() {}
 	if p.turn != nil {
 		var err error
@@ -179,16 +203,53 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	}
 	defer endTurn()
 
+	if p.runner == nil {
+		result, _ := p.processRequestDirect(callCtx, rc, p.rdb)
+		return result
+	}
+	var result pipeline.PluginResult
+	err := p.runner.Run(func(client redis.UniversalClient) error {
+		var innerErr error
+		result, innerErr = p.processRequestDirect(callCtx, rc, client)
+		// A caller deadline/cancellation is not a Redis transport failure. Do not
+		// feed it back into the shared circuit breaker.
+		if callCtx.Err() != nil {
+			return nil
+		}
+		return innerErr
+	})
+	if callCtx.Err() != nil {
+		return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx))
+	}
+	if errors.Is(err, redisstate.ErrCircuitOpen) {
+		return stateUnavailable(orgID, err)
+	}
+	if err != nil {
+		return stateUnavailable(orgID, err)
+	}
+	return result
+}
+
+func (p *Plugin) processRequestDirect(callCtx context.Context, rc *models.RequestContext, rdb RedisClient) (pipeline.PluginResult, error) {
+	if !p.enabled || rdb == nil {
+		return pipeline.ResultContinue(), nil
+	}
+
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	if orgID == "" {
+		return pipeline.ResultContinue(), nil
+	}
+
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
-	ctx, cancel := context.WithTimeout(context.Background(), p.cmdTimeout())
+	ctx, cancel := context.WithTimeout(callCtx, p.cmdTimeout())
 	defer cancel()
 
-	pipe := p.rdb.Pipeline()
+	pipe := rdb.Pipeline()
 	quotaCmd := pipe.Get(ctx, quotaKey)
 	usageCmd := pipe.Get(ctx, usageKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
@@ -196,11 +257,11 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	// The last one: what goes wrong with it does not hide a pause.
 	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey)
 	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
-		return stateUnavailable(orgID, err)
+		return stateUnavailable(orgID, err), err
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
-		return pipeline.ResultError(limitReached())
+		return pipeline.ResultError(limitReached()), nil
 	}
 	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
 		return pipeline.ResultError((&models.APIError{
@@ -208,7 +269,7 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 			Type:    models.ErrTypeRateLimit,
 			Code:    "usage_paused",
 			Message: TotalSpendPausedMessage,
-		}).MarkLimitRefusal())
+		}).MarkLimitRefusal()), nil
 	}
 
 	// No published limit means no limit. The billing service publishes one with
@@ -226,11 +287,11 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 				Type:    models.ErrTypeRateLimit,
 				Code:    "quota_exceeded",
 				Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan to continue.", current, limit),
-			}).MarkLimitRefusal())
+			}).MarkLimitRefusal()), nil
 		}
 	}
 
-	return placed
+	return placed, nil
 }
 
 // stateUnavailable refuses a request whose check got no answer because of err.
