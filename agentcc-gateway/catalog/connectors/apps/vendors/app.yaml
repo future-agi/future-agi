@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: vendors
+version: 1.0.0
+name: BOIM Korea Vendor Directory
+description: 'BOIM(보임): Korean businesses (2.7M+), traditional markets and self-registered vendor cards.'
+vendor:
+  name: BOIM Korea Vendor Directory
+  domains:
+  - boim.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://boim.io/connect/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://boim.io/connect/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

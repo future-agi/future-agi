@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mcp-for-zotero
+version: 1.0.0
+name: MCP for Zotero
+description: Connect your Zotero reference library to AI assistants via Model Context Protocol.
+vendor:
+  name: MCP for Zotero
+  domains:
+  - alejandroarnaud.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mcpforzotero.alejandroarnaud.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcpforzotero.alejandroarnaud.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

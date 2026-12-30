@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: datastock
+version: 1.0.0
+name: Datastock
+description: 'Free, read-only US state rules from official sources: license transfers, LLC fees, tax holidays'
+vendor:
+  name: Datastock
+  domains:
+  - datastock.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://datastock.dev/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://datastock.dev/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

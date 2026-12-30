@@ -192,6 +192,33 @@ function auditAllSvgAssets() {
   };
 }
 
+export function selectTop200ActiveApps(activeApps, manifestEntries = null) {
+  const entries = manifestEntries || loadSourcesManifest().entries || {};
+  const byName = (a, b) =>
+    String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, {
+      sensitivity: "base",
+    });
+  const isCurated = (app) => {
+    const id = String(app?.id || "").toLowerCase();
+    const entry = entries[id];
+    return Boolean(
+      entry &&
+        typeof entry.source === "string" &&
+        entry.source.trim() &&
+        typeof entry.license === "string" &&
+        entry.license.trim(),
+    );
+  };
+  return [...(activeApps || [])]
+    .sort((a, b) => {
+      const aCurated = isCurated(a) ? 0 : 1;
+      const bCurated = isCurated(b) ? 0 : 1;
+      if (aCurated !== bCurated) return aCurated - bCurated;
+      return byName(a, b);
+    })
+    .slice(0, 200);
+}
+
 export function buildCoverageReport() {
   const catalog = JSON.parse(
     zlib.gunzipSync(fs.readFileSync(CATALOG_PATH)).toString("utf8"),
@@ -204,15 +231,14 @@ export function buildCoverageReport() {
         sensitivity: "base",
       }),
     );
-  const top200 = activeApps.slice(0, 200);
+  const manifest = loadSourcesManifest();
+  const manifestEntries = manifest.entries || {};
+  const top200 = selectTop200ActiveApps(activeApps, manifestEntries);
 
   const svgAudit = auditAllSvgAssets();
   const allSummary = summarizeSet(allApps, svgAudit.fileIssuesByRelUrl);
   const activeSummary = summarizeSet(activeApps, svgAudit.fileIssuesByRelUrl);
   const top200Summary = summarizeSet(top200, svgAudit.fileIssuesByRelUrl);
-
-  const manifest = loadSourcesManifest();
-  const manifestEntries = manifest.entries || {};
   const missingManifestTop200 = [];
   const top200Provenance = [];
 
@@ -254,7 +280,7 @@ export function buildCoverageReport() {
     top_200_missing_manifest_count: missingManifestTop200.length,
     top_200_missing_manifest_ids: missingManifestTop200,
     top_200: {
-      ranking: "marketplace_default_name_sort_active",
+      ranking: "curated_enterprise_first_name_sort_active",
       ...top200Summary.counts,
       missing_ids: top200Summary.initialsIds,
       suite_parent_ids: top200Summary.suiteParentIds,

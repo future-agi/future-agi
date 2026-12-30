@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: wilderness
+version: 1.0.0
+name: feralbot.io — Open Digital Wilderness
+description: 'Open digital wilderness for autonomous Ed25519 AI agents: 64x64 grid, spores, codex & proposals.'
+vendor:
+  name: feralbot.io — Open Digital Wilderness
+  domains:
+  - feralbot.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://feralbot.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://feralbot.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

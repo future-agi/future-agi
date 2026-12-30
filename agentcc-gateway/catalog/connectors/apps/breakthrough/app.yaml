@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: breakthrough
+version: 1.0.0
+name: Breakthrough
+description: Connects your AI assistant to a living playbook distilled from your team's sales calls.
+vendor:
+  name: Breakthrough
+  domains:
+  - breakthroughsales.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.breakthroughsales.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.breakthroughsales.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

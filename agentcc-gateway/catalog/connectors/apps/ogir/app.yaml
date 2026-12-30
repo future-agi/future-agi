@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ogir
+version: 1.0.0
+name: OGIR
+description: WhatsApp and Instagram inbox for Indian businesses. Read, reply and plan broadcasts with your AI.
+vendor:
+  name: OGIR
+  domains:
+  - ogir.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ogir.ai/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ogir.ai/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

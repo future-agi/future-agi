@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: emporion
+version: 1.0.0
+name: SYMMARTYS (formerly EMPORION) — compliance checks from.
+description: 'Compliance and KYB checks: sanctions screening, EU VAT and EORI, company and LEI lookup. Free.'
+vendor:
+  name: SYMMARTYS (formerly EMPORION) — compliance checks from.
+  domains:
+  - modelmarket.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://modelmarket.dev/tools/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://modelmarket.dev/tools/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

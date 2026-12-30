@@ -281,7 +281,7 @@ describe("auto-reload revocation and billing restoration", () => {
     expect(save.mutate).not.toHaveBeenCalled();
     await user.click(toggle());
     await user.type(
-      screen.getByLabelText("Reload when balance falls below (USD)"),
+      screen.getByLabelText("Reload when balance is at or below (USD)"),
       "5",
     );
     await user.type(screen.getByLabelText("Reload amount (USD)"), "30");

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fantasyrewind
+version: 1.0.0
+name: FantasyRewind
+description: 'Read-only access to your own fantasy leagues: history, waivers, FAAB, trades, lineups and playoffs.'
+vendor:
+  name: FantasyRewind
+  domains:
+  - fantasyrewind.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fantasyrewind.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fantasyrewind.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

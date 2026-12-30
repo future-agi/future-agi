@@ -133,16 +133,19 @@ func TestHoldCountsTheAskedModelsRest(t *testing.T) {
 func TestAccountModelKey(t *testing.T) {
 	acct := &Account{Provider: "xai", Models: []string{"Grok-4.5", "xai/grok-4.6", "vendor/m", "*"}}
 	for asked, want := range map[string]string{
-		"grok-4.5":       "grok-4.5",
-		"GROK-4.5":       "grok-4.5",
-		"xai/grok-4.5":   "grok-4.5",
-		"xai/grok-4.6":   "grok-4.6",
-		"vendor/m":       "",
-		"xai/vendor/m":   "vendor/m",
-		"grok-4.5:other": "",
-		"unknown":        "",
-		"*":              "",
-		"":               "",
+		"grok-4.5":            "grok-4.5",
+		"GROK-4.5":            "grok-4.5",
+		"xai/grok-4.5":        "grok-4.5",
+		"x-ai/grok-4.5":       "grok-4.5",
+		"xai/grok-4.6":        "grok-4.6",
+		"vendor/m":            "vendor/m",
+		"xai/vendor/m":        "vendor/m",
+		"openrouter/grok-4.5": "",
+		"vercel/grok-4.5":     "",
+		"grok-4.5:other":      "",
+		"unknown":             "",
+		"*":                   "",
+		"":                    "",
 	} {
 		if got := accountModelKey(acct, asked); got != want {
 			t.Errorf("key of %q = %q, want %q", asked, got, want)
@@ -155,8 +158,8 @@ func TestAccountModelKey(t *testing.T) {
 	}
 	// An exact entry wins over one that only matches without the prefix.
 	acct.Models = []string{"m", "other/m"}
-	if got := accountModelKey(acct, "other/m"); got != "" {
-		t.Errorf("cross-provider key = %q, want rejection", got)
+	if got := accountModelKey(acct, "other/m"); got != "other/m" {
+		t.Errorf("key = %q, want the exact entry", got)
 	}
 }
 

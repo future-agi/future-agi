@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: opinly
+version: 1.0.0
+name: Opinly
+description: SEO, competitor and AI-search data, plus blog management — draft, schedule and publish posts.
+vendor:
+  name: Opinly
+  domains:
+  - opinly.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://opinly.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://opinly.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -63,7 +63,7 @@
     "count": 1,
     "reason": "Codex OAuth Responses upstream request; account-pool OAuth credential only."
   },
-  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.CreateResponse|Do": {
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.CreateResponse|DoStream": {
     "count": 1,
     "reason": "Codex OAuth Responses upstream request; account-pool OAuth credential only."
   },
@@ -103,6 +103,10 @@
     "count": 1,
     "reason": "GitHub Copilot session token exchange HTTP dispatch"
   },
+  "internal/accountpool/handlers.go|*Manager.refreshUsage|AuthorizationSet": {
+    "count": 1,
+    "reason": "Account pool live usage probe authenticates with account pool OAuth bearer token"
+  },
   "internal/accountpool/handlers.go|*Manager.refreshUsage|Do": {
     "count": 1,
     "reason": "Account pool live usage probe HTTP dispatch"
@@ -124,7 +128,7 @@
     "reason": "Account pool RFC 8628 device authorization start HTTP dispatch"
   },
   "internal/accountpool/router.go|*Manager.fetchLiveProviderModelsWithCreds|AuthorizationSet": {
-    "count": 1,
+    "count": 2,
     "reason": "Account pool live model discovery uses provider API key or OAuth bearer token"
   },
   "internal/accountpool/router.go|*Manager.fetchLiveProviderModelsWithCreds|Do": {

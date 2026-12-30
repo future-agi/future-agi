@@ -1474,35 +1474,185 @@ def test_a_redirect_that_keeps_the_post_is_followed(
     assert seen[0].endswith('"moved"')
 
 
-@pytest.mark.parametrize("same_host", [True, False])
+@pytest.fixture(params=["a run", "Send test"])
+def send(request, auth_client, make_event):
+    """Both ways to send an event to a webhook: ``send(webhook)`` returns whether
+    it was delivered, and the stored event."""
+
+    def _send(webhook):
+        if request.param == "a run":
+            make_event(webhook=webhook)
+            delivered = deliver_webhook_events() == {"delivered": 1, "failed": 0}
+        else:
+            response = auth_client.post(f"/agentcc/webhooks/{webhook.id}/test/")
+            assert response.status_code == 200, response.json()
+            delivered = response.json()["result"]["success"]
+        event = AgentccWebhookEvent.no_workspace_objects.get(webhook=webhook)
+        return delivered, event
+
+    return _send
+
+
+def _webhook_with_headers(organization, url):
+    webhook = _webhook(organization, "moved", url)
+    webhook.headers = {
+        "Cookie": "a=saved-cookie",
+        "Authorization": "Bearer saved-token",
+        "X-API-Key": "saved-key",
+        "X-Team": "saved-team",
+    }
+    webhook.secret = "signing-secret"
+    webhook.save()
+    return webhook
+
+
+ALL_WEBHOOK_HEADERS = {
+    "cookie",
+    "authorization",
+    "x-api-key",
+    "x-team",
+    "x-agentcc-signature",
+    "content-type",
+}
+
+
+def _webhook_headers(request):
+    """The names of the headers in ``request`` that come from the webhook."""
+    names = {line.split(":")[0].lower() for line in request.splitlines()}
+    return names & ALL_WEBHOOK_HEADERS
+
+
+@pytest.mark.parametrize("status", [307, 308])
+@pytest.mark.parametrize("target", ["same origin", "other port", "other host"])
 def test_a_redirect_does_not_pass_on_the_credentials(
-    local_receiver, make_event, organization, same_host
+    local_receiver, send, organization, status, target
 ):
     seen: list[str] = []
 
     def moved(connection, request):
         seen.append(request)
-        _answers(200 if len(seen) == 2 else 307, "/moved")(connection, request)
+        _answers(200 if len(seen) == 2 else status, "/moved")(connection, request)
 
-    if same_host:
+    if target == "same origin":
         url = local_receiver(moved)
     else:
-        target = local_receiver(_answers(200, seen=seen), "127.0.0.2")
-        url = local_receiver(_answers(307, target, seen=seen))
-    webhook = _webhook(organization, "moved", url)
-    webhook.headers = {"Cookie": "a=b", "Authorization": "Bearer t", "X-Team": "ops"}
-    webhook.save()
-    make_event(webhook=webhook)
+        host = "127.0.0.2" if target == "other host" else "127.0.0.1"
+        other = local_receiver(_answers(200, seen=seen), host)
+        url = local_receiver(_answers(status, other, seen=seen))
 
-    assert deliver_webhook_events() == {"delivered": 1, "failed": 0}
+    delivered, event = send(_webhook_with_headers(organization, url))
 
-    first, second = [
-        {line.split(":")[0].lower() for line in request.splitlines()}
-        & {"cookie", "authorization", "x-team"}
-        for request in seen
+    assert delivered
+    assert event.status == AgentccWebhookEvent.DELIVERED
+    first, second = seen
+    assert _webhook_headers(first) == ALL_WEBHOOK_HEADERS
+    if target == "same origin":
+        assert _webhook_headers(second) == ALL_WEBHOOK_HEADERS - {"cookie"}
+    else:
+        assert _webhook_headers(second) == {"content-type"}
+        assert "saved-" not in second
+    # The body is the same.
+    assert second.startswith("POST ")
+    assert second.splitlines()[-1] == first.splitlines()[-1]
+
+
+@pytest.mark.parametrize("status", [307, 308])
+@pytest.mark.parametrize(
+    ("url", "target", "same_origin"),
+    [
+        ("https://hook.example:443/a", "https://hook.example/b", True),
+        ("http://hook.example/a", "http://HOOK.example:80/b", True),
+        ("https://[2001:db8::a]/a", "https://[2001:DB8::A]:443/b", True),
+        ("http://hook.example/a", "https://hook.example/b", False),
+        ("http://hook.example:80/a", "https://hook.example:443/b", False),
+        ("https://hook.example/a", "http://hook.example/b", False),
+        ("https://[2001:db8::a]/a", "https://[2001:db8::b]/b", False),
+        # requests connects to other.example.
+        ("https://hook.example/a", r"https://other.example\@hook.example/b", False),
+        # No origin can be read from these.
+        ("https://hook.example/a", "https://hook.example:99999/b", False),
+        ("https://hook.example:99999/a", "/b", False),
+        ("https:///a", "/b", False),
+    ],
+)
+def test_a_redirect_keeps_the_credentials_on_the_same_origin_only(
+    status, url, target, same_origin
+):
+    headers = {
+        "Content-Type": "application/json",
+        "Cookie": "a=saved-cookie",
+        "Authorization": "Bearer saved-token",
+        "X-API-Key": "saved-key",
+        "X-Agentcc-Signature": "sha256=signature",
+    }
+    sent: list[dict[str, str]] = []
+
+    def post(url, headers, **kwargs):
+        sent.append(headers)
+        return SimpleNamespace(
+            status_code=status if len(sent) == 1 else 200,
+            headers={"Location": target},
+            close=lambda: None,
+        )
+
+    http = SimpleNamespace(post=post)
+
+    assert webhook_delivery.post_to_webhook(http, url, "{}", headers, 5) == 200
+
+    kept = set(headers) - {"Cookie"} if same_origin else {"Content-Type"}
+    assert sent == [headers, {name: headers[name] for name in kept}]
+
+
+def test_a_redirect_back_to_the_first_origin_stays_without_the_credentials(
+    local_receiver, send, organization
+):
+    seen: list[str] = []
+    first_url: list[str] = []
+
+    def back(connection, request):
+        seen.append(request)
+        _answers(307, first_url[0])(connection, request)
+
+    other = local_receiver(back, "127.0.0.2")
+
+    def moved(connection, request):
+        seen.append(request)
+        _answers(200 if len(seen) == 3 else 307, other)(connection, request)
+
+    first_url.append(local_receiver(moved))
+
+    delivered, _ = send(_webhook_with_headers(organization, first_url[0]))
+
+    assert delivered
+    assert [_webhook_headers(request) for request in seen] == [
+        ALL_WEBHOOK_HEADERS,
+        {"content-type"},
+        {"content-type"},
     ]
-    assert first == {"cookie", "authorization", "x-team"}
-    assert second == ({"authorization", "x-team"} if same_host else {"x-team"})
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_send_test_reports_a_redirect_that_drops_the_event(
+    local_receiver, auth_client, organization, status
+):
+    seen: list[str] = []
+    target = local_receiver(_answers(200, seen=seen))
+    url = local_receiver(_answers(status, target))
+    webhook = _webhook(organization, "moved", url)
+
+    response = auth_client.post(f"/agentcc/webhooks/{webhook.id}/test/")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"] == {
+        "status_code": status,
+        "success": False,
+        "error": WEBHOOK_REDIRECTED,
+    }
+    assert seen == []
+    event = AgentccWebhookEvent.no_workspace_objects.get(webhook=webhook)
+    assert event.status == AgentccWebhookEvent.FAILED
+    assert event.last_response_code == status
+    assert event.last_error == WEBHOOK_REDIRECTED
 
 
 def test_a_redirect_loop_ends(local_receiver, make_event, organization):
@@ -1519,7 +1669,7 @@ def test_a_redirect_loop_ends(local_receiver, make_event, organization):
 
 
 def test_a_redirect_to_a_private_address_is_refused(
-    local_receiver, make_event, organization, monkeypatch
+    local_receiver, send, organization, monkeypatch
 ):
     seen: list[str] = []
     private = local_receiver(_answers(200, seen=seen), "127.0.0.2")
@@ -1529,11 +1679,10 @@ def test_a_redirect_to_a_private_address_is_refused(
         "classify_ip",
         lambda address: IPClass.PRIVATE if address == "127.0.0.2" else IPClass.PUBLIC,
     )
-    event = make_event(webhook=_webhook(organization, "inward", url))
 
-    assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+    delivered, event = send(_webhook(organization, "inward", url))
 
-    event.refresh_from_db()
+    assert not delivered
     assert seen == []
     assert (event.attempts, event.last_error) == (1, "webhook_connection_error")
 

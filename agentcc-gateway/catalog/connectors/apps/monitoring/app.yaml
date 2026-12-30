@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: monitoring
+version: 1.0.0
+name: All's Well
+description: 'Check in on projects'' uptime: monitors, servers, sites, incidents, status pages and notices.'
+vendor:
+  name: All's Well
+  domains:
+  - alls-well.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://alls-well.io/docs/api/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://alls-well.io/docs/api/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

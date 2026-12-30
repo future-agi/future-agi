@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bezora
+version: 1.0.0
+name: Bezora
+description: Create images and videos in your Bezora account, with the credit price quoted before every run.
+vendor:
+  name: Bezora
+  domains:
+  - bezora.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bezora.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bezora.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

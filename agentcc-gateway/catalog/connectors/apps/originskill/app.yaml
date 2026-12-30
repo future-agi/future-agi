@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: originskill
+version: 1.0.0
+name: OriginSkill
+description: 'OriginSkill : règles et calculs pour diriger une entreprise en France, avec sources officielles.'
+vendor:
+  name: OriginSkill
+  domains:
+  - originskill.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://originskill.ai/documentation
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://originskill.ai/documentation
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

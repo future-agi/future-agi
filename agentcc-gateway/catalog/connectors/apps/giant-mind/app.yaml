@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: giant-mind
+version: 1.0.0
+name: Giant Mind
+description: Ask what you saved in Giant Mind and get a brief of recent memories. Saving new memories is opt-in.
+vendor:
+  name: Giant Mind
+  domains:
+  - giantmind.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://giantmind.ai/grok
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://giantmind.ai/grok
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

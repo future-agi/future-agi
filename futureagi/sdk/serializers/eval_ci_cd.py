@@ -230,6 +230,11 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                     {"inputs": "All input lists must have the same length."}
                 )
 
+        if not input_values[0]:
+            raise serializers.ValidationError(
+                {"inputs": "Input lists must contain at least one item."}
+            )
+
     def validate_for_scope(self, data, organization, workspace):
         eval_template_name = data.get("eval_template")
         model_name = data.get("model_name")

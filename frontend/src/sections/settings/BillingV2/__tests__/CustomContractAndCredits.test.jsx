@@ -811,3 +811,59 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
     ).toHaveTextContent("Pending Transfer");
   });
 });
+
+describe("the bank transfer section", () => {
+  const CONTRACT = {
+    active: true,
+    status: "active",
+    plan_key: "enterprise",
+    plan_display_name: "Enterprise",
+    payment_rail: "bank_transfer",
+    billing_cadence: "monthly",
+    contract_price_usd: 5000,
+    wire_instructions: "",
+    recent_invoices: [],
+  };
+  const show = (contract) =>
+    render(
+      <CustomContractAndCreditsCard
+        customContract={{ ...CONTRACT, ...contract }}
+        scopedCredits={null}
+      />,
+    );
+  const invoice = (fields) => ({
+    invoice_number: "INV-2",
+    amount_usd: 5000,
+    status: "pending_transfer",
+    ...fields,
+  });
+
+  it("is not there with nothing to say", () => {
+    show({ recent_invoices: [invoice({ status: "paid" })] });
+    expect(screen.queryByTestId("bank-transfer-section")).toBeNull();
+    expect(screen.queryByText(/Bank Transfer \(ACH/)).toBeNull();
+  });
+
+  it("names due date and reference, and whom to ask for the bank details", () => {
+    show({
+      recent_invoices: [
+        invoice({ invoice_number: "INV-3", due_date: "2027-02-10" }),
+        invoice({
+          due_date: "2027-01-10",
+          bank_transfer_reference: "REF-EXAMPLE",
+        }),
+      ],
+    });
+    const open = screen.getByTestId("open-transfer");
+    expect(open).toHaveTextContent("INV-2");
+    expect(open).toHaveTextContent("Jan 10, 2027");
+    expect(open).toHaveTextContent("REF-EXAMPLE");
+    expect(screen.getByTestId("bank-transfer-section")).toHaveTextContent(
+      "Contact your account team for the bank details.",
+    );
+    const table = screen.getByTestId("custom-contract-invoices-table");
+    expect(table).toHaveTextContent("Due");
+    expect(table).toHaveTextContent("Payment reference");
+    expect(table).toHaveTextContent("Feb 10, 2027");
+  });
+});

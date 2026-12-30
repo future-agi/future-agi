@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: findonline
+version: 1.0.0
+name: FindOnline
+description: Read and set up outreach Campaigns in a FindOnline workspace. Sign in with your FindOnline account.
+vendor:
+  name: FindOnline
+  domains:
+  - findonline.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://findonline.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://findonline.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

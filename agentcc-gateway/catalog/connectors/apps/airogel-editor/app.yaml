@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: airogel-editor
+version: 1.0.0
+name: Airogel Editor
+description: 'Build and inspect browser-based 3D games: projects, scenes, Lua scripts, assets and publishing.'
+vendor:
+  name: Airogel Editor
+  domains:
+  - airogeledit.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://docs.airogeledit.org/docs/mcp-setup
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.airogeledit.org/docs/mcp-setup
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

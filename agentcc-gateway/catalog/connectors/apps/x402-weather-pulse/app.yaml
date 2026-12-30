@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: x402-weather-pulse
+version: 1.0.0
+name: x402 Weather Pulse
+description: Live global weather forecasts and geocoding via Open-Meteo (metered.001 Base USDC x402 + free MCP).
+vendor:
+  name: x402 Weather Pulse
+  domains:
+  - samedaydesk.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://weather.samedaydesk.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://weather.samedaydesk.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

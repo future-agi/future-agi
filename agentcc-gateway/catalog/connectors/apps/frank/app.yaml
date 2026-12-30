@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: frank
+version: 1.0.0
+name: Frank
+description: AI-moderated voice interviews with your customers, delivering themes and insights
+vendor:
+  name: Frank
+  domains:
+  - hifrank.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.hifrank.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.hifrank.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

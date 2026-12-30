@@ -103,7 +103,7 @@ function SettingsStepHarness() {
 describe("Scaling & Concurrency + Observe Tracing model", () => {
   it("computes capacity & rate summary and validates bounds", () => {
     expect(capacityRateSummary(DEFAULT_SCALING)).toBe(
-      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M",
+      "0–5 replicas · $0.03/vCPU-h + $0.008/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.25/1M",
     );
     expect(
       capacityRateSummary({

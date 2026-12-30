@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: manalens
+version: 1.0.0
+name: Manalens
+description: 'Game analytics and Steam marketing tools: wishlist attribution, funnels, crashes, and launch plans.'
+vendor:
+  name: Manalens
+  domains:
+  - manalens.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://manalens.dev/?utm_source=mcp_registry&utm_medium=listing
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://manalens.dev/?utm_source=mcp_registry&utm_medium=listing
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

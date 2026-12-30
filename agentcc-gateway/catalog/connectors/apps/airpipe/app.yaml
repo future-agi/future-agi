@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: airpipe
+version: 1.0.0
+name: Air Pipe
+description: Build, validate, deploy — HTTP APIs, cron jobs, webhooks and MCP tools — from your AI client.
+vendor:
+  name: Air Pipe
+  domains:
+  - airpipe.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://airpipe.io/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://airpipe.io/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

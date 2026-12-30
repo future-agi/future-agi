@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: opus-growth-microsoft-ads
+version: 1.0.0
+name: Opus Growth for Microsoft Ads (Bing Ads)
+description: Microsoft Advertising reports, Bing search terms, UET tracking and campaign management.
+vendor:
+  name: Opus Growth for Microsoft Ads (Bing Ads)
+  domains:
+  - opus-growth.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://opus-growth.com/microsoft-ads-mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://opus-growth.com/microsoft-ads-mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

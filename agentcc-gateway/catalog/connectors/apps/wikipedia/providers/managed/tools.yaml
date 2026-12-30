@@ -1,0 +1,38 @@
+schema: connector-gen/rest-overlay/v1
+server: https://en.wikipedia.org
+serverSource: https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json
+tools:
+- name: get_page_summary
+  title: Get Wikipedia summary
+  description: Retrieve the summary extract and metadata for a Wikipedia article title.
+  operation:
+    method: GET
+    path: /api/rest_v1/page/summary/{title}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      title: URL-encoded article title.
+    required:
+    - title
+- name: get_related_pages
+  title: Get related pages
+  description: Retrieve Wikipedia articles related to a given page title.
+  operation:
+    method: GET
+    path: /api/rest_v1/page/related/{title}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      title: URL-encoded article title.
+    required:
+    - title

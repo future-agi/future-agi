@@ -48,22 +48,42 @@ func (a *ClientAdmission) WithConnectorsRuntime(addr string) *ClientAdmission {
 // reference's, else nil. A reference saved against an older patch or minor
 // still names the shipped record, as Django's provider_record and
 // credtemplate read it; another major version names nothing.
+const managedProvider = "managed"
+
 func (a *ClientAdmission) provider(ref string) (*manifest.App, *manifest.Provider) {
+	return a.providerNamed(ref, k2Provider)
+}
+
+func (a *ClientAdmission) providerNamed(ref, wantID string) (*manifest.App, *manifest.Provider) {
 	if a.catalog == nil {
 		return nil, nil
 	}
 	app, rest, _ := strings.Cut(ref, "/")
 	id, version, _ := strings.Cut(rest, "@")
-	if id != k2Provider || version == "" {
+	if id != wantID || version == "" {
 		return nil, nil
 	}
 	for _, candidate := range a.catalog.Apps {
 		if candidate == nil || candidate.ID != app {
 			continue
 		}
-		if p := candidate.Provider(k2Provider); p != nil && p.App == app && majorVersion(p.Version) == majorVersion(version) {
+		if p := candidate.Provider(wantID); p != nil && p.App == app && majorVersion(p.Version) == majorVersion(version) {
 			return candidate, p
 		}
+	}
+	return nil, nil
+}
+
+// restRuntimeProvider resolves any shipped FutureAGI-hosted REST provider
+// served by agentcc-connectors: either futureagi-rest or the platform-managed
+// sibling (id == "managed", auth.kind == "managed_vendor").
+func (a *ClientAdmission) restRuntimeProvider(ref string) (*manifest.App, *manifest.Provider) {
+	if app, prov := a.providerNamed(ref, k2Provider); prov != nil {
+		return app, prov
+	}
+	app, prov := a.providerNamed(ref, managedProvider)
+	if prov != nil && prov.Auth.Kind == manifest.AuthManagedVendor {
+		return app, prov
 	}
 	return nil, nil
 }
@@ -83,12 +103,15 @@ func (a *ClientAdmission) RuntimeEndpoint(catalogRef, url, addr string) bool {
 	if a == nil || addr == "" || catalogRef == "" {
 		return false
 	}
-	_, p := a.provider(catalogRef)
+	_, p := a.restRuntimeProvider(catalogRef)
 	return runtimeEndpoint(p, url, addr)
 }
 
 func runtimeProvider(p *manifest.Provider) bool {
-	return p != nil && p.Publisher == "futureagi" && p.Kind == manifest.KindREST && p.ID == k2Provider
+	if p == nil || p.Publisher != "futureagi" || p.Kind != manifest.KindREST {
+		return false
+	}
+	return p.ID == k2Provider || (p.ID == managedProvider && p.Auth.Kind == manifest.AuthManagedVendor)
 }
 
 func runtimeEndpoint(p *manifest.Provider, url, addr string) bool {
@@ -172,6 +195,10 @@ func (a *ClientAdmission) AdmitClient(request mcp.ClientAdmissionRequest) mcp.Cl
 		// An API-key app has no OAuth client: its credential is the org's
 		// stored key, so the posture is what admits it, and only that.
 		reason = sharedKeyReason(request, app, a.runtime)
+	case noAuthApp(p) && !connectionEnabled(p):
+		reason = "connection_disabled"
+	case noAuthApp(p):
+		reason = noAuthReason(request, app, a.runtime)
 	case k2ClientSource(p) == "":
 		reason = "client_source_unavailable"
 	case !connectionEnabled(p):
@@ -221,6 +248,25 @@ func sharedKeyApp(p *manifest.Provider) bool {
 func sharedKeyReason(request mcp.ClientAdmissionRequest, app, runtime string) string {
 	switch {
 	case request.OrgID == "" || request.CredentialMode != "shared" || request.SharedOAuth || request.Managed || request.Builtin || request.InlineAuth:
+		return "posture_unavailable"
+	case request.URL != runtime+"/"+app+"/mcp":
+		return "endpoint_unavailable"
+	case request.Bound != nil && (request.Bound.CatalogRef != request.CatalogRef || request.Bound.URL != request.URL):
+		return "binding_changed"
+	}
+	return ""
+}
+
+// noAuthApp reports whether a provider record is a zero-auth public REST
+// connector with no OAuth declaration. Once enabled, it requires no stored
+// credential and is bound to its runtime endpoint.
+func noAuthApp(p *manifest.Provider) bool {
+	return p != nil && p.Kind == manifest.KindREST && p.Auth.Kind == manifest.AuthNone && p.Auth.OAuth2 == nil
+}
+
+func noAuthReason(request mcp.ClientAdmissionRequest, app, runtime string) string {
+	switch {
+	case request.OrgID == "" || (request.CredentialMode != "" && request.CredentialMode != "none" && request.CredentialMode != "shared") || request.SharedOAuth || request.Managed || request.Builtin || request.InlineAuth || request.PushedSecret:
 		return "posture_unavailable"
 	case request.URL != runtime+"/"+app+"/mcp":
 		return "endpoint_unavailable"

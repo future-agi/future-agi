@@ -46,7 +46,7 @@ func copyAnthropicCallerHeaders(dst map[string]string, src http.Header) {
 			continue
 		}
 		if len(values) > 0 && values[0] != "" {
-			dst[key] = values[0]
+			dst[lower] = values[0]
 		}
 	}
 }

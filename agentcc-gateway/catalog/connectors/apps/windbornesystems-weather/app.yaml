@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: windbornesystems-weather
+version: 1.0.0
+name: Weather by WindBorne
+description: World's most accurate forecasts & insights, powered by WeatherMesh AI & Atlas balloons.
+vendor:
+  name: Weather by WindBorne
+  domains:
+  - windbornesystems.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://windbornesystems.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://windbornesystems.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

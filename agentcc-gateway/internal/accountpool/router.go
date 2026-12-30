@@ -3064,23 +3064,24 @@ func accountSupportsModel(a *Account, model string) bool {
 // case and without the provider's prefix, or "" when none does. One model has
 // one key however it is asked for, and a caller cannot make up new ones.
 func accountModelKey(a *Account, model string) string {
-	// Any qualified model must belong to the account's canonical provider.
-	// This prevents cross-provider aliases (openrouter/, vercel/, bedrock/,
-	// vertex/, azure/, or arbitrary prefixes) from hijacking native accounts.
-	if prefix, _, ok := strings.Cut(model, "/"); ok && prefix != "" && canonicalCatalogProvider(prefix) != canonicalCatalogProvider(a.Provider) {
-		return ""
-	}
 	found := ""
 	for _, m := range a.Models {
 		if m == "*" || !isValidModelID(m) {
 			continue
 		}
-		// Match provider-prefixed form e.g. "openai/gpt-4o" vs "gpt-4o"
+		// Match exact entry (including aggregator-qualified IDs like
+		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form.
 		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) {
 			found = m
 			break
 		}
-		if _, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
+		// Suffix matching only strips prefixes that map to this account's canonical
+		// provider so cross-provider aliases (openrouter/, vercel/, bedrock/,
+		// azure/, or arbitrary prefixes) cannot hijack native accounts.
+		if prefix, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
+			if prefix != "" && canonicalCatalogProvider(prefix) != canonicalCatalogProvider(a.Provider) {
+				continue
+			}
 			if strings.EqualFold(m, suffix) {
 				found = m
 			}
@@ -3148,7 +3149,7 @@ func canonicalCatalogProvider(raw string) string {
 		return "google"
 	case "anthropic", "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		return "anthropic"
-	case "xai", "xai-oauth", "grok":
+	case "xai", "x-ai", "xai-oauth", "grok":
 		return "xai"
 	case "kimi", "kimi-oauth", "moonshot":
 		return "kimi"

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: e2a
+version: 1.0.0
+name: e2a — email for AI agents
+description: Authenticated email gateway for AI agents — per-agent inboxes, HITL approval, SPF/DKIM verified.
+vendor:
+  name: e2a — email for AI agents
+  domains:
+  - e2a.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://e2a.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://e2a.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

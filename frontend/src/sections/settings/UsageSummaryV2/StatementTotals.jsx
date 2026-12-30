@@ -3,10 +3,9 @@ import { Box, Stack, Typography } from "@mui/material";
 import Section from "src/components/section";
 import LoadingValue from "./LoadingValue";
 import {
-  appliedCredits,
   hasStatementTotals,
-  number,
-  planMinimumText,
+  periodDue,
+  statementLines,
 } from "./statement-figures";
 import { fMoney } from "./usage-pricing";
 
@@ -57,67 +56,26 @@ Line.propTypes = {
   testId: PropTypes.string,
 };
 
-/**
- * The lines that lead to the total. The plan minimum is that of one month, so
- * nothing is said about it for a range of months.
- */
-export function StatementTotalLines({ overview, oneMonth = true, loading }) {
-  const { scoped, balance, credits } = appliedCredits(overview);
-  const passthrough = number(overview.passthrough_usage_usd);
-  const total = overview.total_with_platform ?? overview.total;
+/** The lines that lead to the total. `months` names a range of them. */
+export function StatementTotalLines({ overview, months, loading }) {
+  const { total } = periodDue(overview);
   return (
     <Box data-testid="statement-totals">
-      <Line
-        testId="statement-total-eligible"
-        label="Eligible usage"
-        note={oneMonth ? planMinimumText(overview) : undefined}
-        value={number(overview.eligible_usage_usd)}
-        loading={loading}
-      />
-      {passthrough > 0 && (
+      {statementLines(overview, { oneMonth: !months }).map((line) => (
         <Line
-          testId="statement-total-passthrough"
-          label="Vendor pass-through"
-          note="Billed at cost. Does not count towards the plan minimum"
-          value={passthrough}
+          key={line.key}
+          testId={`statement-total-${line.key}`}
+          label={line.label}
+          note={line.note}
+          value={line.value}
           loading={loading}
         />
-      )}
-      {scoped > 0 && (
-        <Line
-          testId="statement-total-monthly-credits"
-          label="Plan and contract credits"
-          value={-scoped}
-          loading={loading}
-        />
-      )}
-      {balance > 0 && (
-        <Line
-          testId="statement-total-balance-credits"
-          label="Paid from credit balance"
-          value={-balance}
-          loading={loading}
-        />
-      )}
-      {scoped <= 0 && balance <= 0 && credits > 0 && (
-        <Line label="Credits applied" value={-credits} loading={loading} />
-      )}
-      <Line
-        testId="statement-total-fees"
-        label="Plan & add-on fees"
-        note={
-          oneMonth && number(overview.unconsumed_minimum_usd) > 0
-            ? `Includes ${fMoney(overview.unconsumed_minimum_usd)} of the plan minimum that usage has not covered`
-            : undefined
-        }
-        value={number(overview.platform_fee)}
-        loading={loading}
-      />
-      {total != null && (
+      ))}
+      {total !== null && (
         <Line
           testId="statement-total-due"
-          label="Total before tax"
-          value={number(total)}
+          label={months ? `Total, ${months}` : "Estimated current period total"}
+          value={total}
           strong
           loading={loading}
         />
@@ -128,14 +86,9 @@ export function StatementTotalLines({ overview, oneMonth = true, loading }) {
 
 const overviewPropType = PropTypes.shape({
   eligible_usage_usd: PropTypes.number,
-  net_eligible_usage_usd: PropTypes.number,
-  net_passthrough_usage_usd: PropTypes.number,
   passthrough_usage_usd: PropTypes.number,
   credits_applied: PropTypes.number,
-  scoped_credits_applied_usd: PropTypes.number,
-  wallet_credits_applied_usd: PropTypes.number,
   plan_minimum_usd: PropTypes.number,
-  unconsumed_minimum_usd: PropTypes.number,
   platform_fee: PropTypes.number,
   total_with_platform: PropTypes.number,
   total: PropTypes.number,
@@ -143,17 +96,17 @@ const overviewPropType = PropTypes.shape({
 
 StatementTotalLines.propTypes = {
   overview: overviewPropType.isRequired,
-  oneMonth: PropTypes.bool,
+  months: PropTypes.string,
   loading: PropTypes.bool,
 };
 
-export default function StatementTotals({ overview, oneMonth, loading }) {
+export default function StatementTotals({ overview, months, loading }) {
   if (!hasStatementTotals(overview)) return null;
   return (
     <Section variant="panel" title="How the total adds up">
       <StatementTotalLines
         overview={overview}
-        oneMonth={oneMonth}
+        months={months}
         loading={loading}
       />
     </Section>
@@ -162,6 +115,6 @@ export default function StatementTotals({ overview, oneMonth, loading }) {
 
 StatementTotals.propTypes = {
   overview: overviewPropType,
-  oneMonth: PropTypes.bool,
+  months: PropTypes.string,
   loading: PropTypes.bool,
 };

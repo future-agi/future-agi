@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: quickbooks-desktop
+version: 1.0.0
+name: DeepLedger
+description: 'Connect QuickBooks Desktop to Claude, ChatGPT, Grok: bills, invoices, payments, journals and reports'
+vendor:
+  name: DeepLedger
+  domains:
+  - deepledger.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://deepledger.ai/quickbooks-desktop-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deepledger.ai/quickbooks-desktop-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

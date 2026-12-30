@@ -69,7 +69,7 @@ func TestK2ClientAdmissionEnablementFlipsAfterConstruction(t *testing.T) {
 }
 
 func TestK2ServedSetNestedBundleRoundTrip(t *testing.T) {
-	b, err := bundle.Decode(connectors.BundleJSON)
+	b, err := bundle.Decode(connectors.BundleJSON())
 	if err != nil {
 		t.Fatal(err)
 	}

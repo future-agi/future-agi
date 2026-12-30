@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deal-ai
+version: 1.0.0
+name: Deal.ai
+description: Ask Deal.ai's shopping agent, compare every US store's price, check a deal and watch prices.
+vendor:
+  name: Deal.ai
+  domains:
+  - deal.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://deal.ai/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deal.ai/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

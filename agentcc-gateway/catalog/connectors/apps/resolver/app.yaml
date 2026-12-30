@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: resolver
+version: 1.0.0
+name: Resolver
+description: Resolve @handles to post-quantum-signed agent identities and transact with the brands behind them.
+vendor:
+  name: Resolver
+  domains:
+  - anha.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://anha.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://anha.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

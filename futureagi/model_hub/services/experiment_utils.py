@@ -1,8 +1,13 @@
 import uuid
+from typing import Any
+
+import structlog
 
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
+
+logger = structlog.get_logger(__name__)
 
 
 def is_experiment_cancelled(experiment_id: uuid.UUID) -> bool:
@@ -91,3 +96,40 @@ def is_user_eval_stopped(user_eval_metric_id) -> bool:
         )
     except Exception:
         return False
+
+
+def clear_eval_stop_flags(experiment_id, eval_template_ids=None) -> None:
+    """Drop the per-evaluation Stop flags a new run of an experiment must ignore.
+
+    StopUserEvalView sets a flag that names the evaluation, not the run, and
+    that lives for an hour. Every batch of the stopped run reads it, so the
+    run itself never clears it; the next run does, or it would be stopped by a
+    Stop pressed before it existed.
+
+    Call this right before a workflow is started, and not when an already
+    started one is returned: a flag set after that start belongs to that run.
+    ``eval_template_ids`` are the evaluations the run scores; None means every
+    evaluation of the experiment. Never raises: a run must start without Redis.
+    """
+    from tfc.utils.distributed_state import evaluation_tracker
+
+    try:
+        # One ping instead of one timeout for each evaluation. While Redis is
+        # away no batch can read a flag either.
+        if not evaluation_tracker.is_reachable():
+            return
+        metric_ids: list[Any] = (
+            list(eval_template_ids)
+            if eval_template_ids is not None
+            else list(
+                UserEvalMetric.no_workspace_objects.filter(
+                    experiments_evaluation_ids=experiment_id, deleted=False
+                ).values_list("id", flat=True)
+            )
+        )
+        for metric_id in metric_ids:
+            evaluation_tracker.clear_cancel_flag(metric_id)
+    except Exception:  # noqa: BLE001 - best effort; the run must start
+        logger.exception(
+            "eval_stop_flags_not_cleared", experiment_id=str(experiment_id)
+        )

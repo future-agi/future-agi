@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: extend
+version: 1.0.0
+name: Extend
+description: 'Turn documents into structured data: parse, extract, classify, split, and fill PDF forms.'
+vendor:
+  name: Extend
+  domains:
+  - extend.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://docs.extend.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.extend.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

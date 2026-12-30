@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-14all
+version: 1.0.0
+name: 14All
+description: Connect TikTok, Instagram, Facebook, YouTube and LinkedIn to Claude. Schedule, post and measure.
+vendor:
+  name: 14All
+  domains:
+  - 14all.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://app.14all.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.14all.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

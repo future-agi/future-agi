@@ -1171,6 +1171,10 @@ export const endpoints = {
       invoices: apiPath("/usage/v2/invoices/"),
       invoiceDetail: (id) =>
         apiPath("/usage/v2/invoices/{invoice_id}/", { invoice_id: id }),
+      invoiceBreakdown: (id) =>
+        apiPath("/usage/v2/invoices/{invoice_id}/breakdown/", {
+          invoice_id: id,
+        }),
       notifications: apiPath("/usage/v2/notifications/"),
       budgets: apiPath("/usage/v2/budgets/"),
       budgetDetail: (id) =>

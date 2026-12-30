@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dial
+version: 1.0.0
+name: Dial
+description: 'Real phone numbers for AI agents: SMS, iMessage, WhatsApp, AI voice calls, and inbound events.'
+vendor:
+  name: Dial
+  domains:
+  - getdial.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://docs.getdial.ai/integrations/tools/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.getdial.ai/integrations/tools/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

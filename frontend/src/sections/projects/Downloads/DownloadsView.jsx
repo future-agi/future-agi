@@ -17,9 +17,24 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import {
+  actionErrorMessage,
+  errorStatus,
+} from "src/sections/projects/requestErrors";
 import axios, { endpoints } from "src/utils/axios";
 
 const POLL_INTERVAL_MS = 5000;
+
+const LIST_FAILED = "Could not load your exports. Try again in a moment.";
+const PROJECT_NOT_FOUND =
+  "This project does not exist, or you do not have access to it.";
+const LINK_FAILED = "Could not get the download link. Try again in a moment.";
+const EXPORT_NOT_FOUND =
+  "This export is no longer available. Start a new export to download these rows.";
+const FILE_UNAVAILABLE =
+  "The file for this export has expired or is not available. Start a new export to download these rows.";
+const EXPORT_FAILED =
+  "The export could not be completed. Start a new export to try again.";
 
 const ROW_TYPE_LABELS = {
   traces: "Traces",
@@ -82,8 +97,8 @@ export default function DownloadsView() {
         setRefreshing(true);
       } else {
         setLoading(true);
+        setError("");
       }
-      setError("");
 
       try {
         const res = await axios.get(endpoints.project.createBulkExport, {
@@ -93,12 +108,19 @@ export default function DownloadsView() {
         if (controller.signal.aborted) return;
         const list = Array.isArray(res?.data?.jobs) ? res.data.jobs : [];
         setJobs(list);
+        setError("");
       } catch (err) {
         if (controller.signal.aborted || err?.name === "CanceledError") return;
+        if (errorStatus(err) === 404) {
+          setJobs([]);
+          setError(PROJECT_NOT_FOUND);
+          return;
+        }
         setError(
-          err?.response?.data?.message ||
-            err?.message ||
-            "Could not load project exports.",
+          actionErrorMessage(err, {
+            fallback: LIST_FAILED,
+            retry: LIST_FAILED,
+          }),
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -129,30 +151,37 @@ export default function DownloadsView() {
     return () => clearInterval(timer);
   }, [hasActiveJobs, loadJobs]);
 
-  const handleDownload = useCallback(async (jobId) => {
-    setDownloadingId(jobId);
-    setDownloadError("");
-    try {
-      const res = await axios.get(endpoints.project.bulkExportStatus(jobId));
-      const url = res?.data?.download_url;
-      if (!url) {
+  const handleDownload = useCallback(
+    async (jobId) => {
+      setDownloadingId(jobId);
+      setDownloadError("");
+      try {
+        const res = await axios.get(endpoints.project.bulkExportStatus(jobId));
+        const url = res?.data?.download_url;
+        if (!url) {
+          setDownloadError(res?.data?.error || FILE_UNAVAILABLE);
+          return;
+        }
+        triggerDownload(url);
+      } catch (err) {
+        if (errorStatus(err) === 404) {
+          setDownloadError(EXPORT_NOT_FOUND);
+          // The list no longer has this export either.
+          loadJobs({ background: true });
+          return;
+        }
         setDownloadError(
-          res?.data?.error ||
-            "Download link is not available for this export.",
+          actionErrorMessage(err, {
+            fallback: LINK_FAILED,
+            retry: LINK_FAILED,
+          }),
         );
-        return;
+      } finally {
+        setDownloadingId(null);
       }
-      triggerDownload(url);
-    } catch (err) {
-      setDownloadError(
-        err?.response?.data?.message ||
-          err?.message ||
-          "Could not fetch download link.",
-      );
-    } finally {
-      setDownloadingId(null);
-    }
-  }, []);
+    },
+    [loadJobs],
+  );
 
   return (
     <Box sx={{ p: 3, height: "100%", overflow: "auto" }}>
@@ -168,8 +197,8 @@ export default function DownloadsView() {
               Downloads
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Background exports started for this project. Completed exports
-              also send a notification email.
+              Background exports you started for this project. You get an email
+              when an export is ready or fails while running.
             </Typography>
           </Box>
           <Button
@@ -225,7 +254,7 @@ export default function DownloadsView() {
               </Typography>
             </Stack>
           </Paper>
-        ) : jobs.length === 0 ? (
+        ) : jobs.length === 0 && error ? null : jobs.length === 0 ? (
           <Paper variant="outlined" sx={{ p: 6, textAlign: "center" }}>
             <Stack spacing={1} alignItems="center">
               <Iconify
@@ -284,13 +313,13 @@ export default function DownloadsView() {
                             color={meta.color}
                             variant="outlined"
                           />
-                          {job.status === "failed" && job.error && (
+                          {job.status === "failed" && (
                             <Typography
                               variant="caption"
                               color="error.main"
                               sx={{ maxWidth: 320 }}
                             >
-                              {job.error}
+                              {job.error || EXPORT_FAILED}
                             </Typography>
                           )}
                         </Stack>

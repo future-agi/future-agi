@@ -1,4 +1,4 @@
-"""Tests for shadow webhook runtime secret lookup and uniform error responses."""
+"""Tests for shadow webhook runtime secret lookup and its error responses."""
 
 from unittest.mock import patch
 
@@ -32,7 +32,7 @@ def test_shadow_webhook_reads_secret_from_env_at_runtime(monkeypatch):
         format="json",
         HTTP_X_WEBHOOK_SECRET="runtime-secret-v1",
     )
-    assert stale.status_code == status.HTTP_400_BAD_REQUEST, stale.content
+    assert stale.status_code == status.HTTP_401_UNAUTHORIZED, stale.content
 
     rotated = client.post(
         SHADOW_WEBHOOK_URL,
@@ -54,7 +54,7 @@ def test_shadow_webhook_reads_secret_from_django_settings_at_runtime(monkeypatch
             format="json",
             HTTP_X_WEBHOOK_SECRET="env-secret",
         )
-        assert from_env.status_code == status.HTTP_400_BAD_REQUEST, from_env.content
+        assert from_env.status_code == status.HTTP_401_UNAUTHORIZED, from_env.content
 
         from_settings = client.post(
             SHADOW_WEBHOOK_URL,
@@ -65,9 +65,10 @@ def test_shadow_webhook_reads_secret_from_django_settings_at_runtime(monkeypatch
         assert from_settings.status_code == status.HTTP_200_OK, from_settings.content
 
 
-def test_shadow_webhook_unconfigured_and_invalid_secret_match(monkeypatch):
+def test_shadow_webhook_tells_unconfigured_from_invalid_secret(monkeypatch):
     client = APIClient()
     monkeypatch.delenv("AGENTCC_WEBHOOK_SECRET", raising=False)
+    monkeypatch.delenv("AGENTCC_WEBHOOK_SECRET_FILE", raising=False)
 
     with override_settings(AGENTCC_WEBHOOK_SECRET=None):
         unconfigured = client.post(
@@ -85,11 +86,16 @@ def test_shadow_webhook_unconfigured_and_invalid_secret_match(monkeypatch):
             format="json",
             HTTP_X_WEBHOOK_SECRET="wrong-value",
         )
+        missing = client.post(SHADOW_WEBHOOK_URL, {"results": []}, format="json")
 
-    assert unconfigured.status_code == status.HTTP_400_BAD_REQUEST
-    assert invalid.status_code == status.HTTP_400_BAD_REQUEST
-    assert unconfigured.json() == invalid.json()
-    assert "Invalid webhook secret" in unconfigured.content.decode()
+    assert unconfigured.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert unconfigured.json()["code"] == "webhook_not_configured"
+    assert unconfigured.json()["type"] == "service_unavailable"
+    assert invalid.status_code == status.HTTP_401_UNAUTHORIZED
+    assert invalid.json()["code"] == "invalid_webhook_secret"
+    assert invalid.json()["type"] == "authentication_error"
+    assert missing.status_code == status.HTTP_401_UNAUTHORIZED
+    assert missing.json() == invalid.json()
 
 
 def test_shadow_webhook_module_override_empty_rejects_even_with_env_set(monkeypatch):
@@ -104,5 +110,5 @@ def test_shadow_webhook_module_override_empty_rejects_even_with_env_set(monkeypa
             HTTP_X_WEBHOOK_SECRET="env-secret",
         )
 
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Invalid webhook secret" in resp.content.decode()
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert resp.json()["code"] == "webhook_not_configured"

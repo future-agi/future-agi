@@ -81,22 +81,35 @@ import {
   effectiveTier,
   filterApps,
   groupCatalogVariants,
+  hasTriggers,
+  isInstantApp,
+  isOneClickApp,
   confirmedAppCount,
+  sortCatalogApps,
   suggestAppName,
   summarizeCatalogVariantCounts,
   totalCatalogTools,
 } from "./catalog-model";
+import { enqueueSnackbar } from "notistack";
 import AppDetailDrawer from "./components/AppDetailDrawer";
+import BrandedRedirectOverlay from "./components/BrandedRedirectOverlay";
+import CatalogFilterRail from "./components/CatalogFilterRail";
 import DiscardConnectorDraft from "./components/DiscardConnectorDraft";
 import IntegrationsFilterBar from "./components/IntegrationsFilterBar";
 import ConnectorsOffLine from "./components/ConnectorsOffLine";
 import IntegrationsGrid from "./components/IntegrationsGrid";
 import MyConnections from "./components/MyConnections";
 import PopularConnectorsStrip, {
+  InstantConnectorsStrip,
   MarketplaceMetricsStrip,
 } from "./components/PopularConnectorsStrip";
 import RemovalHoldNotice from "./components/RemovalHoldNotice";
+import StartFromTaskStrip from "./components/StartFromTaskStrip";
+import UniversalMcpHeroBanner from "./components/UniversalMcpHeroBanner";
 import UniversalMcpModal from "./components/UniversalMcpModal";
+import { matchesTaskIntent, rankForTaskIntent } from "./task-intents";
+import { useQuickConnect } from "./hooks/useQuickConnect";
+import { notify } from "./notify";
 
 const ToolRouterDrawer = lazy(() => import("./components/ToolRouterDrawer"));
 import {
@@ -527,6 +540,11 @@ export default function IntegrationsSection() {
   const [universalMcpOpen, setUniversalMcpOpen] = useState(false);
   const [moreAnchorEl, setMoreAnchorEl] = useState(null);
   const [scopeFilter, setScopeFilter] = useState("all");
+  const [activeIntent, setActiveIntent] = useState(null);
+  const [oneClickOnly, setOneClickOnly] = useState(false);
+  const [instantOnly, setInstantOnly] = useState(false);
+  const [triggersOnly, setTriggersOnly] = useState(false);
+  const [sortMode, setSortMode] = useState(null);
   const [layout, setLayout] = useState(() => {
     try {
       const saved = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
@@ -1147,11 +1165,16 @@ export default function IntegrationsSection() {
     }
     return byServer;
   }, [data, holds]);
-  const isAppHeld = (app) =>
-    heldAppIds.has(app.id) ||
-    Boolean(app.variantIds?.some((id) => heldAppIds.has(id)));
-  const confirmed = (app) =>
-    !isAppHeld(app) && readinessByApp.get(app.id)?.confirmed === true;
+  const isAppHeld = useCallback(
+    (app) =>
+      heldAppIds.has(app.id) ||
+      Boolean(app.variantIds?.some((id) => heldAppIds.has(id))),
+    [heldAppIds],
+  );
+  const confirmed = useCallback(
+    (app) => !isAppHeld(app) && readinessByApp.get(app.id)?.confirmed === true,
+    [isAppHeld, readinessByApp],
+  );
   const hasUncheckedSaved = apps.some(
     (app) =>
       !heldAppIds.has(app.id) &&
@@ -1325,6 +1348,23 @@ export default function IntegrationsSection() {
     }
   }
 
+  const hasNativeCatalog = useMemo(
+    () =>
+      apps.some((app) => {
+        const provider = currentProvider(app);
+        return (
+          app.one_click === true ||
+          Boolean(app.one_click_mode) ||
+          app.instant === true ||
+          provider?.kind === "rest_openapi" ||
+          (provider?.kind === "vendor_mcp" &&
+            typeof provider?.catalog_ref === "string" &&
+            /@2026\.12\./.test(provider.catalog_ref))
+        );
+      }),
+    [apps],
+  );
+
   // A sign-in's callback page returns here with ?app=<id>&signin=<reason>:
   // read the catalog and the person's accounts again, say what happened once
   // and spend the reason, so a reload does not say it again.
@@ -1358,6 +1398,22 @@ export default function IntegrationsSection() {
     if (outcome && consumedReturn.current !== location.key) {
       consumedReturn.current = location.key;
       const notice = outcome.notice;
+      if (
+        outcome.reason === "saved" &&
+        linkedId &&
+        hasNativeCatalog &&
+        !heldAppIds.has(linkedId)
+      ) {
+        enqueueSnackbar(
+          notice?.message || `${openApp?.name || linkedId} connected.`,
+          { variant: "success" },
+        );
+        refreshConnectorState().catch(() => {});
+        navigate(paths.dashboard.gateway.connectorDetail(linkedId), {
+          replace: true,
+        });
+        return;
+      }
       if (notice && !heldAppIds.has(linkedId)) {
         const checking = Boolean(
           openApp && notice.message === SIGN_IN_STORAGE_UNCHECKED,
@@ -1381,10 +1437,12 @@ export default function IntegrationsSection() {
     replaceSearch(next);
   }, [
     catalog,
+    hasNativeCatalog,
     heldAppIds,
     linkedId,
     isLoading,
     location.key,
+    navigate,
     oauthSignInReleased,
     openApp,
     returnScope,
@@ -1510,6 +1568,10 @@ export default function IntegrationsSection() {
 
   const clearFilters = () => {
     setScopeFilter("all");
+    setActiveIntent(null);
+    setOneClickOnly(false);
+    setInstantOnly(false);
+    setTriggersOnly(false);
     setFilters({ ...INITIAL_FACETS, view: filters.view });
   };
   const close = () => {
@@ -1543,7 +1605,21 @@ export default function IntegrationsSection() {
     next.set(APP_PARAM, app.id);
     replaceSearch(next);
   };
-  const open = (app) =>
+  const [requiresInputByApp, setRequiresInputByApp] = useState(() => new Map());
+  useEffect(() => {
+    setRequiresInputByApp((prev) => (prev.size ? new Map() : prev));
+  }, [orgId, gatewayId]);
+  const clearQuickConnectInput = useCallback((appId) => {
+    setRequiresInputByApp((prev) => {
+      if (!appId || !prev.has(appId)) return prev;
+      const next = new Map(prev);
+      next.delete(appId);
+      return next;
+    });
+  }, []);
+
+  const openDrawerRef = useRef(null);
+  const openDrawer = (app) =>
     requestNavigation(() => {
       if (hasApp) {
         switchApp(app);
@@ -1565,37 +1641,206 @@ export default function IntegrationsSection() {
         { state: { [ORIGIN]: position } },
       );
     });
+  openDrawerRef.current = openDrawer;
+
+  const {
+    quickConnect,
+    connectingAppId,
+    redirectingApp,
+    dismissRedirectOverlay,
+    recentlyConnected,
+    clearRecentlyConnected,
+    pruneConfirmedConnections,
+  } = useQuickConnect(gatewayId, {
+    onConnected: ({ app, result }) => {
+      clearQuickConnectInput(app.id);
+      const message =
+        result?.gateway_synced === false
+          ? `${app.name}: Saved, waiting for gateway.`
+          : result?.gateway_warning
+            ? `${app.name} connected. ${result.gateway_warning}`
+            : `${app.name} connected and ready.`;
+      if (hasNativeCatalog) {
+        enqueueSnackbar(message, { variant: "success" });
+        navigate(paths.dashboard.gateway.connectorDetail(app.id));
+        return;
+      }
+      if (hasApp) {
+        notify(message, { variant: "success", kind: "connected" });
+      } else {
+        enqueueSnackbar(message, {
+          variant: "success",
+          action: () => (
+            <Button
+              size="small"
+              color="inherit"
+              data-testid={`toast-try-tool-${app.id}`}
+              onClick={() => openDrawerRef.current?.(app)}
+            >
+              Try a tool
+            </Button>
+          ),
+        });
+      }
+    },
+    onRequiresInput: ({ app, result }) => {
+      if (result) {
+        setRequiresInputByApp((prev) => {
+          const next = new Map(prev);
+          next.set(app.id, result);
+          return next;
+        });
+      }
+      openDrawerRef.current?.(app);
+    },
+    onError: ({ message }) => {
+      notify(message, { variant: "error" });
+    },
+  });
+  const recentlyConnectedIds = useMemo(
+    () => new Set(recentlyConnected.keys()),
+    [recentlyConnected],
+  );
+
+  // Prune optimistic `recentlyConnected` once catalog refetch confirms the
+  // connection (or removal begins), preventing stale banners and double counts.
+  const confirmedAppIdSet = useMemo(() => {
+    const set = new Set();
+    for (const app of apps) {
+      if (confirmed(app) || isAppHeld(app)) {
+        set.add(app.id);
+      }
+    }
+    return set;
+  }, [apps, confirmed, isAppHeld]);
+  useEffect(() => {
+    pruneConfirmedConnections(confirmedAppIdSet);
+  }, [confirmedAppIdSet, pruneConfirmedConnections]);
+
+  const unconfirmedRecentCount = useMemo(() => {
+    let extra = 0;
+    for (const id of recentlyConnectedIds) {
+      if (!confirmedAppIdSet.has(id)) extra += 1;
+    }
+    return extra;
+  }, [confirmedAppIdSet, recentlyConnectedIds]);
+
+  const open = (app) => {
+    const goManaged =
+      hasNativeCatalog &&
+      !isAppHeld(app) &&
+      (confirmed(app) ||
+        recentlyConnectedIds.has(app.id) ||
+        isAppConnected(app, readinessByApp));
+    if (goManaged) {
+      requestNavigation(() =>
+        navigate(paths.dashboard.gateway.connectorDetail(app.id)),
+      );
+      return;
+    }
+    openDrawer(app);
+  };
+  const handleTryTool = useCallback(
+    (app) => {
+      if (hasNativeCatalog && !isAppHeld(app)) {
+        requestNavigation(() =>
+          navigate(paths.dashboard.gateway.connectorDetail(app.id)),
+        );
+        return;
+      }
+      openDrawerRef.current?.(app);
+    },
+    [hasNativeCatalog, isAppHeld, navigate, requestNavigation],
+  );
 
   const hasQuery = Boolean(filters.search.trim());
   const hasFacets = Boolean(
-    filters.category || filters.auth || filters.availability,
+    filters.category ||
+      filters.auth ||
+      filters.availability ||
+      activeIntent ||
+      oneClickOnly ||
+      instantOnly ||
+      triggersOnly ||
+      scopeFilter !== "all",
   );
   const showFilters = !isLoading && !failed && apps.length > 0;
   const isCatalogComplete = Boolean(
     catalogComplete && data?._partial !== true && !catalogLoadingMore,
   );
+  const effectiveSort = sortMode ?? (hasNativeCatalog ? "popular" : "az");
+
+  const {
+    categoryCounts,
+    oneClickCount,
+    instantCount,
+    triggersCount,
+  } = useMemo(() => {
+    const catMap = new Map();
+    let oneClick = 0;
+    let instant = 0;
+    let triggers = 0;
+    for (const app of scoped) {
+      if (isOneClickApp(app)) oneClick += 1;
+      if (isInstantApp(app)) instant += 1;
+      if (hasTriggers(app)) triggers += 1;
+      const seenCats = new Set();
+      for (const cid of categoryIds(app)) {
+        if (!seenCats.has(cid)) {
+          seenCats.add(cid);
+          catMap.set(cid, (catMap.get(cid) || 0) + 1);
+        }
+      }
+    }
+    return {
+      categoryCounts: catMap,
+      oneClickCount: oneClick,
+      instantCount: instant,
+      triggersCount: triggers,
+    };
+  }, [scoped]);
+
+  const filteredVisible = useMemo(() => {
+    let list = visible;
+    if (activeIntent) {
+      list = rankForTaskIntent(
+        list.filter((app) => matchesTaskIntent(app, activeIntent)),
+        activeIntent,
+      );
+    }
+    if (oneClickOnly) {
+      list = list.filter((app) => isOneClickApp(app));
+    }
+    if (instantOnly) {
+      list = list.filter((app) => isInstantApp(app));
+    }
+    if (triggersOnly) {
+      list = list.filter((app) => hasTriggers(app));
+    }
+    if (!hasQuery && !activeIntent) {
+      list = sortCatalogApps(list, effectiveSort, {
+        confirmed: (app) => confirmed(app) || recentlyConnectedIds.has(app.id),
+      });
+    }
+    return list;
+  }, [
+    visible,
+    activeIntent,
+    oneClickOnly,
+    instantOnly,
+    triggersOnly,
+    hasQuery,
+    effectiveSort,
+    confirmed,
+    recentlyConnectedIds,
+  ]);
+
   const countText = appCountText({
     total: apps.length,
-    shown: visible.length,
+    shown: filteredVisible.length,
     filtered: hasQuery || hasFacets || filters.view !== "all",
     complete: isCatalogComplete,
   });
-  // One shared tier claim only when every shown row is explicitly unreviewed
-  // and no native catalog connectors (rest_openapi or current-release vendor
-  // MCP) are present in the catalog.
-  const hasNativeCatalog = useMemo(
-    () =>
-      apps.some((app) => {
-        const provider = currentProvider(app);
-        return (
-          provider?.kind === "rest_openapi" ||
-          (provider?.kind === "vendor_mcp" &&
-            typeof provider?.catalog_ref === "string" &&
-            /@2026\.12\./.test(provider.catalog_ref))
-        );
-      }),
-    [apps],
-  );
   const totalTools = useMemo(() => totalCatalogTools(apps), [apps]);
   const catalogCounts = useMemo(
     () => (showFilters ? summarizeCatalogVariantCounts(apps) : null),
@@ -1603,8 +1848,8 @@ export default function IntegrationsSection() {
   );
   const tierShared =
     !hasNativeCatalog &&
-    visible.length > 1 &&
-    visible.every((app) => effectiveTier(currentProvider(app)) === "listed");
+    filteredVisible.length > 1 &&
+    filteredVisible.every((app) => effectiveTier(currentProvider(app)) === "listed");
   const connectedEmpty = filters.view === "connected" && connectedCount === 0;
   const needsSignInEmpty =
     filters.view === "needs-sign-in" && needsSignInCount === 0;
@@ -1618,7 +1863,14 @@ export default function IntegrationsSection() {
     !needsSignInEmpty &&
     !serverSearching &&
     apps.length > 0 &&
-    visible.length === 0;
+    filteredVisible.length === 0;
+  const showSidebarRail = showFilters && hasNativeCatalog && layout === "grid";
+  const showDiscoveryStrips =
+    showFilters &&
+    hasNativeCatalog &&
+    filters.view === "all" &&
+    !hasQuery &&
+    !hasFacets;
   const addressProblem =
     canonical &&
     hasApp &&
@@ -1634,12 +1886,15 @@ export default function IntegrationsSection() {
           : null);
   const showCustom = canEdit && showFilters && !noMatch;
   const offerHandoff =
-    !canEdit && catalogConnect && connectorsOff && visible.length > 0;
+    !canEdit && catalogConnect && connectorsOff && filteredVisible.length > 0;
 
   // A previous visit's persisted hold cannot say the switch is "still" on.
   const [removalScope, setRemovalScope] = useState(null);
   const currentRemovalScope = JSON.stringify([orgId, gatewayId, viewerId]);
-  const reportRemoval = () => setRemovalScope(currentRemovalScope);
+  const reportRemoval = () => {
+    if (openApp?.id) clearRecentlyConnected(openApp.id);
+    setRemovalScope(currentRemovalScope);
+  };
   const switchCopy =
     mcpSwitch.state === "on"
       ? removalScope === currentRemovalScope
@@ -1818,7 +2073,7 @@ export default function IntegrationsSection() {
         </>
       );
     }
-  } else if (serverSearching && visible.length === 0) {
+  } else if (serverSearching && filteredVisible.length === 0) {
     body = (
       <Box sx={{ minHeight: 160 }}>
         <ContentSkeleton
@@ -1907,7 +2162,7 @@ export default function IntegrationsSection() {
     body = (
       <IntegrationsGrid
         removalHeld={heldAppIds}
-        apps={visible}
+        apps={filteredVisible}
         readinessByApp={readinessByApp}
         canConnect={canEdit && catalogConnect}
         canCustomServer={canEdit}
@@ -1927,8 +2182,13 @@ export default function IntegrationsSection() {
         tierShared={tierShared}
         layout={layout}
         readyLabel={hasNativeCatalog}
+        preserveOrder={hasNativeCatalog && effectiveSort !== "az"}
         onOpen={open}
         onOpenUsage={openConnectorUsage}
+        onQuickConnect={canEdit && catalogConnect ? quickConnect : undefined}
+        onTryTool={handleTryTool}
+        connectingAppId={connectingAppId}
+        recentlyConnectedIds={recentlyConnectedIds}
       />
     );
   }
@@ -2157,6 +2417,24 @@ export default function IntegrationsSection() {
                 </Alert>
               )}
 
+              {/* Hero Universal MCP Connect Banner */}
+              {showFilters &&
+                hasNativeCatalog &&
+                !connectorsOff &&
+                !mcpOff &&
+                !hostedSurfaceClosed && (
+                  <UniversalMcpHeroBanner
+                    baseUrl={snippetBase}
+                    connectedCount={connectedCount + unconfirmedRecentCount}
+                    totalTools={
+                      connectedSummary.personalTools +
+                      connectedSummary.workspaceTools
+                    }
+                    clientOAuthEnabled={universalMcpClientOAuth}
+                    onOpenModal={() => setUniversalMcpOpen(true)}
+                  />
+                )}
+
               {showFilters && (
                 <IntegrationsFilterBar
                   containerRef={filterBarRef}
@@ -2184,15 +2462,116 @@ export default function IntegrationsSection() {
                     personal: connectedSummary.personalCount,
                     workspace: connectedSummary.workspaceCount,
                   }}
+                  hideCategoryRow={showSidebarRail}
+                  sortMode={hasNativeCatalog ? effectiveSort : undefined}
+                  onSortChange={hasNativeCatalog ? setSortMode : undefined}
+                  onAddCustomMcp={
+                    showCustom && hasNativeCatalog
+                      ? () => navigate(CUSTOM_SERVER_HREF)
+                      : undefined
+                  }
                   countAnnouncement={
                     noMatch ? "Search results: No apps match." : undefined
                   }
                 />
               )}
 
-              <Box ref={catalogBody} sx={{ display: "contents" }}>
-                {body}
-              </Box>
+              {/* Scalekit-beating Start-from-a-Task Intent Strip */}
+              {showFilters &&
+                hasNativeCatalog &&
+                filters.view === "all" &&
+                !hasQuery && (
+                  <StartFromTaskStrip
+                    apps={scoped}
+                    activeIntent={activeIntent}
+                    onSelectIntent={setActiveIntent}
+                  />
+                )}
+
+              {/* Composio-beating Popular 1-Click + Instant Zero-Key Strips */}
+              {showDiscoveryStrips && (
+                <>
+                  <PopularConnectorsStrip
+                    apps={apps}
+                    readinessByApp={readinessByApp}
+                    recentlyConnectedIds={recentlyConnectedIds}
+                    canConnect={canEdit && catalogConnect}
+                    switchState={mcpSwitch.state}
+                    connectingAppId={connectingAppId}
+                    onOpen={open}
+                    onQuickConnect={
+                      canEdit && catalogConnect ? quickConnect : undefined
+                    }
+                    onTryTool={handleTryTool}
+                  />
+                  <InstantConnectorsStrip
+                    apps={apps}
+                    readinessByApp={readinessByApp}
+                    recentlyConnectedIds={recentlyConnectedIds}
+                    canConnect={canEdit && catalogConnect}
+                    switchState={mcpSwitch.state}
+                    connectingAppId={connectingAppId}
+                    onOpen={open}
+                    onQuickConnect={
+                      canEdit && catalogConnect ? quickConnect : undefined
+                    }
+                    onTryTool={handleTryTool}
+                    onViewAll={() => {
+                      setInstantOnly(true);
+                      setActiveIntent(null);
+                    }}
+                  />
+                </>
+              )}
+
+              {/* Catalog Workspace: Left Category/Capability Filter Rail + Grid */}
+              {showSidebarRail ? (
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", lg: "row" },
+                    alignItems: "flex-start",
+                    gap: 2,
+                    minWidth: 0,
+                  }}
+                >
+                  <CatalogFilterRail
+                    categories={categories}
+                    categoryCounts={categoryCounts}
+                    totalCount={scoped.length}
+                    selectedCategory={filters.category}
+                    onSelectCategory={(category) =>
+                      changeFilters({ ...filters, category })
+                    }
+                    oneClickOnly={oneClickOnly}
+                    onToggleOneClick={setOneClickOnly}
+                    oneClickCount={oneClickCount}
+                    instantOnly={instantOnly}
+                    onToggleInstant={setInstantOnly}
+                    instantCount={instantCount}
+                    triggersOnly={triggersOnly}
+                    onToggleTriggers={setTriggersOnly}
+                    triggersCount={triggersCount}
+                    scopeFilter={scopeFilter}
+                    onScopeFilterChange={setScopeFilter}
+                    scopeCounts={{
+                      all: connectedSummary.all,
+                      personal: connectedSummary.personalCount,
+                      workspace: connectedSummary.workspaceCount,
+                    }}
+                  />
+                  <Box
+                    ref={catalogBody}
+                    sx={{ flex: 1, minWidth: 0, width: "100%" }}
+                  >
+                    {body}
+                  </Box>
+                </Box>
+              ) : (
+                <Box ref={catalogBody} sx={{ display: "contents" }}>
+                  {body}
+                </Box>
+              )}
 
               {!failed && !isLoading && !mcpOff && upstreamOAuth && (
                 <MyConnections
@@ -2231,17 +2610,6 @@ export default function IntegrationsSection() {
                   isComplete={isCatalogComplete}
                 />
               )}
-              {showFilters &&
-                hasNativeCatalog &&
-                filters.view === "all" &&
-                !hasQuery &&
-                !hasFacets && (
-                  <PopularConnectorsStrip
-                    apps={apps}
-                    readinessByApp={readinessByApp}
-                    onOpen={open}
-                  />
-                )}
             </>
           )}
         </>
@@ -2334,6 +2702,24 @@ export default function IntegrationsSection() {
           onOpenUsage={(app) =>
             requestNavigation(() => openConnectorUsage(app))
           }
+          onQuickConnect={canEdit && catalogConnect ? quickConnect : undefined}
+          connectingAppId={connectingAppId}
+          recentlyConnectedIds={recentlyConnectedIds}
+          recentlyConnectedEntry={
+            openApp ? recentlyConnected.get(openApp.id) || null : null
+          }
+          onClearRecentlyConnected={clearRecentlyConnected}
+          quickConnectInput={
+            openApp ? requiresInputByApp.get(openApp.id) || null : null
+          }
+          onClearQuickConnectInput={clearQuickConnectInput}
+        />
+      )}
+      {redirectingApp && (
+        <BrandedRedirectOverlay
+          app={redirectingApp.app}
+          authorizeUrl={redirectingApp.authorizeUrl}
+          onCancel={dismissRedirectOverlay}
         />
       )}
       <DiscardConnectorDraft

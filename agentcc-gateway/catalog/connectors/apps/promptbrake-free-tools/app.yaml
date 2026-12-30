@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: promptbrake-free-tools
+version: 1.0.0
+name: PromptBrake Free Tools
+description: 'Free AI test helpers: injection inputs, OWASP mapping, release plans, response and tool-call packs.'
+vendor:
+  name: PromptBrake Free Tools
+  domains:
+  - promptbrake.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://promptbrake.com/free-tools
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://promptbrake.com/free-tools
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

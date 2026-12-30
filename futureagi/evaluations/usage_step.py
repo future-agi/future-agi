@@ -115,6 +115,17 @@ def scheduled_activity() -> tuple[str, str] | None:
     return (run, activity_id) if activity_id else None
 
 
+def activity_step(
+    scheduled: tuple[str, str] | None, step: str, *work: object
+) -> UsageStep | None:
+    """One piece of work in a scheduled activity, as the step of usage that others
+    report for it, such as the children of a composite evaluation. ``step`` and
+    ``work`` are those of ``activity_event_id``."""
+    if scheduled is None or any(part is None for part in work):
+        return None
+    return {"evaluated": work, "run": scheduled, "evaluator": step}
+
+
 def activity_event_id(
     scheduled: tuple[str, str] | None, step: str, *work: object
 ) -> str | None:
@@ -126,9 +137,7 @@ def activity_event_id(
     is billed once. None when the activity or a part of ``work`` is unknown; the
     event then gets a fresh id, as an event without a known origin always does.
     """
-    if scheduled is None or any(part is None for part in work):
-        return None
-    return step_event_id({"evaluated": work, "run": scheduled, "evaluator": step})
+    return step_event_id(activity_step(scheduled, step, *work))
 
 
 def usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: duang
+version: 1.0.0
+name: Duang
+description: Pay-per-call live data APIs across 51 platforms & metered zero-key team vault via 4 MCP meta-tools.
+vendor:
+  name: Duang
+  domains:
+  - duang.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://duang.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://duang.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

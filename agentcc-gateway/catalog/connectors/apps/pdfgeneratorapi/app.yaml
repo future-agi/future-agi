@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdfgeneratorapi
+version: 1.0.0
+name: PDF Generator API
+description: Generate PDFs from templates and manage templates, forms and workspaces in PDF Generator API.
+vendor:
+  name: PDF Generator API
+  domains:
+  - pdfgeneratorapi.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://pdfgeneratorapi.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdfgeneratorapi.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

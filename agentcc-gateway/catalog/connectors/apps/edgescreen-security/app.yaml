@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: edgescreen-security
+version: 1.0.0
+name: ASO Studio EdgeScreen MCP & x402 Security Server
+description: MCP manifest guard, secret scan, npm/PyPI risk, OFAC screening, and OpenAPI audit over HTTP.
+vendor:
+  name: ASO Studio EdgeScreen MCP & x402 Security Server
+  domains:
+  - asostudio.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://asostudio.dev/mcp-security/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://asostudio.dev/mcp-security/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

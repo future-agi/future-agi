@@ -41,6 +41,7 @@ def test_a_pattern_that_does_not_compile_says_why(case):
 
 
 GOOD, REPEATS = "night", r"(?:\w{1,100}\s){50}"
+FAILS_CALLS = "fails every tool call that it validates"
 
 
 @pytest.mark.parametrize("bad", [r"\p{Khitan_Small_Script}", REPEATS])
@@ -57,12 +58,12 @@ GOOD, REPEATS = "night", r"(?:\w{1,100}\s){50}"
             False,
             True,
         ),
-        # The check of tool calls has patterns and limits of its own, on a key as well.
-        ("mcp-security", {"custom_patterns": []}, "the rest works", False, False),
+        # The check of tool calls runs and fails them, also with a good one beside it.
+        ("mcp-security", {"custom_patterns": []}, FAILS_CALLS, False, False),
         (
             "tools",
             {"provider": "mcp_security", "custom_patterns": [GOOD]},
-            "the rest works",
+            FAILS_CALLS,
             False,
             False,
         ),
@@ -87,7 +88,11 @@ def test_the_tool_guards_patterns_may_be_one_text():
     config = {"custom_patterns": r"night, \p{Tai_Le},"}
     section = {"checks": [{"name": "mcp-security", "enabled": True, "config": config}]}
     (says,) = guardrail_notes(section)
-    assert "custom_patterns[1] cannot run: pattern names the script Tai_Le" in says
+    assert says.startswith(
+        "Check 'mcp-security' fails every tool call that it validates: "
+        "custom_patterns[1] cannot run: pattern names the script Tai_Le"
+    )
+    assert guardrail_notes(section, on_a_key=True) == [says]
 
 
 @pytest.mark.parametrize("part", ["(", "[a", "a{2}", r"\p{Greek}", "[[:alpha:]]", "x|"])

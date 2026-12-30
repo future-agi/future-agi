@@ -530,10 +530,10 @@ def test_the_service_refuses_another_organizations_knowledge_base_without_a_requ
 
 
 @pytest.mark.django_db
-def test_edit_preserves_required_pass_threshold_and_untouched_config_keys(
+def test_edit_preserves_required_and_pass_threshold_and_replaces_other_settings(
     env_client, environment, workspace, no_grading, politeness
 ):
-    """Editing config via PATCH keeps requirement settings and untouched keys."""
+    """Editing config via PATCH keeps the requirement; a setting it leaves out is removed."""
     from simulate.services.harness_eval_suggestions import (
         eval_requirement,
         set_eval_requirement,
@@ -541,7 +541,7 @@ def test_edit_preserves_required_pass_threshold_and_untouched_config_keys(
 
     politeness.config = {
         "params": {"min_words": 2, "max_words": 8},
-        "custom_flag": "keep-me",
+        "few_shot_examples": ["an example"],
         "run_config": {"model": "turing_large", "agent_mode": "fast"},
     }
     politeness.save(update_fields=["config"])
@@ -570,10 +570,9 @@ def test_edit_preserves_required_pass_threshold_and_untouched_config_keys(
     politeness.refresh_from_db()
     assert politeness.config["required"] is True
     assert politeness.config["pass_threshold"] == 0.8
-    assert politeness.config["custom_flag"] == "keep-me"
+    assert "few_shot_examples" not in politeness.config
     assert politeness.config["params"] == {"min_words": 3, "max_words": 10}
-    assert politeness.config["run_config"]["model"] == "gpt-4o-mini"
-    assert politeness.config["run_config"]["agent_mode"] == "fast"
+    assert politeness.config["run_config"] == {"model": "gpt-4o-mini"}
     assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.8}
 
 
@@ -642,6 +641,78 @@ def test_edit_preserves_run_config_pass_threshold_and_allows_explicit_update(
 
 
 @pytest.mark.django_db
+def test_edit_removes_the_judge_settings_it_leaves_out(
+    environment, workspace, politeness
+):
+    from evaluations.engine.instance import choice_score_override
+
+    params = {"min_words": 2, "max_words": 8}
+    pin = {"version_pin": "v1", "pinned_version_id": str(uuid.uuid4())}
+    politeness.config = {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "run_config": {
+            "model": "jev-1",
+            "pass_threshold": 0.8,
+            "model_params": {"temperature": 0.9, "max_tokens": 50},
+            "choices": ["Good", "Bad"],
+            "choice_scores": {"Good": 1.0, "Bad": 0.0},
+            "jev_mapping": {"choice": {"labels": ["Good", "Bad"]}},
+            **pin,
+        },
+    }
+    politeness.save(update_fields=["config"])
+
+    def edit(config):
+        update_eval_config(
+            politeness,
+            {"config": {"params": params, **config}},
+            organization=environment.organization,
+            workspace=workspace,
+        )
+        politeness.refresh_from_db()
+
+    new_scores = {"Good": 0.0, "Bad": 1.0}
+    edit({"choice_scores": new_scores, "run_config": {"model": "gpt-4o"}})
+    kept_run_config = {"model": "gpt-4o", "pass_threshold": 0.8, **pin}
+    assert politeness.config == {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "choice_scores": new_scores,
+        "run_config": kept_run_config,
+    }
+    assert choice_score_override(politeness.config) == new_scores
+
+    edit({})
+    assert politeness.config == {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "run_config": kept_run_config,
+    }
+
+    edit(
+        {
+            "version_pin": None,
+            "run_config": {
+                "model": "gpt-4o",
+                "version_pin": None,
+                "pinned_version_id": None,
+            },
+        }
+    )
+    assert politeness.config["version_pin"] is None
+    assert politeness.config["run_config"] == {
+        "model": "gpt-4o",
+        "pass_threshold": 0.8,
+        "version_pin": None,
+        "pinned_version_id": None,
+    }
+
+
+@pytest.mark.django_db
 def test_switching_the_template_drops_the_old_templates_settings(
     environment, workspace, politeness
 ):
@@ -673,7 +744,7 @@ def test_switching_the_template_drops_the_old_templates_settings(
     )
     assert politeness.config == {
         "params": params,
-        "run_config": {"choice_scores": {"Good": 1.0}, "model": "gpt-4o"},
+        "run_config": {"model": "gpt-4o"},
     }
 
     edit(other, {"run_config": {"model": "gpt-4o"}})

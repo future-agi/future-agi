@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: blaze
+version: 1.0.0
+name: Blaze AI
+description: 'Marketing for small businesses: write, schedule and publish social posts, and see what''s working.'
+vendor:
+  name: Blaze AI
+  domains:
+  - blaze.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.blaze.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.blaze.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

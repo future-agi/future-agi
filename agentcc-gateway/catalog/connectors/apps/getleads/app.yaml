@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getleads
+version: 1.0.0
+name: GetLeads
+description: Search and export 509M+ B2B contacts and 17.8M+ companies with work emails and phones.
+vendor:
+  name: GetLeads
+  domains:
+  - getleads.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.getleads.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.getleads.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

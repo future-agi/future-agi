@@ -1,7 +1,6 @@
 import math
 import sys
 
-import structlog
 from django.db import transaction
 from django.db.models import Avg, Case, Count, Q, When
 from django.db.models.functions import JSONObject, NullIf
@@ -14,12 +13,9 @@ from sdk.serializers.eval_ci_cd import eval_template_scope_q
 from sdk.utils.async_evaluations import _handle_async_eval
 from sdk.utils.cicd_verdict import build_gate_config
 from tfc.middleware.workspace_context import get_current_organization
+from tfc.routers import force_primary
 from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
 from tracer.models.project import Project
-
-logger = structlog.get_logger(__name__)
-
-logger = structlog.get_logger(__name__)
 
 
 def create_evaluations(
@@ -34,80 +30,83 @@ def create_evaluations(
 
     Note: This is now a regular function (not a Celery task). The actual evaluation
     processing is handled by Temporal workflows triggered from _handle_async_eval.
+
+    Raises when the evaluations cannot be created or linked, and when an item
+    yields no evaluations, so the caller can refuse the run.
     """
-    try:
-        evaluation_run = EvaluationRun.no_workspace_objects.select_related(
-            "project", "workspace"
-        ).get(id=evaluation_run_id)
-        organization = Organization.objects.get(id=organization_id)
-        user = User.objects.get(id=user_id)
-        workspace: Workspace | None = (
-            Workspace.no_workspace_objects.get(
-                id=workspace_id,
-                organization_id=organization.id,
-            )
-            if workspace_id is not None
-            else evaluation_run.workspace
+    evaluation_run = EvaluationRun.no_workspace_objects.select_related(
+        "project", "workspace"
+    ).get(id=evaluation_run_id)
+    organization = Organization.objects.get(id=organization_id)
+    user = User.objects.get(id=user_id)
+    workspace: Workspace | None = (
+        Workspace.no_workspace_objects.get(
+            id=workspace_id,
+            organization_id=organization.id,
         )
+        if workspace_id is not None
+        else evaluation_run.workspace
+    )
 
-        all_eval_ids = []
-        with transaction.atomic():
-            for item in eval_data_list:
-                eval_template = item.get("eval_template_obj")
-                if eval_template is None:
-                    template_qs = EvalTemplate.no_workspace_objects.filter(
-                        eval_template_scope_q(organization, workspace)
-                    )
-                    eval_template_id = item.get("eval_template_id")
-                    if eval_template_id is not None:
-                        eval_template = template_qs.get(id=eval_template_id)
-                    else:
-                        eval_template = template_qs.get(name=item["eval_template"])
-
-                # _handle_async_eval now triggers Temporal workflows internally
-                result = _handle_async_eval(
-                    eval_template=eval_template,
-                    inputs=item["inputs"],
-                    model=item.get("model_name"),
-                    user=user,
-                    workspace=workspace,
-                    span_id=None,
-                    custom_eval_name=None,
-                    trace_eval=False,
-                    is_batched=True,
-                    eval_config=item.get("config", {}),
-                    organization=organization,
+    all_eval_ids = []
+    with transaction.atomic():
+        for item in eval_data_list:
+            eval_template = item.get("eval_template_obj")
+            if eval_template is None:
+                template_qs = EvalTemplate.no_workspace_objects.filter(
+                    eval_template_scope_q(organization, workspace)
                 )
+                eval_template_id = item.get("eval_template_id")
+                if eval_template_id is not None:
+                    eval_template = template_qs.get(id=eval_template_id)
+                else:
+                    eval_template = template_qs.get(name=item["eval_template"])
 
-                eval_ids = [
-                    ev.get("eval_id")
-                    for group in result
-                    for ev in group.get("evaluations", [])
-                ]
-                all_eval_ids.extend(eval_ids)
-
-            evaluations_to_link = Evaluation.no_workspace_objects.filter(
-                id__in=all_eval_ids
+            # _handle_async_eval now triggers Temporal workflows internally
+            result = _handle_async_eval(
+                eval_template=eval_template,
+                inputs=item["inputs"],
+                model=item.get("model_name"),
+                user=user,
+                workspace=workspace,
+                span_id=None,
+                custom_eval_name=None,
+                trace_eval=False,
+                is_batched=True,
+                eval_config=item.get("config", {}),
+                organization=organization,
             )
-            evaluation_results = [
-                EvaluationResult(
-                    evaluation_run=evaluation_run,
-                    evaluation=ev,
-                    organization=organization,
-                    workspace=workspace,
-                )
-                for ev in evaluations_to_link
-            ]
-            EvaluationResult.objects.bulk_create(evaluation_results)
 
-    except Exception as e:
-        logger.exception(f"Error in create_evaluations: {e}")
+            eval_ids = [
+                ev.get("eval_id")
+                for group in result
+                for ev in group.get("evaluations", [])
+            ]
+            if not eval_ids:
+                raise ValueError("Each eval_data item must create an evaluation.")
+            all_eval_ids.extend(eval_ids)
+
+        evaluations_to_link = Evaluation.no_workspace_objects.filter(
+            id__in=all_eval_ids
+        )
+        evaluation_results = [
+            EvaluationResult(
+                evaluation_run=evaluation_run,
+                evaluation=ev,
+                organization=organization,
+                workspace=workspace,
+            )
+            for ev in evaluations_to_link
+        ]
+        EvaluationResult.objects.bulk_create(evaluation_results)
 
 
 def create_evaluation_run(validated_data, user):
     """
-    Synchronously creates an EvaluationRun and dispatches an async task
-    to create the associated evaluations and results.
+    Synchronously creates an EvaluationRun with its evaluations and results.
+
+    The run and its rows are stored together or not at all. Workflows start once
+    they are committed, and an error reaches the caller with nothing stored.
     """
     project = validated_data["project"]
     version = validated_data["version"]
@@ -122,14 +121,6 @@ def create_evaluation_run(validated_data, user):
     workspace = validated_data.get("workspace")
     if workspace is None:
         workspace = project.workspace
-
-    evaluation_run = EvaluationRun.objects.create(
-        project=project,
-        version=version,
-        organization=_org,
-        workspace=workspace,
-        eval_data=build_gate_config(validated_data),
-    )
 
     eval_data_for_task = [
         {
@@ -147,14 +138,24 @@ def create_evaluation_run(validated_data, user):
         for item in eval_data_list
     ]
 
-    # Call directly (Temporal workflows are started internally by _handle_async_eval)
-    create_evaluations(
-        evaluation_run_id=str(evaluation_run.id),
-        organization_id=str(_org.id),
-        user_id=str(user.id),
-        eval_data_list=eval_data_for_task,
-        workspace_id=str(workspace.id) if workspace is not None else None,
-    )
+    # create_evaluations reads the uncommitted run back, which only the primary has.
+    with force_primary(), transaction.atomic():
+        evaluation_run = EvaluationRun.objects.create(
+            project=project,
+            version=version,
+            organization=_org,
+            workspace=workspace,
+            eval_data=build_gate_config(validated_data),
+        )
+        # Call directly (Temporal workflows are started internally by
+        # _handle_async_eval)
+        create_evaluations(
+            evaluation_run_id=str(evaluation_run.id),
+            organization_id=str(_org.id),
+            user_id=str(user.id),
+            eval_data_list=eval_data_for_task,
+            workspace_id=str(workspace.id) if workspace is not None else None,
+        )
 
     return evaluation_run
 

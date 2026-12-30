@@ -12,10 +12,9 @@ import (
 )
 
 const (
-	baseCooldownDuration     = 15 * time.Second
-	maxCooldownDuration      = 5 * time.Minute
-	maxExplicitResetCooldown = 7 * 24 * time.Hour
-	estCacheSavingsPerToken  = 0.000002 // conservative ~$2.00 saved per 1M cached read tokens
+	baseCooldownDuration    = 15 * time.Second
+	maxCooldownDuration     = 5 * time.Minute
+	estCacheSavingsPerToken = 0.000002 // conservative ~$2.00 saved per 1M cached read tokens
 )
 
 type accountQuotaState struct {
@@ -702,21 +701,21 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time, failures int) time.Duration {
 	if h != nil {
 		if d, ok := parseRetryAfter(h.Get("retry-after"), now); ok && d > 0 {
-			return minDuration(d, maxExplicitResetCooldown)
+			return minDuration(d, maxCooldownDuration)
 		}
 	}
 	if !st.rpmResetAt.IsZero() && st.rpmResetAt.After(now) {
-		return minDuration(st.rpmResetAt.Sub(now), maxExplicitResetCooldown)
+		return minDuration(st.rpmResetAt.Sub(now), maxCooldownDuration)
 	}
 	if !st.tpmResetAt.IsZero() && st.tpmResetAt.After(now) {
-		return minDuration(st.tpmResetAt.Sub(now), maxExplicitResetCooldown)
+		return minDuration(st.tpmResetAt.Sub(now), maxCooldownDuration)
 	}
-	for _, w := range st.windows {
+	for _, w := range cloneQuotaWindows(st.windows) {
 		if w.ResetsAt != nil && w.ResetsAt.After(now) {
-			return minDuration(w.ResetsAt.Sub(now), maxExplicitResetCooldown)
+			return minDuration(w.ResetsAt.Sub(now), maxCooldownDuration)
 		}
 		if w.ResetsAt == nil && w.ResetAfterSec > 0 {
-			return minDuration(time.Duration(w.ResetAfterSec)*time.Second, maxExplicitResetCooldown)
+			return minDuration(time.Duration(w.ResetAfterSec)*time.Second, maxCooldownDuration)
 		}
 	}
 	if failures < 1 {

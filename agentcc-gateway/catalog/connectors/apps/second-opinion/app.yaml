@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: second-opinion
+version: 1.0.0
+name: Tokenomat Second Opinion
+description: 'Paid second opinion for coding agents: engineering advice, diff review and multi-model consensus.'
+vendor:
+  name: Tokenomat Second Opinion
+  domains:
+  - tokenomat.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://tokenomat.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://tokenomat.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

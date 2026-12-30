@@ -3,7 +3,7 @@ import Box from "@mui/material/Box";
 import { paths } from "src/routes/paths";
 import { dsRadius } from "src/theme/ds-tokens";
 import { omegaNavIcon } from "./icons";
-import { OMEGA_PRODUCT } from "./rollout";
+import { OMEGA_PRODUCT, PRODUCT_BADGE } from "./rollout";
 
 // Future AGI's own sidebar gains its developer entries (Studio, Deployments,
 // Sandboxes, as LangSmith does, and the Omega Hub), in one group placed right
@@ -22,11 +22,11 @@ export const NOT_AVAILABLE_IN_DEPLOYMENT = "Not available in this deployment";
 // with no sandbox host configured).
 export const SETUP_REQUIRED_LABEL = "Set up";
 
-function setupNavBadge() {
+function navBadge(label, props) {
   return (
     <Box
       component="span"
-      data-testid="nav-setup-badge"
+      {...props}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -40,10 +40,23 @@ function setupNavBadge() {
         whiteSpace: "nowrap",
       }}
     >
-      {SETUP_REQUIRED_LABEL}
+      {label}
     </Box>
   );
 }
+
+const setupNavBadge = () =>
+  navBadge(SETUP_REQUIRED_LABEL, { "data-testid": "nav-setup-badge" });
+
+// The link keeps its title as its name; the label is read out as its
+// description (NavItem's infoDescription).
+const productNavBadge = (product) => ({
+  info: navBadge(PRODUCT_BADGE[product], {
+    "data-testid": "nav-product-badge",
+    "aria-hidden": true,
+  }),
+  infoDescription: PRODUCT_BADGE[product],
+});
 
 // An informational sidebar row for a withheld product. Deliberate allowlist:
 // no path, child route, or action survives. `info` is one plain line of text,
@@ -94,8 +107,11 @@ export function agentInfrastructureGroup(
     subheader: AGENT_INFRASTRUCTURE_SUBHEADER,
     items: ITEMS.flatMap(({ product, ...item }) => {
       if (listed(product)) {
+        if (needsSetup(product)) return [{ ...item, info: setupNavBadge() }];
         return [
-          needsSetup(product) ? { ...item, info: setupNavBadge() } : item,
+          PRODUCT_BADGE[product]
+            ? { ...item, ...productNavBadge(product) }
+            : item,
         ];
       }
       if (

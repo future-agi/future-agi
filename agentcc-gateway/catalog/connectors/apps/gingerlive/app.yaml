@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gingerlive
+version: 1.0.0
+name: GingerLive
+description: GingerLive livestream ad formats, KICK Ads booking, network stats, case studies and enquiries.
+vendor:
+  name: GingerLive
+  domains:
+  - gingerlive.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://gingerlive.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gingerlive.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

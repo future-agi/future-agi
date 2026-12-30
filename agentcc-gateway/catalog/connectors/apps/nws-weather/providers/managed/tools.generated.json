@@ -1,0 +1,72 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.weather.gov/openapi.json",
+    "sha256": "70b5bf949a65658546758d176da955587103fb71d9ee363af7ce8fe5f4c09657"
+  },
+  "tools": [
+    {
+      "name": "get_active_alerts",
+      "title": "Get active weather alerts",
+      "description": "Retrieve active National Weather Service alerts filtered by US state area.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/alerts/active"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.weather.gov",
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "type": "string",
+            "description": "Two-letter US state or territory code such as CA or NY."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_point_forecast",
+      "title": "Get point metadata",
+      "description": "Look up NWS forecast grid metadata for a latitude and longitude point.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/points/{point}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.weather.gov",
+        "additionalProperties": false,
+        "required": [
+          "point"
+        ],
+        "properties": {
+          "point": {
+            "type": "string",
+            "description": "Latitude,longitude pair such as 37.7749,-122.4194."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

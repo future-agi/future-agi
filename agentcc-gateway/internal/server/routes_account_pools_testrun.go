@@ -278,6 +278,11 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 		if callErr != nil {
 			lastError = callErr
 			status := poolTestErrorStatus(callErr)
+			if status == http.StatusUnauthorized {
+				// As on ordinary traffic, an account whose own call is refused with
+				// a 401 is not selected again until its owner reconnects it.
+				s.accountPoolMgr.MarkReauthRequired(sel.Account.ID, true)
+			}
 			return accountpool.AttemptResult{StatusCode: status, Err: callErr}
 		}
 		resp = out

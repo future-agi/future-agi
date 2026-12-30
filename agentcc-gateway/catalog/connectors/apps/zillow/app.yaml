@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: zillow
+version: 1.0.0
+name: HouseData — Zillow data
+description: 'Zillow data for agents: listings, records, Zestimate history, market stats. 1,000 free lookups/mo.'
+vendor:
+  name: HouseData — Zillow data
+  domains:
+  - housedata.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://housedata.dev/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://housedata.dev/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

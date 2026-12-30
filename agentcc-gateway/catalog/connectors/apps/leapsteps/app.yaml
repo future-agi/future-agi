@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: leapsteps
+version: 1.0.0
+name: LeapSteps
+description: 'Your LeapSteps to-do list, goals and focus timer: plan the day, add tasks and move goals forward.'
+vendor:
+  name: LeapSteps
+  domains:
+  - leapsteps.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://leapsteps.ai/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://leapsteps.ai/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

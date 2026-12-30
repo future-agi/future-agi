@@ -250,9 +250,10 @@ class OmegaSessionExchangeView(APIView):
             if browser_token is None:
                 raise AuthenticationFailed("Invalid browser access token")
             checked_at = browser_token.interactive_auth_at
-            if checked_at is None or not is_fresh(browser_token):
+            if not is_fresh(browser_token):
                 raise reauthentication_required()
-            auth_time = int(checked_at.timestamp())
+            # An OAuth sign-in carries no auth_time: FutureAGI checked no credential itself.
+            auth_time = int(checked_at.timestamp()) if checked_at else None
             amr = browser_token.interactive_amr or None
         else:
             raise AuthenticationFailed("Invalid credential")

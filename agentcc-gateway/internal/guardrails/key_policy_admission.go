@@ -183,8 +183,8 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 	}
 	resolved := keyPolicyResolutionFromContext(ctx, orgID, keyID)
 	if resolved == nil {
-		// The request's snapshot of the org, as everywhere key policies are read.
-		cfg := p.orgSnapshotFor(rc, orgID).guardrailConfig()
+		// Keep the key-policy selection pinned to this request.
+		_, _, cfg := p.selectedConfig(rc)
 		if cfg == nil {
 			return pipeline.ResultContinue()
 		}

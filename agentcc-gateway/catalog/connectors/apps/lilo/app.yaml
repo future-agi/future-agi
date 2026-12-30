@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lilo
+version: 1.0.0
+name: LiLo
+description: 'Find CrossFit and HYROX gyms and their classes worldwide: times, drop-in prices, booking links.'
+vendor:
+  name: LiLo
+  domains:
+  - yourlilo.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://yourlilo.com/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://yourlilo.com/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

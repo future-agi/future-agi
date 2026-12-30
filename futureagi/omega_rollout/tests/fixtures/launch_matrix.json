@@ -1,0 +1,38 @@
+{
+  "about": [
+    "The launch rollout of each hosted Omega product: the label people see, and who is admitted.",
+    "The label is a word beside the name (frontend PRODUCT_BADGE). It is not a rollout stage and admits nobody.",
+    "self_hosted is what an install writes for itself on migrate, where the operator has chosen nothing.",
+    "hosted is Future AGI cloud with no rollout row. withheld_until names the part a release has to declare first.",
+    "hosted_proposed is a proposal for the first approved region. Nothing in the code applies it: an operator does, after the go.",
+    "test_launch_matrix.py compares this file with what the code does; hubPreviewBadge.test.jsx compares the labels."
+  ],
+  "products": {
+    "console": {
+      "label": null,
+      "self_hosted": { "stage": "S3", "percentage": 100 },
+      "hosted": { "stage": "S0", "percentage": 0, "withheld_until": null }
+    },
+    "sandboxes": {
+      "label": null,
+      "self_hosted": { "stage": "S3", "percentage": 100 },
+      "hosted": { "stage": "S0", "percentage": 0, "withheld_until": "hosted_sandboxes" }
+    },
+    "deployments": {
+      "label": null,
+      "self_hosted": { "stage": "S3", "percentage": 100 },
+      "hosted": { "stage": "S0", "percentage": 0, "withheld_until": "hosted_deployments" }
+    },
+    "studio_tab": {
+      "label": null,
+      "self_hosted": { "stage": "S3", "percentage": 100 },
+      "hosted": { "stage": "S0", "percentage": 0, "withheld_until": null }
+    },
+    "hub": {
+      "label": "Preview",
+      "self_hosted": { "stage": "S3", "percentage": 100 },
+      "hosted": { "stage": "S0", "percentage": 0, "withheld_until": null },
+      "hosted_proposed": { "stage": "S1", "percentage": 0, "admitted_cohorts": ["staff", "partner"] }
+    }
+  }
+}

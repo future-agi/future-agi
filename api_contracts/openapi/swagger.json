@@ -12820,6 +12820,63 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/managed/": {
+            "get": {
+                "operationId": "agentcc_connectors_apps_managed_list",
+                "description": "GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free\ndedicated Managed MCP page state, posture, endpoint, and saved tool policy.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorManagedPageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/apps/{app_id}/oauth/": {
             "get": {
                 "operationId": "agentcc_connectors_apps_oauth_list",
@@ -13134,6 +13191,91 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/quick-connect/": {
+            "post": {
+                "operationId": "agentcc_connectors_apps_quick-connect_create",
+                "description": "POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click\nconnector provisioning and OAuth start in a single HTTP round-trip.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorQuickConnectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorQuickConnectResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/catalog/": {
             "get": {
                 "operationId": "agentcc_connectors_catalog_list",
@@ -13182,6 +13324,71 @@
                             "managed",
                             "no_auth"
                         ]
+                    },
+                    {
+                        "name": "auth",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "oauth",
+                            "instant",
+                            "no_auth",
+                            "api_key",
+                            "managed"
+                        ]
+                    },
+                    {
+                        "name": "one_click",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "instant",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "intent",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "has_triggers",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "popular",
+                            "recommended",
+                            "most_tools",
+                            "alpha",
+                            "a_z"
+                        ],
+                        "default": "popular"
                     },
                     {
                         "name": "connected",
@@ -25429,7 +25636,19 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -25477,7 +25696,19 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -130445,7 +130676,34 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -130457,7 +130715,8 @@
                 "tags": [
                     "tracer"
                 ],
-                "x-runtime-request-validation": true
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "tracer_bulk-exports_create",
@@ -168486,7 +168745,7 @@
         "/usage/ledger/v1/invoices/": {
             "get": {
                 "operationId": "usage_ledger_v1_invoices_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported. ",
                 "parameters": [
                     {
                         "name": "cursor",
@@ -168508,7 +168767,7 @@
                     {
                         "name": "kind",
                         "in": "query",
-                        "description": "Invoice kinds, comma-separated.",
+                        "description": "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -189065,6 +189324,252 @@
                 }
             }
         },
+        "ConnectorManagedAppIcon": {
+            "type": "object",
+            "properties": {
+                "light": {
+                    "title": "Light",
+                    "type": "string"
+                },
+                "dark": {
+                    "title": "Dark",
+                    "type": "string"
+                },
+                "color": {
+                    "title": "Color",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ConnectorManagedApp": {
+            "required": [
+                "id",
+                "name",
+                "vendor",
+                "icon_url",
+                "description"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string"
+                },
+                "icon_url": {
+                    "title": "Icon url",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "icon": {
+                    "$ref": "#/definitions/ConnectorManagedAppIcon"
+                }
+            }
+        },
+        "ConnectorManagedEndpoint": {
+            "required": [
+                "url",
+                "slug",
+                "virtual_server_id",
+                "client_oauth_enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string"
+                },
+                "client_oauth_enabled": {
+                    "title": "Client oauth enabled",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedConnection": {
+            "required": [
+                "state",
+                "scope",
+                "can_reconnect",
+                "can_disconnect"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "needs_sign_in",
+                        "not_synced",
+                        "disabled"
+                    ]
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ]
+                },
+                "account_label": {
+                    "title": "Account label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "connected_at": {
+                    "title": "Connected at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "can_reconnect": {
+                    "title": "Can reconnect",
+                    "type": "boolean"
+                },
+                "can_disconnect": {
+                    "title": "Can disconnect",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedTool": {
+            "required": [
+                "name",
+                "title",
+                "description",
+                "access"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "access": {
+                    "title": "Access",
+                    "type": "string",
+                    "enum": [
+                        "allow",
+                        "ask",
+                        "deny"
+                    ]
+                }
+            }
+        },
+        "ConnectorManagedPageResult": {
+            "required": [
+                "app",
+                "posture",
+                "server_id",
+                "provider_id",
+                "endpoint",
+                "connection",
+                "requested_scopes",
+                "tools",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "app": {
+                    "$ref": "#/definitions/ConnectorManagedApp"
+                },
+                "posture": {
+                    "title": "Posture",
+                    "type": "string",
+                    "enum": [
+                        "platform_key",
+                        "platform_oauth",
+                        "dcr",
+                        "no_auth",
+                        "org_oauth",
+                        "api_key"
+                    ]
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string"
+                },
+                "endpoint": {
+                    "$ref": "#/definitions/ConnectorManagedEndpoint"
+                },
+                "connection": {
+                    "$ref": "#/definitions/ConnectorManagedConnection"
+                },
+                "requested_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorManagedTool"
+                    }
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedPageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorManagedPageResult"
+                }
+            }
+        },
         "MCPOAuthConfiguration": {
             "required": [
                 "configured",
@@ -189394,6 +189899,232 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ConnectorPartValuesResult"
+                }
+            }
+        },
+        "ConnectorQuickConnectRequest": {
+            "type": "object",
+            "properties": {
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ],
+                    "x-nullable": true
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 253,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "return_to": {
+                    "title": "Return to",
+                    "type": "string",
+                    "maxLength": 512,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConnectorQuickConnectField": {
+            "required": [
+                "name",
+                "label",
+                "type",
+                "required"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "secret",
+                        "text"
+                    ]
+                },
+                "required": {
+                    "title": "Required",
+                    "type": "boolean"
+                },
+                "help": {
+                    "title": "Help",
+                    "type": "string",
+                    "default": ""
+                },
+                "help_url": {
+                    "title": "Help url",
+                    "type": "string",
+                    "default": ""
+                },
+                "default": {
+                    "title": "Default",
+                    "type": "string",
+                    "default": ""
+                },
+                "pattern": {
+                    "title": "Pattern",
+                    "type": "string",
+                    "default": ""
+                }
+            }
+        },
+        "ConnectorQuickConnectResult": {
+            "required": [
+                "status",
+                "mode",
+                "app_id"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "redirect",
+                        "requires_input"
+                    ]
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "instant",
+                        "no_auth",
+                        "oauth_dcr",
+                        "oauth_platform",
+                        "api_key",
+                        "own_oauth_app",
+                        "url_variables"
+                    ]
+                },
+                "app_id": {
+                    "title": "App id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ],
+                    "x-nullable": true
+                },
+                "tools_count": {
+                    "title": "Tools count",
+                    "type": "integer"
+                },
+                "mcp_url": {
+                    "title": "Mcp url",
+                    "type": "string"
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "already_connected": {
+                    "title": "Already connected",
+                    "type": "boolean"
+                },
+                "authorize_url": {
+                    "title": "Authorize url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorQuickConnectField"
+                    }
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "client_group": {
+                    "title": "Client group",
+                    "type": "string"
+                }
+            }
+        },
+        "ConnectorQuickConnectResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorQuickConnectResult"
                 }
             }
         },
@@ -195345,6 +196076,22 @@
                     "items": {
                         "$ref": "#/definitions/SpendByModel"
                     }
+                },
+                "platform_usage_usd": {
+                    "title": "Platform usage usd",
+                    "description": "Platform usage debited from the credit wallet during the month.",
+                    "type": "number",
+                    "format": "decimal"
+                },
+                "platform_usage_count": {
+                    "title": "Platform usage count",
+                    "type": "integer"
+                },
+                "other_adjustments_usd": {
+                    "title": "Other adjustments usd",
+                    "description": "Net amount of any other ledger entries (expiries, reversals, disputes).",
+                    "type": "number",
+                    "format": "decimal"
                 },
                 "closing_balance": {
                     "title": "Closing balance",
@@ -227907,6 +228654,16 @@
                 },
                 "filters": {
                     "$ref": "#/definitions/TraceFilters"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -228224,6 +228981,20 @@
                     "title": "Trace id",
                     "type": "string",
                     "minLength": 1
+                },
+                "source_session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "source_trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -364348,62 +365119,6 @@
                 }
             }
         },
-        "BulkExportCreate": {
-            "required": [
-                "project_id",
-                "row_type"
-            ],
-            "type": "object",
-            "properties": {
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 512,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 1000
-                },
-                "compression": {
-                    "title": "Compression",
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "gzip"
-                    ],
-                    "default": "none"
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "row_type": {
-                    "title": "Row type",
-                    "type": "string",
-                    "enum": [
-                        "traces",
-                        "spans",
-                        "sessions"
-                    ]
-                },
-                "filters": {
-                    "title": "Filters",
-                    "type": "object",
-                    "default": {}
-                },
-                "format": {
-                    "title": "Format",
-                    "type": "string",
-                    "enum": [
-                        "csv",
-                        "parquet"
-                    ],
-                    "default": "csv"
-                }
-            }
-        },
         "BulkExportStatus": {
             "type": "object",
             "properties": {
@@ -364505,6 +365220,98 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                }
+            }
+        },
+        "BulkExportColumn": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkExportListResponse": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportStatus"
+                    }
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportColumn"
+                    }
+                }
+            }
+        },
+        "BulkExportCreate": {
+            "required": [
+                "project_id",
+                "row_type"
+            ],
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 1000
+                },
+                "compression": {
+                    "title": "Compression",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "gzip"
+                    ],
+                    "default": "none"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_type": {
+                    "title": "Row type",
+                    "type": "string",
+                    "enum": [
+                        "traces",
+                        "spans",
+                        "sessions"
+                    ]
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "object",
+                    "default": {}
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "enum": [
+                        "csv",
+                        "parquet"
+                    ],
+                    "default": "csv"
                 }
             }
         },
@@ -366742,6 +367549,11 @@
                     "items": {
                         "$ref": "#/definitions/DashboardQuerySeriesPoint"
                     }
+                },
+                "aggregate_value": {
+                    "title": "Aggregate value",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -367866,6 +368678,16 @@
                         "minLength": 1
                     },
                     "maxItems": 200
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -425594,6 +426416,19 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "period_end": {
+                    "title": "Period end",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "is_multi_month_range": {
+                    "title": "Is multi month range",
+                    "type": "boolean"
+                },
+                "months_in_range": {
+                    "title": "Months in range",
+                    "type": "integer"
+                },
                 "billing_period_start": {
                     "title": "Billing period start",
                     "type": "string",
@@ -425604,6 +426439,18 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "is_annual_prepaid": {
+                    "title": "Is annual prepaid",
+                    "type": "boolean"
+                },
+                "prepaid_minimum_usd": {
+                    "title": "Prepaid minimum usd",
+                    "type": "number"
+                },
+                "prepaid_minimum_covered_usd": {
+                    "title": "Prepaid minimum covered usd",
+                    "type": "number"
+                },
                 "total_estimated_cost": {
                     "title": "Total estimated cost",
                     "type": "number"
@@ -425611,6 +426458,32 @@
                 "total_with_platform": {
                     "title": "Total with platform",
                     "type": "number"
+                },
+                "free_tier_savings_usd": {
+                    "title": "Free tier savings usd",
+                    "type": "number"
+                },
+                "billed_families": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "billed_families_total": {
+                    "title": "Billed families total",
+                    "type": "integer"
+                },
+                "active_billed_families": {
+                    "title": "Active billed families",
+                    "type": "integer"
+                },
+                "is_billing_admin": {
+                    "title": "Is billing admin",
+                    "type": "boolean"
                 },
                 "dimensions": {
                     "type": "array",
@@ -425759,6 +426632,10 @@
                     "title": "Period end",
                     "type": "string",
                     "minLength": 1
+                },
+                "is_partial": {
+                    "title": "Is partial",
+                    "type": "boolean"
                 },
                 "workspaces": {
                     "type": "array",

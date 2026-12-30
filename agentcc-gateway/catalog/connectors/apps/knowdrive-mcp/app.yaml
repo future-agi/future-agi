@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: knowdrive-mcp
+version: 1.0.0
+name: KnowDrive
+description: 'Private, multimodal knowledge store for agents: hybrid search with cited, provenance-backed results.'
+vendor:
+  name: KnowDrive
+  domains:
+  - knowdrive.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://knowdrive.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://knowdrive.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

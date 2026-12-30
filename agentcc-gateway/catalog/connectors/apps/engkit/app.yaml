@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: engkit
+version: 1.0.0
+name: EngKit.io Engineering Solvers
+description: 1,239 deterministic physical & applied engineering solvers with interactive plots and derivations.
+vendor:
+  name: EngKit.io Engineering Solvers
+  domains:
+  - engkit.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://engkit.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://engkit.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
