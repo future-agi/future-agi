@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import AsyncExitStack
 
 import structlog
@@ -113,12 +114,12 @@ async def run_template_async(
     workspace,
     ws_manager,
 ):
+    from model_hub.views import prompt_template
     from model_hub.views.prompt_template import (
         _ensure_prompt_model_available,
         _messages_have_media,
         _prepare_result_slots,
         remove_empty_text_from_messages,
-        replace_variables,
     )
 
     await database_sync_to_async(close_old_connections)()
@@ -194,7 +195,8 @@ async def run_template_async(
                         workspace_id=workspace.id if workspace else None,
                     )
 
-                messages_with_replacement = replace_variables(
+                messages_with_replacement = await asyncio.to_thread(
+                    prompt_template.replace_variables,
                     prompt_messages,
                     variable_combination,
                     model_name,
