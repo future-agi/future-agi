@@ -1,3 +1,7 @@
+import {
+  ERROR_STATUS_HINT,
+  validErrorStatus,
+} from "../settings/routingValueProblems";
 import React, { useCallback, useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { Typography, Box, Stack, MenuItem, Autocomplete } from "@mui/material";
@@ -65,7 +69,12 @@ const StatusCodeList = ({
           label={label}
           placeholder="Type code + Enter"
           size="small"
-          helperText={helper}
+          error={value.some((code) => !validErrorStatus(code))}
+          helperText={
+            value.some((code) => !validErrorStatus(code))
+              ? ERROR_STATUS_HINT
+              : helper
+          }
         />
       )}
     />
@@ -153,7 +162,11 @@ const RoutingConfigView = ({ config, gatewayId }) => {
     setDirty(true);
   };
 
+  const invalidCodes = [...failoverCodes, ...retryCodes].some(
+    (code) => !validErrorStatus(code),
+  );
   const handleSave = () => {
+    if (invalidCodes) return;
     const routingPatch = {
       routing: {
         failover: {
@@ -390,7 +403,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
                   variant="contained"
                   color="primary"
                   onClick={handleSave}
-                  disabled={updateConfig.isPending || !canEdit}
+                  disabled={updateConfig.isPending || !canEdit || invalidCodes}
                 >
                   {updateConfig.isPending ? "Saving..." : "Save routing config"}
                 </Button>

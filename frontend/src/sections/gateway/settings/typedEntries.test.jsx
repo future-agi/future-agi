@@ -236,10 +236,14 @@ describe("a typed entry of the other tabs that was not added", () => {
     async (nth, code, section, stored, title) => {
       const onClose = open("routing", ROUTING);
       type("Status code", "4o9", nth);
-      const sentence = `Give the ${title} status code in Routing a number from 100 to 599, or clear it.`;
+      const sentence = `Give the ${title} status code in Routing a number from 400 to 599, or clear it.`;
       expect(screen.getByText(sentence)).toBeInTheDocument();
-      expect(screen.getByText("Use 100 to 599")).toBeInTheDocument();
+      expect(screen.getByText("Use error status codes from 400 to 599.")).toBeInTheDocument();
       expect(save()).toBeDisabled();
+      type("Status code", "200", nth);
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(save()).toBeDisabled();
+      expect(post).not.toHaveBeenCalled();
       type("Status code", code, nth);
       expect(screen.queryByText(sentence)).toBeNull();
       fireEvent.click(save());

@@ -812,6 +812,7 @@ const ScopedOrgConfigEditor = ({
           )}
           {shownTab === "routing" && (
             <RoutingConfigTab
+                saved={saved.routing}
               routing={draft.routing}
               onChange={(routing) => setDraft((d) => ({ ...d, routing }))}
               managedOffered={managedOffered}
