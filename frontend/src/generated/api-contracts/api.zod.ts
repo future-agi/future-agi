@@ -3186,7 +3186,8 @@ export const AgentPlaygroundGraphsDatasetExecuteBody = zod.object({
   task_queue: zod
     .string()
     .min(1)
-    .default(agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault),
+    .default(agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault)
+    .describe("Deprecated and ignored. The server chooses the queue."),
   max_concurrent_nodes: zod
     .number()
     .min(1)
@@ -3325,6 +3326,8 @@ export const AgentPlaygroundGraphsReadResponse = zod.object({
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   active_version: zod.string().optional(),
+  active_version_id: zod.guid().optional(),
+  active_version_number: zod.number().optional(),
 });
 
 /**
@@ -3648,8 +3651,9 @@ export const AgentPlaygroundGraphsVersionsPartialUpdateResponse = zod.object({
 });
 
 /**
- * Cannot delete if this is the only version for the graph.
-Can delete active version - graph will then have no active version.
+ * Cannot delete the only version of a graph, the active version, or a
+version another version links to. Finished runs of the version stay in
+the execution history; unfinished runs are cancelled and removed.
  * @summary Soft-delete a specific version and its content (nodes, ports, edges).
  */
 export const AgentPlaygroundGraphsVersionsDeleteParams = zod.object({
@@ -57234,6 +57238,8 @@ export const ModelHubPromptTemplatesBulkDeleteBody = zod.object({
  * Create a draft version of the PromptTemplate and return its details.
  */
 export const modelHubPromptTemplatesCreateDraftBodyNameDefault = ``;
+export const modelHubPromptTemplatesCreateDraftBodyNameMax = 2000;
+
 export const modelHubPromptTemplatesCreateDraftBodyIsDraftDefault = true;
 export const modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault = {};
 export const modelHubPromptTemplatesCreateDraftBodyDescriptionDefault = ``;
@@ -57243,7 +57249,10 @@ export const ModelHubPromptTemplatesCreateDraftBody = zod.object({
   prompt_config: zod.array(
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
-  name: zod.string().default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
+  name: zod
+    .string()
+    .max(modelHubPromptTemplatesCreateDraftBodyNameMax)
+    .default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
   is_draft: zod
     .boolean()
     .default(modelHubPromptTemplatesCreateDraftBodyIsDraftDefault),
@@ -57837,10 +57846,16 @@ export const ModelHubPromptTemplatesRunTemplateParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this prompt template."),
 });
 
+export const modelHubPromptTemplatesRunTemplateBodyNameMax = 2000;
+
 export const modelHubPromptTemplatesRunTemplateBodyRunIndexMin = 0;
 
 export const ModelHubPromptTemplatesRunTemplateBody = zod.object({
-  name: zod.string().min(1).optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubPromptTemplatesRunTemplateBodyNameMax)
+    .optional(),
   version: zod.string().min(1).optional(),
   prompt_config: zod
     .array(

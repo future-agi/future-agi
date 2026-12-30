@@ -490,7 +490,12 @@ class WebSocketManager:
                 cache.delete(cache_key)
 
             logger.debug(
-                f"Cleaned up streaming data for template {template_id}, version {version}, indices {min_index}-{max_index - 1}, session UUID: {self.session_uuid}"
+                "cleaned_up_streaming_data",
+                template_id=template_id,
+                version=version,
+                min_index=min_index,
+                max_index=max_index - 1,
+                session_uuid=self.session_uuid,
             )
         except Exception as e:
             logger.error(

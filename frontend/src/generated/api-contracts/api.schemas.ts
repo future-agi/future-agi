@@ -2570,7 +2570,10 @@ export interface CellUpdateApi {
 export interface ExecuteRequestApi {
   /** Optional list of row IDs to execute. If omitted, all rows are executed. */
   row_ids?: string[];
-  /** @minLength 1 */
+  /**
+   * Deprecated and ignored. The server chooses the queue.
+   * @minLength 1
+   */
   task_queue?: string;
   /**
    * Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).
@@ -2676,6 +2679,8 @@ export interface GraphDetailApi {
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly active_version?: string;
+  readonly active_version_id?: string;
+  readonly active_version_number?: number;
 }
 
 export interface GraphUpdateApi {
@@ -30759,6 +30764,7 @@ export type PromptCreateDraftRequestApiMetadata = { [key: string]: unknown };
 
 export interface PromptCreateDraftRequestApi {
   prompt_config: PromptCreateDraftRequestApiPromptConfigItem[];
+  /** @maxLength 2000 */
   name?: string;
   is_draft?: boolean;
   variable_names?: PromptCreateDraftRequestApiVariableNames;
@@ -30970,7 +30976,10 @@ export interface PromptRunConfigurationApi {
 }
 
 export interface PromptRunRequestApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
   name?: string;
   /** @minLength 1 */
   version?: string;

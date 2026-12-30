@@ -66,8 +66,8 @@ def _fail_run_at_setup(graph_execution_id: str, error: str) -> None:
             completed_at=timezone.now(),
             error_message=error,
         )
-    except Exception:
-        activity.logger.exception(f"Failed to record failed run {graph_execution_id}")
+    except (DatabaseError, ValueError):
+        activity.logger.exception("Failed to record failed run %s", graph_execution_id)
 
 
 def _analyze_graph_sync(graph_version_id: str, graph_execution_id: str = "") -> dict:
