@@ -153,7 +153,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		openAIAPI:          isOfficialAPI(cfg.BaseURL),
 		openRouterAPI:      cfg.Type == "openrouter",
 		managed:            cfg.Managed,
-		vercelAPI:          cfg.Type == "vercel" || isVercelHost(cfg.BaseURL),
+		vercelAPI:          config.IsVercel(cfg.Type) || isVercelHost(cfg.BaseURL),
 		configType:         cfg.Type,
 		baseURLHost:        hostname(cfg.BaseURL),
 		ignoreProviderCost: cfg.IgnoreProviderCost,

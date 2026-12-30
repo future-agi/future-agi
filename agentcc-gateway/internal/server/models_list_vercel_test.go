@@ -36,3 +36,37 @@ func TestOrgModelsUsesVercelCatalogWhenModelsAreEmpty(t *testing.T) {
 		}
 	}
 }
+
+// The console saves Vercel's key under "vercel-ai-gateway". Without a list of its own it
+// gets Vercel's catalog too, whichever of the two names that is kept under.
+func TestOrgModelsUsesVercelCatalogForTheConsolesName(t *testing.T) {
+	for name, snapshot := range map[string]*catalog.Snapshot{
+		"its own catalog":           {ProviderID: "vercel-ai-gateway", CatalogSource: catalog.SourceOpenAICompatible},
+		"kept as vercel":            {ProviderID: "vercel", CatalogSource: catalog.SourceOpenAICompatible},
+		"kept under a managed name": {ProviderID: "fagi-managed", CatalogSource: catalog.SourceVercel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+				"vercel-ai-gateway": {APIKey: "vercel-byok-key", Enabled: true},
+				"some-proxy":        {APIKey: "proxy-key", Enabled: true},
+			}}
+			g := newManagedTestGateway(t, org)
+			snapshot.Source, snapshot.FetchedAt = catalog.OriginLive, time.Now()
+			snapshot.Models = map[string]*catalog.Model{"anthropic/claude-sonnet-4": sellableModel("anthropic/claude-sonnet-4")}
+			g.srv.handlers.catalog.Put(snapshot)
+
+			owner := ""
+			for _, model := range g.srv.handlers.orgModelObjectsForID("org-m", nil, org) {
+				if model.ID == "anthropic/claude-sonnet-4" {
+					owner = model.OwnedBy
+				}
+				if model.OwnedBy == "some-proxy" {
+					t.Errorf("%s is listed for a provider that is not Vercel", model.ID)
+				}
+			}
+			if owner != "vercel-ai-gateway" {
+				t.Errorf("the catalog's model is listed under %q, want vercel-ai-gateway", owner)
+			}
+		})
+	}
+}
