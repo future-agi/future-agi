@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.apps import apps
@@ -69,13 +69,16 @@ def collect_organization_stripe_customers(
     found: set[tuple[str, str, str]] = set()
     seen_per_org: dict[str, set[str]] = {}
 
+    sub_model: Any = None
     try:
         from ee.usage.models.usage import OrganizationSubscription
-    except (ImportError, LookupError):
-        OrganizationSubscription = None
 
-    if OrganizationSubscription is not None:
-        rows = OrganizationSubscription._base_manager.using(using).filter(
+        sub_model = OrganizationSubscription
+    except (ImportError, LookupError):
+        sub_model = None
+
+    if sub_model is not None:
+        rows = sub_model._base_manager.using(using).filter(
             organization_id__in=org_id_list
         )
         for org_id, live_cid, test_cid in rows.values_list(
@@ -93,13 +96,16 @@ def collect_organization_stripe_customers(
                 found.add((org_str, "test", test_clean))
                 seen_per_org.setdefault(org_str, set()).add(test_clean)
 
+    contract_model: Any = None
     try:
         from ee.usage.models.custom_billing import OrganizationBillingContract
-    except (ImportError, LookupError):
-        OrganizationBillingContract = None
 
-    if OrganizationBillingContract is not None:
-        contracts = OrganizationBillingContract._base_manager.using(using).filter(
+        contract_model = OrganizationBillingContract
+    except (ImportError, LookupError):
+        contract_model = None
+
+    if contract_model is not None:
+        contracts = contract_model._base_manager.using(using).filter(
             organization_id__in=org_id_list
         )
         for org_id, contract_cid in contracts.values_list(
@@ -121,6 +127,7 @@ def _resolve_stripe_api_key(mode: str) -> str | None:
     """Resolve the Stripe server API key matching ``mode`` (live, test, or auto)."""
     from tfc.settings.stripe_billing import stripe_key_mode
 
+    candidates: tuple[str, ...]
     if mode == "live":
         candidates = (
             _setting_str("STRIPE_LIVE_SECRET_KEY"),
@@ -167,13 +174,13 @@ def _sub_field(subscription: Any, field: str) -> str:
 def _iter_subscriptions(list_response: Any) -> Iterable[Any]:
     auto_iter = getattr(list_response, "auto_paging_iter", None)
     if callable(auto_iter):
-        return auto_iter()
+        return cast(Iterable[Any], auto_iter())
     data = getattr(list_response, "data", None)
     if data is not None:
-        return data
+        return cast(Iterable[Any], data)
     if isinstance(list_response, dict):
-        return list_response.get("data") or ()
-    return list_response or ()
+        return cast(Iterable[Any], list_response.get("data") or ())
+    return cast(Iterable[Any], list_response or ())
 
 
 def _list_non_ended_subscriptions(
