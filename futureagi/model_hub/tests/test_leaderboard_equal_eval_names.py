@@ -29,13 +29,13 @@ def world(organization, workspace, user):
 
 
 def own_copy(binding):
-    """The same template, version and settings, as another experiment holds it."""
+    """A distinct configuration of the same template and name on another experiment."""
     source = binding.metric
     copy = UserEvalMetric.no_workspace_objects.create(
         name=source.name,
         template=source.template,
         dataset=source.dataset,
-        config=source.config,
+        config={**(source.config or {}), "pass_threshold": 0.8},
         pinned_version=source.pinned_version,
         user=source.user,
         organization=source.organization,
