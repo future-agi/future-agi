@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -565,7 +566,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	defer closeStream()
 
 	var usage genaifmt.StreamUsageScanner
-	var outputChars int
+	var output genaiOutput
 	// The text the stream sends, for an output check that reads the answer.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newGenAIEvents)
 	// A stream that a blocking check on the answer reads is held until the
@@ -579,7 +580,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	finalize := func(detach bool) {
 		flushes.End()
 		closeStream()
-		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
+		applyGenAIStreamUsageWithEstimate(rc, &usage, output.answer+output.thoughts)
 		checks := checksContext(ctx, held, detach)
 		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
@@ -674,7 +675,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
-		usage.Write(ev.Raw)
+		var stated genaifmt.StatedOutput
+		if refusedEvent(readErr) {
+			usage.Skip(ev.Raw)
+		} else {
+			stated = usage.Write(ev.Raw)
+		}
+		output.counted(stated)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
@@ -704,8 +711,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			answer.read(ev)
 			ttft.Write(ev.Raw)
-			if upstreamErr == nil && !usage.Counted() { // only an estimate needs them
-				outputChars += genaiEventOutputChars(ev.Data())
+			if upstreamErr == nil && !stated.All {
+				answerChars, thoughtChars := genaiEventOutputChars(ev.Data())
+				output.answer += answerChars
+				if !stated.Thoughts {
+					output.thoughts += thoughtChars
+				}
 			}
 			var out []byte
 			if upstreamErr != nil {
@@ -777,33 +788,57 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 	rc.Response.Usage.ServerToolUse = grounding
 }
 
+// refusedEvent reports that err ends a stream because its event is too large to decode.
+func refusedEvent(err error) bool {
+	return errors.Is(err, answer.ErrTooManyEntries) || errors.Is(err, streaming.ErrEventTooLarge)
+}
+
+// genaiOutput is how many characters of output a GenAI stream relayed since it last
+// stated a count of them. They are estimated.
+type genaiOutput struct{ answer, thoughts int }
+
+// counted leaves out what the stream has now stated a count of.
+func (o *genaiOutput) counted(stated genaifmt.StatedOutput) {
+	if stated.All {
+		o.answer = 0
+	}
+	if stated.Thoughts {
+		o.thoughts = 0
+	}
+}
+
 // genaiEventOutputChars counts output characters carried by a single GenAI SSE
-// data payload so a stream that never emits usageMetadata can still be priced
-// with the same visible-text estimator as chat.
-func genaiEventOutputChars(data []byte) int {
-	if len(data) == 0 {
-		return 0
+// data payload, so that output without a count can still be priced with the
+// same visible-text estimator as chat.
+func genaiEventOutputChars(data []byte) (answer, thoughts int) {
+	if !bytes.Contains(data, []byte(`"text"`)) && !bytes.Contains(data, []byte(`"functionCall"`)) {
+		return 0, 0 // a picture
 	}
 	var ev struct {
 		Candidates []struct {
 			Content struct {
 				Parts []struct {
 					Text         string          `json:"text"`
+					Thought      bool            `json:"thought"`
 					FunctionCall json.RawMessage `json:"functionCall"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 	}
 	if json.Unmarshal(data, &ev) != nil {
-		return 0
+		return 0, 0
 	}
-	total := 0
 	for _, c := range ev.Candidates {
 		for _, p := range c.Content.Parts {
-			total += len(p.Text) + len(p.FunctionCall)
+			answer += len(p.FunctionCall)
+			if p.Thought {
+				thoughts += len(p.Text)
+			} else {
+				answer += len(p.Text)
+			}
 		}
 	}
-	return total
+	return answer, thoughts
 }
 
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
@@ -812,21 +847,18 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 	applyGenAIStreamUsageWithEstimate(rc, usage, 0)
 }
 
-// applyGenAIStreamUsageWithEstimate moves collected counts onto rc, falling
-// back to the same usage estimate as chat when the stream relayed output
-// characters without ever receiving usageMetadata.
+// applyGenAIStreamUsageWithEstimate moves collected counts onto rc. The outputChars
+// characters that the stream relayed after its last output count are estimated as in chat
+// and added, and so is an input that it did not state.
 func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner, outputChars int) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
-	if metered == nil && outputChars > 0 {
-		if rc.Request != nil {
-			metered = billing.EstimateUsage(rc.SentRequest(), outputChars)
-		} else {
-			completion := (outputChars + 3) / 4
-			metered = models.NewUsage(nil, &completion)
-			metered.Estimated = true
+	if outputChars > 0 {
+		metered = billing.AddLaterOutput(metered, outputChars)
+		if rc.Request != nil && !metered.HasPromptTokens() {
+			metered = billing.CompleteUsage(metered, billing.EstimateUsage(rc.SentRequest(), 0))
 		}
 		rc.Metadata["usage_estimated"] = "true"
 	}

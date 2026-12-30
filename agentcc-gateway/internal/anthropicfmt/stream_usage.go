@@ -23,23 +23,27 @@ type StreamUsageScanner struct {
 
 // Write feeds one relayed event in, whole or as far as it arrived. The counts are read
 // here and kept as numbers, never the event. An unparseable stream yields no usage, which
-// the caller can tell apart from a genuine zero.
-func (s *StreamUsageScanner) Write(event []byte) {
-	// Quotes inside a JSON text are escaped, so a model that writes a word does not match.
+// the caller can tell apart from a genuine zero. It reports whether the event is a
+// message_delta that states how much output there is up to here.
+func (s *StreamUsageScanner) Write(event []byte) (statesOutput bool) {
+	// Quotes inside a JSON text are escaped, so a word in a longer text does not match.
 	unnamed := s.model == "" && bytes.Contains(event, []byte(`"model"`))
 	if !unnamed && !bytes.Contains(event, []byte(`"usage"`)) && !bytes.Contains(event, []byte(`"message_delta"`)) {
-		return // most events are text
+		return false // most events are text
 	}
 	for data := range sseDataLines(event) {
 		if s.model == "" {
 			s.model = messageModel(data)
 		}
-		s.finished = s.finished || eventType(data) == "message_delta"
 		var ev usageEvent
 		if json.Unmarshal(data, &ev) == nil {
 			s.keep(ev)
+			output := later(ev.Message.Usage.OutputTokens, ev.Usage.OutputTokens)
+			statesOutput = statesOutput || output != nil && *output >= 0 && eventType(data) == "message_delta"
 		}
 	}
+	s.finished = s.finished || statesOutput
+	return statesOutput
 }
 
 // keep takes over what ev states. When both of its usage objects have a field, the
@@ -78,8 +82,8 @@ func (s *StreamUsageScanner) Observe(data []byte) {
 	s.Write(frame)
 }
 
-// Finished reports whether the stream reached message_delta, which carries the
-// final output_tokens. Before it, output_tokens is message_start's placeholder.
+// Finished reports whether a message_delta stated output_tokens. Before it, output_tokens is
+// message_start's placeholder.
 func (s *StreamUsageScanner) Finished() bool { return s.finished }
 
 // Model returns the model from message_start.

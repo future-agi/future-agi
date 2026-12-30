@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,42 @@ func (p *countsCapture) ProcessResponse(ctx context.Context, rc *models.RequestC
 	return p.chargeCapture.ProcessResponse(ctx, rc)
 }
 
+// recordedCounts is what a call is recorded with when its provider streams body, and what
+// the client got. With cut the connection breaks at the end of body.
+func recordedCounts(t *testing.T, format, body string, cut bool) (usage *models.Usage, charge any, answer string) {
+	t.Helper()
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			_, _ = io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, body)
+		w.(http.Flusher).Flush()
+		if cut {
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer vendor.Close()
+	cfg := config.DefaultConfig()
+	cfg.Providers["vendor"] = config.ProviderConfig{BaseURL: vendor.URL, APIFormat: format, APIKey: "test-key", Models: []string{"some-model"}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{"some-model": {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6}}}, nil)
+	capture := &countsCapture{}
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil), capture), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+	route := streamRoute{path: "/v1/messages", body: `{"model":"some-model","stream":true,"max_tokens":600,"messages":[{"role":"user","content":"hi"}]}`}
+	if format == "gemini" {
+		route = streamRoute{path: "/v1beta/models/some-model:streamGenerateContent?alt=sse", body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`}
+	}
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", route, nil))
+	return capture.usage.Load(), capture.charge.Load(), w.Body.String()
+}
+
 // A native stream is recorded with the last token counts that it reported.
 func TestANativeStreamKeepsItsLastCounts(t *testing.T) {
 	const (
@@ -52,57 +89,94 @@ func TestANativeStreamKeepsItsLastCounts(t *testing.T) {
 		name, format, body string
 		cut                bool // the connection breaks at the end of body
 	}{
-		{"Gemini, the stream breaks in the event after the counts", genai, text + picture, true},
+		{"Gemini, an event without its end", genai, text + picture, true},
+		{"Gemini, an event that the reader refuses", genai, text + `data: {"candidates":[` + strings.Repeat("{},", 600_000) + `{}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":9}}` + "\n\n", true},
 		{"Gemini, the last event has a picture and the counts", genai, earlyText + picture + counts, false},
 		{"Gemini, the only event has a picture and the counts", genai, picture + counts, false},
 		{"Gemini, the last event has a picture and no counts", genai, text + picture + `,"finishReason":"STOP"}]}` + "\n\n", false},
 		{"Messages, an event after the counts", messages, start + delta + block + "\n\n" + stop, false},
-		{"Messages, the stream breaks in the event after the counts", messages, start + delta + block, true},
+		{"Messages, an event without its end", messages, start + delta + block, true},
 		{"Messages, the event with the counts", messages, start + strings.Replace(delta, `"stop_sequence":null`, `"stop_sequence":null,"container":"LARGE"`, 1) + stop, false},
 		{"Messages, the first event", messages, strings.Replace(start, `"id":"m"`, `"id":"m","container":"LARGE"`, 1) + delta + stop, false},
 	} {
 		for size, large := range map[string]string{"small": strings.Repeat("A", 1<<10), "large": strings.Repeat("A", 40<<10)} {
 			t.Run(tc.name+"/"+size, func(t *testing.T) {
-				vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method != http.MethodPost {
-						_, _ = io.WriteString(w, `{"data":[]}`)
-						return
-					}
-					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = io.WriteString(w, strings.Replace(tc.body, "LARGE", large, 1))
-					w.(http.Flusher).Flush()
-					if tc.cut {
-						panic(http.ErrAbortHandler)
-					}
-				}))
-				defer vendor.Close()
-				cfg := config.DefaultConfig()
-				cfg.Providers["vendor"] = config.ProviderConfig{BaseURL: vendor.URL, APIFormat: tc.format, APIKey: "test-key", Models: []string{"some-model"}}
-				registry, err := providers.NewRegistry(cfg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				db := modeldb.New(map[string]*modeldb.ModelInfo{"some-model": {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6}}}, nil)
-				capture := &countsCapture{}
-				srv := New(cfg, "", registry, pipeline.NewEngine(cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil), capture), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-				srv.ready.Store(true)
-				route := streamRoute{path: "/v1/messages", body: `{"model":"some-model","stream":true,"max_tokens":600,"messages":[{"role":"user","content":"hi"}]}`}
-				if tc.format == genai {
-					route = streamRoute{path: "/v1beta/models/some-model:streamGenerateContent?alt=sse", body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`}
-				}
-				w := httptest.NewRecorder()
-				srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", route, nil))
-				if failed := strings.Contains(w.Body.String(), `"error"`); failed != tc.cut {
+				usage, charge, answer := recordedCounts(t, tc.format, strings.Replace(tc.body, "LARGE", large, 1), tc.cut)
+				if failed := strings.Contains(answer, `"error"`); failed != tc.cut {
 					t.Errorf("the client got an error: %v, want %v", failed, tc.cut)
 				}
-				usage, charge := capture.usage.Load(), capture.charge.Load()
 				if usage == nil {
-					t.Fatalf("the call is recorded without counts, cost %q", charge)
+					t.Fatalf("no usage, cost %q", charge)
 				}
 				if usage.PromptTokens != 1000 || usage.CompletionTokens != 500 || usage.Estimated || charge != "0.002000" {
 					t.Errorf("recorded %d and %d tokens, estimated %v, cost %q, want 1000 and 500 as reported, cost 0.002000", usage.PromptTokens, usage.CompletionTokens, usage.Estimated, charge)
 				}
 			})
+		}
+	}
+}
+
+// Text that a native stream sends after its last output count is estimated and added.
+func TestANativeStreamAddsTheTextAfterItsLastCounts(t *testing.T) {
+	const (
+		gemini, messages = "gemini", "anthropic"
+		counts           = `"promptTokenCount":1000,"candidatesTokenCount":5,"totalTokenCount":1005`
+	)
+	// say is a Gemini event with 40 letters of text, 10 tokens as an estimate.
+	say := func(part, usage string) string {
+		if usage != "" {
+			usage = `,"usageMetadata":{` + usage + `}`
+		}
+		return `data: {"candidates":[{"content":{"role":"model","parts":[{` + part + `"text":"` + strings.Repeat("a", 40) + `"}]}}]` + usage + "}\n\n"
+	}
+	delta := func(usage string) string {
+		return "event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}` + usage + "}\n\n"
+	}
+	const (
+		start = "event: message_start\n" + `data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"some-model","content":[],"usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n"
+		stop  = "event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+	)
+	block := "event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + strings.Repeat("a", 40) + `"}}` + "\n\n"
+	finish := `data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}]}` + "\n\n"
+	for _, tc := range []struct {
+		name, format, first, text, end string
+		output                         int  // that the stream states
+		noInput                        bool // none is stated
+	}{
+		{"Gemini, all counts first", gemini, say("", counts), say("", ""), finish, 5, false},
+		{"Gemini, all counts twice", gemini, say("", counts) + say("", "") + say("", strings.Replace(counts, `Count":5`, `Count":25`, 1)), say("", ""), finish, 25, false},
+		{"Gemini, the input first", gemini, `data: {"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1000}}` + "\n\n", say("", ""), finish, 0, false},
+		{"Gemini, the input in each event", gemini, "", say("", `"promptTokenCount":1000`), finish, 0, false},
+		{"Gemini, no count in each event", gemini, "", say("", `"trafficType":"ON_DEMAND"`), finish, 0, true},
+		{"Gemini, all counts, then none in each event", gemini, say("", counts), say("", `"trafficType":"ON_DEMAND"`), finish, 5, false},
+		{"Gemini, the thoughts counted with each text", gemini, say(`"thought":true,`, ""), say("", `"promptTokenCount":1000,"thoughtsTokenCount":7`), finish, 7, false},
+		{"Gemini, calls of functions", gemini, say("", counts), `data: {"candidates":[{"content":{"role":"model","parts":[{"thought":true,"functionCall":{"name":"f","args":{"a":"` + strings.Repeat("a", 12) + `"}}}]}}]}` + "\n\n", finish, 5, false},
+		{"Messages, text after the counts", messages, start + block + delta(`,"usage":{"output_tokens":500}`), block, stop, 500, false},
+		{"Messages, a message_delta without counts", messages, start, block, delta("") + stop, 0, false},
+	} {
+		for _, events := range []int{3, 300} {
+			for name, cut := range map[string]bool{"whole": false, "broken off": true} {
+				t.Run(fmt.Sprintf("%s/%d texts/%s", tc.name, events, name), func(t *testing.T) {
+					body := tc.first + strings.Repeat(tc.text, events)
+					if !cut {
+						body += tc.end
+					}
+					usage, charge, _ := recordedCounts(t, tc.format, body, cut)
+					if usage == nil {
+						t.Fatalf("no usage, cost %q", charge)
+					}
+					output := tc.output + 10*events
+					if usage.CompletionTokens != output || !usage.Estimated || usage.TotalTokens != usage.PromptTokens+output {
+						t.Errorf("recorded %d tokens of output, %d in all, estimated %v, want %d as an estimate", usage.CompletionTokens, usage.TotalTokens, usage.Estimated, output)
+					}
+					if !tc.noInput && usage.PromptTokens != 1000 {
+						t.Errorf("recorded %d tokens of input, want 1000 as reported", usage.PromptTokens)
+					}
+					if want := fmt.Sprintf("%.6f", float64(usage.PromptTokens+2*output)/1e6); charge != want {
+						t.Errorf("cost %q, want %s", charge, want)
+					}
+				})
+			}
 		}
 	}
 }

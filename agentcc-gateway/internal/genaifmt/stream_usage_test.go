@@ -28,12 +28,12 @@ func TestStreamUsageScanner(t *testing.T) {
 func TestStreamUsageScannerKeepsTheLastCounts(t *testing.T) {
 	picture := `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("A", 40<<10)
 	for name, after := range map[string][]string{
-		"many small events":            strings.SplitAfter(strings.Repeat(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`+"\n\n", 1000), "\n\n"),
-		"a large event":                {picture + `"}}]}}]}` + "\n\n"},
-		"a large event that breaks":    {picture},
-		"counts that are not complete": {`data: {"candidates":[],"usageMetadata":{"promptTokenCount":70,"candidatesTok`},
-		"an event that is no JSON":     {`data: "usageMetadata" {"promptTokenCount":70}` + "\n\n"},
-		"empty counts":                 {`data: {"usageMetadata":{}}` + "\n\n"},
+		"many small events":             strings.SplitAfter(strings.Repeat(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`+"\n\n", 1000), "\n\n"),
+		"a large event":                 {picture + `"}}]}}]}` + "\n\n"},
+		"a large event without its end": {picture},
+		"counts that are not complete":  {`data: {"candidates":[],"usageMetadata":{"promptTokenCount":70,"candidatesTok`},
+		"an event that is no JSON":      {`data: "usageMetadata" {"promptTokenCount":70}` + "\n\n"},
+		"empty counts":                  {`data: {"usageMetadata":{}}` + "\n\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s StreamUsageScanner
@@ -55,6 +55,16 @@ func TestStreamUsageScannerReadsALargeEvent(t *testing.T) {
 		`"}}]},"finishReason":"STOP"}],"modelVersion": "gemini-2.0-flash-001","usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":1290,"totalTokenCount":1299}}` + "\n\n"))
 	if u := s.UsageEvidence(); u == nil || u.PromptTokens != 9 || u.CompletionTokens != 1290 || u.Media != nil || s.Model() != "gemini-2.0-flash-001" {
 		t.Errorf("usage = %+v of %q, want 9 and 1290 of gemini-2.0-flash-001", u, s.Model())
+	}
+}
+
+// An event that is not decoded can have a picture, and its counts are not read.
+func TestStreamUsageScannerSkipsAnEvent(t *testing.T) {
+	var s StreamUsageScanner
+	s.Write([]byte(geminiStream))
+	s.Skip([]byte(`data: {"candidates":[{"content":{"parts":[{"inlineData":{}}]}}],"usageMetadata":{"candidatesTokenCount":7}}` + "\n\n"))
+	if u := s.UsageEvidence(); u.CompletionTokens != 60 || u.Media != nil {
+		t.Errorf("usage = %+v, want 60 tokens and no word on media", u)
 	}
 }
 
@@ -87,5 +97,24 @@ func TestStreamUsageScannerNoUsage(t *testing.T) {
 
 	if u := s.UsageEvidence(); u != nil {
 		t.Errorf("reported %+v for a stream that carried none — cost must skip, not bill zero", u)
+	}
+}
+
+// An event states the output, or the thoughts alone, only when it has a count of them.
+func TestStreamUsageScannerSaysWhatAnEventStates(t *testing.T) {
+	all, thoughts, nothing := StatedOutput{All: true, Thoughts: true}, StatedOutput{Thoughts: true}, StatedOutput{}
+	for event, want := range map[string]StatedOutput{
+		`{"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":0}}`:                                    all,
+		`{"usageMetadata":{"promptTokenCount":9,"thoughtsTokenCount":3}}`:                                      thoughts,
+		`{"usageMetadata":{"promptTokenCount":9,"totalTokenCount":12}}`:                                        nothing,
+		`{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":12}}`: all,
+		`{"usageMetadata":{"trafficType":"ON_DEMAND"}}`:                                                        nothing,
+		`{"usageMetadata":{"candidatesTokenCount":-1}}`:                                                        nothing,
+		`{"candidates":[{"finishReason":"STOP"}]}`:                                                             nothing,
+	} {
+		var s StreamUsageScanner
+		if got := s.Write([]byte("data: " + event + "\n\n")); got != want {
+			t.Errorf("%s states %+v, want %+v", event, got, want)
+		}
 	}
 }

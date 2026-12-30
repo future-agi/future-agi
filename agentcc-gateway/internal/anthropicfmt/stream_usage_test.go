@@ -39,12 +39,12 @@ func TestStreamUsageScannerKeepsTheLastCounts(t *testing.T) {
 		return "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"" + strings.Repeat("x", size)
 	}
 	for name, after := range map[string][]string{
-		"many small events":            strings.SplitAfter(strings.Repeat(text(200)+"\"}}\n\n", 200), "\n\n"),
-		"a large event":                {text(40<<10) + "\"}}\n\n"},
-		"a large event that breaks":    {text(40 << 10)},
-		"counts that are not complete": {"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9"},
-		"an event that is no JSON":     {"data: \"usage\" {broken\n\n"},
-		"empty counts":                 {"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{}}\n\n"},
+		"many small events":             strings.SplitAfter(strings.Repeat(text(200)+"\"}}\n\n", 200), "\n\n"),
+		"a large event":                 {text(40<<10) + "\"}}\n\n"},
+		"a large event without its end": {text(40 << 10)},
+		"counts that are not complete":  {"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9"},
+		"an event that is no JSON":      {"data: \"usage\" {broken\n\n"},
+		"empty counts":                  {"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{}}\n\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s StreamUsageScanner

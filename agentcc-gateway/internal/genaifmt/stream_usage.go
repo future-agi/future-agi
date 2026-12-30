@@ -7,6 +7,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// StatedOutput is what a stream's event states of how much output there is up to here, its
+// own included.
+type StatedOutput struct {
+	All      bool // of the answer and the thoughts
+	Thoughts bool // of the thoughts
+}
+
 // StreamUsageScanner collects token counts from a relayed SSE stream without
 // buffering it. Priced at zero, a stream would be logged as if that were its
 // real cost — worse than not billing it.
@@ -18,12 +25,13 @@ type StreamUsageScanner struct {
 }
 
 // Write feeds one relayed event to the scanner, whole or as far as it arrived. The
-// counts are read here and kept as numbers, never the event.
-func (s *StreamUsageScanner) Write(event []byte) {
-	s.media = s.media || holdsMedia(event)
+// counts are read here and kept as numbers, never the event. It returns which
+// output the event states a count of.
+func (s *StreamUsageScanner) Write(event []byte) (stated StatedOutput) {
+	s.Skip(event)
 	otherModel, reading := s.namesOtherModel(event), holdsReading(event)
 	if !otherModel && !reading {
-		return // a picture is not read as JSON for nothing
+		return stated // a picture is not read as JSON for nothing
 	}
 	for line := range sseDataLines(event) {
 		if otherModel {
@@ -35,9 +43,15 @@ func (s *StreamUsageScanner) Write(event []byte) {
 			var usage *models.Usage
 			usage, s.terminal = readingEvidence(line, s.terminal)
 			s.usage = models.MergeUsage(s.usage, usage)
+			stated.All = stated.All || usage.HasCompletionTokens()
+			stated.Thoughts = stated.Thoughts || stated.All || usage.CompletionTokenFloor() > 0
 		}
 	}
+	return stated
 }
+
+// Skip is Write for an event that is not decoded. It only notes whether the event has media.
+func (s *StreamUsageScanner) Skip(event []byte) { s.media = s.media || holdsMedia(event) }
 
 // namesOtherModel reports whether event can name a model that is not the known one. Gemini
 // names the model in each event, and the name rarely changes.
@@ -53,7 +67,7 @@ func (s *StreamUsageScanner) namesOtherModel(event []byte) bool {
 }
 
 // holdsReading reports whether event has a field that readingEvidence reads. Quotes
-// inside a JSON text are escaped, so a model that writes the word does not match.
+// inside a JSON text are escaped, so the word in a longer text does not match.
 func holdsReading(event []byte) bool {
 	for _, key := range []string{`"usageMetadata"`, `"finishReason"`, `"blockReason"`} {
 		if bytes.Contains(event, []byte(key)) {
@@ -62,9 +76,6 @@ func holdsReading(event []byte) bool {
 	}
 	return false
 }
-
-// Counted reports whether an event reported counts, so that UsageEvidence has some.
-func (s *StreamUsageScanner) Counted() bool { return s.usage != nil }
 
 // Model returns the model named by the most recent event that names one, if any.
 func (s *StreamUsageScanner) Model() string { return s.model }
