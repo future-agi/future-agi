@@ -389,28 +389,20 @@ func startServerWithHTTP(t *testing.T) (httpAddr, grpcAddr string, sawCH func() 
 		t.Fatalf("chwriter.New: %v", err)
 	}
 
-	httpAddr = testTCPAddr(t)
-	grpcAddr = testTCPAddr(t)
 	s := New(Config{
-		GRPCAddr:     grpcAddr,
-		HTTPAddr:     httpAddr,
+		GRPCAddr:     "127.0.0.1:0",
+		HTTPAddr:     "127.0.0.1:0",
 		BatchMaxRows: 1,
 		BatchMaxAge:  50 * time.Millisecond,
 	}, w, nil, nil, nil)
 
 	ctx, cancelFn := context.WithCancel(context.Background())
-	go func() { _ = s.Run(ctx) }()
-
-	// Wait for the HTTP listener — once it accepts we know both bound.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", httpAddr, 50*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	t.Cleanup(cancelFn) // also stops the server when it never becomes ready
+	httpAddr, grpcAddr, done := runUntilReady(t, ctx, s)
+	t.Cleanup(func() {
+		cancelFn()
+		<-done
+	})
 
 	return httpAddr, grpcAddr, func() (int32, string) {
 			seenMu.Lock()
@@ -764,6 +756,31 @@ func TestPricerWiredThroughGRPCExport(t *testing.T) {
 	if !strings.Contains(body, `"cost":0.0099`) {
 		t.Errorf("enqueued row cost != stub's 0.0099 (or key absent); CH body: %q", body)
 	}
+}
+
+// runUntilReady starts s and returns the addresses its listeners bound, empty
+// for a disabled one, and the channel that receives Run's result. With port
+// zero in the config the server holds every port from the moment the OS assigns
+// it, so its HTTP and gRPC listeners can never be given the same one. The test
+// fails if the server exits or is not ready in time; the caller cancels ctx.
+func runUntilReady(t *testing.T, ctx context.Context, s *Server) (httpAddr, grpcAddr string, done <-chan error) {
+	t.Helper()
+	ready := make(chan [2]string, 1)
+	exited := make(chan error, 1)
+	go func() {
+		exited <- s.RunWithReady(ctx, func(httpAddr, grpcAddr string) {
+			ready <- [2]string{httpAddr, grpcAddr}
+		})
+	}()
+	select {
+	case addrs := <-ready:
+		return addrs[0], addrs[1], exited
+	case err := <-exited:
+		t.Fatalf("server exited during startup: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("server listeners were not ready after 5s")
+	}
+	return "", "", nil
 }
 
 // testTCPAddr keeps tests independent of developer machines, CI workers, and
