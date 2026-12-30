@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
 import {
+  evalInputsOf,
   missingEvalInputs,
   needsEvalInputs,
   withEvalInputs,
@@ -89,5 +90,77 @@ describe("an evaluation's inputs in the experiment wizard", () => {
       config: { mapping: { output: "output", context: "c-q" } },
     };
     expect(evaluationIssues({ userEvalMetrics: [mapped] })).toEqual([]);
+  });
+});
+
+describe("the inputs of a person's own code evaluation", () => {
+  // The server saves none for it (required_keys: []).
+  const template = (code, extra = {}) => ({
+    eval_type: "code",
+    owner: "user",
+    code,
+    code_language: "python",
+    required_keys: [],
+    config: { code, language: "python", required_keys: [] },
+    ...extra,
+  });
+
+  it("are the parameters of its evaluate()", async () => {
+    const code =
+      "def evaluate(output=None, expected=None, **kwargs):\n    return 1";
+    axios.get.mockResolvedValue({ data: { result: template(code) } });
+    const row = { id: "tpl", name: "mine", evalType: "code", requiredKeys: [] };
+    expect(needsEvalInputs(row)).toBe(true);
+    const read = await withEvalInputs(new QueryClient(), row);
+    expect(read).toMatchObject({
+      requiredKeys: ["output", "expected"],
+      optionalKeys: [],
+    });
+    expect(autoMapEvalKeys(read.requiredKeys, COLUMNS)).toEqual({
+      output: "output",
+      expected: "c-e",
+    });
+  });
+
+  it("leave out context and fixed settings, and may skip one with a default", () => {
+    expect(
+      evalInputsOf(
+        template(
+          "def evaluate(input, output, source=None, context=None, limit=5):\n    return 1",
+          { required_keys: ["output", "limit"] },
+        ),
+      ),
+    ).toEqual({
+      requiredKeys: ["input", "output", "source"],
+      optionalKeys: ["source"],
+    });
+  });
+
+  it("are read from JavaScript too", () => {
+    const code =
+      "function evaluate({ output, expected, ...rest }) { return 1; }";
+    expect(
+      evalInputsOf(template(code, { config: { code, language: "javascript" } }))
+        .requiredKeys,
+    ).toEqual(["output", "expected"]);
+  });
+
+  it("stay the saved ones when the code names none", () => {
+    const code = "def evaluate(**kwargs):\n    return 1";
+    expect(evalInputsOf(template(code)).requiredKeys).toEqual([]);
+    expect(
+      evalInputsOf(template(code, { required_keys: ["output"] })).requiredKeys,
+    ).toEqual(["output"]);
+  });
+
+  it("are the saved ones for a built-in, whose signature is the same for all", () => {
+    expect(
+      evalInputsOf(
+        template("def evaluate(input, output, expected, context): ...", {
+          owner: "system",
+          required_keys: ["text"],
+        }),
+      ).requiredKeys,
+    ).toEqual(["text"]);
   });
 });

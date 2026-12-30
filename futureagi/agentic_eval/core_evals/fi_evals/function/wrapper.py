@@ -567,6 +567,7 @@ class CustomCodeEval(FunctionEvaluator):
         *,
         language: str | None = None,
         code_provenance: str | None = None,
+        pass_threshold: float | None = None,
     ):
         """
         Initialize the Custom code evaluator.
@@ -576,9 +577,12 @@ class CustomCodeEval(FunctionEvaluator):
             display_name (str | None): Optional display name.
             language (str | None): Explicit language ('python' or 'javascript').
             code_provenance (str | None): Selected-code provenance.
+            pass_threshold (float | None): The lowest score that passes, for a
+                Pass/Fail evaluation. None: any score above 0 passes.
         """
         self._language = language
         self._code_provenance = code_provenance
+        self._pass_threshold = pass_threshold
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -598,6 +602,14 @@ class CustomCodeEval(FunctionEvaluator):
                 _input_data=kwargs,
             )
         return super()._invoke_operator(operator, **kwargs)
+
+    def is_failure(self, eval_response) -> bool | None:
+        # The sandbox turns True and False into 1.0 and 0.0. 0 fails at every
+        # threshold, so a returned False never passes, even at threshold 0.
+        failure = super().is_failure(eval_response)
+        if failure is False and self._pass_threshold is not None:
+            return eval_response["result"] < self._pass_threshold
+        return failure
 
 
 class JsonSchema(FunctionEvaluator):

@@ -1326,10 +1326,10 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
-    # CustomCodeEval takes only its code (plus optional explicit language and
-    # selected-code provenance). A model or prompt stored on the template
-    # version (or a knowledge base) is for LLM evaluators and would fail the
-    # constructor before the user's code runs.
+    # CustomCodeEval takes only its code (plus optional explicit language,
+    # selected-code provenance and, for Pass/Fail, the pass threshold). A model
+    # or prompt stored on the template version (or a knowledge base) is for LLM
+    # evaluators and would fail the constructor before the user's code runs.
     if eval_type_id == "CustomCodeEval":
         from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
 
@@ -1342,6 +1342,12 @@ def create_eval_instance(
                     code=code,
                     language=code_language,
                     code_provenance=code_provenance,
+                    # A score evaluation reports its number, not a verdict.
+                    pass_threshold=(
+                        resolve_pass_threshold(effective_template, runtime_config)
+                        if _template_config.get("output") == "Pass/Fail"
+                        else None
+                    ),
                 ),
                 criteria,
             )

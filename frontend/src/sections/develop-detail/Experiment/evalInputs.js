@@ -1,6 +1,16 @@
 // What an evaluation reads, for the New experiment wizard: which inputs the
 // server requires, and which of them no column (or run output) feeds yet.
+import {
+  getEvalCode,
+  getEvalCodeLanguage,
+  getEvalRequiredKeys,
+  getEvalType,
+} from "src/sections/common/EvalPicker/evalPickerValue";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
+import {
+  splitCodeEvaluateParams,
+  taskCodeInputs,
+} from "src/utils/codeEvalParams";
 import { REFERENCE_ROLE } from "./readsOnSampleModel";
 
 const templateIdOf = (evalConfig) => evalConfig?.templateId ?? evalConfig?.id;
@@ -19,6 +29,36 @@ export const needsEvalInputs = (evalConfig) =>
   !Object.keys(evalConfig.mapping ?? {}).length;
 
 /**
+ * The inputs a template reads, and which of them may stay without a column.
+ *
+ * The server saves no required keys for a person's own code evaluation: its
+ * inputs are the parameters of its `evaluate(...)`, read here as the editor's
+ * mapping form reads them. A parameter other than input, output and expected
+ * that has a default may stay without a column.
+ */
+export function evalInputsOf(template) {
+  const saved = getEvalRequiredKeys(template);
+  const optionalKeys = template?.config?.optional_keys ?? [];
+  if (getEvalType(template) !== "code" || template.owner === "system")
+    return { requiredKeys: saved, optionalKeys };
+  const code = getEvalCode(template);
+  const language = getEvalCodeLanguage(template);
+  const { mappingVars, configParams } = splitCodeEvaluateParams(code, language);
+  const withDefault = (taskCodeInputs(code, language) ?? [])
+    .filter(({ name, required }) => !required && mappingVars.includes(name))
+    .map(({ name }) => name);
+  return {
+    requiredKeys: [
+      ...new Set([
+        ...mappingVars,
+        ...saved.filter((key) => !configParams.includes(key)),
+      ]),
+    ],
+    optionalKeys: [...new Set([...optionalKeys, ...withDefault])],
+  };
+}
+
+/**
  * The evaluation with its required and optional inputs, read from its
  * template (the picker's own cached detail query). When the read fails the
  * evaluation is returned as it came and the server checks it.
@@ -31,11 +71,7 @@ export async function withEvalInputs(queryClient, evalConfig) {
       staleTime: 30_000,
     });
     if (!detail) return evalConfig;
-    return {
-      ...evalConfig,
-      requiredKeys: detail.required_keys ?? detail.config?.required_keys ?? [],
-      optionalKeys: detail.config?.optional_keys ?? [],
-    };
+    return { ...evalConfig, ...evalInputsOf(detail) };
   } catch {
     return evalConfig;
   }
