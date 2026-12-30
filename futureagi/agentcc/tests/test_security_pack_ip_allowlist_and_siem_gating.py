@@ -19,7 +19,7 @@ from agentcc.views.siem import (
 from tfc.capabilities import service as cap_service
 from tfc.capabilities.registry import OSS_LOCKED_FEATURES, PAID_FEATURES
 from tfc.constants.levels import Level
-from tfc.ee_gating import EEFeature
+from tfc.ee_gating import EEFeature, FeatureUnavailable
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 
 
@@ -452,3 +452,131 @@ class TestSIEMExportSecurityPackGate:
         ):
             resp = SIEMDeliveryRetryView.as_view()(req_retry, pk=pk)
         assert resp.status_code == 402
+
+
+class TestOrgWideIpAclSecurityPackGating:
+    """Org-wide gateway ip_acl must require EEFeature.IP_ALLOWLIST on Cloud."""
+
+    def test_require_licence_gates_ip_acl_turn_on_and_edit_but_allows_disable(self):
+        from agentcc.models import AgentccOrgConfig
+        from agentcc.services.config_licence import require_licence_to_turn_on
+
+        org_id = uuid.uuid4()
+        _configure_cloud(set())
+
+        stored_off = AgentccOrgConfig(
+            organization_id=org_id, ip_acl={"enabled": False, "allow": []}
+        )
+        cfg_on = AgentccOrgConfig(
+            organization_id=org_id,
+            ip_acl={"enabled": True, "allow": ["203.0.113.0/24"]},
+        )
+
+        # Turning on without Security Pack -> FeatureUnavailable (402)
+        try:
+            require_licence_to_turn_on(stored_off, cfg_on)
+            raise AssertionError("expected FeatureUnavailable")
+        except FeatureUnavailable as exc:
+            assert exc.status_code == 402
+            assert exc.feature == EEFeature.IP_ALLOWLIST.value
+
+        # Editing an already-enabled ip_acl without Security Pack -> 402
+        cfg_edited = AgentccOrgConfig(
+            organization_id=org_id,
+            ip_acl={
+                "enabled": True,
+                "allow": ["203.0.113.0/24", "198.51.100.0/24"],
+            },
+        )
+        try:
+            require_licence_to_turn_on(cfg_on, cfg_edited)
+            raise AssertionError("expected FeatureUnavailable on ip_acl edit")
+        except FeatureUnavailable as exc:
+            assert exc.status_code == 402
+            assert exc.feature == EEFeature.IP_ALLOWLIST.value
+
+        # Leaving ip_acl unchanged while saving another section -> allowed
+        cfg_same = AgentccOrgConfig(
+            organization_id=org_id,
+            ip_acl={"enabled": True, "allow": ["203.0.113.0/24"]},
+        )
+        require_licence_to_turn_on(cfg_on, cfg_same)
+
+        # Turning ip_acl off without Security Pack -> allowed for cleanup
+        require_licence_to_turn_on(cfg_on, stored_off)
+
+        # With Security Pack enabled -> turning on & editing allowed
+        _configure_cloud({EEFeature.IP_ALLOWLIST.value})
+        require_licence_to_turn_on(stored_off, cfg_on)
+        require_licence_to_turn_on(cfg_on, cfg_edited)
+
+    def test_gateway_update_config_ip_acl_returns_402_without_security_pack(self):
+        from agentcc.models import AgentccOrgConfig
+        from agentcc.services.config_licence import require_licence_to_turn_on
+        from agentcc.views.gateway import AgentccGatewayViewSet
+
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        req, org, _user = _fake_admin_request(
+            rf.post(
+                "/agentcc/gateways/default/update-config/",
+                {"ip_acl": {"enabled": True, "allow": ["203.0.113.0/24"]}},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+
+        active = AgentccOrgConfig(
+            organization_id=org_id, ip_acl={"enabled": False, "allow": []}
+        )
+
+        def _fake_update_org_config(org_arg, updater_fn, **kwargs):
+            candidate = AgentccOrgConfig(
+                organization_id=org_id, ip_acl={"enabled": False, "allow": []}
+            )
+            updater_fn(candidate)
+            require_licence_to_turn_on(active, candidate)
+            return candidate, True
+
+        view = AgentccGatewayViewSet.as_view({"post": "update_config"})
+        with (
+            patch(
+                "agentcc.views.gateway.IsOrgGatewayAdmin.has_permission",
+                return_value=True,
+            ),
+            patch.object(AgentccGatewayViewSet, "_current_org", return_value=org),
+            patch.object(
+                AgentccGatewayViewSet,
+                "_update_org_config",
+                side_effect=_fake_update_org_config,
+            ),
+        ):
+            resp = view(req, pk="default")
+        assert resp.status_code == 402
+
+        # With Security Pack -> 200
+        _configure_cloud({EEFeature.IP_ALLOWLIST.value})
+        req_ok, org_ok, _user_ok = _fake_admin_request(
+            rf.post(
+                "/agentcc/gateways/default/update-config/",
+                {"ip_acl": {"enabled": True, "allow": ["203.0.113.0/24"]}},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        with (
+            patch(
+                "agentcc.views.gateway.IsOrgGatewayAdmin.has_permission",
+                return_value=True,
+            ),
+            patch.object(AgentccGatewayViewSet, "_current_org", return_value=org_ok),
+            patch.object(
+                AgentccGatewayViewSet,
+                "_update_org_config",
+                side_effect=_fake_update_org_config,
+            ),
+            patch("agentcc.views.gateway.older_gateway_note", return_value={}),
+        ):
+            resp_ok = view(req_ok, pk="default")
+        assert resp_ok.status_code == 200

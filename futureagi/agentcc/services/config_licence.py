@@ -55,6 +55,10 @@ def require_licence_to_turn_on(
         turned_on.append(EEFeature.PROTECT)
     if _is_on(config.audit) and not _is_on(stored.audit):
         turned_on.append(EEFeature.AUDIT_LOGS)
+    if _is_on(config.ip_acl) and (
+        not _is_on(stored.ip_acl) or config.ip_acl != stored.ip_acl
+    ):
+        turned_on.append(EEFeature.IP_ALLOWLIST)
     if not on_cloud:
         turned_on = [feature for feature in turned_on if feature in self_hosted]
     for feature in turned_on:
