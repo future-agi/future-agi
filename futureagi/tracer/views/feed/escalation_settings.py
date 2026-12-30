@@ -4,7 +4,6 @@ from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
-from accounts.permissions import RefusesSupportSession
 from tfc.permissions.utils import get_effective_workspace_level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -20,7 +19,10 @@ from tracer.services.feed_escalation_settings import (
     settings_response,
     update_policy,
 )
-from tracer.views.feed._permissions import ErrorFeedLicenseRequired
+from tracer.views.feed._permissions import (
+    ErrorFeedLicenseRequired,
+    RefusesSupportSession,
+)
 
 RESPONSES = {
     200: FeedEscalationSettingsApiResponseSerializer,

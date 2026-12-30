@@ -5,6 +5,8 @@ the Enterprise license gate.
 
 from collections.abc import Sequence
 
+from accounts.permissions import RefusesSupportSession
+
 from django.db.models import Q
 
 from tfc.utils.base_viewset import workspace_read_allowed
