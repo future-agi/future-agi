@@ -167,6 +167,56 @@ def is_dataset_sourced_task(filters_or_task: Any) -> bool:
     )
 
 
+def is_dataset_task(task: Any) -> bool:
+    """Return True for a task dataset scoring may run (``ensure_dataset_task``).
+
+    A continuous Observe task that still carries dataset keys from an old
+    attach is not one: it runs on traces and is edited as a trace task.
+    """
+    from tracer.models.eval_task import RunType
+
+    return (
+        is_dataset_sourced_task(task)
+        and getattr(task, "run_type", None) != RunType.CONTINUOUS
+    )
+
+
+def without_dataset_source(filters: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return the trace filter keys of ``filters``, as the edit form sends them."""
+    return {
+        key: value
+        for key, value in dict(filters or {}).items()
+        if key not in DATASET_FILTER_KEYS
+    }
+
+
+def keep_dataset_source(
+    stored_filters: Mapping[str, Any] | None,
+    new_filters: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Return ``new_filters`` carrying the stored task's dataset source.
+
+    An edit cannot send the dataset keys: the request filter schema rejects
+    them. Replacing a dataset task's filters therefore keeps its dataset,
+    version, selected rows, column mapping and progress ledger as stored.
+    """
+    merged = without_dataset_source(new_filters)
+    for key, value in dict(stored_filters or {}).items():
+        if key in DATASET_FILTER_KEYS:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def clear_dataset_progress(task: Any) -> None:
+    """Forget which rows a dataset task has scored, for a Delete & rerun."""
+    filters = _filters_of(task)
+    if DATASET_PROGRESS_KEY not in filters:
+        return
+    filters.pop(DATASET_PROGRESS_KEY)
+    task.filters = filters
+    task.save(update_fields=["filters"])
+
+
 def extract_dataset_source(filters_or_task: Any) -> DatasetSourceConfig | None:
     """Extract and validate a task's DatasetSourceConfig, or None for trace tasks."""
     filters = _filters_of(filters_or_task)

@@ -12,8 +12,8 @@ const TASK_ID = "11111111-1111-4111-8111-111111111111";
 const DATASET_ID = "0b9f1c2e-3d4a-4b5c-8d6e-7f8091a2b3c4";
 
 // get_eval_details returns the dataset source inside `filters_applied`, and
-// the response contract does not have to declare those keys. The task page
-// needs them to arrive whole.
+// the response contract declares those keys. The task page needs them to
+// arrive whole, without a contract warning.
 const datasetTaskBody = () => ({
   status: true,
   result: {
@@ -41,6 +41,7 @@ const datasetTaskBody = () => ({
     last_run: null,
     run_type: "historical",
     row_type: "spans",
+    weekly_spend_limit_usd: null,
     run_condition: null,
     webhook_configured: false,
     webhook_condition: null,
@@ -98,7 +99,7 @@ describe("dataset task details response", () => {
       const response = await readThroughInterceptors();
 
       expectDatasetTask(response.data.result);
-      if (mode === "production") expect(warn).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
     },
   );
 

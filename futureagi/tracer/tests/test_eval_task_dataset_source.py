@@ -599,3 +599,479 @@ def test_attach_to_existing_dataset_task_still_works(
     assert "progress" in result
     task = EvalTask.objects.get(id=task_id)
     assert task.filters["dataset_id"] == str(second_dataset.id)
+
+
+# --- Editing and re-running a dataset task (update_eval_task, detail PATCH) ---
+
+_MAPPING = {"input": "prompt"}
+
+
+def _create_dataset_task(auth_client, project, eval_config, dataset, *, name):
+    from model_hub.models.develop_dataset import Row
+    from tracer.models.eval_task import EvalTask
+
+    row_ids = [
+        str(row_id)
+        for row_id in Row.objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("id", flat=True)[:2]
+    ]
+    response = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "name": name,
+            "project": str(project.id),
+            "evals": [str(eval_config.id)],
+            "dataset_id": str(dataset.id),
+            "row_ids": row_ids,
+            "column_mapping": _MAPPING,
+            "run_immediately": False,
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    return EvalTask.objects.get(id=response.json()["result"]["id"]), row_ids
+
+
+def _dataset_source_of(task):
+    return {
+        key: task.filters.get(key)
+        for key in (
+            "source_type",
+            "dataset_id",
+            "dataset_name",
+            "row_ids",
+            "column_mapping",
+        )
+    }
+
+
+@pytest.fixture
+def run_spies(monkeypatch):
+    """Record trace workflow starts and dataset scoring calls made by an edit."""
+    from tracer.views import eval_task as eval_task_view
+
+    calls = SimpleNamespace(trace_runs=[], dataset_runs=[])
+    real_score = eval_task_view.score_dataset_for_task
+
+    def start(task, **kwargs):
+        calls.trace_runs.append(str(task.id))
+        return f"eval-task-{task.id}"
+
+    def score(task, **kwargs):
+        calls.dataset_runs.append((str(task.id), kwargs["force_rescore"]))
+        return real_score(task, **kwargs)
+
+    monkeypatch.setattr(eval_task_view, "start_eval_task_workflow_sync", start)
+    monkeypatch.setattr(eval_task_view, "score_dataset_for_task", score)
+    return calls
+
+
+@pytest.mark.django_db
+def test_edit_keeps_dataset_source_and_reruns_on_dataset(
+    auth_client,
+    organization,
+    workspace,
+    project,
+    custom_eval_config,
+    run_spies,
+    django_capture_on_commit_callbacks,
+):
+    dataset = _seed_dataset_with_rows(organization, workspace, row_count=3)
+    task, row_ids = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Task"
+    )
+    source_before = _dataset_source_of(task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "name": "Dataset Task (edited)",
+                "filters": {
+                    "project_id": str(project.id),
+                    "observation_type": ["llm"],
+                },
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert task.name == "Dataset Task (edited)"
+    assert _dataset_source_of(task) == source_before
+    assert source_before["row_ids"] == row_ids
+    assert source_before["column_mapping"] == _MAPPING
+    assert task.filters["observation_type"] == ["llm"]
+    assert run_spies.trace_runs == []
+    assert run_spies.dataset_runs == [(str(task.id), False)]
+
+    progress = auth_client.get(f"/tracer/eval-task/{task.id}/dataset-progress/")
+    assert progress.status_code == 200, progress.json()
+    assert progress.json()["result"]["total_rows"] == 2
+
+
+@pytest.mark.django_db
+def test_rerun_without_filters_does_not_start_a_trace_run(
+    auth_client,
+    organization,
+    workspace,
+    project,
+    custom_eval_config,
+    run_spies,
+    django_capture_on_commit_callbacks,
+):
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, _ = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Rerun"
+    )
+    filters_before = dict(task.filters)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {"eval_task_id": str(task.id), "edit_type": "edit_rerun"},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert task.filters == filters_before
+    assert run_spies.trace_runs == []
+    assert run_spies.dataset_runs == [(str(task.id), False)]
+
+
+@pytest.mark.django_db
+def test_delete_and_rerun_clears_progress_and_rescores_dataset(
+    auth_client,
+    organization,
+    workspace,
+    project,
+    custom_eval_config,
+    run_spies,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, row_ids = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Fresh Run"
+    )
+    source_before = _dataset_source_of(task)
+    EvalTask.objects.filter(id=task.id).update(
+        status=EvalTaskStatus.COMPLETED,
+        filters={
+            **task.filters,
+            "dataset_progress": {
+                "scored_row_ids": row_ids,
+                "failed_row_ids": [],
+                "row_results": {},
+                "total_rows": len(row_ids),
+                "last_run_at": "2026-12-29T00:00:00+00:00",
+            },
+        },
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "filters": {"project_id": str(project.id)},
+                "edit_type": "fresh_run",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert _dataset_source_of(task) == source_before
+    assert "dataset_progress" not in task.filters
+    assert run_spies.trace_runs == []
+    assert run_spies.dataset_runs == [(str(task.id), True)]
+
+    progress = auth_client.get(f"/tracer/eval-task/{task.id}/dataset-progress/")
+    assert progress.json()["result"]["scored_rows"] == 0
+
+
+@pytest.mark.django_db
+def test_changing_evals_with_unchanged_filters_is_not_a_row_change(
+    auth_client, organization, workspace, project, custom_eval_config, run_spies
+):
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, _ = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Evals"
+    )
+    second_eval = CustomEvalConfig.objects.create(
+        name="Second Custom Eval",
+        project=project,
+        eval_template=custom_eval_config.eval_template,
+        config={},
+        mapping={"input": "input"},
+        filters={},
+    )
+
+    # The stored filters also hold the dataset keys the edit cannot send. They
+    # must not read as changed rows, which Edit & rerun refuses with new evals.
+    response = auth_client.patch(
+        "/tracer/eval-task/update_eval_task/",
+        {
+            "eval_task_id": str(task.id),
+            "evals": [str(custom_eval_config.id), str(second_eval.id)],
+            "filters": {"project_id": str(project.id)},
+            "edit_type": "edit_rerun",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert task.filters["source_type"] == SOURCE_TYPE_DATASET
+    assert set(task.evals.values_list("id", flat=True)) == {
+        custom_eval_config.id,
+        second_eval.id,
+    }
+    assert run_spies.trace_runs == []
+
+
+@pytest.mark.django_db
+def test_detail_patch_keeps_dataset_source(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, _ = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Patch"
+    )
+    source_before = _dataset_source_of(task)
+
+    response = auth_client.patch(
+        f"/tracer/eval-task/{task.id}/",
+        {"filters": {"project_id": str(project.id), "observation_type": ["llm"]}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert _dataset_source_of(task) == source_before
+    assert task.filters["observation_type"] == ["llm"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["update_eval_task", "detail"])
+def test_dataset_task_cannot_become_continuous(
+    route, auth_client, organization, workspace, project, custom_eval_config, run_spies
+):
+    from tracer.models.eval_task import RunType
+
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, _ = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Continuous"
+    )
+    filters_before = dict(task.filters)
+
+    if route == "detail":
+        response = auth_client.patch(
+            f"/tracer/eval-task/{task.id}/",
+            {"run_type": "continuous"},
+            format="json",
+        )
+    else:
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "run_type": "continuous",
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.run_type == RunType.HISTORICAL
+    assert task.filters == filters_before
+    assert run_spies.trace_runs == []
+    assert run_spies.dataset_runs == []
+
+
+@pytest.mark.django_db
+def test_edit_is_refused_and_rolled_back_when_dataset_is_gone(
+    auth_client, organization, workspace, project, custom_eval_config, run_spies
+):
+    from model_hub.models.develop_dataset import Dataset
+    from tracer.models.eval_task import EvalTaskStatus
+
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, _ = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Gone"
+    )
+    filters_before = dict(task.filters)
+    Dataset.no_workspace_objects.filter(id=dataset.id).update(deleted=True)
+
+    response = auth_client.patch(
+        "/tracer/eval-task/update_eval_task/",
+        {
+            "eval_task_id": str(task.id),
+            "name": "Renamed",
+            "filters": {"project_id": str(project.id)},
+            "edit_type": "edit_rerun",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.name == "Dataset Gone"
+    assert task.filters == filters_before
+    assert task.status == EvalTaskStatus.PENDING
+    assert run_spies.trace_runs == []
+
+
+@pytest.mark.django_db
+def test_trace_task_edit_still_starts_the_trace_run(
+    auth_client,
+    project,
+    custom_eval_config,
+    run_spies,
+    django_capture_on_commit_callbacks,
+):
+    from django.utils import timezone
+
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
+
+    task = EvalTask.objects.create(
+        project=project,
+        name="Trace Task",
+        filters={"project_id": str(project.id)},
+        run_type=RunType.HISTORICAL,
+        row_type=RowType.SPANS,
+        status=EvalTaskStatus.COMPLETED,
+        spans_limit=100,
+        last_run=timezone.now(),
+    )
+    task.evals.set([custom_eval_config])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "filters": {
+                    "project_id": str(project.id),
+                    "observation_type": ["llm"],
+                },
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert task.filters == {
+        "project_id": str(project.id),
+        "observation_type": ["llm"],
+    }
+    assert run_spies.trace_runs == [str(task.id)]
+    assert run_spies.dataset_runs == []
+
+
+@pytest.mark.django_db
+def test_continuous_task_with_old_dataset_keys_is_edited_as_a_trace_task(
+    auth_client,
+    organization,
+    workspace,
+    project,
+    custom_eval_config,
+    run_spies,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+    task = _create_observe_task(
+        project, custom_eval_config, status=EvalTaskStatus.PAUSED
+    )
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    EvalTask.objects.filter(id=task.id).update(
+        filters={
+            "project_id": str(project.id),
+            "source_type": SOURCE_TYPE_DATASET,
+            "dataset_id": str(dataset.id),
+        }
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "filters": {"project_id": str(project.id)},
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    task.refresh_from_db()
+    assert task.filters == {"project_id": str(project.id)}
+    assert run_spies.trace_runs == [str(task.id)]
+    assert run_spies.dataset_runs == []
+
+
+@pytest.mark.django_db
+def test_details_response_declares_the_dataset_source(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.serializers.eval_task import EvalTaskDetailsResultSerializer
+
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    task, row_ids = _create_dataset_task(
+        auth_client, project, custom_eval_config, dataset, name="Dataset Details"
+    )
+
+    response = auth_client.get(
+        "/tracer/eval-task/get_eval_details/", {"eval_id": str(task.id)}
+    )
+
+    assert response.status_code == 200, response.json()
+    result = response.json()["result"]
+    assert result["filters_applied"]["row_ids"] == row_ids
+    serializer = EvalTaskDetailsResultSerializer(data=result)
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["filters_applied"] == result["filters_applied"]
+
+
+@pytest.mark.unit
+def test_stored_filters_schema_declares_every_dataset_key_and_requests_stay_strict():
+    from rest_framework import serializers
+
+    from tracer.serializers.filters import (
+        EVAL_TASK_DATASET_SOURCE_PROPERTIES,
+        EVAL_TASK_FILTERS_SCHEMA,
+        EVAL_TASK_STORED_FILTERS_SCHEMA,
+        eval_task_filters_field,
+        eval_task_stored_filters_field,
+    )
+    from tracer.services.eval_tasks.dataset_source import DATASET_FILTER_KEYS
+
+    assert set(EVAL_TASK_DATASET_SOURCE_PROPERTIES) == DATASET_FILTER_KEYS
+    assert DATASET_FILTER_KEYS <= set(EVAL_TASK_STORED_FILTERS_SCHEMA["properties"])
+    assert not DATASET_FILTER_KEYS & set(EVAL_TASK_FILTERS_SCHEMA["properties"])
+    assert EVAL_TASK_STORED_FILTERS_SCHEMA["additionalProperties"] is False
+
+    stored = {
+        "project_id": str(uuid.uuid4()),
+        "source_type": SOURCE_TYPE_DATASET,
+        "dataset_id": str(uuid.uuid4()),
+        "row_ids": ["r1"],
+        "column_mapping": {"input": "prompt"},
+        "dataset_progress": {"scored_row_ids": ["r1"], "total_rows": 1},
+    }
+    assert eval_task_stored_filters_field().run_validation(stored) == stored
+    with pytest.raises(serializers.ValidationError):
+        eval_task_stored_filters_field().run_validation({**stored, "unknown": 1})
+    with pytest.raises(serializers.ValidationError):
+        eval_task_filters_field().run_validation(stored)

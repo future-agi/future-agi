@@ -175552,6 +175552,40 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
             }),
           )
           .optional(),
+        source_type: zod
+          .enum(["dataset"])
+          .optional()
+          .describe("Present on a task that scores dataset rows, not traces."),
+        dataset_id: zod
+          .guid()
+          .optional()
+          .describe("The dataset the task scores."),
+        dataset_name: zod
+          .string()
+          .optional()
+          .describe("The dataset's name when the source was attached."),
+        dataset_version_id: zod
+          .guid()
+          .optional()
+          .describe("The dataset version the task is pinned to, when it is."),
+        row_ids: zod
+          .array(zod.string())
+          .optional()
+          .describe("The selected dataset rows. Absent means every row."),
+        column_mapping: zod
+          .record(zod.string(), zod.string())
+          .optional()
+          .describe("Evaluator input variable to dataset column name or path."),
+        dataset_progress: zod
+          .object({
+            scored_row_ids: zod.array(zod.string()).optional(),
+            failed_row_ids: zod.array(zod.string()).optional(),
+            row_results: zod.record(zod.string(), zod.unknown()).optional(),
+            total_rows: zod.number().optional(),
+            last_run_at: zod.string().optional(),
+          })
+          .optional()
+          .describe("Which rows the task has scored so far."),
       })
       .nullable(),
     created_at: zod.iso.datetime({ offset: true }),

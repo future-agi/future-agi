@@ -269,6 +269,62 @@ EVAL_TASK_FILTERS_SCHEMA = {
     "additionalProperties": False,
 }
 
+# A dataset eval task stores its source beside the trace filter keys
+# (tracer.services.eval_tasks.dataset_source.DATASET_FILTER_KEYS). The server
+# writes these keys; requests may not send them, so they are declared for the
+# stored object a details read returns and never for EVAL_TASK_FILTERS_SCHEMA.
+EVAL_TASK_DATASET_SOURCE_PROPERTIES = {
+    "source_type": {
+        "type": "string",
+        "enum": ["dataset"],
+        "description": "Present on a task that scores dataset rows, not traces.",
+    },
+    "dataset_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "The dataset the task scores.",
+    },
+    "dataset_name": {
+        "type": "string",
+        "description": "The dataset's name when the source was attached.",
+    },
+    "dataset_version_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "The dataset version the task is pinned to, when it is.",
+    },
+    "row_ids": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "The selected dataset rows. Absent means every row.",
+    },
+    "column_mapping": {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+        "description": "Evaluator input variable to dataset column name or path.",
+    },
+    "dataset_progress": {
+        "type": "object",
+        "properties": {
+            "scored_row_ids": {"type": "array", "items": {"type": "string"}},
+            "failed_row_ids": {"type": "array", "items": {"type": "string"}},
+            "row_results": {"type": "object", "additionalProperties": True},
+            "total_rows": {"type": "integer", "x-nullable": True},
+            "last_run_at": {"type": "string", "x-nullable": True},
+        },
+        "additionalProperties": True,
+        "description": "Which rows the task has scored so far.",
+    },
+}
+
+EVAL_TASK_STORED_FILTERS_SCHEMA = {
+    **EVAL_TASK_FILTERS_SCHEMA,
+    "properties": {
+        **EVAL_TASK_FILTERS_SCHEMA["properties"],
+        **EVAL_TASK_DATASET_SOURCE_PROPERTIES,
+    },
+}
+
 FILTER_ITEM_ALLOWED_KEYS = set(FILTER_ITEM_SCHEMA["properties"])
 FILTER_CONFIG_ALLOWED_KEYS = set(FILTER_CONFIG_SCHEMA["properties"])
 FILTER_ITEM_REQUIRED_KEYS = set(FILTER_ITEM_SCHEMA["required"])
@@ -1671,8 +1727,40 @@ def session_bounded_filter_list_query_param_field(
     return SessionBoundedFilterListQueryParamField(**kwargs)
 
 
+class EvalTaskStoredFiltersField(EvalTaskFiltersField):
+    """The saved EvalTask filter object as a details read returns it.
+
+    The trace filter keys keep the strict request rules. A dataset task's
+    source keys are carried through beside them.
+    """
+
+    class Meta:
+        swagger_schema_fields = EVAL_TASK_STORED_FILTERS_SCHEMA
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            return super().to_internal_value(data)
+        dataset_source = {
+            key: value
+            for key, value in data.items()
+            if key in EVAL_TASK_DATASET_SOURCE_PROPERTIES
+        }
+        value = super().to_internal_value(
+            {
+                key: value
+                for key, value in data.items()
+                if key not in EVAL_TASK_DATASET_SOURCE_PROPERTIES
+            }
+        )
+        return {**value, **dataset_source}
+
+
 def eval_task_filters_field(**kwargs):
     return EvalTaskFiltersField(**kwargs)
+
+
+def eval_task_stored_filters_field(**kwargs):
+    return EvalTaskStoredFiltersField(**kwargs)
 
 
 def json_object_query_param_field(**kwargs):

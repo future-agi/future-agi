@@ -109,7 +109,14 @@ from tracer.serializers.eval_task_conditions import (
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
-from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
+from tracer.services.eval_tasks.dataset_source import (
+    SOURCE_TYPE_DATASET,
+    DatasetSourceError,
+    clear_dataset_progress,
+    is_dataset_task,
+    score_dataset_for_task,
+    without_dataset_source,
+)
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -4004,6 +4011,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 )
                 preserved_hidden_evals = original_evals - visible_original_evals
                 original_run_type = eval_task.run_type
+                # A dataset task keeps its dataset, version, selected rows and
+                # column mapping through the edit (update_task_configuration)
+                # and reruns on those rows, not on the project's traces.
+                dataset_task = is_dataset_task(eval_task)
                 update_fields = self._extract_update_fields(validated_data)
                 if edit_type == "fresh_run":
                     # A fresh run deletes results even when the client sent no policy.
@@ -4184,6 +4195,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     comparison_filters = bind_request_my_annotations_principal(
                         request, comparison_filters
                     )
+                # The edit cannot send a dataset task's source keys, so their
+                # absence is not a change of rows.
+                stored_filters = (
+                    without_dataset_source(eval_task.filters)
+                    if dataset_task
+                    else eval_task.filters
+                )
                 rows_changed = any(
                     field in update_fields
                     and (
@@ -4191,7 +4209,11 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         if field == "filters"
                         else update_fields[field]
                     )
-                    != getattr(eval_task, field)
+                    != (
+                        stored_filters
+                        if field == "filters"
+                        else getattr(eval_task, field)
+                    )
                     for field in (
                         "filters",
                         "sampling_rate",
@@ -4300,18 +4322,37 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 # request returns without doing that work synchronously.
                 if edit_type == "fresh_run":
                     soft_delete_live(eval_task)
-                # Temporal must not see the rerun until the PENDING state and
-                # all config/result changes are committed.  A fast worker can
-                # otherwise attempt its guarded PENDING -> RUNNING transition
-                # against the old row and leave an active workflow stranded
-                # behind a PENDING task.  Keep callback failures non-robust so
-                # the existing API error contract still surfaces dispatch
-                # failures; the committed PENDING row is safe to retry.
-                transaction.on_commit(
-                    lambda: start_eval_task_workflow_sync(
-                        eval_task, replace_existing=True
+                if dataset_task:
+                    # The trace workflow would evaluate the host project's
+                    # spans. Rerun through the dataset path, as create and
+                    # "Run on dataset" do; a refusal rolls the edit back.
+                    if edit_type == "fresh_run":
+                        clear_dataset_progress(eval_task)
+                    organization = self._get_request_organization()
+                    workspace = getattr(request, "workspace", None)
+                    score_dataset_for_task(
+                        eval_task,
+                        organization_id=getattr(organization, "id", None),
+                        workspace_id=getattr(workspace, "id", None),
+                        workspace_is_default=bool(
+                            getattr(workspace, "is_default", False)
+                        ),
+                        force_rescore=edit_type == "fresh_run",
                     )
-                )
+                else:
+                    # Temporal must not see the rerun until the PENDING state
+                    # and all config/result changes are committed.  A fast
+                    # worker can otherwise attempt its guarded PENDING ->
+                    # RUNNING transition against the old row and leave an
+                    # active workflow stranded behind a PENDING task.  Keep
+                    # callback failures non-robust so the existing API error
+                    # contract still surfaces dispatch failures; the committed
+                    # PENDING row is safe to retry.
+                    transaction.on_commit(
+                        lambda: start_eval_task_workflow_sync(
+                            eval_task, replace_existing=True
+                        )
+                    )
 
                 return self._gm.success_response(
                     {
@@ -4327,6 +4368,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         except ValidationError as exc:
             return self._gm.bad_request(exc.detail)
         except FilterPrincipalContextError as exc:
+            return self._gm.bad_request(str(exc))
+        except DatasetSourceError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:
             logger.exception(

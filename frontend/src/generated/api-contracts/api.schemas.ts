@@ -75980,6 +75980,16 @@ export const EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilt
     boolean: "boolean",
   } as const;
 
+/**
+ * Present on a task that scores dataset rows, not traces.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedSourceType =
+  (typeof EvalTaskDetailsResultApiFiltersAppliedSourceType)[keyof typeof EvalTaskDetailsResultApiFiltersAppliedSourceType];
+
+export const EvalTaskDetailsResultApiFiltersAppliedSourceType = {
+  dataset: "dataset",
+} as const;
+
 export type EvalTaskDetailsEvalApiMapping = { [key: string]: JsonValueApi };
 
 export type EvalTaskDetailsEvalApiConfig = { [key: string]: JsonValueApi };
@@ -76172,6 +76182,29 @@ export type EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem = {
   filter_config: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilterConfig;
 };
 
+/**
+ * Evaluator input variable to dataset column name or path.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedColumnMapping = {
+  [key: string]: string;
+};
+
+export type EvalTaskDetailsResultApiFiltersAppliedDatasetProgressRowResults = {
+  [key: string]: unknown;
+};
+
+/**
+ * Which rows the task has scored so far.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedDatasetProgress = {
+  scored_row_ids?: string[];
+  failed_row_ids?: string[];
+  row_results?: EvalTaskDetailsResultApiFiltersAppliedDatasetProgressRowResults;
+  total_rows?: number;
+  last_run_at?: string;
+  [key: string]: unknown;
+};
+
 export type EvalTaskDetailsResultApiFiltersApplied = {
   /** Project scope for the evaluation task. */
   project_id?: string;
@@ -76195,6 +76228,20 @@ export type EvalTaskDetailsResultApiFiltersApplied = {
   observation_type?: string[];
   filters?: EvalTaskDetailsResultApiFiltersAppliedFiltersItem[];
   span_attributes_filters?: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem[];
+  /** Present on a task that scores dataset rows, not traces. */
+  source_type?: EvalTaskDetailsResultApiFiltersAppliedSourceType;
+  /** The dataset the task scores. */
+  dataset_id?: string;
+  /** The dataset's name when the source was attached. */
+  dataset_name?: string;
+  /** The dataset version the task is pinned to, when it is. */
+  dataset_version_id?: string;
+  /** The selected dataset rows. Absent means every row. */
+  row_ids?: string[];
+  /** Evaluator input variable to dataset column name or path. */
+  column_mapping?: EvalTaskDetailsResultApiFiltersAppliedColumnMapping;
+  /** Which rows the task has scored so far. */
+  dataset_progress?: EvalTaskDetailsResultApiFiltersAppliedDatasetProgress;
 };
 
 export type EvalTaskDetailsResultApiRunCondition = {
