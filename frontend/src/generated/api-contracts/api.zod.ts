@@ -12517,6 +12517,19 @@ export const AgentccManagedCreditsStatementListResponse = zod.object({
           ),
       }),
     ),
+    platform_usage_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Platform usage debited from the credit wallet during the month.",
+      ),
+    platform_usage_count: zod.number().optional(),
+    other_adjustments_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Net amount of any other ledger entries (expiries, reversals, disputes).",
+      ),
     closing_balance: zod
       .number()
       .describe("opening_balance plus every entry of the month."),
@@ -219630,10 +219643,23 @@ export const UsageV2UsageOverviewListResponse = zod.object({
     plan_display_name: zod.string().min(1),
     platform_fee: zod.number(),
     period: zod.string().min(1),
+    period_end: zod.string().min(1).optional(),
+    is_multi_month_range: zod.boolean().optional(),
+    months_in_range: zod.number().optional(),
     billing_period_start: zod.string().min(1),
     billing_period_end: zod.string().min(1),
+    is_annual_prepaid: zod.boolean().optional(),
+    prepaid_minimum_usd: zod.number().optional(),
+    prepaid_minimum_covered_usd: zod.number().optional(),
     total_estimated_cost: zod.number(),
     total_with_platform: zod.number(),
+    free_tier_savings_usd: zod.number().optional(),
+    billed_families: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    billed_families_total: zod.number().optional(),
+    active_billed_families: zod.number().optional(),
+    is_billing_admin: zod.boolean().optional(),
     dimensions: zod.array(
       zod.object({
         key: zod.string().min(1),
@@ -219743,6 +219769,7 @@ export const UsageV2UsageWorkspaceBreakdownListResponse = zod.object({
     dimension: zod.string().min(1),
     period: zod.string().min(1),
     period_end: zod.string().min(1),
+    is_partial: zod.boolean().optional(),
     workspaces: zod.array(
       zod.object({
         workspace_id: zod.guid().optional(),

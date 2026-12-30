@@ -196084,6 +196084,22 @@
                         "$ref": "#/definitions/SpendByModel"
                     }
                 },
+                "platform_usage_usd": {
+                    "title": "Platform usage usd",
+                    "description": "Platform usage debited from the credit wallet during the month.",
+                    "type": "number",
+                    "format": "decimal"
+                },
+                "platform_usage_count": {
+                    "title": "Platform usage count",
+                    "type": "integer"
+                },
+                "other_adjustments_usd": {
+                    "title": "Other adjustments usd",
+                    "description": "Net amount of any other ledger entries (expiries, reversals, disputes).",
+                    "type": "number",
+                    "format": "decimal"
+                },
                 "closing_balance": {
                     "title": "Closing balance",
                     "description": "opening_balance plus every entry of the month.",
@@ -426417,6 +426433,19 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "period_end": {
+                    "title": "Period end",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "is_multi_month_range": {
+                    "title": "Is multi month range",
+                    "type": "boolean"
+                },
+                "months_in_range": {
+                    "title": "Months in range",
+                    "type": "integer"
+                },
                 "billing_period_start": {
                     "title": "Billing period start",
                     "type": "string",
@@ -426427,6 +426456,18 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "is_annual_prepaid": {
+                    "title": "Is annual prepaid",
+                    "type": "boolean"
+                },
+                "prepaid_minimum_usd": {
+                    "title": "Prepaid minimum usd",
+                    "type": "number"
+                },
+                "prepaid_minimum_covered_usd": {
+                    "title": "Prepaid minimum covered usd",
+                    "type": "number"
+                },
                 "total_estimated_cost": {
                     "title": "Total estimated cost",
                     "type": "number"
@@ -426434,6 +426475,32 @@
                 "total_with_platform": {
                     "title": "Total with platform",
                     "type": "number"
+                },
+                "free_tier_savings_usd": {
+                    "title": "Free tier savings usd",
+                    "type": "number"
+                },
+                "billed_families": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "billed_families_total": {
+                    "title": "Billed families total",
+                    "type": "integer"
+                },
+                "active_billed_families": {
+                    "title": "Active billed families",
+                    "type": "integer"
+                },
+                "is_billing_admin": {
+                    "title": "Is billing admin",
+                    "type": "boolean"
                 },
                 "dimensions": {
                     "type": "array",
@@ -426582,6 +426649,10 @@
                     "title": "Period end",
                     "type": "string",
                     "minLength": 1
+                },
+                "is_partial": {
+                    "title": "Is partial",
+                    "type": "boolean"
                 },
                 "workspaces": {
                     "type": "array",
