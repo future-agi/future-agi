@@ -29,6 +29,7 @@ const PROJECTS = [
   {
     id: "omega",
     label: "Omega",
+    article: "an",
     runtime: "Node 22",
     badge: "OM",
     file: "omega.studio.json",
@@ -36,6 +37,7 @@ const PROJECTS = [
   {
     id: "langgraph-js",
     label: "LangGraph (JS/TS)",
+    article: "a",
     runtime: "Node 22",
     badge: "LG",
     file: "langgraph.json",
@@ -150,7 +152,7 @@ function answerTo(detected, offered, langgraphReleased, server) {
   if (project)
     return {
       severity: "success",
-      text: `${project.label}: you can deploy this. Found: ${detected.evidence}.`,
+      text: `This is ${project.article} ${project.label} project file. To deploy the project, choose its folder or a .tar.gz of it.`,
     };
   if (detected.id === "langgraph-py")
     return {
