@@ -762,7 +762,7 @@ describe("PricingPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawerBody = await screen.findByTestId("usage-rates-drawer-body");
     expect(drawerBody).toHaveTextContent("Observe Trace Ingest");
-    expect(drawerBody).toHaveTextContent("$0.50 / GB");
+    expect(drawerBody).toHaveTextContent("$0.50 per GB");
     expect(drawerBody).not.toHaveTextContent("Seat fee");
     expect(drawerBody).not.toHaveTextContent("Free Only Meter");
   });

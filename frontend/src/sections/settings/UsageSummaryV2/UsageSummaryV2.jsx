@@ -35,6 +35,7 @@ import {
   Button,
   Link,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
 import LoadFailedState from "src/components/load-failed-state";
@@ -91,6 +92,7 @@ import {
 
 // ── Config ────────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const DIMENSION_CONFIG = {
   storage: {
     icon: "solar:database-linear",
@@ -306,6 +308,7 @@ const SIMULATION_SUBLABEL_BY_KEY = {
  * the folded card aggregates by USD cost while preserving per-source metrics
  * in ``simulation_breakdown`` and ``source_dimensions``.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function foldSimulationDimensions(dimensions) {
   if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
   const simDims = dimensions.filter((d) =>
@@ -579,6 +582,15 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
 
+  // Only usage that never costs anything has no limit. Paid usage is held by the
+  // spend cap or the credits left, also when it has no free part of its own.
+  let limitNote = "";
+  if (!(freeAllowance > 0)) {
+    if (dim.is_included) limitNote = "No limit";
+    else if (dim.free_allowance > 0) limitNote = "Free allowance used up";
+    else limitNote = "No free allowance";
+  }
+
   return (
     <Section variant="panel" sx={{ overflow: "hidden" }}>
       <Box>
@@ -620,7 +632,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     variant="filled"
                   />
                 )}
-                {dim.free_allowance > 0 && !isOverFree && (
+                {freeAllowance > 0 && !isOverFree && (
                   <Typography variant="caption" color="text.secondary">
                     <LoadingValue loading={loading}>
                       {usagePct > 0 && usagePct < 1
@@ -722,7 +734,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     billed)
                   </>
                 )}
-                {(dim.is_included || !(freeAllowance > 0)) && " · No limit"}
+                {limitNote && ` · ${limitNote}`}
               </LoadingValue>
             </Typography>
           )}
@@ -979,6 +991,7 @@ function GaugeLegend() {
 
 // ── CSV Export helper ─────────────────────────────────────────────────────
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildUsageCSVFilename(period, periodEnd) {
   const start = period || "current";
   if (periodEnd && periodEnd !== period) {
@@ -987,6 +1000,7 @@ export function buildUsageCSVFilename(period, periodEnd) {
   return `usage-${start}.csv`;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildUsageCSV(
   dimensions,
   {
@@ -1115,6 +1129,7 @@ function parseIsoDateParts(dateStr) {
   return { year, month: SHORT_MONTHS[monthIndex], day };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
   if (!periodEndYYYYMM) return apiEndStr;
   const endMonthMatch = String(periodEndYYYYMM)
@@ -1137,6 +1152,7 @@ export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
   return apiEndStr;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatBillingPeriodRange(startStr, endStr) {
   const start = parseIsoDateParts(startStr);
   const end = parseIsoDateParts(endStr);
@@ -1218,6 +1234,7 @@ export default function UsageSummaryV2({ credits = null }) {
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
+    setAnnouncedAt(null);
     queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
     queryClient.invalidateQueries({ queryKey: runPolicyKey });
     const usageReads = onlineManager.isOnline()
@@ -1422,7 +1439,7 @@ export default function UsageSummaryV2({ credits = null }) {
           </Box>
         </Stack>
         <Stack direction="row" spacing={2} mb={4}>
-          {[1, 2, 3, 4].map((i) => (
+          {[1, 2, 3].map((i) => (
             <Skeleton key={i} variant="rounded" height={90} sx={{ flex: 1 }} />
           ))}
         </Stack>
@@ -1729,6 +1746,8 @@ export default function UsageSummaryV2({ credits = null }) {
         direction="row"
         justifyContent="space-between"
         alignItems="center"
+        flexWrap="wrap"
+        rowGap={1}
         sx={{ mb: 3 }}
       >
         <ToggleButtonGroup
@@ -1754,6 +1773,10 @@ export default function UsageSummaryV2({ credits = null }) {
             {refreshedAt && (
               <UpdatedAgo at={refreshedAt} announce={announceRefresh} />
             )}
+          </Box>
+          {/* Stays mounted: a live region that appears with its text is not read. */}
+          <Box role="status" sx={visuallyHidden}>
+            {announceRefresh && !isRefreshing ? "Usage data updated" : ""}
           </Box>
           <Tooltip title="Refresh usage data" arrow>
             <IconButton

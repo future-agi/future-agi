@@ -122,12 +122,10 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
     };
 
     const rows = buildCatalogUsageRateRows(customPricing);
-    expect(rows.find((r) => r.key === "catalog-sandbox_vcpu_hours")?.rate).toBe(
-      "$0.06 / vCPU-hour",
-    );
-    expect(
-      rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours")?.rate,
-    ).toBe("$0.02 / GiB-hour");
+    const paidRow = (key) =>
+      rows.find((r) => r.key === key)?.rows.find((r) => !r.isFree);
+    expect(paidRow("sandbox_vcpu_hours")?.price).toBe("$0.06 per vCPU-hour");
+    expect(paidRow("sandbox_ram_gib_hours")?.price).toBe("$0.02 per GiB-hour");
 
     const summaryRows = buildPlatformSummaryRateRows(customPricing);
     expect(

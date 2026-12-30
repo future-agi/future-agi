@@ -145,7 +145,6 @@ import {
   CREDIT_BILLED_DIMENSIONS,
   buildUsageRateTable,
 } from "./usageRates";
-import { billingUnit, scaledUnitPriceHint } from "../billingUnits";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
 
@@ -492,9 +491,9 @@ function V2PlanCard({
     const highlightsSentence =
       highlights.length > 0 ? `${highlights.join(", ")}. ` : "";
     const minimumSummary = quote.isAnnual
-      ? `Your ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo annual minimum (${fCurrency(quote.annualTotalUsd)}/yr) counts 100% toward eligible usage.`
+      ? `The ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo annual minimum (${fCurrency(quote.annualTotalUsd)}/yr) counts 100% toward eligible usage.`
       : quote.effectiveMonthlyMinUsd > 0
-        ? `Your ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo minimum counts 100% toward eligible usage.`
+        ? `The ${fCurrency(quote.effectiveMonthlyMinUsd)}/mo minimum counts 100% toward eligible usage.`
         : "The minimum counts 100% toward eligible usage.";
     const capText =
       quote.defaultHardCapUsd > 0
@@ -1155,82 +1154,150 @@ export function buildPlatformSummaryRateRows(
   });
 }
 
+const isSeatMeter = ({ key, name }) =>
+  key.toLowerCase().includes("seat") || name.toLowerCase().includes("seat fee");
+
+/**
+ * The meters of the "All usage rates" drawer, each with a row for every tier:
+ * those of buildUsageRateTable, then the summary rows that no meter covers.
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export function buildCatalogUsageRateRows(
   pricing,
-  { isOlderPlan = false } = {},
+  { isOlderPlan = false, plan } = {},
 ) {
-  const platformRows = isOlderPlan ? [] : PLATFORM_RATE_CARD_ROWS;
-  if (!pricing || typeof pricing !== "object") {
-    return platformRows;
-  }
-  const catalogRows = [];
-  const presentDimKeys = new Set();
-  for (const [dimKey, dim] of canonicalEntries(pricing)) {
-    const keyLower = String(dimKey || "").toLowerCase();
-    const nameLower = String(dim?.display_name || "").toLowerCase();
-    if (
-      keyLower.includes("seat") ||
-      nameLower.includes("seat fee") ||
-      CREDIT_BILLED_DIMENSIONS.has(keyLower)
-    ) {
-      continue;
-    }
-    const tiers = Array.isArray(dim?.tiers) ? dim.tiers : [];
-    const paidTiers = tiers.filter((t) => Number(t?.price_per_unit || 0) > 0);
-    if (paidTiers.length === 0) {
-      continue;
-    }
-    presentDimKeys.add(keyLower);
-    const unit = dim?.display_unit || "unit";
-    const firstPaid = paidTiers[0];
-    const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
-    const freeAllowance = Number(dim?.free_allowance || 0);
-    const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
-    // Tiny per-unit rates also show their public-docs scale (per 1K / 100K / 1M).
-    const unitPrice = Number(firstPaid.price_per_unit);
-    const scaled = scaledUnitPriceHint(unitPrice);
-    const scaledHint = scaled ? ` (${scaled})` : "";
-    const rateLabel =
-      paidTiers.length === 1
-        ? `${formattedUnitPrice} / ${billingUnit(unit, 1)}${scaledHint}`
-        : `From ${formattedUnitPrice} / ${billingUnit(unit, 1)}${scaledHint}`;
-    let allowanceLabel = "Metered per unit";
-    if (freeTier?.up_to) {
-      allowanceLabel = `First ${Number(freeTier.up_to).toLocaleString("en-US")} ${billingUnit(unit)} free`;
-    } else if (freeAllowance > 0) {
-      allowanceLabel = dim?.free_pool
-        ? `First ${Number(freeAllowance).toLocaleString("en-US")} ${billingUnit(unit)} free (shared pool)`
-        : `First ${Number(freeAllowance).toLocaleString("en-US")} ${billingUnit(unit)} free`;
-    }
-    catalogRows.push({
-      key: `catalog-${dimKey}`,
-      dimensionKey: keyLower,
-      surface: dim?.display_name || dimKey,
-      rate: rateLabel,
-      allowance: allowanceLabel,
-      rule:
-        paidTiers.length > 1
-          ? `${paidTiers.length} volume tiers from pricing catalog`
-          : "Live rate from pricing catalog",
-    });
-  }
-  if (catalogRows.length === 0) {
-    return platformRows;
-  }
-  const coveredSurfaces = new Set(
-    catalogRows.map((r) => String(r.surface || "").toLowerCase()),
+  const meters = buildUsageRateTable(pricing, { plan }).meters.filter(
+    (meter) => !isSeatMeter(meter) && meter.rows.some((row) => !row.isFree),
   );
-  const supplement = buildPlatformSummaryRateRows(pricing, { isOlderPlan }).filter((row) => {
-    const surfaceCovered = coveredSurfaces.has(
-      String(row.surface || "").toLowerCase(),
-    );
-    const dims = STATIC_RATE_ROW_DIMENSION_COVERAGE[row.key] || [];
-    const dimCovered = dims.some((d) => presentDimKeys.has(d));
-    return !surfaceCovered && !dimCovered;
-  });
-  return [...catalogRows, ...supplement];
+  const meterKeys = new Set(meters.map(({ key }) => key.toLowerCase()));
+  const meterNames = new Set(meters.map(({ name }) => name.toLowerCase()));
+  const summaryRows = isOlderPlan
+    ? []
+    : buildPlatformSummaryRateRows(pricing, { isOlderPlan });
+  const supplement = summaryRows
+    .filter(
+      (row) =>
+        !meterNames.has(row.surface.toLowerCase()) &&
+        !(STATIC_RATE_ROW_DIMENSION_COVERAGE[row.key] || []).some((key) =>
+          meterKeys.has(key),
+        ),
+    )
+    .map((row) => ({
+      key: row.key,
+      name: row.surface,
+      rows: [{ range: `${row.allowance} · ${row.rule}`, price: row.rate }],
+    }));
+  return [...meters, ...supplement];
 }
+
+/** Every tier of each meter: its range beside its price. */
+function UsageRateTable({ meters, ...other }) {
+  return (
+    <TableContainer
+      component={Paper}
+      variant="outlined"
+      sx={{
+        borderRadius: 2,
+        "& td, & th": { borderBottomStyle: "solid" },
+      }}
+      {...other}
+    >
+      <Table size="small">
+        <TableHead>
+          <TableRow sx={{ "& th": { py: 2 } }}>
+            <TableCell
+              sx={{ fontWeight: 600, width: 200, fontSize: "1rem" }}
+            >
+              Dimension
+            </TableCell>
+            <TableCell
+              sx={{
+                fontWeight: 600,
+                fontSize: "1rem",
+                borderLeft: "1px solid",
+                borderLeftColor: "divider",
+              }}
+            >
+              Tier Range
+            </TableCell>
+            <TableCell
+              sx={{
+                fontWeight: 600,
+                fontSize: "1rem",
+                borderLeft: "1px solid",
+                borderLeftColor: "divider",
+              }}
+            >
+              Price per Unit
+            </TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {meters.map((meter) =>
+            meter.rows.map((row, i) => (
+              <TableRow key={`${meter.key}-${row.range}`}>
+                {i === 0 ? (
+                  <TableCell
+                    rowSpan={meter.rows.length}
+                    sx={{
+                      fontWeight: 600,
+                      verticalAlign: "top",
+                      borderRight: "1px solid",
+                      borderRightColor: "divider",
+                    }}
+                  >
+                    {meter.name}
+                  </TableCell>
+                ) : null}
+                <TableCell
+                  sx={{
+                    borderLeft: "1px solid",
+                    borderLeftColor: "divider",
+                  }}
+                >
+                  {row.range}
+                </TableCell>
+                <TableCell
+                  sx={{
+                    borderLeft: "1px solid",
+                    borderLeftColor: "divider",
+                  }}
+                >
+                  {row.isFree ? (
+                    <Chip
+                      label="Free"
+                      size="small"
+                      color="success"
+                      variant="outlined"
+                    />
+                  ) : (
+                    <Typography
+                      variant="body2"
+                      fontWeight={500}
+                      sx={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {row.price}
+                    </Typography>
+                  )}
+                </TableCell>
+              </TableRow>
+            )),
+          )}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+UsageRateTable.propTypes = {
+  meters: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string.isRequired,
+      name: PropTypes.string.isRequired,
+      rows: PropTypes.arrayOf(PropTypes.object).isRequired,
+    }),
+  ).isRequired,
+};
 
 function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
   const planColumns = resolveMatrixPlans(plansData, { isAnnual });
@@ -3036,99 +3103,10 @@ export default function PricingPage() {
           )}
 
           {data?.pricing && platformRows.length === 0 && (
-            <TableContainer
-              component={Paper}
-              variant="outlined"
-              sx={{
-                borderRadius: 2,
-                "& td, & th": { borderBottomStyle: "solid" },
-              }}
+            <UsageRateTable
+              meters={rateTable.meters}
               data-testid="usage-rate-table"
-            >
-              <Table size="small">
-                <TableHead>
-                  <TableRow sx={{ "& th": { py: 2 } }}>
-                    <TableCell
-                      sx={{ fontWeight: 600, width: 200, fontSize: "1rem" }}
-                    >
-                      Dimension
-                    </TableCell>
-                    <TableCell
-                      sx={{
-                        fontWeight: 600,
-                        fontSize: "1rem",
-                        borderLeft: "1px solid",
-                        borderLeftColor: "divider",
-                      }}
-                    >
-                      Tier Range
-                    </TableCell>
-                    <TableCell
-                      sx={{
-                        fontWeight: 600,
-                        fontSize: "1rem",
-                        borderLeft: "1px solid",
-                        borderLeftColor: "divider",
-                      }}
-                    >
-                      Price per Unit
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rateTable.meters.map((meter) =>
-                    meter.rows.map((row, i) => (
-                      <TableRow key={`${meter.key}-${row.range}`}>
-                        {i === 0 ? (
-                          <TableCell
-                            rowSpan={meter.rows.length}
-                            sx={{
-                              fontWeight: 600,
-                              verticalAlign: "top",
-                              borderRight: "1px solid",
-                              borderRightColor: "divider",
-                            }}
-                          >
-                            {meter.name}
-                          </TableCell>
-                        ) : null}
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          {row.range}
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          {row.isFree ? (
-                            <Chip
-                              label="Free"
-                              size="small"
-                              color="success"
-                              variant="outlined"
-                            />
-                          ) : (
-                            <Typography
-                              variant="body2"
-                              fontWeight={500}
-                              sx={{ fontVariantNumeric: "tabular-nums" }}
-                            >
-                              {row.price}
-                            </Typography>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )),
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            />
           )}
           {rateTable.included.length > 0 && (
             <Typography
@@ -3384,36 +3362,10 @@ export default function PricingPage() {
             <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
-        <TableContainer
-          component={Paper}
-          variant="outlined"
-          sx={{ borderRadius: 2 }}
-        >
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ fontWeight: 600 }}>Surface</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>Rate</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>Details</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody data-testid="usage-rates-drawer-body">
-              {buildCatalogUsageRateRows(data?.pricing, rateOptions).map((row) => (
-                <TableRow key={row.key}>
-                  <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
-                  <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
-                    {row.rate}
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="caption" color="text.secondary">
-                      {row.allowance} · {row.rule}
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <UsageRateTable
+          meters={buildCatalogUsageRateRows(data?.pricing, rateOptions)}
+          data-testid="usage-rates-drawer-body"
+        />
       </SideDrawer>
 
       {/* Add / Remove add-on confirmation dialog */}

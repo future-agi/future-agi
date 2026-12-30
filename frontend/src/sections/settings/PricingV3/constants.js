@@ -277,8 +277,8 @@ export function getFeatureGroups(formatCompact) {
 
 // Comparison rows for the Developer / Team / Business / Enterprise plans.
 // Limits read the keys the plans reply sends for each V2 plan (or the
-// pricing_v2 catalog entry); "allPlans" rows are the capabilities
-// billing.yaml turns on for every plan.
+// pricing_v2 catalog entry). What billing.yaml turns on for every plan is named
+// in V2_INCLUDED_ALL_PLANS_SUMMARY instead of a row of identical checks each.
 const formatV2Count = (v) =>
   v === -1 ? "Unlimited" : v.toLocaleString("en-US");
 const formatV2Custom = (v) => (v === -1 ? "Custom" : v.toLocaleString("en-US"));
@@ -288,7 +288,7 @@ const formatV2Days = (days) =>
     : `${days} days`;
 
 export const V2_INCLUDED_ALL_PLANS_SUMMARY =
-  "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.";
+  "Every plan includes Traces & dashboards, Datasets, Evaluations & Agentic Evaluation, Text & Voice Simulation, Synthetic Data Generation, Knowledge Bases, Review Workflow, Optimization, Monitors & alerts, Project RBAC, and OAuth SSO.";
 
 export function getV2FeatureGroups() {
   return [

@@ -7,6 +7,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { V2_INCLUDED_ALL_PLANS_SUMMARY } from "../constants";
 
 // Pricing V2 display on the Plans page, fed the reply shapes ee sends:
 // billing_v2_views._v2_plans_and_addons_catalog (tiers / addons / pricing)
@@ -533,7 +534,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     const business = screen.getByTestId("v2-plan-card-business");
     expect(business).toHaveTextContent("10 workspaces, 1,000 concurrent sandboxes, 90-day retention.");
-    expect(business).toHaveTextContent("Your $150.00/mo minimum counts 100% toward eligible usage.");
+    expect(business).toHaveTextContent("The $150.00/mo minimum counts 100% toward eligible usage.");
     expect(business).toHaveTextContent("Default spend cap $450.00/mo, editable.");
     expect(within(business).getByRole("button", { name: "Upgrade to Business" })).toBeEnabled();
 
@@ -861,7 +862,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(
       screen.getByTestId("v2-included-all-plans-summary"),
     ).toHaveTextContent(
-      "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.",
+      "Text & Voice Simulation",
     );
     expect(matrixRow("Voice Simulation")).toBeUndefined();
   });
@@ -898,9 +899,22 @@ describe("PricingPage with the Pricing V2 reply", () => {
     // instead of repeating identical all-check rows across every column.
     expect(
       screen.getByTestId("v2-included-all-plans-summary"),
-    ).toHaveTextContent(
-      "Every plan includes tracing, evals, simulation, datasets, alerts, and OAuth SSO.",
-    );
+    ).toHaveTextContent(V2_INCLUDED_ALL_PLANS_SUMMARY);
+    // None of them may go missing from the page with its row.
+    [
+      "Traces & dashboards",
+      "Evaluations & Agentic Evaluation",
+      "Voice Simulation",
+      "Synthetic Data Generation",
+      "Knowledge Bases",
+      "Review Workflow",
+      "Optimization",
+      "Monitors & alerts",
+      "Project RBAC",
+      "OAuth SSO",
+    ].forEach((name) => {
+      expect(V2_INCLUDED_ALL_PLANS_SUMMARY).toContain(name);
+    });
     ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
       expect(matrixRow(label)).toBeUndefined();
     });
@@ -923,10 +937,121 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawer = await screen.findByTestId("usage-rates-drawer-body");
-    expect(drawer).toHaveTextContent("$0.00000025 / request ($0.25 per 1M)");
-    expect(drawer).toHaveTextContent("$0.0000005 / token ($0.50 per 1M)");
-    expect(drawer).toHaveTextContent("$0.0000008 / command ($0.80 per 1M)");
-    expect(drawer).not.toHaveTextContent("$0.00 / request");
-    expect(drawer).not.toHaveTextContent("$0.000002 /");
+    expect(drawer).toHaveTextContent("$0.25 per 1M requests");
+    expect(drawer).toHaveTextContent("$0.50 per 1M tokens");
+    expect(drawer).toHaveTextContent("$0.80 per 1M commands");
+    expect(drawer).not.toHaveTextContent("$0.00 per");
+  });
+
+  describe("the drawer of all usage rates", () => {
+    const meter = (display_name, display_unit, prices, more = {}) => ({
+      display_name,
+      display_unit,
+      free_allowance: 0,
+      tiers: prices.map(([up_to, price_per_unit]) => ({
+        up_to,
+        price_per_unit,
+      })),
+      ...more,
+    });
+    const openDrawer = async (plan) => {
+      const reply = v2Reply({ plan });
+      const free_period = plan === "developer" ? "once" : "month";
+      reply.data.result.pricing = {
+        text_sim_tokens: meter("Text simulation", "token", [
+          [1e8, 0.000002],
+          [1e9, 0.0000015],
+          [null, 0.000001],
+        ]),
+        eval_judge_runs: meter("Judge runs", "run", [
+          [1e6, 0.001],
+          [null, 0.00075],
+        ]),
+        observe_ingest_gb: meter("Observe ingest", "gb", [
+          [1024, 1],
+          [10240, 0.75],
+          [null, 0.5],
+        ]),
+        protect_checks: meter("Protect checks", "check", [
+          [1e6, 0.0006],
+          [null, 0.0004],
+        ]),
+        mcp_byo_calls: meter("MCP calls", "call", [[null, 0.00024]], {
+          free_allowance: 20000,
+          free_period,
+        }),
+        gateway_logs_gb: meter("Gateway logs", "gb", [[null, 0.5]]),
+        retention_extended_gb_month:
+          plan === "developer"
+            ? {
+                display_name: "Extended retention",
+                display_unit: "gb_month",
+                available: false,
+                tiers: [],
+                plan_rates: { team: 0.1 },
+              }
+            : meter("Extended retention", "gb_month", [[null, 0.1]]),
+      };
+      await renderPage(reply);
+      fireEvent.click(screen.getByRole("button", { name: "All usage rates" }));
+      const drawer = await screen.findByTestId("usage-rates-drawer-body");
+      return within(drawer)
+        .getAllByRole("row")
+        .map((row) =>
+          [...row.querySelectorAll("td")].map((cell) => cell.textContent),
+        );
+    };
+
+    it.each(["developer", "team"])(
+      "prices every volume tier and every way to keep logs on %s",
+      async (plan) => {
+        const rows = await openDrawer(plan);
+        [
+          ["Text simulation", "0 – 100M tokens", "$2.00 per 1M tokens"],
+          ["100M – 1B tokens", "$1.50 per 1M tokens"],
+          ["Above 1B tokens", "$1.00 per 1M tokens"],
+          // One quantity for all the tiers of a meter.
+          ["Judge runs", "0 – 1M runs", "$1.00 per 1K runs"],
+          ["Above 1M runs", "$0.75 per 1K runs"],
+          ["Observe ingest", "0 – 1,024 GB", "$1.00 per GB"],
+          ["1,024 – 10,240 GB", "$0.75 per GB"],
+          ["Above 10,240 GB", "$0.50 per GB"],
+          ["Protect checks", "0 – 1M checks", "$0.60 per 1K checks"],
+          ["Above 1M checks", "$0.40 per 1K checks"],
+          ["Gateway logs", "Logs off (default)", "$0.00 per GB"],
+          ["Raw logs", "$0.50 per GB"],
+          ["Full traces, where already on", "$1.00 per GB"],
+        ].forEach((row) => expect(rows).toContainEqual(row));
+        expect(JSON.stringify(rows)).not.toMatch(/volume tiers/);
+      },
+    );
+
+    it("says once of a Developer allowance, and what longer retention costs", async () => {
+      const rows = await openDrawer("developer");
+      expect(rows).toContainEqual([
+        "MCP calls",
+        "First 20,000 calls, once",
+        "Free",
+      ]);
+      expect(rows).toContainEqual([
+        "Extended retention",
+        "Not included on Developer",
+        "Upgrade to Team or Business: $0.10 per GB-month",
+      ]);
+    });
+
+    it("says each month of a Team allowance", async () => {
+      const rows = await openDrawer("team");
+      expect(rows).toContainEqual([
+        "MCP calls",
+        "First 20,000 calls each month",
+        "Free",
+      ]);
+      expect(rows).toContainEqual([
+        "Extended retention",
+        "All usage",
+        "$0.10 per GB-month",
+      ]);
+    });
   });
 });

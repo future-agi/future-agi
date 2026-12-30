@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -91,6 +91,33 @@ function buildOverview() {
             estimated_cost: 0,
             tier_breakdown: [],
           },
+          {
+            key: "gpu_hours",
+            display_name: "GPU Hours",
+            display_unit: "gpu_hour",
+            current_usage: 12,
+            current_usage_raw: 12,
+            projected_usage: 12,
+            free_allowance: 0,
+            is_included: false,
+            estimated_cost: 24,
+            tier_breakdown: [],
+          },
+          {
+            // Another meter used up the allowance that they share.
+            key: "deployment_vcpu_hours",
+            display_name: "Deployment Compute",
+            display_unit: "vcpu_hour",
+            current_usage: 5,
+            current_usage_raw: 5,
+            projected_usage: 5,
+            free_allowance: 10,
+            is_included: false,
+            estimated_cost: 0.15,
+            tier_breakdown: [
+              { range: "0+", usage: 5, rate: "$0.03/vCPU-hour", cost: 0.15 },
+            ],
+          },
         ],
       },
     },
@@ -148,5 +175,41 @@ describe("UsageSummaryV2 freshness, gauges, and redundant metric card fixes", ()
         "off",
       );
     });
+  });
+
+  const show = async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <UsageSummaryV2 />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Updated just now");
+  };
+
+  it("never says that paid usage has no limit", async () => {
+    await show();
+    // The included meter alone.
+    expect(screen.getAllByText(/No limit/)).toHaveLength(1);
+    expect(screen.getByText(/No limit/)).toHaveTextContent(/^166/);
+    expect(screen.getByText(/No free allowance/)).toHaveTextContent(/^12/);
+    expect(screen.getByText(/Free allowance used up/)).toHaveTextContent(/^5/);
+    // Only the meter with a free part left says how much of it is used.
+    expect(screen.getAllByText(/of free tier used/)).toHaveLength(1);
+  });
+
+  it("tells a screen reader of a refresh by hand, not of the first load", async () => {
+    await show();
+    const status = screen
+      .getAllByRole("status")
+      .find((one) => one.textContent === "");
+    expect(status).toBeDefined();
+    expect(screen.queryByText("Usage data updated")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh usage data" }));
+    await waitFor(() => expect(status).toHaveTextContent("Usage data updated"));
   });
 });

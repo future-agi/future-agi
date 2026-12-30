@@ -25,10 +25,12 @@ const INCLUDED_METERS = new Set(["setup_helper_runs"]);
 const priceOf = (tier) => Number(tier?.price_per_unit || 0);
 const tiersOf = (dim) => (Array.isArray(dim?.tiers) ? dim.tiers : []);
 
-const count = (value) =>
-  Number(value) >= 1_000_000
-    ? `${+(Number(value) / 1_000_000).toPrecision(3)}M`
-    : Number(value).toLocaleString("en-US");
+const count = (value) => {
+  const num = Number(value);
+  if (num >= 1_000_000_000) return `${+(num / 1_000_000_000).toPrecision(3)}B`;
+  if (num >= 1_000_000) return `${+(num / 1_000_000).toPrecision(3)}M`;
+  return num.toLocaleString("en-US");
+};
 
 const isIncluded = (meter, dim) =>
   INCLUDED_METERS.has(meter) || dim?.is_included === true;
@@ -129,6 +131,7 @@ function rateRows(meter, dim, plan) {
   const tiers = tiersOf(dim);
   // Older plans price storage by the month it is kept.
   const suffix = meter === "storage" ? "/mo" : "";
+  const lowest = Math.min(...tiers.map(priceOf).filter((price) => price > 0));
   tiers.forEach((tier, index) => {
     const from = tiers[index - 1]?.up_to || 0;
     if (priceOf(tier) === 0) {
@@ -148,7 +151,7 @@ function rateRows(meter, dim, plan) {
     }
     rows.push({
       range,
-      price: `${unitPriceText(priceOf(tier), unit)}${suffix}`,
+      price: `${unitPriceText(priceOf(tier), unit, lowest)}${suffix}`,
     });
   });
   return rows;

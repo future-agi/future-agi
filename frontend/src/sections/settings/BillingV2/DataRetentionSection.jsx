@@ -90,7 +90,7 @@ function formatRowStatus(
   row,
   modeOptions,
   canChange,
-  { grandfatheredDays = null } = {},
+  { grandfatheredDays = null, contractDays = null } = {},
 ) {
   const days = finiteNumber(row.days);
   const included = finiteNumber(row.included_days);
@@ -164,6 +164,9 @@ function formatRowStatus(
     if (modeText) return modeText;
   }
 
+  if (contractDays != null && days != null && days <= contractDays) {
+    return "Included in your contract";
+  }
   if (grandfatheredDays != null && days != null && days <= grandfatheredDays) {
     return "Included (earlier plan)";
   }
@@ -320,7 +323,7 @@ export default function DataRetentionSection({
 }) {
   const headingId = useId();
   const contentId = useId();
-  const [expanded, setExpanded] = useState(!defaultCollapsed);
+  const [expandedChoice, setExpandedChoice] = useState(null);
   const { orgLevel } = useOrganization();
   const canEdit = isOrgAdminLevel(orgLevel);
   const [editingRow, setEditingRow] = useState(null);
@@ -335,6 +338,8 @@ export default function DataRetentionSection({
     error,
     refetch,
   } = useQuery({
+    // The address is fixed for a build.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     queryKey: ["v2-retention"],
     queryFn: () => axios.get(retentionUrl),
     select: (res) => {
@@ -419,7 +424,12 @@ export default function DataRetentionSection({
 
   const hasExtendedCharge =
     retentionAmount != null && moneySign(retentionAmount) > 0;
+  // The server puts the days of a contract in ``included_days`` too, so they are
+  // told from those of an earlier plan by this field alone.
+  const agreedDays = finiteNumber(retentionData?.contract_retention_days);
+  const contractDays = agreedDays > 0 ? agreedDays : null;
   const grandfatheredDays = (() => {
+    if (contractDays != null) return null;
     if (normalizedPlan === "enterprise") return null;
     if (includedDays > planDefaultDays) return includedDays;
     const rowDays = rows
@@ -436,12 +446,24 @@ export default function DataRetentionSection({
     return null;
   })();
 
-  const includedSummary =
-    normalizedPlan === "enterprise"
-      ? `Included on ${PLAN_LABELS[normalizedPlan]}: 1 year+`
-      : grandfatheredDays != null
-        ? `Included on ${PLAN_LABELS[normalizedPlan]}: ${planDefaultDays} days · You keep ${grandfatheredDays} days from your earlier plan`
-        : `Included on ${PLAN_LABELS[normalizedPlan]}: ${includedDays} days`;
+  let includedSummary = `Included on ${PLAN_LABELS[normalizedPlan]}: ${includedDays} days`;
+  if (contractDays != null) {
+    includedSummary = `Included in your contract: ${contractDays} days`;
+  } else if (normalizedPlan === "enterprise") {
+    includedSummary = `Included on ${PLAN_LABELS[normalizedPlan]}: 1 year+`;
+  } else if (grandfatheredDays != null) {
+    includedSummary = `Included on ${PLAN_LABELS[normalizedPlan]}: ${planDefaultDays} days · You keep ${grandfatheredDays} days from your earlier plan`;
+  }
+
+  // Data will be deleted, or the settings are unknown: open until closed by hand,
+  // and named under the closed header.
+  const scheduledRows = rows.filter((row) => row.pending_change?.days != null);
+  const loadFailed = !isLoading && rows.length === 0;
+  const expanded =
+    expandedChoice ??
+    (!defaultCollapsed || scheduledRows.length > 0 || loadFailed);
+  const hasGatewayLogCharge =
+    gatewayLogAmount != null && moneySign(gatewayLogAmount) > 0;
 
   const renderRetentionCostValue = () => {
     if (retentionUnmeasured) {
@@ -462,7 +484,7 @@ export default function DataRetentionSection({
       {defaultCollapsed ? (
         <ButtonBase
           type="button"
-          onClick={() => setExpanded((prev) => !prev)}
+          onClick={() => setExpandedChoice(!expanded)}
           aria-expanded={expanded}
           aria-controls={contentId}
           sx={{
@@ -532,7 +554,46 @@ export default function DataRetentionSection({
         </Stack>
       )}
 
-      <Collapse in={!defaultCollapsed || expanded}>
+      {defaultCollapsed && !expanded && (
+        <Stack
+          spacing={0.25}
+          sx={{ px: 2, pt: 1, "&:empty": { display: "none" } }}
+          data-testid="retention-closed-notices"
+        >
+          {scheduledRows.map((row) => (
+            <Typography
+              key={row.data_type}
+              typography="s2"
+              color="warning.main"
+              sx={TABULAR}
+            >
+              {`${row.label}: shortening to ${row.pending_change.days} days${
+                row.pending_change.effective_on
+                  ? ` on ${row.pending_change.effective_on}`
+                  : ""
+              }. Older data will be deleted.`}
+            </Typography>
+          ))}
+          {loadFailed && (
+            <Typography typography="s2" color="error.main">
+              Your data retention settings couldn&apos;t be loaded. Open to try
+              again.
+            </Typography>
+          )}
+          {hasExtendedCharge && (
+            <Typography typography="s3" color="text.secondary" sx={TABULAR}>
+              {`Extra retention, estimated for a full month: ${renderRetentionCostValue()}`}
+            </Typography>
+          )}
+          {hasGatewayLogCharge && (
+            <Typography typography="s3" color="text.secondary" sx={TABULAR}>
+              {`Gateway log storage, estimated for a full month: ${usd(gatewayLogAmount)}`}
+            </Typography>
+          )}
+        </Stack>
+      )}
+
+      <Collapse in={expanded}>
         <Box id={contentId}>
       {isLoading ? (
         <ContentSkeleton
@@ -607,7 +668,9 @@ export default function DataRetentionSection({
                       sx={{ ...TABULAR, whiteSpace: "nowrap", ...cellSx }}
                     >
                       <Typography typography="s1" sx={TABULAR}>
-                        {normalizedPlan === "enterprise" && row.days >= 365
+                        {normalizedPlan === "enterprise" &&
+                        contractDays == null &&
+                        row.days >= 365
                           ? "1 year+"
                           : `${row.days} days`}
                       </Typography>
@@ -624,7 +687,7 @@ export default function DataRetentionSection({
                           row,
                           gatewayLogModeOptions,
                           canChangeRow,
-                          { grandfatheredDays },
+                          { grandfatheredDays, contractDays },
                         )}
                       </Typography>
                     </TableCell>

@@ -92,26 +92,31 @@ const PER_100K_BELOW = 0.0001;
 const PER_1K_BELOW = 0.001;
 const TINY_QUANTITY_BELOW = 0.0001;
 
-/** Scaled unit hint for tiny prices, e.g. "$0.24 per 1K", "$1.00 per 100K", "$0.40 per 1M". */
-export function scaledUnitPriceHint(price) {
+/**
+ * Scaled unit hint for tiny prices, e.g. "$0.24 per 1K", "$1.00 per 100K", "$0.40 per 1M".
+ * `scaleBy` is the price that picks the scale: the lowest of a meter's tiers,
+ * so that all of them read in the same quantity.
+ */
+export function scaledUnitPriceHint(price, scaleBy = price) {
   const num = Number(price);
-  if (!(num > 0)) return "";
-  if (num < PER_MILLION_BELOW) {
+  const scale = Number(scaleBy);
+  if (!(num > 0) || !(scale > 0)) return "";
+  if (scale < PER_MILLION_BELOW) {
     return `${formatCatalogUnitPrice(num * MILLION)} per 1M`;
   }
-  if (num < PER_100K_BELOW) {
+  if (scale < PER_100K_BELOW) {
     return `${formatCatalogUnitPrice(num * HUNDRED_THOUSAND)} per 100K`;
   }
-  if (num < PER_1K_BELOW) {
+  if (scale < PER_1K_BELOW) {
     return `${formatCatalogUnitPrice(num * THOUSAND)} per 1K`;
   }
   return "";
 }
 
 /** "$0.048 per vCPU-hour", "$0.24 per 1K calls", "$1.00 per 100K hits", or "$0.40 per 1M requests". */
-export function unitPriceText(price, unit) {
+export function unitPriceText(price, unit, scaleBy = price) {
   const num = Number(price);
-  const scaled = scaledUnitPriceHint(num);
+  const scaled = scaledUnitPriceHint(num, scaleBy);
   return scaled
     ? `${scaled} ${billingUnit(unit)}`
     : `${formatCatalogUnitPrice(num)} per ${billingUnit(unit, 1)}`;

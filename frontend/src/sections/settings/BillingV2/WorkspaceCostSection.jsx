@@ -49,13 +49,14 @@ export default function WorkspaceCostSection({ defaultCollapsed = false }) {
   // A build without usage billing does not serve the address.
   if (!isOrgAdmin || !url || getHttpStatus(error) === 404) return null;
 
+  const loadFailed =
+    !isLoading &&
+    (!Array.isArray(overview?.dimensions) ||
+      overview.amounts_unavailable === true);
   let body;
   if (isLoading) {
     body = <Skeleton variant="rounded" height={160} />;
-  } else if (
-    !Array.isArray(overview?.dimensions) ||
-    overview.amounts_unavailable === true
-  ) {
+  } else if (loadFailed) {
     body = (
       <LoadFailedState
         title="Workspace costs couldn't be loaded"
@@ -119,8 +120,13 @@ export default function WorkspaceCostSection({ defaultCollapsed = false }) {
             Cost by workspace
           </Typography>
           {!expanded && (
-            <Typography variant="caption" color="text.secondary">
-              Estimated usage charges this month split by workspace
+            <Typography
+              variant="caption"
+              color={loadFailed ? "error.main" : "text.secondary"}
+            >
+              {loadFailed
+                ? "Couldn't be loaded. Open to try again."
+                : "Estimated usage charges this month split by workspace"}
             </Typography>
           )}
         </Stack>

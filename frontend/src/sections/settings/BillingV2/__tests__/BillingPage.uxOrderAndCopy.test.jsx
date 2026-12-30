@@ -190,4 +190,100 @@ describe("Billing page UX ordering, collapsed secondary blocks, legacy retention
       "Included (earlier plan)",
     );
   });
+
+  const showRetention = (result) => {
+    mockGet.mockResolvedValue({ data: { result } });
+    renderWithQuery(<DataRetentionSection plan="team" defaultCollapsed />);
+  };
+  const toggle = () =>
+    screen.getByRole("button", { name: /Data retention & log storage/i });
+
+  it("opens by itself when data is going to be deleted, and still says so when closed", async () => {
+    showRetention({
+      plan: "team",
+      included_days: 30,
+      extra_retention_monthly_usd: 4.2,
+      data_types: [
+        {
+          data_type: "traces",
+          label: "Traces & spans",
+          days: 90,
+          included_days: 30,
+          pending_change: { days: 30, effective_on: "2027-01-06" },
+        },
+      ],
+    });
+    expect(
+      await screen.findByText("Shortening to 30d on 2027-01-06"),
+    ).toBeVisible();
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByTestId("retention-cancel-pending-traces"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    const notices = screen.getByTestId("retention-closed-notices");
+    expect(notices).toBeVisible();
+    expect(notices).toHaveTextContent(
+      "Traces & spans: shortening to 30 days on 2027-01-06. Older data will be deleted.",
+    );
+    expect(notices).toHaveTextContent(
+      "Extra retention, estimated for a full month: $4.20",
+    );
+  });
+
+  it("opens by itself when the retention settings could not be loaded", async () => {
+    showRetention({ plan: "team", data_types: [] });
+    expect(
+      await screen.findByText(
+        "Unable to load your current data retention settings",
+      ),
+    ).toBeVisible();
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("stays closed without a notice when nothing is scheduled", async () => {
+    showRetention({
+      plan: "team",
+      included_days: 30,
+      data_types: [{ data_type: "traces", days: 30, included_days: 30 }],
+    });
+    await screen.findByTestId("retention-row-traces");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByTestId("retention-closed-notices"),
+    ).toBeEmptyDOMElement();
+  });
+
+  it.each(["team", "enterprise"])(
+    "says that a contract gives the days on %s, not an earlier plan",
+    async (plan) => {
+      showRetention({
+        plan,
+        included_days: 400,
+        contract_retention_days: 400,
+        data_types: [{ data_type: "traces", days: 400, included_days: 400 }],
+      });
+      const row = await screen.findByTestId("retention-row-traces");
+      expect(row).toHaveTextContent("400 days");
+      expect(row).toHaveTextContent("Included in your contract");
+      const section = screen.getByTestId("data-retention-section");
+      expect(section).toHaveTextContent("Included in your contract: 400 days");
+      expect(section).not.toHaveTextContent(/earlier plan/);
+    },
+  );
+
+  it("says on the closed header that workspace costs could not be loaded", async () => {
+    const answer = mockGet.getMockImplementation();
+    mockGet.mockImplementation((url) =>
+      url.includes("usage-overview")
+        ? Promise.reject({ response: { status: 500 } })
+        : answer(url),
+    );
+    renderWithQuery(<BillingPageV2 />);
+    expect(
+      await screen.findByText("Couldn't be loaded. Open to try again."),
+    ).toBeVisible();
+  });
 });

@@ -28,6 +28,8 @@ describe("units on the billing pages", () => {
     expect(unitPriceText(0.00001, "hit")).toBe("$1.00 per 100K hits");
     expect(unitPriceText(0.00024, "call")).toBe("$0.24 per 1K calls");
     expect(unitPriceText(0.0005, "run")).toBe("$0.50 per 1K runs");
+    // The tiers of one meter share the scale of the lowest.
+    expect(unitPriceText(0.001, "run", 0.00075)).toBe("$1.00 per 1K runs");
     expect(unitPriceText(0.008, "gib_hour")).toBe("$0.008 per GiB-hour");
     expect(unitPriceText(0.048, "vcpu_hour")).toBe("$0.048 per vCPU-hour");
   });
