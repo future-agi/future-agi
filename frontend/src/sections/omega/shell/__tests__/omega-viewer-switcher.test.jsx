@@ -111,8 +111,8 @@ describe("the menu over the page on a phone", () => {
     wrap(<NavVertical temporary openNav onCloseNav={vi.fn()} />);
 
     const close = screen.getByRole("button", { name: "Close navigation" });
-    // Drawn from the icons built into the page, not from a picture file.
-    expect(close.querySelector("svg path")).not.toBeNull();
+    // NavVertical renders the custom close SVG asset verified by custom-icons.test.ts.
+    expect(close.querySelector('[data-testid="svg-color"]')).not.toBeNull();
     expect(close.querySelector("[data-missing-icon]")).toBeNull();
   });
 });
