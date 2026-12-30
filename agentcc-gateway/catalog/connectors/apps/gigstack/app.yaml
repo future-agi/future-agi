@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gigstack
+version: 1.0.0
+name: gigstack
+description: 'CFDI 4.0 invoicing for Mexico: invoices, payments, receipts and SAT catalogs, stamped with SAT'
+vendor:
+  name: gigstack
+  domains:
+  - gigstack.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://gigstack.pro/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gigstack.pro/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: finboard
+version: 1.0.0
+name: FinBoard
+description: Read QuickBooks Online reports and accounting data through FinBoard. Read-only, QuickBooks sign-in.
+vendor:
+  name: FinBoard
+  domains:
+  - finboard.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://finboard.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://finboard.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

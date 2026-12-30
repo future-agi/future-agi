@@ -291,7 +291,10 @@ func translateResponse(resp *cohereResponse, model string) *models.ChatCompletio
 	}
 
 	// Map tool calls.
-	for _, tc := range resp.Message.ToolCalls {
+	var inputs common.CallInputs
+	for i, tc := range resp.Message.ToolCalls {
+		inputs.Begins()
+		inputs.Reads(i, tc.Function.Arguments)
 		msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{
 			ID:   tc.ID,
 			Type: "function",
@@ -300,6 +303,9 @@ func translateResponse(resp *cohereResponse, model string) *models.ChatCompletio
 				Arguments: tc.Function.Arguments,
 			},
 		})
+	}
+	for _, empty := range inputs.Empty(mapCohereFinishReason(resp.FinishReason)) {
+		msg.ToolCalls[empty.Index].Function.Arguments = empty.Function.Arguments
 	}
 
 	result := &models.ChatCompletionResponse{
@@ -343,7 +349,7 @@ func translateAssistantToolCallMessage(msg models.Message) cohereMessage {
 
 func mapRoleToCohere(role string) string {
 	switch role {
-	case "system":
+	case "system", "developer":
 		return "system"
 	case "user":
 		return "user"
@@ -360,8 +366,11 @@ func mapCohereFinishReason(reason string) string {
 	switch reason {
 	case "COMPLETE":
 		return "stop"
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "ERROR_LIMIT", "USER_CANCEL":
+		// The context was full, or the answer was stopped: it is not whole.
 		return "length"
+	case "ERROR_TOXIC":
+		return "content_filter"
 	case "STOP_SEQUENCE":
 		return "stop"
 	case "TOOL_CALL":

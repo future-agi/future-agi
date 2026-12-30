@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: domainref
+version: 1.0.0
+name: DomainRef - domain and email security check
+description: 'Pay-per-call domain and email security check: SPF, DKIM, DMARC, TLS, DNSSEC, BIMI, with exact fixes.'
+vendor:
+  name: DomainRef - domain and email security check
+  domains:
+  - domainref.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://domainref.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://domainref.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

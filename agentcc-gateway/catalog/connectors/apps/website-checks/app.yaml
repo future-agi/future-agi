@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: website-checks
+version: 1.0.0
+name: Audit website checks
+description: Free SEO, AI visibility (AI crawlers, llms.txt, JSON-LD) and security-header checks for any URL.
+vendor:
+  name: Audit website checks
+  domains:
+  - huutran.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://audit.huutran.dev/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://audit.huutran.dev/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -458,7 +458,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -864,6 +864,18 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	h.setAgentccHeaders(w, rc)
+	if rc.IsStream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(out)
+		_, _ = w.Write([]byte("\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(out)
@@ -927,7 +939,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return

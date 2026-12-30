@@ -351,13 +351,18 @@ func orgBreakers(r *tenant.RoutingConfig, global *routing.Failover) *routing.Cir
 	return global.Breakers()
 }
 
+// orgCircuitBreakerConfig is the org's circuit breaker as the gateway runs it.
+// An org config has no probe limit, and 0 means unlimited to the breaker, so a
+// half-open org circuit admits one probe at a time, the limit config.DefaultConfig
+// sets for the gateway's own breakers.
 func orgCircuitBreakerConfig(c *tenant.CircuitBreakerConfig) config.CircuitBreakerConfig {
 	return config.CircuitBreakerConfig{
-		Enabled:          c.Enabled,
-		FailureThreshold: c.FailureThreshold,
-		SuccessThreshold: c.SuccessThreshold,
-		Cooldown:         parseOrgDuration(c.Cooldown),
-		OnStatusCodes:    c.OnStatusCodes,
+		Enabled:           c.Enabled,
+		FailureThreshold:  c.FailureThreshold,
+		SuccessThreshold:  c.SuccessThreshold,
+		Cooldown:          parseOrgDuration(c.Cooldown),
+		HalfOpenMaxProbes: 1,
+		OnStatusCodes:     c.OnStatusCodes,
 	}
 }
 

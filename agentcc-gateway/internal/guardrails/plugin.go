@@ -127,6 +127,8 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	selectsKeyPolicies := p.SelectsKeyPolicies(rc)
+	// A key's policies read the view, its receipt and the reason for none. So this first
+	// read, which can make them, comes before all of that.
 	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest() == nil && rc.PassThrough != nil {
 		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
 			rc.GuardrailInputUnsupported = reason
@@ -201,10 +203,12 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		noteRulesRead(ctx, rc)
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
-			InspectionRequest:  rc.SelectedGuardrailRequest(),
 			SentFields:         sentFields(rc),
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
+		}
+		if p.engine.readsInspectionRequest() {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
 		}
 
 		input.Route = routeOf(ctx, rc, input.Request)
@@ -599,7 +603,11 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	if orgID == "" {
 		return
 	}
-	snap := p.orgSnapshotFor(rc, orgID)
+	p.eachCheckOf(p.orgSnapshotFor(rc, orgID), stage, f)
+}
+
+// eachCheckOf is eachOrgCheck for the checks of snap.
+func (p *GuardrailPlugin) eachCheckOf(snap *orgSnapshot, stage Stage, f func(name string, check *tenant.GuardrailCheck, g Guardrail) bool) {
 	gcfg := snap.guardrailConfig()
 	if gcfg == nil {
 		return
@@ -642,6 +650,22 @@ func answerContext(ctx context.Context) (context.Context, context.CancelFunc) {
 		end(nil)
 		expire()
 	}
+}
+
+type streamRulesCheckedContextKey struct{}
+
+var streamRulesCheckedKey streamRulesCheckedContextKey
+
+// WithStreamRulesChecked marks a post-plugin context whose static output rules
+// already inspected the complete streamed answer. Organization and selected-key
+// checks still run in ProcessResponse.
+func WithStreamRulesChecked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, streamRulesCheckedKey, true)
+}
+
+func streamRulesChecked(ctx context.Context) bool {
+	value, _ := ctx.Value(streamRulesCheckedKey).(bool)
+	return value
 }
 
 // ProcessResponse runs post-stage guardrails.
@@ -739,10 +763,14 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	// The answer as the checks read it: with its refusals and transcripts as
 	// text (answerView).
 	view := newAnswerView(rc.Response)
+	var responseProjection *models.ChatCompletionResponse
+	rawResponse := cloneCheckResponse(view.resp)
 	ctx = withAnswerView(ctx, view)
+	ctx = withResponseProjection(ctx, &responseProjection)
 
-	// 1. Run static engine rules.
-	if p.engine != nil && p.engine.PostCount() > 0 {
+	// 1. Run static engine rules. A redaction-mode stream already ran these
+	// rules over its complete assembled answer in StreamGuardrailChecker.
+	if !streamRulesChecked(ctx) && p.engine != nil && p.engine.PostCount() > 0 {
 		keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
 		if err != nil {
 			// Fail closed. ProcessRequest refuses such a request first; if one
@@ -757,7 +785,10 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 			Response:           view.resp,
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
+			InspectionOnly:     rc.GuardrailInspectionOnly || rc.IsStream || rc.Request == nil && rc.PassThrough != nil,
+			RewriteResponse:    true,
 			postDiagnostics:    diagnostics,
+			responseProjection: responseProjectionSlot(ctx),
 		}
 
 		var result *PipelineResult
@@ -788,6 +819,9 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		}
 
 		p.applyMetadata(rc, result)
+		if rawResponse != nil && input.InspectionOnly {
+			view.resp.Choices = rawResponse.Choices
+		}
 	}
 
 	// 2. Run dynamic guardrails from org config (managed mode).
@@ -802,7 +836,12 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		return pipeline.ResultError(err)
 	}
 
-	// 3. A check's rewrite of a refusal or a transcript (a remediation) goes
+	// 3. Apply the masked log projection only after every output check has
+	// inspected the raw answer.
+	if responseProjection != nil {
+		view.resp.Choices = responseProjection.Choices
+	}
+	// A check's rewrite of a refusal or a transcript (a remediation) goes
 	// back into the answer, or the answer is withheld when it cannot.
 	if err := view.writeBack(); err != nil {
 		rc.Flags.GuardrailTriggered = true
@@ -1033,10 +1072,15 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 		Request:            requestForChecks(ctx, rc),
 		Metadata:           metadata,
 		CallerMetadataKeys: rc.CustomMetadataKeys,
+		InspectionOnly:     stage == StagePost && (rc.GuardrailInspectionOnly || rc.IsStream || rc.Request == nil && rc.PassThrough != nil),
+		RewriteResponse:    stage == StagePost,
 		postDiagnostics:    diagnostics,
+		responseProjection: responseProjectionSlot(ctx),
 	}
 	if stage == StagePre {
-		input.InspectionRequest = rc.SelectedGuardrailRequest()
+		if readsInspectionRequest(g) {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
+		}
 		input.SentFields = sentFields(rc)
 		input.Route = routeOf(ctx, rc, input.Request)
 	}
@@ -1403,7 +1447,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := g.Check(checkCtx, own)
+		cr := runCheck(checkCtx, g, own)
 		ch <- result{cr: cr}
 	}()
 

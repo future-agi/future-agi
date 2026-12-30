@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: x402-crypto-intel
+version: 1.0.0
+name: MetaFox Crypto Audit & Polymarket Arbitrage MCP
+description: Solana/EVM token rug audit, Polymarket arbitrage & ChopShield volatility regime MCP over x402.
+vendor:
+  name: MetaFox Crypto Audit & Polymarket Arbitrage MCP
+  domains:
+  - metafox.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://metafox.dev/openapi.json
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://metafox.dev/openapi.json
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

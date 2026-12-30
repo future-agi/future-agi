@@ -1,8 +1,9 @@
 import structlog
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.blocklist import AgentccBlocklist
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.blocklist import AgentccBlocklistSerializer
@@ -21,6 +22,14 @@ class AgentccBlocklistViewSet(
     serializer_class = AgentccBlocklistSerializer
     queryset = AgentccBlocklist.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read blocklists, not change them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:

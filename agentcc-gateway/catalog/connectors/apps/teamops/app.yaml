@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: teamops
+version: 1.0.0
+name: AI Advisor Lab — Team Operations
+description: 300+ curated advisory teams of 4-16 experts that deliberate and return source-tagged guidance.
+vendor:
+  name: AI Advisor Lab — Team Operations
+  domains:
+  - aiadvisorlab.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aiadvisorlab.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aiadvisorlab.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secretvoice
+version: 1.0.0
+name: Secretvoice
+description: 'Intimate voice AI: 29 voices, 22 languages, emoji vocal cues, multi-voice scenes.'
+vendor:
+  name: Secretvoice
+  domains:
+  - secretvoice.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://secretvoice.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secretvoice.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -254,8 +254,12 @@ describe("picker Create new offers Choices", () => {
 
     fireEvent.click(choices);
     expect(screen.getByRole("radio", { name: "Choices" })).toBeChecked();
-    // Choosing Choices seeds one row of its score mapping.
+    // Choosing Choices seeds one row of its score mapping; one is no choice.
     expect(screen.getByDisplayValue("Choice 1")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save & Add Evaluation" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Add Choice" }));
 
     await act(async () => {
       fireEvent.click(
@@ -268,7 +272,7 @@ describe("picker Create new offers Choices", () => {
     expect(publish).toMatchObject({
       name: "tone_choices",
       output_type: "deterministic",
-      choice_scores: { "Choice 1": 0.5 },
+      choice_scores: { "Choice 1": 0.5, "Choice 2": 0.5 },
       publish: true,
     });
     expect(onSave).toHaveBeenCalledTimes(1);

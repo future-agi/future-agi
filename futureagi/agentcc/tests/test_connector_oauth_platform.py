@@ -84,21 +84,20 @@ def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
     clients_file.write_text(
         json.dumps(
             {
-                "clients": {
-                    "github": {
-                        "client_id": "gh-file-id",
-                        "client_secret": "gh-file-secret",
-                    },
-                    "google": {
-                        "client_id": "google-id",
-                        "client_secret": "google-secret",
-                    },
-                    "incomplete": {"client_id": "missing-secret"},
-                }
+                "github": {
+                    "client_id": "gh-file-id",
+                    "client_secret": "gh-file-secret",
+                },
+                "google": {
+                    "client_id": "google-id",
+                    "client_secret": "google-secret",
+                },
+                "incomplete": {"client_id": "missing-secret"},
             }
         ),
         encoding="utf-8",
     )
+    clients_file.chmod(0o600)
     monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
     monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_ID", "slack-env-id")
     monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_SECRET", "slack-env-secret")

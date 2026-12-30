@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crowl
+version: 1.0.0
+name: Crowl by NFW Web Studio
+description: Free website audit (Lighthouse, AI Crawlability Score, SEO checks) and State of the Web data.
+vendor:
+  name: Crowl by NFW Web Studio
+  domains:
+  - crowl.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.nfw.run/crowl-ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.nfw.run/crowl-ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

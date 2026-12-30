@@ -51,6 +51,54 @@ from tracer.utils.score_filter import (
     SCORE_FILTER_TYPE,
     parse_score_filter_value,
 )
+from tracer.utils.semantic_conventions import AttributeAliases
+
+PROMPT_NAME_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_NAME,
+            *AttributeAliases.PROMPT_NAME,
+            "prompt.name",
+            "fi.prompt.name",
+            "prompt_template_name",
+            "langfuse.observation.prompt.name",
+            "prompt_name",
+        )
+    )
+)
+
+PROMPT_VERSION_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_VERSION,
+            "llm.prompt_template.version",
+            "prompt.version",
+            "fi.prompt.version",
+            "prompt_template_version",
+            "langfuse.observation.prompt.version",
+            "prompt_version",
+        )
+    )
+)
+
+
+def _prompt_attr_expression(
+    string_keys: tuple[str, ...],
+    *,
+    number_keys: tuple[str, ...] = (),
+) -> str:
+    """Resolve a prompt property across OTLP, OpenInference, and legacy attrs."""
+    arms = [
+        f"mapContains(span_attr_str, '{key}') "
+        f"AND span_attr_str['{key}'] != '', "
+        f"span_attr_str['{key}']"
+        for key in string_keys
+    ]
+    arms.extend(
+        f"mapContains(span_attr_num, '{key}'), toString(span_attr_num['{key}'])"
+        for key in number_keys
+    )
+    return f"multiIf({', '.join(arms)}, CAST(NULL AS Nullable(String)))"
 
 
 class FilterTranslationError(ValueError):
@@ -1060,6 +1108,48 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def build_message_filter_predicate(
+    expression: str,
+    filter_op: str | None,
+    filter_value: Any,
+    *,
+    param_prefix: str,
+    params: dict[str, Any],
+) -> str:
+    """Compile a session first/last message filter for a trusted aggregate alias.
+
+    Shared by the session list and session graph HAVING clauses; unsupported
+    operators and value shapes fail closed.
+    """
+
+    op = normalize_filter_op(filter_op)
+    if op == "is_null":
+        return f"({expression} IS NULL OR {expression} = '')"
+    if op == "is_not_null":
+        return f"({expression} IS NOT NULL AND {expression} != '')"
+
+    if op in LIST_OPS:
+        if not isinstance(filter_value, (list, tuple)):
+            return "0 = 1"
+        values = tuple(str(value) for value in filter_value)
+        if not values:
+            return "1 = 1" if op == "not_in" else "0 = 1"
+        params[param_prefix] = values
+        sql_op = "NOT IN" if op == "not_in" else "IN"
+        return f"{expression} {sql_op} %({param_prefix})s"
+
+    if op in ("equals", "not_equals"):
+        params[param_prefix] = filter_value
+        sql_op = "=" if op == "equals" else "!="
+        return f"{expression} {sql_op} %({param_prefix})s"
+    if op in _LITERAL_TEXT_MATCH_OPS:
+        params[param_prefix] = filter_value
+        return build_literal_text_predicate(
+            expression, param_prefix, op, case_insensitive=True
+        )
+    return "0 = 1"
+
+
 def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     """Normalize a wrapped {'value': vote} or bare vote: 'up'/'down' or JSON Bool."""
     # Booleans first: JSONExtractString reads a JSON Bool as 'true'/'false'.
@@ -1447,6 +1537,7 @@ class ClickHouseFilterBuilder:
         "latency_ms",
         "avg_latency",
         "name",  # trace name = root span name; restrict to root spans to avoid child-span false positives
+        "status",  # trace status = root span status; restrict to root spans so OK does not match ERROR traces via OK children
     }
 
     # System metric column mappings (frontend name -> ClickHouse column)
@@ -1651,6 +1742,14 @@ class ClickHouseFilterBuilder:
     # from silently opting into provider normalization; raw status is exposed
     # by its actual provider attribute key, ``call.status``.
     VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS = VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS
+
+    PROMPT_SYSTEM_METRIC_EXPRS: dict[str, str] = {
+        "prompt_name": _prompt_attr_expression(PROMPT_NAME_ATTR_KEYS),
+        "prompt_version": _prompt_attr_expression(
+            PROMPT_VERSION_ATTR_KEYS,
+            number_keys=PROMPT_VERSION_ATTR_KEYS,
+        ),
+    }
 
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
@@ -1874,11 +1973,10 @@ class ClickHouseFilterBuilder:
         )
         # ``annotation_label_ids=[]`` historically meant "metadata was not
         # supplied", so has_annotation fell back to a simple score-existence
-        # check.  Org residual branches resolve each project's label set
-        # authoritatively and need to distinguish a known empty set from that
-        # legacy unknown state.  For a known empty set, completeness over all
-        # configured labels is vacuously true and must never widen to scores
-        # from an unrelated/legacy label.
+        # check.  Callers that resolve a project's label set authoritatively
+        # distinguish a known empty set from that legacy unknown state: with no
+        # active labels, no row is annotated (``0 = 1`` for true, ``1 = 1`` for
+        # false) and the query never widens to unrelated/legacy Score rows.
         self.annotation_label_set_known = bool(annotation_label_set_known)
         # Eval-task population proofs can compile hundreds of finite batches.
         # ``None`` retains the legacy per-compiler ORM resolution for public
@@ -3689,6 +3787,9 @@ class ClickHouseFilterBuilder:
         ):
             return self.SYSTEM_METRIC
 
+        if col_id in self.PROMPT_SYSTEM_METRIC_EXPRS and col_type == self.NORMAL:
+            return self.SYSTEM_METRIC
+
         # Preserve native and legacy aliases, after honoring explicit raw keys.
         if col_id in self.SYSTEM_METRIC_MAP and col_type != self.SYSTEM_METRIC:
             return self.SYSTEM_METRIC
@@ -3770,16 +3871,11 @@ class ClickHouseFilterBuilder:
         )
         return self._span_own_tags_condition(values)
 
-    def _build_native_trace_tags_condition(
+    def _build_native_trace_tags_subquery(
         self, filter_type: str | None, filter_op: str | None, filter_value: Any
-    ) -> str:
-        """Native trace tags belong to the latest trace row, not span attrs.
-
-        Keep the enclosing root window authoritative. Date-filtering trace
-        versions here could resurrect an older tag value or a tombstoned row.
-        Bounded list callers supply candidate IDs; graphs retain their existing
-        statement budgets. This is an exact residual, never a sampled seed.
-        """
+    ) -> tuple[str, str, bool]:
+        """Return ``(outer_identity, subquery, negate_membership)`` for native
+        trace tags over the latest trace row."""
 
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             _normalize_json_array_values,
@@ -3805,11 +3901,6 @@ class ClickHouseFilterBuilder:
                 else f"({exists}) AND ({predicate})"
             )
 
-        # Missing/deleted trace dimension rows render tags=[] in trace lists.
-        # Invert the latest-live positive membership set so those rows retain
-        # native empty-array semantics, without reviving any stale tag value.
-        membership_op = "NOT IN" if negate_membership else "IN"
-
         # Identity-only single-project classifiers intentionally project no
         # project_id column. Their bound inner project scope is sufficient;
         # org-scoped callers must correlate the composite identity explicitly.
@@ -3821,14 +3912,35 @@ class ClickHouseFilterBuilder:
         inner_identity = (
             "project_id, toString(id)" if self._org_scoped else "toString(id)"
         )
-        return f"""
-            {outer_identity} {membership_op} (
+        subquery = f"""(
                 SELECT {inner_identity}
                 FROM (
                     {self._native_trace_tags_latest_sql()}
                 )
                 WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
-            )
+            )"""
+        return outer_identity, subquery, negate_membership
+
+    def _build_native_trace_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        """Native trace tags belong to the latest trace row, not span attrs.
+
+        Keep the enclosing root window authoritative. Date-filtering trace
+        versions here could resurrect an older tag value or a tombstoned row.
+        Bounded list callers supply candidate IDs; graphs retain their existing
+        statement budgets. This is an exact residual, never a sampled seed.
+        """
+
+        outer_identity, subquery, negate_membership = (
+            self._build_native_trace_tags_subquery(filter_type, filter_op, filter_value)
+        )
+        # Missing/deleted trace dimension rows render tags=[] in trace lists.
+        # Invert the latest-live positive membership set so those rows retain
+        # native empty-array semantics, without reviving any stale tag value.
+        membership_op = "NOT IN" if negate_membership else "IN"
+        return f"""
+            {outer_identity} {membership_op} {subquery}
         """
 
     def _native_trace_tags_latest_sql(
@@ -4140,6 +4252,37 @@ class ClickHouseFilterBuilder:
                         f"AND {inner})"
                     )
                 inner = self._system_metric_content_guard(col_id, inner)
+        elif col_id in self.PROMPT_SYSTEM_METRIC_EXPRS:
+            expr = self.PROMPT_SYSTEM_METRIC_EXPRS[col_id]
+            if filter_op in NO_VALUE_OPS:
+                if self.query_mode == self.QUERY_MODE_SPAN:
+                    return (
+                        f"({expr}) IS NULL"
+                        if filter_op == "is_null"
+                        else f"({expr}) IS NOT NULL"
+                    )
+                return self._scope_span_attr_inner(
+                    f"({expr}) IS NOT NULL",
+                    negate_trace_membership=(filter_op == "is_null"),
+                    latest_physical_state=True,
+                )
+            scalar_value = (
+                str(filter_value)
+                if filter_op in ("equals", "not_equals")
+                and filter_value is not None
+                and not isinstance(filter_value, (list, tuple))
+                else filter_value
+            )
+            value_predicate = self._build_expr_condition(
+                expr,
+                filter_op,
+                scalar_value,
+                case_insensitive=True,
+            )
+            if not value_predicate:
+                return None
+            # Guard with isNotNull so ClickHouse nullable NOT IN skips absent attrs.
+            inner = f"isNotNull({expr}) AND ({value_predicate})"
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
@@ -5610,7 +5753,7 @@ class ClickHouseFilterBuilder:
         label_ids = self.annotation_label_ids
         if not label_ids:
             if self.annotation_label_set_known:
-                return "1 = 1" if wants_annotation else "0 = 1"
+                return "0 = 1" if wants_annotation else "1 = 1"
             # Fallback: simple existence check
             return self._score_membership_condition(negate=not wants_annotation)
 

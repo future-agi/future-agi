@@ -102,7 +102,8 @@ def test_post_codex_oauth_account_normalizes_and_persists():
         resp = AccountPoolsCollectionView.as_view()(req)
     assert resp.status_code == 201
     sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
-    assert sent_body["provider"] == "openai-codex"
+    # A key that may use "openai" may use the account; the login keeps its kind.
+    assert sent_body["provider"] == "openai"
     assert sent_body["oauth_provider"] == "openai-codex"
     mock_persist.assert_called_once()
     assert mock_persist.call_args.args[:2] == ("org-1", "acc_codex_1")
@@ -731,7 +732,7 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     gw = MagicMock()
     gw.account_pools_request.side_effect = [
         (200, {"strategy": "round_robin", "fallback_to_byok": True}),  # GET
-        (200, {}),  # replayed PUT
+        (200, {}),  # replayed POST
     ]
     stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
     req = factory.get("/agentcc/account-pools/policy")
@@ -740,10 +741,10 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     assert resp.status_code == 200
     assert resp.data["fallback_to_byok"] is False
     assert resp.data["allow_shared_codex_subscriptions"] is True
-    put_call = gw.account_pools_request.call_args_list[1]
-    assert put_call.args[0] == "PUT"
+    replay = gw.account_pools_request.call_args_list[1]
+    assert replay.args == ("POST", "/-/account-pools/policy")
     # The Django-owned flag is never sent to the gateway.
-    assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
+    assert replay.kwargs["json_body"] == {"fallback_to_byok": False}
 
 
 def test_policy_get_skips_replay_when_gateway_already_matches():
@@ -938,13 +939,13 @@ def test_refresh_persists_only_models_reported_by_gateway():
 
 
 def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gateway():
-    def rec(account_id, creds, auth_type="oauth"):
+    def rec(account_id, creds, auth_type="oauth", scope="workspace"):
         return SimpleNamespace(
             gateway_account_id=account_id,
             provider="openai-codex",
             label=account_id,
             auth_type=auth_type,
-            scope="personal",
+            scope=scope,
             owner_user_id="u1",
             models_list=[],
             paused=False,
@@ -961,6 +962,8 @@ def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gatew
         rec("present", token),
         rec("no-creds", b""),
         rec("api", token, auth_type="api_key"),
+        # A member's own login is never replayed by an admin's visit.
+        rec("of-a-member", token, scope="personal"),
         rec("lost", token),
     ]
     client = MagicMock()
@@ -997,6 +1000,31 @@ def test_rehydrate_replays_oauth_client_configs_with_secret():
     sent = client.account_pools_request.call_args.kwargs["json_body"]
     assert sent["client_secret"] == "shh"
     assert sent["provider"] == "anthropic"
+
+
+@pytest.mark.parametrize("gateway_status", [200, 403])
+def test_rehydrate_policy_posts_saved_values_to_gateway(gateway_status):
+    stored = {
+        "strategy": "priority",
+        "fallback_to_byok": False,
+        "allow_shared_codex_subscriptions": True,
+    }
+    headers = {"X-Org-Id": "org-1"}
+    client = MagicMock()
+    client.account_pools_request.return_value = (gateway_status, {})
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        effective = persistence.rehydrate_org_policy_to_gateway(
+            client, "org-1", headers, {"strategy": "round_robin"}
+        )
+    client.account_pools_request.assert_called_once_with(
+        "POST",
+        "/-/account-pools/policy",
+        headers=headers,
+        json_body={"strategy": "priority", "fallback_to_byok": False},
+        timeout=5.0,
+    )
+    # The saved values are returned whether or not the gateway accepts them.
+    assert effective == {"strategy": "priority", "fallback_to_byok": False}
 
 
 def test_persist_pool_policy_merges_partial_updates():
@@ -1143,7 +1171,7 @@ def test_explicit_user_models_preserved_separately_from_discovery_and_rehydrate(
         provider="openai-codex",
         label="Explicit Models Account",
         auth_type="oauth",
-        scope="personal",
+        scope="workspace",
         owner_user_id="user-1",
         models_list=["custom-user-model"],
         user_models=["custom-user-model"],

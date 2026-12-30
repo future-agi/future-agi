@@ -1,6 +1,7 @@
 import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
+  requireList,
 } from "src/sections/omega/shared";
 
 import { newIdempotencyKey } from "./idempotency";
@@ -49,6 +50,14 @@ function keyed(idempotencyKey, prefix = "settings") {
       : newIdempotencyKey(prefix);
   return { "Idempotency-Key": key };
 }
+
+/** Only what a page shows of the Slack connection. */
+const noticeSlackOf = (body) => ({
+  connected: body?.connected === true,
+  teamName: body?.teamName,
+  needsToken: body?.needsToken === true,
+  lastRefusal: body?.lastRefusal,
+});
 
 function unwrapDeployment(body) {
   return body?.deployment || body;
@@ -133,12 +142,17 @@ export const deploymentSettingsRoutes = {
   githubSource: (id) => `${ROOT}/${segment(id)}/source/github`,
   githubWebhookSecret: (id) =>
     `${ROOT}/${segment(id)}/source/github/webhook-secret`,
+  githubInstallations: () => "/workspace/github/installations",
+  githubRepos: (installationId) =>
+    `/workspace/github/installations/${safePart(installationId, "GitHub account id")}/repos`,
   githubRetry: (id) => `${ROOT}/${segment(id)}/source/github/retry`,
   previews: (id) => `${ROOT}/${segment(id)}/previews`,
   previewSettings: (id) => `${ROOT}/${segment(id)}/previews/settings`,
   preview: (id, prNumber) =>
     `${ROOT}/${segment(id)}/previews/${positiveInt(Number(prNumber), "pull request number")}`,
   metricsPush: (id) => `${ROOT}/${segment(id)}/metrics/push`,
+  noticeSlack: () => "/workspace/notifications/slack",
+  noticeSlackChannels: () => "/workspace/notifications/slack/channels",
   events: (id) => `${ROOT}/${segment(id)}/events`,
   usage: (id) => `${ROOT}/${segment(id)}/usage`,
   metrics: (id) => `${ROOT}/${segment(id)}/metrics`,
@@ -974,6 +988,31 @@ export function createDeploymentSettingsApi({
         method: "DELETE",
       }),
 
+    // --- The Slack workspace that messages about deployments go to ---
+    getNoticeSlack: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlack()).then(noticeSlackOf),
+
+    /** The token goes out once, in the body; no answer has it. */
+    connectNoticeSlack: ({ botToken } = {}) => {
+      if (typeof botToken !== "string" || !botToken) {
+        throw new TypeError("Bot token is required.");
+      }
+      return omegaJson(deploymentSettingsRoutes.noticeSlack(), {
+        method: "PUT",
+        json: { botToken },
+      }).then(noticeSlackOf);
+    },
+
+    disconnectNoticeSlack: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlack(), {
+        method: "DELETE",
+      }).then(noticeSlackOf),
+
+    listNoticeSlackChannels: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlackChannels()).then((body) =>
+        requireList(body, "channels"),
+      ),
+
     // --- GitHub source & previews ---
     getGithubSource: (id) =>
       omegaJson(deploymentSettingsRoutes.githubSource(id)),
@@ -984,6 +1023,27 @@ export function createDeploymentSettingsApi({
         json: payload,
         ...(idempotencyKey ? { headers: keyed(idempotencyKey, "gh") } : {}),
       }),
+
+    /** The accounts that have the GitHub App and are open to this workspace. */
+    listGithubInstallations: () =>
+      omegaJson(deploymentSettingsRoutes.githubInstallations()).then(
+        (body) => ({
+          configured: body?.configured !== false,
+          installations:
+            body?.configured === false
+              ? []
+              : requireList(body, "installations"),
+        }),
+      ),
+
+    /** One page of the repositories that the App may see in an account. */
+    listGithubRepos: (installationId, { cursor = null } = {}) =>
+      omegaJson(deploymentSettingsRoutes.githubRepos(installationId), {
+        query: { cursor },
+      }).then((body) => ({
+        repos: requireList(body, "repos"),
+        nextCursor: body.nextCursor ?? null,
+      })),
 
     disconnectGithubSource: (id) =>
       omegaJson(deploymentSettingsRoutes.githubSource(id), {

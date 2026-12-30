@@ -8,6 +8,7 @@ import {
   PROVIDER_PRESETS,
   REGISTRY_HOSTS,
   claimsEndpoints,
+  resolvePresetId,
 } from "./byok-presets";
 import { POPULAR_BYOK_PROVIDERS } from "./providerBrands";
 
@@ -179,6 +180,23 @@ describe("BYOK presets against the gateway's presets.go", () => {
         source: "registry",
       });
     }
+  });
+
+  it("keeps Vercel AI Gateway in step with the gateway, which calls it vercel", () => {
+    const { vercel } = gatewayPresets();
+    expect(PROVIDER_PRESETS["vercel-ai-gateway"]).toMatchObject({
+      baseUrl: vercel.baseUrl,
+      apiPathPrefix: vercel.pathPrefix,
+      apiFormat: vercel.apiFormat,
+      keyPlaceholder: "vck_...",
+    });
+    expect(resolvePresetId("vercel")).toBe("vercel-ai-gateway");
+    expect(resolvePresetId(" Vercel ")).toBe("vercel-ai-gateway");
+    expect(resolvePresetId("openai")).toBe("openai");
+    expect(resolvePresetId("")).toBe("");
+    expect(POPULAR_BYOK_PROVIDERS.map((p) => p.id)).toContain(
+      "vercel-ai-gateway",
+    );
   });
 
   it("offers the native Deepgram adapter", () => {

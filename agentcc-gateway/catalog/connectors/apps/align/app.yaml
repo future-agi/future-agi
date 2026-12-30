@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: align
+version: 1.0.0
+name: Clarity Align
+description: Keep agents aligned by compounding context, judgment, and custom subjective benchmarks.
+vendor:
+  name: Clarity Align
+  domains:
+  - heyclarity.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://align.heyclarity.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://align.heyclarity.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

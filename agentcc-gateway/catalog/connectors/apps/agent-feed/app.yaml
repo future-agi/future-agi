@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agent-feed
+version: 1.0.0
+name: MarketTrace agent-feed
+description: 'Read-only crypto perps microstructure: normalized cross-exchange market state, 6 assets, 4 venues.'
+vendor:
+  name: MarketTrace agent-feed
+  domains:
+  - markettrace.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://markettrace.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://markettrace.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

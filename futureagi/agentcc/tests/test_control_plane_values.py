@@ -772,8 +772,9 @@ def test_the_tool_guard_in_the_settings_needs_its_provider_on_a_key(
     assert 'cannot run in a policy on a key: its config needs "provider"' in without
     assert "calls with the key are refused" in without
     assert ("custom_patterns[1] cannot run" in without) is (len(patterns) > 1)
-    assert "the rest works" not in without
-    assert ["the rest works" in note for note in named] == [True] * (len(patterns) - 1)
+    fails = "fails every tool call that it validates: custom_patterns[1] cannot run"
+    assert fails not in without
+    assert [fails in note for note in named] == [True] * (len(patterns) - 1)
 
 
 def test_a_blocklist_on_a_key_is_refused_for_a_pattern_that_stops_it(

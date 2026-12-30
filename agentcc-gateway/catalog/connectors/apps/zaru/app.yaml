@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: zaru
+version: 1.0.0
+name: Zaru
+description: One MCP endpoint for your tools, with a profile per key and approvals for writes.
+vendor:
+  name: Zaru
+  domains:
+  - myzaru.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://myzaru.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://myzaru.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

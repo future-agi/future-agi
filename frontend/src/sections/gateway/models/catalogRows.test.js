@@ -496,3 +496,74 @@ describe("descriptions", () => {
     expect(plainDescription(undefined)).toBe("");
   });
 });
+
+describe("models of routers and of several catalog sources", () => {
+  const ID = "anthropic/claude-haiku-5.5";
+  const listed = byId[ID];
+  const vercelKey = {
+    id: "vercel-ai-gateway",
+    display_name: "Vercel AI Gateway",
+    models: [ID, { id: "openai/gpt-4o" }, "claude-haiku-5.5", "no/such-model"],
+  };
+
+  it("matches the catalog ids a router lists, sent through the org's own key", () => {
+    const routes = ownKeyRoutes([vercelKey], DEMO_CATALOG_MODELS);
+    expect([...routes.keys()].sort()).toEqual([ID, "openai/gpt-4o"]);
+    expect(routes.get(ID)).toEqual([
+      {
+        providerId: "vercel-ai-gateway",
+        providerName: "Vercel AI Gateway",
+        sendAs: `vercel-ai-gateway/${ID}`,
+        pushed: true,
+        statusReason: "",
+      },
+    ]);
+    expect(rowOf(rows(ON, [vercelKey]), ID).access).toBe(ACCESS.BOTH);
+  });
+
+  it("shows a model listed by two sources once: the sellable one, then the cheaper", () => {
+    const build = (...models) =>
+      buildCatalogRows(models, { providers: [], managedStatus: ON });
+    const router = { ...listed, provider: "openrouter-managed" };
+    const cheaper = { ...listed, provider: "vercel", input_per_mtok: 0.01 };
+    const unsold = {
+      ...listed,
+      provider: "vercel",
+      input_per_mtok: null,
+      output_per_mtok: null,
+      billed_input_per_mtok: null,
+      billed_output_per_mtok: null,
+      prices: undefined,
+    };
+    const both = build(router, cheaper);
+    expect(both).toHaveLength(1);
+    expect(both[0]).toMatchObject({
+      id: ID,
+      rowKey: ID,
+      catalogProviders: ["openrouter-managed", "vercel"],
+      input: 0.01,
+    });
+    expect(build(unsold, router)[0].model).toBe(router);
+    expect(build(router, unsold)[0].model).toBe(router);
+    // Equal in every way: the same one whatever the order.
+    const twin = { ...listed, provider: "vercel" };
+    expect(build(twin, router)[0].model).toBe(router);
+    expect(build(router, twin)[0].model).toBe(router);
+  });
+
+  it("finds a model by the source or the own key that serves it", () => {
+    const list = buildCatalogRows(
+      [{ ...listed, provider: "vercel" }, byId["openai/gpt-4o"]],
+      { providers: [], managedStatus: ON },
+    );
+    expect(filterRows(list, { search: "vercel" }).map((r) => r.id)).toEqual([
+      ID,
+    ]);
+    const own = rows(ON, [vercelKey]);
+    expect(
+      filterRows(own, { search: "vercel" })
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual([ID, "openai/gpt-4o"]);
+  });
+});

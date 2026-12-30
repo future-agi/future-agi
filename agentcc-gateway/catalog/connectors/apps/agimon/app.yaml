@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agimon
+version: 1.0.0
+name: Agimon
+description: Turn weekly product, sales and marketing evidence into typed focus, budget and metric decisions.
+vendor:
+  name: Agimon
+  domains:
+  - agimon.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://agimon.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agimon.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

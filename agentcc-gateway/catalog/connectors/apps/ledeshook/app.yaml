@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ledeshook
+version: 1.0.0
+name: Ledeshook
+description: Zero-retention LEDES legal e-billing parser, validator, compiler, and OCG compliance gateway.
+vendor:
+  name: Ledeshook
+  domains:
+  - ledeshook.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://ledeshook.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ledeshook.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

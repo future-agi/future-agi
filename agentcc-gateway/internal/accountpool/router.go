@@ -128,11 +128,28 @@ type Manager struct {
 	wsLastModelsRefreshAttemptAt map[string]time.Time                          // ws -> last model refresh attempt timestamp
 	wsLastModelsRefreshError     map[string]string                             // ws -> last model refresh failure reason
 	refreshClient                *http.Client
+	usageMu                      sync.Mutex
+	usageRefresh                 map[string]usageRefreshResult
+	usageInflight                map[string]chan struct{}
+	modelDiscoveryMu             sync.Mutex
+	modelDiscoveryCache          map[string]modelDiscoveryResult
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
 	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
 	stopOnce                     sync.Once
 	stopCh                       chan struct{}
+}
+
+type modelDiscoveryResult struct {
+	at     time.Time
+	models []string
+}
+
+type usageRefreshResult struct {
+	at     time.Time
+	quota  QuotaSnapshot
+	source string
+	err    error
 }
 
 // NewManager constructs an account pool Manager.
@@ -207,6 +224,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		wsLastModelsRefreshAttemptAt: make(map[string]time.Time),
 		wsLastModelsRefreshError:     make(map[string]string),
 		refreshClient:                newSSRFSafeHTTPClient(5 * time.Second),
+		usageRefresh:                 make(map[string]usageRefreshResult),
+		usageInflight:                make(map[string]chan struct{}),
+		modelDiscoveryCache:          make(map[string]modelDiscoveryResult),
 		stopCh:                       make(chan struct{}),
 	}, nil
 }
@@ -793,6 +813,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	case "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		provider = "anthropic"
 		defaultOAuthProv = "anthropic-oauth"
+	case "openai-codex", "codex", "chatgpt":
+		provider = "openai"
+		defaultOAuthProv = "openai-codex"
 	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
@@ -824,7 +847,12 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
-	if scope == ScopePersonal && strings.TrimSpace(caller.UserID) == "" {
+	reqOwner := strings.TrimSpace(req.OwnerUserID)
+	callerUser := strings.TrimSpace(caller.UserID)
+	if reqOwner != "" && reqOwner != callerUser && (callerUser != "" || scope == ScopePersonal) {
+		return nil, ErrForbidden
+	}
+	if scope == ScopePersonal && callerUser == "" {
 		return nil, fmt.Errorf("%w: personal scope requires an authenticated user identity", ErrInvalidInput)
 	}
 	if req.Priority < 0 {
@@ -841,6 +869,26 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
 	}
 
+	if req.Credentials != nil {
+		if strings.TrimSpace(req.Credentials.APIKey) != "" {
+			return nil, ErrOAuthOnly
+		}
+		if req.AccessToken == "" {
+			req.AccessToken = req.Credentials.AccessToken
+		}
+		if req.RefreshToken == "" {
+			req.RefreshToken = req.Credentials.RefreshToken
+		}
+		if req.OAuthAccessToken == "" {
+			req.OAuthAccessToken = req.Credentials.AccessToken
+		}
+		if req.OAuthRefreshToken == "" {
+			req.OAuthRefreshToken = req.Credentials.RefreshToken
+		}
+		if req.TokenExpiresAt == nil {
+			req.TokenExpiresAt = req.Credentials.ExpiresAt
+		}
+	}
 	accessToken := strings.TrimSpace(req.OAuthAccessToken)
 	if accessToken == "" {
 		accessToken = strings.TrimSpace(req.AccessToken)
@@ -869,6 +917,11 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		RefreshToken: refreshToken,
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
+	}
+	if req.Credentials != nil {
+		mat.ChatGPTAccountID = strings.TrimSpace(req.Credentials.ChatGPTAccountID)
+		mat.PlanType = strings.TrimSpace(req.Credentials.PlanType)
+		mat.Email = strings.TrimSpace(req.Credentials.Email)
 	}
 	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
 		claims := ExtractOpenAICodexClaims("", accessToken)
@@ -1321,6 +1374,22 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		})
 		if err == nil {
 			mat = refreshed
+		} else {
+			// An expired OAuth grant must be visible to callers and excluded from this attempt.
+			// Swallowing invalid_grant/401 leaves a poisoned account selected indefinitely.
+			msg := strings.ToLower(err.Error())
+			if strings.Contains(msg, "invalid_grant") || strings.Contains(msg, "status 401") || strings.Contains(msg, "http 401") {
+				_, _ = m.store.Update(acctID, func(cur *Account) error {
+					if cur.WorkspaceID != wsID {
+						return ErrNotFound
+					}
+					cur.ReauthRequired = true
+					cur.UpdatedAt = m.now()
+					return nil
+				})
+				m.quota.Release(reservationID)
+				return nil, err
+			}
 		}
 	}
 
@@ -1554,6 +1623,31 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 		Configured:      true,
 		UpdatedAt:       cfg.UpdatedAt,
 	}, nil
+}
+
+// DeleteOAuthClientConfig removes a workspace OAuth app registration.
+func (m *Manager) DeleteOAuthClientConfig(caller Caller, provider string) error {
+	if !caller.Valid() {
+		return ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return ErrForbidden
+	}
+	provKey := NormalizeOAuthProviderID(provider)
+	if provKey == "" {
+		return fmt.Errorf("%w: provider is required", ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		if err := ocs.DeleteOAuthClientConfig(caller.WorkspaceID, provKey); err != nil {
+			return err
+		}
+	}
+	if byProv := m.oauthClientConfigs[caller.WorkspaceID]; byProv != nil {
+		delete(byProv, provKey)
+	}
+	return nil
 }
 
 // ListOAuthClientConfigs returns all configured OAuth app configs for caller's workspace (zero secrets).
@@ -1791,6 +1885,8 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	raw := m.store.List(caller.WorkspaceID)
 	type agg struct {
 		provider  string
+		quota     QuotaSnapshot
+		hasQuota  bool
 		total     int
 		active    int
 		cooling   int
@@ -1825,8 +1921,12 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			} else if !capped {
 				entry.active++
 			}
-			if snap.HeadroomPct > entry.headroom {
+			// Keep a real snapshot even when all accounts are cooling or exhausted
+			// (their headroom is legitimately zero).
+			if !entry.hasQuota || snap.HeadroomPct > entry.headroom {
 				entry.headroom = snap.HeadroomPct
+				entry.quota = snap
+				entry.hasQuota = true
 			}
 			entry.scopes[a.Scope] = true
 			entry.authTypes[string(a.AuthType)] = true
@@ -1856,6 +1956,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			HeadroomPct:     round2(e.headroom),
 			Scopes:          scopes,
 			AuthTypes:       auths,
+			Quota:           e.quota,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -2360,9 +2461,90 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		return nil, false, errors.New("missing account credentials")
 	}
 	if IsCodexOAuthAccount(acct, creds) {
-		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
-		// report static fallback honestly rather than counting as live-synced.
-		return codexFallbackModels(), true, nil
+		// Codex OAuth exposes model discovery through the ChatGPT backend. Cache
+		// successful discovery briefly so refresh storms do not hammer upstream.
+		m.modelDiscoveryMu.Lock()
+		if cached, ok := m.modelDiscoveryCache[acct.ID]; ok && m.now().Sub(cached.at) < 5*time.Minute && len(cached.models) > 0 {
+			out := append([]string(nil), cached.models...)
+			m.modelDiscoveryMu.Unlock()
+			return out, false, nil
+		}
+		m.modelDiscoveryMu.Unlock()
+		if m.refreshClient == nil {
+			return codexFallbackModels(), true, nil
+		}
+		ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		modelsURL := codexModelsURL
+		if m.providerBaseOverrides != nil {
+			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["openai-codex"]), "/"); ov != "" {
+				modelsURL = ov + "/backend-api/codex/models?client_version=0.104.0"
+			}
+		}
+		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, modelsURL, nil)
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("originator", codexOriginatorHeader)
+		req.Header.Set("User-Agent", codexUserAgentHeader)
+		if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
+			req.Header.Set("ChatGPT-Account-Id", id)
+		} else if id := strings.TrimSpace(creds.ChatGPTAccountID); id != "" {
+			req.Header.Set("ChatGPT-Account-Id", id)
+		}
+		resp, reqErr := m.refreshClient.Do(req)
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned HTTP %d", resp.StatusCode)
+		}
+		body, reqErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		var payload struct {
+			Data []struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"data"`
+			Models []struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if reqErr = json.Unmarshal(body, &payload); reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		var out []string
+		for _, item := range append(payload.Data, payload.Models...) {
+			id := strings.TrimSpace(item.ID)
+			if id == "" {
+				id = strings.TrimSpace(item.Slug)
+			}
+			if id == "" {
+				id = strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+			}
+			if id != "" {
+				out = append(out, id)
+			}
+		}
+		out = sanitizeModels(out)
+		if len(out) == 0 {
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned no valid model IDs")
+		}
+		if len(out) > maxModelsPerAccount {
+			out = out[:maxModelsPerAccount]
+		}
+		m.modelDiscoveryMu.Lock()
+		m.modelDiscoveryCache[acct.ID] = modelDiscoveryResult{at: m.now(), models: append([]string(nil), out...)}
+		m.modelDiscoveryMu.Unlock()
+		return out, false, nil
 	}
 	if IsGitHubCopilotOAuthAccount(acct, creds) {
 		// GitHub OAuth tokens require Copilot token exchange rather than a direct /models call.
@@ -2900,13 +3082,22 @@ func accountModelKey(a *Account, model string) string {
 		if m == "*" || !isValidModelID(m) {
 			continue
 		}
-		// Match provider-prefixed form e.g. "openai/gpt-4o" vs "gpt-4o"
+		// Match exact entry (including aggregator-qualified IDs like
+		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form.
 		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) {
 			found = m
 			break
 		}
-		if _, suffix, ok := strings.Cut(model, "/"); ok && found == "" && strings.EqualFold(m, suffix) {
-			found = m
+		// Suffix matching only strips prefixes that map to this account's canonical
+		// provider so cross-provider aliases (openrouter/, vercel/, bedrock/,
+		// azure/, or arbitrary prefixes) cannot hijack native accounts.
+		if prefix, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
+			if prefix != "" && canonicalCatalogProvider(prefix) != canonicalCatalogProvider(a.Provider) {
+				continue
+			}
+			if strings.EqualFold(m, suffix) {
+				found = m
+			}
 		}
 	}
 	found = strings.ToLower(found)
@@ -2971,7 +3162,7 @@ func canonicalCatalogProvider(raw string) string {
 		return "google"
 	case "anthropic", "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		return "anthropic"
-	case "xai", "xai-oauth", "grok":
+	case "xai", "x-ai", "xai-oauth", "grok":
 		return "xai"
 	case "kimi", "kimi-oauth", "moonshot":
 		return "kimi"

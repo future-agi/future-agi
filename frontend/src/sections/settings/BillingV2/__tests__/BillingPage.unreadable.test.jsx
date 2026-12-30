@@ -98,6 +98,26 @@ describe("BillingPageV2 when a part can't be read", () => {
     expect(await screen.findByText("$54.35")).toBeInTheDocument();
   });
 
+  it("names the last known plan, and no amount, when only the amounts are missing", async () => {
+    const unread = {
+      ...OK["billing-overview"],
+      plan_display_name: "Business",
+      billing_data_unread: true,
+      amounts_unavailable: true,
+    };
+    renderPage({ "billing-overview": unread });
+
+    expect(
+      await screen.findByText("Billing data cannot be read at the moment"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Your plan is Business\./)).toBeInTheDocument();
+    expect(screen.queryByText("$54.35")).toBeNull();
+
+    changes = {};
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("$54.35")).toBeInTheDocument();
+  });
+
   it("names a month whose kept data is not in the amounts", async () => {
     renderPage({
       "billing-overview": {
@@ -165,7 +185,7 @@ describe("BillingPageV2 when a part can't be read", () => {
     mocks.credits = { creditsError: true, retryCredits };
     renderPage();
     expect(
-      await screen.findByText("AI Gateway credits couldn't be loaded"),
+      await screen.findByText("Your credit balance couldn't be loaded"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retryCredits).toHaveBeenCalled();

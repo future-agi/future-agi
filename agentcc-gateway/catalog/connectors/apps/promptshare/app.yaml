@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: promptshare
+version: 1.0.0
+name: Prompt Share
+description: Keep the prompts and skills you reuse and shared session notes, and use them from any assistant.
+vendor:
+  name: Prompt Share
+  domains:
+  - 2earl.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://promptshare.cc/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://promptshare.cc/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

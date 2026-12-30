@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nataltruth-astrology
+version: 1.0.0
+name: NatalTruth
+description: Birth charts, transits, synastry, numerology, gematria and geomancy from the Swiss Ephemeris.
+vendor:
+  name: NatalTruth
+  domains:
+  - nataltruth.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://nataltruth.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nataltruth.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

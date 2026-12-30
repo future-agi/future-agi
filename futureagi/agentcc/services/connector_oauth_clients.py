@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import structlog
 
@@ -62,6 +62,33 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+    }
+)
+
+GOOGLE_WORKSPACE_APPS = frozenset(
+    {
+        "gmail",
+        "google-analytics",
+        "google-bigquery",
+        "google-calendar",
+        "google-docs",
+        "google-drive",
+        "google-meet",
+        "google-sheets",
+        "google-slides",
+        "google-tasks",
+    }
+)
+
+MICROSOFT_365_APPS = frozenset(
+    {
+        "microsoft-entra",
+        "microsoft-entra-id",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-outlook",
+        "microsoft-sharepoint",
+        "microsoft-teams",
     }
 )
 
@@ -219,6 +246,18 @@ def resolve(
         set_by_variable = _endpoint_set_by_variable(token_url, revocation_url)
         if set_by_variable is None:
             ref = _platform_client(group, file_only=platform_file_only)
+            if ref is None and app_id in GOOGLE_WORKSPACE_APPS:
+                for fallback_group in ("google", "google-workspace-mcp"):
+                    if fallback_group != group:
+                        ref = _platform_client(
+                            fallback_group, file_only=platform_file_only
+                        )
+                        if ref is not None:
+                            break
+            if ref is None and app_id in MICROSOFT_365_APPS and group != "microsoft":
+                ref = _platform_client("microsoft", file_only=platform_file_only)
+            if ref is None and app_id != group:
+                ref = _platform_client(app_id, file_only=platform_file_only)
         else:
             logger.info(
                 "connector_oauth_platform_client_withheld",
@@ -356,6 +395,8 @@ def _unreadable(row: AgentccMCPCredential, error_type: str) -> OrgClientUnreadab
 
 
 def _platform_client(group: str, *, file_only: bool = False) -> ClientRef | None:
+    if is_excluded_oauth_name(group):
+        return None
     id_name, secret_name = env_names(group)
     configured_id = None if file_only else os.environ.get(id_name)
     configured_secret = None if file_only else os.environ.get(secret_name)
@@ -387,30 +428,66 @@ def _platform_from_env(
     return ClientRef("platform", "env", group, raw_id, _Sealed(raw_secret))
 
 
-def _platform_from_file(group: str, raw_path: str) -> ClientRef | None:
-    path = Path(raw_path)
+_ALLOWED_CLIENTS_FILE_ENTRY_KEYS = frozenset({"client_id", "client_secret"})
+
+
+def read_private_clients_file(raw_path: str) -> tuple[str | None, str | None]:
+    """Read an operator OAuth clients file securely via an open descriptor.
+
+    Refuses relative paths, symlinks (``O_NOFOLLOW``), non-regular files,
+    files not owned by this process's user or root (uid 0 in containers),
+    files with group/other permission bits (requires mode ``0600`` or ``0400``),
+    and files exceeding ``MAX_CLIENTS_FILE_BYTES``. Returns ``(text, None)`` on
+    success or ``(None, reason)`` on refusal without ever leaking file content.
+    """
+    if not os.path.isabs(raw_path):
+        return None, f"{CLIENTS_FILE_ENV} must be an absolute path"
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
-        stat = path.stat()
+        fd = os.open(raw_path, flags)
     except OSError as exc:
+        return None, f"{CLIENTS_FILE_ENV} cannot be read ({type(exc).__name__})"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, f"{CLIENTS_FILE_ENV} must be a regular file"
+        if info.st_uid not in (os.geteuid(), 0):
+            return (
+                None,
+                f"{CLIENTS_FILE_ENV} must be owned by the server's user or root",
+            )
+        if info.st_mode & 0o077:
+            return (
+                None,
+                f"{CLIENTS_FILE_ENV} must not have group or other permissions (use mode 0600)",
+            )
+        if info.st_size > MAX_CLIENTS_FILE_BYTES:
+            return (
+                None,
+                f"{CLIENTS_FILE_ENV} exceeds {MAX_CLIENTS_FILE_BYTES} bytes",
+            )
+        handle = os.fdopen(fd, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with handle:
+            raw_text = handle.read(MAX_CLIENTS_FILE_BYTES + 1)
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"{CLIENTS_FILE_ENV} cannot be decoded ({type(exc).__name__})"
+    if len(raw_text.encode("utf-8")) > MAX_CLIENTS_FILE_BYTES:
+        return None, f"{CLIENTS_FILE_ENV} exceeds {MAX_CLIENTS_FILE_BYTES} bytes"
+    return raw_text, None
+
+
+def _platform_from_file(group: str, raw_path: str) -> ClientRef | None:
+    raw_text, read_problem = read_private_clients_file(raw_path)
+    if read_problem is not None or raw_text is None:
         raise _misconfigured(
             group,
-            f"{CLIENTS_FILE_ENV} cannot be read ({type(exc).__name__})",
-            path=raw_path,
-        ) from None
-    if stat.st_size > MAX_CLIENTS_FILE_BYTES:
-        raise _misconfigured(
-            group,
-            f"{CLIENTS_FILE_ENV} exceeds {MAX_CLIENTS_FILE_BYTES} bytes",
+            read_problem or f"{CLIENTS_FILE_ENV} cannot be read",
             path=raw_path,
         )
-    try:
-        raw_text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise _misconfigured(
-            group,
-            f"{CLIENTS_FILE_ENV} cannot be decoded ({type(exc).__name__})",
-            path=raw_path,
-        ) from None
     repeated: list[str] = []
     try:
         parsed = json.loads(
@@ -429,13 +506,23 @@ def _platform_from_file(group: str, raw_path: str) -> ClientRef | None:
         raise _misconfigured(
             group, f"{CLIENTS_FILE_ENV} must contain a JSON object", path=raw_path
         )
+    for raw_key, raw_entry in parsed.items():
+        if not isinstance(raw_entry, Mapping):
+            raise _misconfigured(
+                group,
+                f"{CLIENTS_FILE_ENV}[{raw_key!r}] must be an object",
+                path=raw_path,
+            )
+        extra_keys = set(raw_entry.keys()) - _ALLOWED_CLIENTS_FILE_ENTRY_KEYS
+        if extra_keys:
+            raise _misconfigured(
+                group,
+                f"{CLIENTS_FILE_ENV} must use a flat <group> -> {{client_id, client_secret}} object",
+                path=raw_path,
+            )
     entry = parsed.get(group)
     if entry is None:
         return None
-    if not isinstance(entry, Mapping):
-        raise _misconfigured(
-            group, f"{CLIENTS_FILE_ENV}[{group!r}] must be an object", path=raw_path
-        )
     client_id = entry.get("client_id")
     sealed = entry.get("client_secret")
     id_problem = _value_problem("client_id", client_id, MAX_CLIENT_ID_CHARS)

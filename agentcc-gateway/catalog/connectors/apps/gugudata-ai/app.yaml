@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gugudata-ai
+version: 1.0.0
+name: GuGuData.AI Compliance & Global Data
+description: Japan NTA corporate & T-Number invoice checks, OFAC/BIS/UN sanctions, SEC EDGAR, and markets.
+vendor:
+  name: GuGuData.AI Compliance & Global Data
+  domains:
+  - gugudata.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.gugudata.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gugudata.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

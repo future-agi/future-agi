@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,11 @@ const (
 	// batch was cancelled. The item had been sent, so the provider may have
 	// answered and charged for it.
 	cancelledRunningMessage = "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown"
+
+	// cancelledChargedMessage is cancelledRunningMessage for an item whose charge
+	// is known: a call on credits is charged when it ends without an answer, and
+	// costs nothing when it ended before its provider call.
+	cancelledChargedMessage = "cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged"
 
 	// callerUnavailableMessage is the result of an item of a batch whose
 	// submitter the replica running it does not hold: a batch taken over from
@@ -1211,14 +1217,20 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 
 // itemErrorMessage is the message of an item whose call failed with err. A
 // call that the end of its batch cut off fails as if the provider could not be
-// reached, so it gets the batch's reason instead. A provider's own answer and a
-// failure with a known charge (a refusal before the call) are kept.
+// reached, so it gets the batch's reason instead. A provider's own answer is kept,
+// and so is a refusal by the gateway: a 4xx or 503 with a known charge. Its own
+// request_timeout (models.ErrEndedBeforeCall) is no refusal: the cancel ended the call.
 func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool) string {
 	var apiErr *models.APIError
 	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
-	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
-		if errors.Is(context.Cause(batchCtx), models.ErrBatchCut) {
+	refused := chargeKnown && apiErr != nil && apiErr.Code != "request_timeout" &&
+		(apiErr.Status < http.StatusInternalServerError || apiErr.Status == http.StatusServiceUnavailable)
+	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !refused {
+		switch {
+		case errors.Is(context.Cause(batchCtx), models.ErrBatchCut):
 			return interruptedMessage
+		case chargeKnown:
+			return cancelledChargedMessage
 		}
 		return cancelledRunningMessage
 	}

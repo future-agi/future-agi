@@ -1929,6 +1929,7 @@ def _validate_sample_ui_filters(ui_filters: list[dict[str, Any]]) -> None:
         | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_STR_EXPRS)
         | frozenset(ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS)
         | frozenset(ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.PROMPT_SYSTEM_METRIC_EXPRS)
         | _SAMPLING_NORMAL_SPAN_COLUMNS
     )
 

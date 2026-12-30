@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: novagentum
+version: 1.0.0
+name: Novagentum
+description: Check how AI crawlers read a site, see what AI assistants say about a brand, scrape and map pages.
+vendor:
+  name: Novagentum
+  domains:
+  - novagentum.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.novagentum.ai/?utm_source=mcp-registry&utm_medium=directory&utm_campaign=directories-2026-12
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.novagentum.ai/?utm_source=mcp-registry&utm_medium=directory&utm_campaign=directories-2026-12
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

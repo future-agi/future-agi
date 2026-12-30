@@ -170,6 +170,8 @@ export default function AddEvalGroupButton({
       templates.forEach(({ member, raw, versions, t }) =>
         onAdd({
           ...normalizeEvalPickerEval(t),
+          // With the template read, the inputs it may leave empty are known.
+          optionalKeys: raw?.config?.optional_keys ?? [],
           ...pickerAddOf(
             { ...raw, id: t.template_id },
             versions.length

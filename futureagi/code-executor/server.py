@@ -642,9 +642,20 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     process. /proc/stat stays out: it counts what the whole machine does.
     Under the old files the run gets a small /dev of its own and two empty folders in
     /sys, as the files of this release see to by themselves."""
-    covers = []
+    covers: list[str] = []
+    executor_dir = os.path.dirname(os.path.abspath(__file__))
+    for name in ("server.py", "executor_init.py", "executor_health.py"):
+        source = os.path.join(executor_dir, name)
+        if os.path.exists(source):
+            covers += ["-R", f"/dev/null:/sandbox/{name}"]
+            cache = importlib.util.cache_from_source(source)
+            if os.path.exists(cache):
+                relative_cache = os.path.relpath(cache, executor_dir)
+                covers += ["-R", f"/dev/null:/sandbox/{relative_cache}"]
+    if os.path.isdir(CONFIG_DIR):
+        covers += ["-m", "none:/sandbox/config:tmpfs:size=4096,mode=0555"]
     if OLD_FILES:
-        covers = ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
+        covers += ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
         for name in ("null", "zero", "full", "random", "urandom"):
             covers += ["-R", f"/dev/{name}"]
         for folder in ("/sys/fs/cgroup", "/sys/firmware"):
@@ -653,7 +664,7 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     elif os.path.exists(TERMINATION_LOG):
         # Kubernetes puts this file into the container, for the container's last words.
         # Nothing here writes to it.
-        covers = ["-R", f"/dev/null:{TERMINATION_LOG}"]
+        covers += ["-R", f"/dev/null:{TERMINATION_LOG}"]
     return [
         "-R",
         "/",
@@ -721,7 +732,7 @@ def _execute_python_nsjail(
                 "--pass_fd",
                 str(status_w),
                 *(
-                    ["-N"] if _allow_network_setting() else []
+                    ["-N"] if _allow_network_setting() else ["--iface_no_lo"]
                 ),  # Share ONLY the network protected by prepare_egress.
             ],
             _network_command([PYTHON_PATH, "-I", jail_script]),
@@ -1067,7 +1078,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> ExecutorRe
                 "--pass_fd",
                 str(status_w),
                 *(
-                    ["-N"] if _allow_network_setting() else []
+                    ["-N"] if _allow_network_setting() else ["--iface_no_lo"]
                 ),  # Share ONLY the network protected by prepare_egress.
             ],
             _network_command([NODE_PATH, "--max-old-space-size=64", jail_script]),

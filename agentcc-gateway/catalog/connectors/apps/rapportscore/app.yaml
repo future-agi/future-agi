@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rapportscore
+version: 1.0.0
+name: Rapportscore
+description: 'Coach your communication from your own recorded conversations: talk-time, questions, rapport, more.'
+vendor:
+  name: Rapportscore
+  domains:
+  - rapportscore.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://rapportscore.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rapportscore.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

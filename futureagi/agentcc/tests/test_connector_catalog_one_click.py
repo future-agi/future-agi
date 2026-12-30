@@ -1,0 +1,905 @@
+"""Comprehensive tests for 1-click catalog enrichment, filters, ranking, OAuth readiness, and managed key bridging."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from agentcc import mcp_features
+from agentcc.services import (
+    connector_catalog_filter as catalog_filter,
+)
+from agentcc.services import (
+    connector_oauth_clients as oauth_clients,
+)
+from agentcc.services import (
+    connector_oauth_readiness as oauth_readiness,
+)
+from agentcc.services import (
+    managed_connector_catalog as managed_catalog,
+)
+from agentcc.views import connector_catalog as catalog_views
+
+
+def _clear_oauth_and_managed_env(monkeypatch):
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CLIENTS_FILE", raising=False)
+    monkeypatch.delenv("AGENTCC_MANAGED_VENDOR_ENABLED", raising=False)
+    monkeypatch.delenv("AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_APP_REGISTRATION_ENABLED", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_K2_APPS_ENABLED", raising=False)
+    monkeypatch.delenv("AGENTCC_CONNECTORS_RUNTIME_URL", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_DJANGO_BASE_URL", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_DJANGO_SECRET", raising=False)
+    for key in list(oauth_readiness.os.environ):
+        if key.startswith(("AGENTCC_CONNECTOR_CLIENT_", "MANAGED_VENDOR_KEY_")):
+            monkeypatch.delenv(key, raising=False)
+    for var_tuple in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP.values():
+        for var in var_tuple:
+            monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+
+def _make_catalog_request(path: str, *, org_id: str = "org-1click"):
+    factory = APIRequestFactory()
+    request = factory.get(path)
+    user = SimpleNamespace(
+        id="user-1click",
+        is_authenticated=True,
+        get_membership_level=lambda _org: 1,
+    )
+    force_authenticate(request, user=user)
+    request.organization = SimpleNamespace(id=org_id)
+    request.workspace = None
+    return request
+
+
+@pytest.mark.unit
+def test_mcp_features_dcr_one_click_and_readiness(monkeypatch):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
+
+    # Unset app registration -> dcr_one_click is False even on self-hosted
+    assert mcp_features.app_registration_enabled() is False
+    assert mcp_features.dcr_one_click_enabled() is False
+    assert mcp_features.quick_connect_enabled() is True
+
+    # Enabling APP_REGISTRATION enables DCR 1-click automatically
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    assert mcp_features.dcr_one_click_enabled() is True
+
+    # Explicit DCR_ONE_CLICK=false overrides app_registration
+    monkeypatch.setenv(mcp_features.DCR_ONE_CLICK, "false")
+    assert mcp_features.dcr_one_click_enabled() is False
+
+    # Hosted with all flags enabled reports clean one_click_readiness
+    monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "1")
+    monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "1")
+    monkeypatch.setenv(mcp_features.K2_APPS, "1")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "1")
+    monkeypatch.delenv(mcp_features.DCR_ONE_CLICK, raising=False)
+    assert mcp_features.one_click_readiness() == {
+        "upstream_oauth": True,
+        "client_oauth": True,
+        "k2_apps": True,
+        "app_registration": True,
+        "dcr_one_click": True,
+        "quick_connect": True,
+    }
+
+
+@pytest.mark.unit
+def test_oauth_readiness_uncapped_groups_and_excluded_anthropic(monkeypatch, tmp_path):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+
+    # Arbitrary non-hardcoded app group works via env AND via flat or nested clients file
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_CUSTOM_ERP_ID", "erp-client-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_CUSTOM_ERP_SECRET", "erp-client-sec")
+    # Excluded Anthropic/Claude env vars MUST be ignored
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_ANTHROPIC_ID", "bad-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_ANTHROPIC_SECRET", "bad-sec")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_CLAUDE_ID", "bad-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_CLAUDE_SECRET", "bad-sec")
+
+    # Flat JSON file (strict format) with a non-hardcoded group + Google + GitHub
+    clients_file = tmp_path / "clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                "google": {"client_id": "goog-id", "client_secret": "goog-sec"},
+                "discord": {"client_id": "disc-id", "client_secret": "disc-sec"},
+                "anthropic": {
+                    "client_id": "blocked-id",
+                    "client_secret": "blocked-sec",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    loaded = oauth_readiness.load_platform_clients()
+    assert "custom-erp" in loaded
+    assert "google" in loaded
+    assert "discord" in loaded
+    assert "anthropic" not in loaded
+    assert "claude" not in loaded
+
+    # Non-hardcoded preregistered provider is ready & 1-click
+    custom_prov = {
+        "id": "mcp",
+        "app": "custom-erp",
+        "kind": "vendor_mcp",
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "registration": ["preregistered"],
+                "tokenUrl": "https://auth.custom-erp.example/token",
+            },
+        },
+    }
+    assert oauth_readiness.provider_platform_client_installed(custom_prov, "custom-erp")
+    assert managed_catalog.is_platform_oauth_client_configured(
+        "custom-erp", custom_prov
+    )
+    assert catalog_filter.classify_oauth_readiness(custom_prov) == "ready"
+    assert (
+        catalog_filter.classify_one_click_mode("custom-erp", custom_prov)
+        == "oauth_platform"
+    )
+
+    # Google single client unlocks all Google Workspace apps (e.g. google-meet, google-tasks)
+    meet_prov = {
+        "id": "google-mcp",
+        "app": "google-meet",
+        "kind": "vendor_mcp",
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "clientGroup": "google-workspace-mcp",
+                "registration": ["preregistered"],
+                "tokenUrl": "https://oauth2.googleapis.com/token",
+            },
+        },
+    }
+    assert oauth_readiness.provider_platform_client_installed(meet_prov, "google-meet")
+    assert (
+        catalog_filter.classify_one_click_mode("google-meet", meet_prov)
+        == "oauth_platform"
+    )
+
+    # Preregistered app from PREREGISTERED_PLATFORM_APPS ALSO works via env var (no file-only bug)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-env-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-env-sec")
+    gh_prov = {
+        "id": "remote",
+        "app": "github",
+        "kind": "vendor_mcp",
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "registration": ["preregistered"],
+                "tokenUrl": "https://github.com/login/oauth/access_token",
+            },
+        },
+    }
+    assert (
+        managed_catalog.is_platform_oauth_client_configured("github", gh_prov) is True
+    )
+
+    # Excluded Anthropic provider is always blocked
+    anthropic_prov = {
+        "id": "mcp",
+        "app": "anthropic",
+        "kind": "vendor_mcp",
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "registration": ["preregistered"],
+                "tokenUrl": "https://auth.anthropic.com/token",
+            },
+        },
+    }
+    assert (
+        oauth_readiness.provider_platform_client_installed(anthropic_prov, "anthropic")
+        is False
+    )
+    assert oauth_clients._platform_client("anthropic") is None
+
+
+@pytest.mark.unit
+def test_managed_vendor_standard_key_bridge_requires_explicit_enable(monkeypatch):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-standard-key")
+    monkeypatch.setenv("APIFY_API_TOKEN", "apify-standard-token")
+
+    # Disabled by default -> standard env vars are NOT bridged
+    assert managed_catalog.resolve_platform_vendor_key("perplexity") == (
+        None,
+        "unconfigured",
+    )
+    assert managed_catalog.resolve_platform_vendor_key("apify") == (
+        None,
+        "unconfigured",
+    )
+
+    # Explicitly enabling managed vendor mode activates clean fallback bridging
+    monkeypatch.setenv("AGENTCC_MANAGED_VENDOR_ENABLED", "true")
+    assert managed_catalog.resolve_platform_vendor_key("perplexity") == (
+        "pplx-standard-key",
+        "env_bridged",
+    )
+    assert managed_catalog.resolve_platform_vendor_key("apify") == (
+        "apify-standard-token",
+        "env_bridged",
+    )
+
+    # Explicit MANAGED_VENDOR_KEY_* always wins over standard key
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_PERPLEXITY", "pplx-managed-override")
+    assert managed_catalog.resolve_platform_vendor_key("perplexity") == (
+        "pplx-managed-override",
+        "env",
+    )
+
+
+@pytest.mark.unit
+def test_catalog_api_one_click_enrichment_filters_and_popular_sort(
+    tmp_path, monkeypatch
+):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-sec")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-test-secret-123")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_PERPLEXITY", "pplx-test-key")
+
+    bundle = {
+        "version": "2026.12.29",
+        "sha256": "one-click-test",
+        "apps": [
+            {
+                "id": "z-api-only",
+                "name": "Zebra API",
+                "categories": ["developer"],
+                "description": "API key only tool",
+            },
+            {
+                "id": "perplexity",
+                "name": "Perplexity",
+                "categories": ["web-search", "research"],
+                "description": "AI web search",
+            },
+            {
+                "id": "aws-knowledge-mcp",
+                "name": "AWS Knowledge",
+                "categories": ["documentation"],
+                "description": "Public AWS docs MCP",
+            },
+            {
+                "id": "linear",
+                "name": "Linear",
+                "categories": ["project-management"],
+                "description": "Issue tracking",
+            },
+            {
+                "id": "github",
+                "name": "GitHub",
+                "categories": ["developer"],
+                "description": "Code hosting",
+            },
+            {
+                "id": "gmail",
+                "name": "Gmail",
+                "categories": ["email"],
+                "description": "Email",
+            },
+        ],
+        "providers": [
+            {
+                "id": "api-key",
+                "app": "z-api-only",
+                "kind": "vendor_mcp",
+                "auth": {"kind": "api_key"},
+                "transport": {"kind": "http", "url": "https://api.zebra.example/mcp"},
+            },
+            {
+                "id": "managed",
+                "app": "perplexity",
+                "kind": "vendor_mcp",
+                "auth": {
+                    "kind": "managed_vendor",
+                    "managedBy": "futureagi",
+                    "billingModel": "managed_mcp_credits",
+                    "requiresUserKey": False,
+                },
+                "transport": {"kind": "http", "url": "https://api.perplexity.ai/mcp"},
+                "tools": [
+                    {"name": "search"},
+                    {"name": "ask"},
+                    {"name": "deep_research"},
+                ],
+            },
+            {
+                "id": "public",
+                "app": "aws-knowledge-mcp",
+                "kind": "vendor_mcp",
+                "auth": {"kind": "none"},
+                "transport": {
+                    "kind": "http",
+                    "url": "https://knowledge-mcp.global.api.aws",
+                },
+                "tools": [{"name": "search_docs"}],
+            },
+            {
+                "id": "mcp",
+                "app": "linear",
+                "kind": "vendor_mcp",
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {"registration": ["cimd", "dcr"]},
+                },
+                "transport": {"kind": "http", "url": "https://mcp.linear.app/mcp"},
+                "triggers": [{"id": "issue_created"}],
+            },
+            {
+                "id": "remote",
+                "app": "github",
+                "kind": "vendor_mcp",
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {
+                        "registration": ["preregistered"],
+                        "tokenUrl": "https://github.com/login/oauth/access_token",
+                    },
+                },
+                "transport": {
+                    "kind": "http",
+                    "url": "https://api.githubcopilot.com/mcp/",
+                },
+                "triggers": [{"id": "pr_opened"}],
+            },
+            {
+                "id": "google-mcp",
+                "app": "gmail",
+                "kind": "vendor_mcp",
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {
+                        "clientGroup": "google-workspace-mcp",
+                        "registration": ["preregistered"],
+                        "tokenUrl": "https://oauth2.googleapis.com/token",
+                    },
+                },
+                "transport": {
+                    "kind": "http",
+                    "url": "https://gmailmcp.googleapis.com/mcp/v1",
+                },
+            },
+        ],
+    }
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(json.dumps(bundle), encoding="utf-8")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch(
+            "agentcc.views.connector_catalog._connected_app_ids",
+            return_value={"z-api-only"},
+        ),
+    ):
+        # Default Popular sort: Connected -> 1-Click OAuth Popular -> Instant -> No-Auth -> Own-App OAuth -> API Key
+        resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/")
+        )
+        assert resp.status_code == 200
+        ids = [item["id"] for item in resp.data["results"]]
+        assert ids == [
+            "z-api-only",  # Connected first!
+            "github",  # 1-Click OAuth Popular (rank 1)
+            "linear",  # 1-Click OAuth Popular (rank 5)
+            "perplexity",  # Instant Managed Ready
+            "aws-knowledge-mcp",  # No-Auth Ready
+            "gmail",  # Own-App OAuth (google client not installed in this test)
+        ]
+
+        by_id = {item["id"]: item for item in resp.data["results"]}
+        assert by_id["github"]["one_click"] is True
+        assert by_id["github"]["one_click_mode"] == "oauth_platform"
+        assert by_id["github"]["instant"] is False
+        assert (
+            by_id["github"]["quick_connect_url"]
+            == "/agentcc/connectors/apps/github/quick-connect/"
+        )
+        assert "create_issue" in by_id["github"]["task_intents"]
+        assert by_id["github"]["has_triggers"] is True
+
+        assert by_id["linear"]["one_click"] is True
+        assert by_id["linear"]["one_click_mode"] == "oauth_dcr"
+        assert by_id["linear"]["has_triggers"] is True
+
+        assert by_id["perplexity"]["one_click"] is True
+        assert by_id["perplexity"]["one_click_mode"] == "instant"
+        assert by_id["perplexity"]["instant"] is True
+        assert "search_web" in by_id["perplexity"]["task_intents"]
+
+        assert by_id["aws-knowledge-mcp"]["one_click"] is True
+        assert by_id["aws-knowledge-mcp"]["one_click_mode"] == "no_auth"
+        assert by_id["aws-knowledge-mcp"]["instant"] is True
+
+        assert by_id["z-api-only"]["one_click"] is False
+        assert by_id["z-api-only"]["one_click_mode"] is None
+
+        # Filter: ?one_click=true
+        oc_resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?one_click=true")
+        )
+        assert oc_resp.status_code == 200
+        assert {item["id"] for item in oc_resp.data["results"]} == {
+            "github",
+            "linear",
+            "perplexity",
+            "aws-knowledge-mcp",
+        }
+
+        # Filter: ?instant=true
+        inst_resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?instant=true")
+        )
+        assert inst_resp.status_code == 200
+        assert {item["id"] for item in inst_resp.data["results"]} == {
+            "perplexity",
+            "aws-knowledge-mcp",
+        }
+
+        # Filter: ?auth=no_auth
+        noauth_resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?auth=no_auth")
+        )
+        assert noauth_resp.status_code == 200
+        assert [item["id"] for item in noauth_resp.data["results"]] == [
+            "aws-knowledge-mcp"
+        ]
+
+        # Filter: ?intent=send_email and ?category=email (plural categories[] matching!)
+        email_intent = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?intent=send_email")
+        )
+        assert [item["id"] for item in email_intent.data["results"]] == ["gmail"]
+
+        email_cat = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?category=email")
+        )
+        assert [item["id"] for item in email_cat.data["results"]] == ["gmail"]
+
+        # Filter: ?has_triggers=true
+        trig_resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?has_triggers=true")
+        )
+        assert {item["id"] for item in trig_resp.data["results"]} == {
+            "github",
+            "linear",
+        }
+
+        # Detail endpoint also emits 1-click metadata
+        detail = catalog_views.ConnectorCatalogAppView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/perplexity/"),
+            app_id="perplexity",
+        )
+        assert detail.status_code == 200
+        res = detail.data["result"]
+        assert res["one_click"] is True
+        assert res["one_click_mode"] == "instant"
+        assert res["instant"] is True
+        assert (
+            res["quick_connect_url"]
+            == "/agentcc/connectors/apps/perplexity/quick-connect/"
+        )
+        assert "search_web" in res["task_intents"]
+
+
+@pytest.mark.unit
+def test_shipped_catalog_popular_ranking_puts_one_click_ahead_of_api_key(monkeypatch):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv(mcp_features.K2_APPS, "true")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GOOGLE_ID", "goog-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GOOGLE_SECRET", "goog-sec")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-sec")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_ID", "slack-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_SECRET", "slack-sec")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-test-secret-456")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_PERPLEXITY", "pplx-key")
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch(
+            "agentcc.views.connector_catalog._connected_app_ids",
+            return_value=set(),
+        ),
+    ):
+        resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?limit=20")
+        )
+        assert resp.status_code == 200
+        top20 = resp.data["results"]
+        assert len(top20) == 20
+        # Top of default catalog MUST be 1-click apps, never a wall of API-key apps!
+        assert all(item["one_click"] is True for item in top20)
+        top_ids = [item["id"] for item in top20]
+        assert "gmail" in top_ids
+        assert "github" in top_ids
+        assert "slack" in top_ids
+        assert "notion" in top_ids
+        assert "linear" in top_ids
+
+        # Every card carries quick_connect_url
+        assert all(
+            item["quick_connect_url"]
+            == f"/agentcc/connectors/apps/{item['id']}/quick-connect/"
+            for item in top20
+        )
+
+        # ?one_click=true returns > 100 active 1-click apps on shipped catalog!
+        oc = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request(
+                "/agentcc/connectors/catalog/?one_click=true&limit=200"
+            )
+        )
+        assert oc.status_code == 200
+        assert oc.data["count"] >= 100
+
+        # ?instant=true includes perplexity + zero-auth public MCPs
+        inst = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?instant=true&limit=50")
+        )
+        assert inst.status_code == 200
+        inst_ids = {item["id"] for item in inst.data["results"]}
+        assert "perplexity" in inst_ids
+        assert "aws-knowledge-mcp" in inst_ids
+
+
+@pytest.mark.unit
+def test_url_variables_suppress_one_click_and_most_tools_sort_counts_object_items(
+    monkeypatch,
+):
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+
+    bundle = {
+        "version": "2.0.0",
+        "sha256": "abc",
+        "source_commit": "deadbeef",
+        "apps": [
+            {
+                "id": "pendo",
+                "name": "Pendo",
+                "categories": ["analytics"],
+                "providers": [
+                    {
+                        "id": "mcp",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://{region}.pendo.io/mcp",
+                            "urlVariables": {"region": {"label": "Region"}},
+                        },
+                        "auth": {"kind": "mcp_oauth"},
+                        "tools": {
+                            "defaultPosture": "ask",
+                            "items": [{"name": "t1"}],
+                        },
+                    }
+                ],
+            },
+            {
+                "id": "small-app",
+                "name": "Small App",
+                "categories": ["developer"],
+                "providers": [
+                    {
+                        "id": "mcp",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://small.example/mcp",
+                        },
+                        "auth": {"kind": "none"},
+                        "tools": {
+                            "defaultPosture": "ask",
+                            "items": [{"name": "only_one"}],
+                        },
+                    }
+                ],
+            },
+            {
+                "id": "rich-app",
+                "name": "Rich App",
+                "categories": ["developer"],
+                "providers": [
+                    {
+                        "id": "mcp",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://rich.example/mcp",
+                        },
+                        "auth": {"kind": "none"},
+                        "tools": {
+                            "defaultPosture": "ask",
+                            "items": [{"name": f"tool_{i}"} for i in range(6)],
+                        },
+                    }
+                ],
+            },
+        ],
+    }
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._load_catalog_bundle",
+            return_value=bundle,
+        ),
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch(
+            "agentcc.views.connector_catalog._connected_app_ids",
+            return_value=set(),
+        ),
+    ):
+        resp = catalog_views.ConnectorCatalogListView.as_view()(
+            _make_catalog_request("/agentcc/connectors/catalog/?sort=most_tools")
+        )
+        assert resp.status_code == 200
+        results = resp.data["results"]
+        # P2 fix: most_tools sorts accurately by len(tools["items"])
+        assert results[0]["id"] == "rich-app"
+        by_id = {item["id"]: item for item in results}
+        # P1 #4 fix: required url_variables without defaults MUST NOT claim one_click=True
+        assert by_id["pendo"]["one_click"] is False
+        assert by_id["pendo"]["one_click_mode"] is None
+        assert by_id["rich-app"]["one_click"] is True
+        assert by_id["rich-app"]["one_click_mode"] == "no_auth"
+
+
+@pytest.mark.unit
+def test_clients_file_rejects_symlinks_permissive_modes_and_nested_wrapper(
+    monkeypatch, tmp_path
+):
+    """Codex P1 #1 & #2: strict 0600/0400, O_NOFOLLOW, and flat JSON schema only."""
+    _clear_oauth_and_managed_env(monkeypatch)
+    valid_flat = json.dumps(
+        {"github": {"client_id": "gh-id", "client_secret": "gh-sec"}}
+    )
+
+    # 1. Permissive 0644 file MUST be rejected by both readiness and oauth_clients
+    permissive = tmp_path / "permissive-clients.json"
+    permissive.write_text(valid_flat, encoding="utf-8")
+    permissive.chmod(0o644)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(permissive))
+    assert oauth_readiness.load_platform_clients() == {}
+    with pytest.raises(oauth_clients.PlatformClientMisconfigured):
+        oauth_clients._platform_from_file("github", str(permissive))
+
+    # 2. Symlink pointing to a 0600 file MUST be rejected (O_NOFOLLOW)
+    target = tmp_path / "real-clients.json"
+    target.write_text(valid_flat, encoding="utf-8")
+    target.chmod(0o600)
+    link = tmp_path / "symlink-clients.json"
+    link.symlink_to(target)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(link))
+    assert oauth_readiness.load_platform_clients() == {}
+    with pytest.raises(oauth_clients.PlatformClientMisconfigured):
+        oauth_clients._platform_from_file("github", str(link))
+
+    # 3. Mode 0600 & 0400 regular flat JSON files succeed
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(target))
+    assert "github" in oauth_readiness.load_platform_clients()
+    ref_600 = oauth_clients._platform_from_file("github", str(target))
+    assert ref_600 is not None and ref_600.client_id == "gh-id"
+
+    target.chmod(0o400)
+    assert "github" in oauth_readiness.load_platform_clients()
+    ref_400 = oauth_clients._platform_from_file("github", str(target))
+    assert ref_400 is not None and ref_400.client_id == "gh-id"
+    target.chmod(0o600)
+
+    # 4. Nested {"clients": {...}} wrapper MUST be cleanly rejected by both loaders
+    nested = tmp_path / "nested-clients.json"
+    nested.write_text(
+        json.dumps(
+            {"clients": {"github": {"client_id": "gh-id", "client_secret": "gh-sec"}}}
+        ),
+        encoding="utf-8",
+    )
+    nested.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(nested))
+    assert oauth_readiness.load_platform_clients() == {}
+    with pytest.raises(oauth_clients.PlatformClientMisconfigured):
+        oauth_clients._platform_from_file("github", str(nested))
+
+    # 5. Extra unexpected keys inside an entry MUST be cleanly rejected
+    extra_keys = tmp_path / "extra-keys-clients.json"
+    extra_keys.write_text(
+        json.dumps(
+            {
+                "github": {
+                    "client_id": "gh-id",
+                    "client_secret": "gh-sec",
+                    "extra": "not-allowed",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    extra_keys.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(extra_keys))
+    assert oauth_readiness.load_platform_clients() == {}
+    with pytest.raises(oauth_clients.PlatformClientMisconfigured):
+        oauth_clients._platform_from_file("github", str(extra_keys))
+
+
+@pytest.mark.unit
+def test_connector_k2_runtime_url_https_strict_default_and_opt_in_insecure(monkeypatch):
+    """Codex P1 #3: runtime_url() stays HTTPS-strict by default; accepts internal
+    http:// operator addresses only when AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL is truthy.
+    """
+    from agentcc.services import connector_k2
+
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    monkeypatch.delenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", raising=False)
+
+    # Default: strictly rejects non-loopback plain HTTP
+    assert connector_k2.runtime_url() is None
+
+    # Explicit false: still rejects
+    monkeypatch.setenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", "false")
+    assert connector_k2.runtime_url() is None
+
+    # Explicit opt-in: accepts internal Docker Compose operator address
+    monkeypatch.setenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", "true")
+    assert connector_k2.runtime_url() == "http://agentcc-connectors:8090"
+
+    # Even with opt-in, malformed/path-bearing/invalid HTTP addresses stay rejected
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090/extra/path"
+    )
+    assert connector_k2.runtime_url() is None
+
+    # HTTPS always works regardless of opt-in flag
+    monkeypatch.delenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "https://connectors.futureagi.example"
+    )
+    assert connector_k2.runtime_url() == "https://connectors.futureagi.example"
+
+
+@pytest.mark.unit
+def test_enrich_app_one_click_prefers_ready_instant_over_dcr_and_no_auth_ignores_pricing(
+    monkeypatch,
+):
+    """#37 Fix #1 & #2: Catalog one_click_mode prefers ready instant > no_auth > oauth,
+    and auth.kind == "none" with pricing.model == "included" never becomes managed_vendor.
+    """
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-test-secret-999")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_TAVILY", "tvly-live-key")
+
+    tavily_card = {
+        "id": "tavily",
+        "name": "Tavily",
+        "providers": [
+            {
+                "id": "mcp-oauth",
+                "kind": "vendor_mcp",
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {"kind": "mcp_oauth"},
+            },
+            {
+                "id": "managed",
+                "kind": "vendor_mcp",
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {"kind": "managed_vendor"},
+                "managed_ready": True,
+            },
+        ],
+    }
+    enriched = catalog_filter.enrich_app_one_click(tavily_card)
+    assert enriched["one_click"] is True
+    assert enriched["one_click_mode"] == "instant"
+    assert enriched["instant"] is True
+
+    # auth.kind == "none" with pricing.model == "included" MUST stay no_auth (never managed)
+    fx_prov = {
+        "id": "futureagi-rest",
+        "kind": "rest",
+        "transport": {
+            "kind": "http",
+            "url": "https://{connectorsHost}/frankfurter-fx/mcp",
+        },
+        "auth": {"kind": "none"},
+        "pricing": {"model": "included"},
+        "credential": {"kind": "managed_vendor"},
+    }
+    assert managed_catalog.is_managed_vendor_provider(fx_prov) is False
+    assert (
+        catalog_filter.classify_one_click_mode(
+            "frankfurter-fx", fx_prov, rest_runtime_configured=True
+        )
+        == "no_auth"
+    )
+
+
+@pytest.mark.unit
+def test_wave2_standard_key_bridging_matches_catalog_ids_and_excludes_infra_secrets(
+    monkeypatch,
+):
+    """Wave 2: Standard vendor key bridging covers all active managed_vendor
+    catalog IDs (including hyphenated IDs like hugging-face, google-gemini,
+    google-maps, mistral-ai, alpha-vantage, twelve-data, bright-data) and NEVER
+    bridges internal infra/billing/analytics secrets.
+    """
+    _clear_oauth_and_managed_env(monkeypatch)
+    samples = {
+        "google-gemini": ("GEMINI_API_KEY", "AIza-test-gemini-key"),
+        "google-maps": ("GOOGLE_MAPS_API_KEY", "AIza-test-maps-key"),
+        "brave-search": ("BRAVE_SEARCH_API_KEY", "bsa-test-key"),
+        "perplexity": ("PERPLEXITY_API_KEY", "pplx-test-key"),
+    }
+    for env_var, val in samples.values():
+        monkeypatch.setenv(env_var, val)
+
+    # Off by default: bridging stays disabled when flag is unset
+    for app_id in samples:
+        key, source = managed_catalog.resolve_platform_vendor_key(app_id)
+        assert key is None and source == "unconfigured", (app_id, source)
+
+    # On with AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS=true
+    monkeypatch.setenv("AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS", "true")
+    for app_id, (_, expected_val) in samples.items():
+        key, source = managed_catalog.resolve_platform_vendor_key(app_id)
+        assert key == expected_val and source == "env_bridged", (app_id, source)
+
+    # Internal infrastructure / billing / analytics secrets MUST NEVER be bridged
+    for forbidden_app in (
+        "stripe",
+        "posthog",
+        "aws",
+        "cloudflare",
+        "supabase",
+        "vercel",
+        "resend",
+        "sentry",
+        "mailgun",
+    ):
+        assert forbidden_app not in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP

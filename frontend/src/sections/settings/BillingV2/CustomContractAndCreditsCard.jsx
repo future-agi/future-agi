@@ -25,6 +25,7 @@ import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import BillingCard from "./BillingCard";
 import { formatUtcDate, formatUtcMonth } from "./contractDates";
+import { isOneTime, leftUntil, oneTimeCreditName } from "./oneTimeCredits";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -61,6 +62,18 @@ const BANK_TRANSFER_RAILS = new Set(["bank_transfer", "mercury_bank_transfer"]);
 function isBankTransferRail(rail) {
   return BANK_TRANSFER_RAILS.has(String(rail || "").toLowerCase());
 }
+
+// Contract invoices whose payment has not come in yet.
+const AWAITS_TRANSFER = new Set([
+  "pending_transfer",
+  "pending",
+  "open",
+  "sent",
+  "overdue",
+]);
+
+const transferReference = (inv) =>
+  inv?.bank_transfer_reference || inv?.mercury_transfer_reference || "";
 
 const PAYMENT_RAIL_LABELS = {
   comped: "Startup Program",
@@ -244,7 +257,8 @@ ContractStatusBadge.propTypes = {
 
 // `remaining_balance_usd` changes only when a month is closed, so it is never shown
 // as what is left. `month` and `left_in_month_usd` come with the amounts of a month.
-function ScopedCreditGrantRow({ grant, month, compact }) {
+function ScopedCreditGrantRow({ grant, contract, month, compact }) {
+  const isOnce = isOneTime(grant);
   const grantCadence = grant.grant_cadence || "monthly";
   const monthlyRaw = grant.grant_amount_usd ?? grant.monthly_amount_usd ?? 0;
   const monthly = Number(monthlyRaw);
@@ -299,7 +313,8 @@ function ScopedCreditGrantRow({ grant, month, compact }) {
       >
         <Box sx={{ minWidth: 0 }}>
           <Typography typography="s1" fontWeight={600} color="text.primary">
-            {grant.name || "Monthly Scoped Credits"}
+            {grant.name ||
+              (isOnce ? oneTimeCreditName(contract) : "Monthly Scoped Credits")}
           </Typography>
           {durationLine && (
             <Typography
@@ -317,13 +332,15 @@ function ScopedCreditGrantRow({ grant, month, compact }) {
           color="text.primary"
           sx={TABULAR}
         >
-          {isLeftKnown ? `${usd(left)} / ${usd(monthlyRaw)}` : usd(monthlyRaw)}
+          {isLeftKnown ? `${usd(left)} / ${usd(monthlyRaw)}` : usd(monthlyRaw)}{" "}
           <Box
             component="span"
-            sx={{ color: "text.secondary", fontWeight: 400, ml: 0.5 }}
+            sx={{ color: "text.secondary", fontWeight: 400 }}
           >
             {isLeftKnown
-              ? `left for ${formatUtcMonth(month)}`
+              ? isOnce
+                ? leftUntil([grant], contract)
+                : `left for ${formatUtcMonth(month)}`
               : GRANT_CADENCE_LABELS[grantCadence] || "each month"}
           </Box>
         </Typography>
@@ -341,7 +358,7 @@ function ScopedCreditGrantRow({ grant, month, compact }) {
         <Typography typography="s2" color="text.primary" sx={{ mb: 1.25 }}>
           {inThisBill
             ? `Used up for now. New credits come on ${resetLabel}.`
-            : `Used up for ${formatUtcMonth(month)}. More use of these products is not covered by these credits.`}
+            : `Used up${isOnce ? "" : ` for ${formatUtcMonth(month)}`}. More use of these products is not covered by these credits.`}
         </Typography>
       )}
 
@@ -382,6 +399,7 @@ function ScopedCreditGrantRow({ grant, month, compact }) {
 
 ScopedCreditGrantRow.propTypes = {
   grant: PropTypes.object.isRequired,
+  contract: PropTypes.object,
   month: PropTypes.string,
   compact: PropTypes.bool,
 };
@@ -402,6 +420,12 @@ export default function CustomContractAndCreditsCard({
     : [];
   const hasCredits = grants.length > 0;
   const creditMonth = scopedCredits?.month;
+  const isAllOnce = grants.every(isOneTime);
+  const creditsHeading = isAllOnce
+    ? oneTimeCreditName(customContract)
+    : grants.some(isOneTime)
+      ? "Scoped Credits"
+      : "Monthly Scoped Credits";
 
   if (!hasContract && !hasCredits) return null;
 
@@ -444,10 +468,23 @@ export default function CustomContractAndCreditsCard({
   const recentInvoices = Array.isArray(customContract?.recent_invoices)
     ? customContract.recent_invoices
     : [];
+  // The transfer that is still to be made, the earliest first.
+  const openTransfer = recentInvoices
+    .filter(
+      (inv) =>
+        AWAITS_TRANSFER.has(inv.status) &&
+        (inv.due_date || transferReference(inv)),
+    )
+    .sort((a, b) =>
+      String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")),
+    )[0];
   const showWireSection =
     !compact &&
-    (isBankTransferRail(customContract?.payment_rail) ||
-      Boolean(wireInstructions));
+    (Boolean(wireInstructions) ||
+      (isBankTransferRail(customContract?.payment_rail) &&
+        Boolean(openTransfer)));
+  const showDueDates = recentInvoices.some((inv) => inv.due_date);
+  const showReferences = recentInvoices.some(transferReference);
   const showInvoicesTable = !compact && recentInvoices.length > 0;
   const limitEntries = formatLimitEntries(customContract?.custom_limits);
 
@@ -565,7 +602,7 @@ export default function CustomContractAndCreditsCard({
             </Stack>
           </Stack>
 
-          {/* 2. Category-Scoped Monthly Credits Panel */}
+          {/* 2. Category-Scoped Credits Panel */}
           {hasCredits && (
             <Stack spacing={1.25} data-testid="scoped-credits-panel">
               {!compact && <Divider />}
@@ -581,7 +618,7 @@ export default function CustomContractAndCreditsCard({
                   fontWeight={600}
                   color="text.primary"
                 >
-                  Monthly Scoped Credits
+                  {creditsHeading}
                 </Typography>
                 {scopedCredits.total_monthly_usd != null &&
                   grants.length > 1 && (
@@ -602,6 +639,7 @@ export default function CustomContractAndCreditsCard({
                   <ScopedCreditGrantRow
                     key={grant.id ?? grant.name}
                     grant={grant}
+                    contract={customContract}
                     month={creditMonth}
                     compact={compact}
                   />
@@ -614,7 +652,9 @@ export default function CustomContractAndCreditsCard({
                 standard billing.{" "}
                 {compact && !creditMonth && (
                   <Link href={paths.dashboard.settings.billing}>
-                    See what is left this month
+                    {isAllOnce
+                      ? "See what is left"
+                      : "See what is left this month"}
                   </Link>
                 )}
               </Typography>
@@ -630,6 +670,47 @@ export default function CustomContractAndCreditsCard({
                   ? "Bank Transfer (ACH / Wire)"
                   : "Wire / ACH Transfer Instructions"}
               </Typography>
+
+              {openTransfer && (
+                <Stack
+                  direction="row"
+                  spacing={3}
+                  flexWrap="wrap"
+                  useFlexGap
+                  data-testid="open-transfer"
+                >
+                  {[
+                    ["Invoice", openTransfer.invoice_number],
+                    [
+                      "Amount",
+                      usd(openTransfer.amount_usd ?? openTransfer.amount),
+                    ],
+                    ["Due", formatUtcDate(openTransfer.due_date)],
+                    ["Payment reference", transferReference(openTransfer)],
+                  ]
+                    .filter(([, value]) => value)
+                    .map(([label, value]) => (
+                      <Box key={label}>
+                        <Typography typography="s3" color="text.secondary">
+                          {label}
+                        </Typography>
+                        <Typography
+                          typography="s1"
+                          fontWeight={500}
+                          sx={TABULAR}
+                        >
+                          {value}
+                        </Typography>
+                      </Box>
+                    ))}
+                </Stack>
+              )}
+
+              {!wireInstructions && (
+                <Typography typography="s2" color="text.secondary">
+                  Contact your account team for the bank details.
+                </Typography>
+              )}
 
               {wireInstructions && (
                 <Box
@@ -781,6 +862,8 @@ export default function CustomContractAndCreditsCard({
                   <TableCell>Invoice</TableCell>
                   <TableCell>PO #</TableCell>
                   <TableCell>Period</TableCell>
+                  {showDueDates && <TableCell>Due</TableCell>}
+                  {showReferences && <TableCell>Payment reference</TableCell>}
                   <TableCell align="right">Amount</TableCell>
                   <TableCell align="right">Status</TableCell>
                 </TableRow>
@@ -814,6 +897,20 @@ export default function CustomContractAndCreditsCard({
                           {period}
                         </Typography>
                       </TableCell>
+                      {showDueDates && (
+                        <TableCell>
+                          <Typography typography="s1" color="text.secondary">
+                            {formatUtcDate(inv.due_date) || "—"}
+                          </Typography>
+                        </TableCell>
+                      )}
+                      {showReferences && (
+                        <TableCell>
+                          <Typography typography="s1" color="text.secondary">
+                            {transferReference(inv) || "—"}
+                          </Typography>
+                        </TableCell>
+                      )}
                       <TableCell align="right">
                         <Typography typography="s1" sx={TABULAR}>
                           {usd(inv.amount_usd ?? inv.amount)}

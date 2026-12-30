@@ -40,7 +40,7 @@ const plan = (key, display_name, current) => ({
   features: {},
 });
 
-function openPage(current, { hasPack = false } = {}) {
+function openPage(current, { hasPack = false, cap } = {}) {
   mockGet.mockImplementation((url) =>
     Promise.resolve({
       data: {
@@ -49,6 +49,7 @@ function openPage(current, { hasPack = false } = {}) {
             ? {
                 current_plan: current,
                 plan_v2: current,
+                hard_cap_usd: cap,
                 tiers: [
                   plan("developer", "Developer", current),
                   plan("team", "Team", current),
@@ -132,6 +133,16 @@ describe("Plans page after a change that sets a new spend limit", () => {
       await waitFor(() => expect(limitMessages()).toHaveLength(1));
     },
   );
+
+  it("names the limit from before too", async () => {
+    answerWith({ hard_cap_usd: 40, applied_default: true });
+    openPage("team", { cap: 20 });
+    await press("Upgrade to Business");
+    await press("Confirm upgrade");
+
+    await waitFor(() => expect(limitMessages()).toHaveLength(1));
+    expect(limitMessages()[0][0]).toMatch(/ It was \$20\b/);
+  });
 
   it.each(Object.keys(changes))(
     "says nothing about a limit that stays, after %s",

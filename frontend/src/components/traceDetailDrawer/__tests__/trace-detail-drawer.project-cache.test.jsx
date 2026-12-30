@@ -137,3 +137,27 @@ describe("TraceDetailDrawer span read cache is per project", () => {
     },
   );
 });
+
+it("says when a trace came with only its first spans", async () => {
+  mocks.params = { projectId: "project-a", runId: "run-a" };
+  axios.get.mockImplementation((url) =>
+    Promise.resolve(
+      url === "/tracer/trace/trace-1/"
+        ? {
+            data: {
+              result: {
+                observation_spans: [],
+                summary: { total_spans: 1000 },
+                spans_truncated: true,
+                trace_span_count: 1503,
+              },
+            },
+          }
+        : { data: { results: [], result: {} } },
+    ),
+  );
+  render(<Harness queryClient={createQueryClient()} />);
+  expect(
+    await screen.findByRole("note", { name: "Spans not shown" }),
+  ).toHaveTextContent("Showing the first 1,000 of 1,503 spans");
+});

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: enji-guard
+version: 1.0.0
+name: Enji Guard
+description: Run code audits, read reports and track scores from your coding agent. OAuth sign-in, no API key.
+vendor:
+  name: Enji Guard
+  domains:
+  - enji.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://guard.enji.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://guard.enji.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

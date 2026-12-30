@@ -3,6 +3,7 @@ package azure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,6 +46,29 @@ func TestAzureStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 			wantErr:    false,
 			wantChunks: 1,
 		},
+		{
+			name: "one_of_two_choices_finished_without_done",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+			wantErr:    true,
+			wantChunks: 2,
+		},
+		{
+			name: "both_choices_finished_without_done_succeeds",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+			wantErr:    false,
+			wantChunks: 3,
+		},
+		{
+			name: "one_of_two_choices_finished_with_done_succeeds",
+			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}},{\"index\":1,\"delta\":{\"content\":\"yo\"}}]}\n\n" +
+				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: [DONE]\n\n",
+			wantErr:    false,
+			wantChunks: 2,
+		},
 	}
 
 	for _, tc := range cases {
@@ -86,6 +110,10 @@ func TestAzureStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 			if tc.wantErr {
 				if gotErr == nil {
 					t.Fatalf("expected incomplete stream error, got nil")
+				}
+				var apiErr *models.APIError
+				if !errors.As(gotErr, &apiErr) || apiErr.Status != http.StatusBadGateway {
+					t.Errorf("error = %v, want a 502", gotErr)
 				}
 				if !strings.Contains(gotErr.Error(), "ended before completing") {
 					t.Errorf("error = %q, want message containing %q", gotErr.Error(), "ended before completing")

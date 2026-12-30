@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: blubiu-mcp
+version: 1.0.0
+name: Blubiu MCP
+description: Remote MCP for AI animation & anime video across 13 video models with saved character sheets.
+vendor:
+  name: Blubiu MCP
+  domains:
+  - blubiu.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://blubiu.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://blubiu.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

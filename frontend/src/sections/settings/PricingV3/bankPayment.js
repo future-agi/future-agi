@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useInvoiceHistory } from "src/sections/settings/BillingV2/useInvoiceHistory";
 import { isBoughtPlan, planOf } from "./planPurchase";
 
-// A payment that the bank still asks the customer about. Who comes back from its
-// page without an answer must find the way there again. Kept for this browser tab,
-// and for the organization that it holds.
+// A payment that the bank still asks the customer about. Plans and Billing say so,
+// with the way there, until it is over. Kept for this browser tab, and for the
+// organization that it holds.
 const STORAGE_KEY = "payment-at-the-bank";
 // The payment provider gives such a payment up after 23 hours.
 const MAX_AGE_MS = 23 * 3_600_000;
@@ -17,9 +17,8 @@ const PLAN_FOLLOWS_WITHIN_MS = 2 * 60_000;
 
 const organization = () => sessionStorage.getItem("organizationId");
 
-// The browser can show a page again as it was left, with the storage of then. So the
-// page that is left is told as well.
-const LEFT_FOR_THE_BANK = "left-for-the-bank";
+// Tells the page that is open now.
+const BANK_PAYMENT_CHANGED = "bank-payment-changed";
 
 const isTooOld = ({ savedAt }) => Date.now() - savedAt > MAX_AGE_MS;
 
@@ -38,7 +37,7 @@ function read() {
  * `what` is the purchase: `plan` and `interval`, or `addon` and `packs`, the warm
  * pools until now. `before` is the plan until now.
  */
-export function goToTheBank(url, what) {
+export function waitForTheBank(url, what) {
   // The way to a payment that waits already does not make it younger.
   const kept = read();
   const savedAt = kept?.url === url ? kept.savedAt : Date.now();
@@ -49,10 +48,11 @@ export function goToTheBank(url, what) {
       JSON.stringify({ ...payment, organization: organization() }),
     );
   } catch {
-    // Without storage only the page that is left knows it.
+    // Without storage only the page that is open knows it.
   }
-  window.dispatchEvent(new CustomEvent(LEFT_FOR_THE_BANK, { detail: payment }));
-  window.location.href = url;
+  window.dispatchEvent(
+    new CustomEvent(BANK_PAYMENT_CHANGED, { detail: payment }),
+  );
 }
 
 /** The payment is over, or its notice was closed. */
@@ -62,7 +62,7 @@ export function forgetBankPayment() {
   } catch {
     // Nothing was kept.
   }
-  window.dispatchEvent(new CustomEvent(LEFT_FOR_THE_BANK));
+  window.dispatchEvent(new CustomEvent(BANK_PAYMENT_CHANGED));
 }
 
 // Nothing at the subscription was changed by these. Leaving a plan only sets its last
@@ -80,7 +80,9 @@ export function endBankPayment(result) {
 }
 
 const isDone = (payment, plans) => {
-  if (!payment.addon) return isBoughtPlan(payment, plans);
+  // Without a known plan a paid one can be the one from before.
+  if (!payment.addon)
+    return Boolean(payment.plan) && isBoughtPlan(payment, plans);
   return payment.addon === "security_pack"
     ? plans.security_pack_enabled === true
     : Number(plans.burst_packs) > Number(payment.packs || 0);
@@ -113,8 +115,8 @@ export function useBankPayment(plans, plansReadAt) {
 
   useEffect(() => {
     const keep = ({ detail }) => setPayment(detail);
-    window.addEventListener(LEFT_FOR_THE_BANK, keep);
-    return () => window.removeEventListener(LEFT_FOR_THE_BANK, keep);
+    window.addEventListener(BANK_PAYMENT_CHANGED, keep);
+    return () => window.removeEventListener(BANK_PAYMENT_CHANGED, keep);
   }, []);
 
   // Asked when the page opens and while the notice stands, not only this tab.

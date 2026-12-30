@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sancera
+version: 1.0.0
+name: Sancera
+description: Official statistics, registers and market data for Sweden, the Nordics and the EU, with sources.
+vendor:
+  name: Sancera
+  domains:
+  - sancera.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://sancera.ai/en
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sancera.ai/en
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

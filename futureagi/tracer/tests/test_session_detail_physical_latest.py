@@ -353,3 +353,153 @@ def test_page_rechecks_session_membership_within_selected_trace(detail_engine):
     )
     row = page(execute, limit=1)[0]
     assert (row["trace_id"], row["input"], row["total_cost"]) == ("shared", "member", 1)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("total_traces", [None, 2])
+def test_detail_multi_step_tool_turn_uses_first_llm_input_and_last_llm_output(
+    detail_engine, total_traces
+):
+    execute, insert = detail_engine
+    user_prompt = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]}]'
+    )
+    tool_call_output = (
+        '[{"role":"assistant","parts":[{"id":"get_weather_0","name":"get_weather",'
+        '"arguments":{"city":"Tokyo"},"type":"tool_call"}],"finish_reason":"stop"}]'
+    )
+    second_llm_input = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]},'
+        '{"role":"user","parts":[{"id":"get_weather_0","response":{"city":"Tokyo"},'
+        '"type":"tool_call_response"}]}]'
+    )
+    final_answer = (
+        '[{"role":"assistant","parts":[{"content":"Tokyo: Sunny, 22C. 5000 JPY is '
+        '33.5 USD.","type":"text"}],"finish_reason":"stop"}]'
+    )
+    insert(
+        id="workflow-root",
+        trace_id="adk-turn-1",
+        observation_type="chain",
+        start_time=START,
+        input="",
+        output="",
+    )
+    insert(
+        id="agent-span",
+        trace_id="adk-turn-1",
+        parent_span_id="workflow-root",
+        observation_type="agent",
+        start_time=START + timedelta(milliseconds=1),
+        input="",
+        output="",
+    )
+    insert(
+        id="llm-1",
+        trace_id="adk-turn-1",
+        parent_span_id="agent-span",
+        observation_type="llm",
+        start_time=START + timedelta(seconds=1),
+        input=user_prompt,
+        output=tool_call_output,
+    )
+    insert(
+        id="tool-1",
+        trace_id="adk-turn-1",
+        parent_span_id="agent-span",
+        observation_type="tool",
+        name="get_weather",
+        start_time=START + timedelta(seconds=2),
+        input='{"city":"Tokyo"}',
+        output='{"temperature_c":22}',
+    )
+    insert(
+        id="tool-2",
+        trace_id="adk-turn-1",
+        parent_span_id="agent-span",
+        observation_type="tool",
+        name="convert_currency",
+        start_time=START + timedelta(seconds=2, milliseconds=5),
+        input='{"amount":5000}',
+        output='{"converted_amount":33.5}',
+    )
+    insert(
+        id="llm-2",
+        trace_id="adk-turn-1",
+        parent_span_id="agent-span",
+        observation_type="llm",
+        start_time=START + timedelta(seconds=3),
+        input=second_llm_input,
+        output=final_answer,
+    )
+
+    (row,) = page(execute, total_traces=total_traces)
+    assert row["trace_id"] == "adk-turn-1"
+    assert row["input"] == user_prompt
+    assert row["output"] == final_answer
+    assert row["tool_count"] == 2
+
+
+@pytest.mark.integration
+def test_detail_fallback_skips_later_llm_with_empty_output_and_keeps_root_content(
+    detail_engine,
+):
+    execute, insert = detail_engine
+    # Trace A: later LLM failed before writing output -> keep earlier LLM output.
+    insert(
+        id="root-a",
+        trace_id="trace-a",
+        observation_type="chain",
+        start_time=START,
+        input="",
+        output="",
+    )
+    insert(
+        id="llm-a1",
+        trace_id="trace-a",
+        parent_span_id="root-a",
+        observation_type="llm",
+        start_time=START + timedelta(seconds=1),
+        input="first prompt",
+        output="first output",
+    )
+    insert(
+        id="llm-a2",
+        trace_id="trace-a",
+        parent_span_id="root-a",
+        observation_type="llm",
+        start_time=START + timedelta(seconds=2),
+        input="retry prompt",
+        output="",
+    )
+    # Trace B: root has input only -> root wins, never borrows child LLM output.
+    later = START + timedelta(minutes=1)
+    insert(
+        id="root-b",
+        trace_id="trace-b",
+        observation_type="chain",
+        start_time=later,
+        input='{"transcript":[{"role":"user","message":"hi"}]}',
+        output="",
+    )
+    insert(
+        id="llm-b1",
+        trace_id="trace-b",
+        parent_span_id="root-b",
+        observation_type="llm",
+        start_time=later + timedelta(seconds=1),
+        input="child prompt",
+        output="child output",
+    )
+
+    rows = {row["trace_id"]: row for row in page(execute)}
+    assert (rows["trace-a"]["input"], rows["trace-a"]["output"]) == (
+        "first prompt",
+        "first output",
+    )
+    assert (rows["trace-b"]["input"], rows["trace-b"]["output"]) == (
+        '{"transcript":[{"role":"user","message":"hi"}]}',
+        "",
+    )

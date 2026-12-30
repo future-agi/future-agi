@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bananabread
+version: 1.0.0
+name: bananabread
+description: 'Consumer sentiment for food and consumer products: what shoppers love, wish for and complain about'
+vendor:
+  name: bananabread
+  domains:
+  - bananabread.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bb-product-api-docs.web.app/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bb-product-api-docs.web.app/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

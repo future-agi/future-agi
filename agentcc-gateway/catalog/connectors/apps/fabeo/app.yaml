@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fabeo
+version: 1.0.0
+name: Fabeo
+description: 'Make AI videos from chat: write, edit and render multi-scene branded videos with your Fabeo account.'
+vendor:
+  name: Fabeo
+  domains:
+  - fabeo.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://fabeo.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fabeo.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

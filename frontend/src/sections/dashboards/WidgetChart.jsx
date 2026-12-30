@@ -35,6 +35,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   resolveWidgetAxisPlan,
   groupPieSeries,
@@ -518,16 +519,7 @@ export default function WidgetChart({
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    const ranked = series
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(series, MAX_CHART_SERIES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, savedVisibleKey]);
 
@@ -864,7 +856,11 @@ export default function WidgetChart({
               configMetric.derived_run_id
                 ? configMetric
                 : null;
-            const value = getSeriesScalar(s.data, s.aggregation);
+            const value = getSeriesScalar(
+              s.data,
+              s.aggregation,
+              s.aggregateValue,
+            );
             const cellConfig = s.unit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(s.unit) }
               : leftAxisFormatConfig;

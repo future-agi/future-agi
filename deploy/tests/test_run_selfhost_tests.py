@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from deploy.tests import run_selfhost_tests as runner
 
@@ -17,6 +18,16 @@ UNITTEST = (
 )
 PLAIN = "def test_it():\n    pass\n"
 SKIPPED = "import pytest\n\npytestmark = pytest.mark.skip\n\n\n" + PLAIN
+ONE_SKIPPED = "import pytest\n\n\n@pytest.mark.skip\ndef test_{}():\n    pass\n\n\n"
+# Skipped while it runs, as unittest's skipTest does it.
+SKIPPED_CASE = (
+    "import unittest\n\n\nclass Case(unittest.TestCase):\n"
+    "    def test_a(self):\n        self.skipTest('no pwsh')\n\n"
+    "    def test_b(self):\n        self.skipTest('no pwsh')\n\n"
+    "    def test_c(self):\n"
+    "        for name in 'xyz':\n"
+    "            with self.subTest(name=name):\n                pass\n"
+)
 
 
 def test_it_runs_what_the_other_workflows_leave_out(tmp_path: Path) -> None:
@@ -25,7 +36,7 @@ def test_it_runs_what_the_other_workflows_leave_out(tmp_path: Path) -> None:
         "test_standalone_boot.py": UNITTEST,  # run by the pattern test_standalone_*.py
         "test_standalone_plain.py": PLAIN,  # the same pattern, but unittest passes over it
         "test_something_new.py": UNITTEST,
-        "test_bruno_credentials.py": UNITTEST,  # NOT_RUN
+        "test_bruno_credentials.py": UNITTEST,  # run by name
         "update_e2e/test_report.py": PLAIN,
         "update_e2e/test_standalone_digest.py": UNITTEST,  # not reached by that pattern
         "update_e2e/test_acceptance_ci.py": UNITTEST,
@@ -46,9 +57,16 @@ def test_it_runs_what_the_other_workflows_leave_out(tmp_path: Path) -> None:
         ("def test_it():\n    assert False\n", 1, "1 failed"),
         (SKIPPED, 1, "no test of this file ran"),
         ("", 1, "no test of this file ran"),
+        (ONE_SKIPPED.format("a") + PLAIN, 0, "1 skipped"),
+        (
+            ONE_SKIPPED.format("a") + ONE_SKIPPED.format("b") + PLAIN,
+            1,
+            "2 tests of this file were skipped, only 1 ran",
+        ),
+        (SKIPPED_CASE, 1, "2 tests of this file were skipped, only 1 ran"),
     ],
 )
-def test_a_file_without_a_test_that_ran_fails(
+def test_a_file_whose_tests_did_not_run_fails(
     tmp_path: Path, text: str, status: int, message: str
 ) -> None:
     script = (
@@ -72,8 +90,6 @@ def test_a_file_without_a_test_that_ran_fails(
 
 
 def test_the_lists_name_what_is_there() -> None:
-    names = {path.name for path in (ROOT / "deploy/tests").rglob("test_*.py")}
-    assert set(runner.NOT_RUN) <= names
     for workflow, patterns in runner.ELSEWHERE.items():
         text = (ROOT / workflow).read_text(encoding="utf-8")
         for pattern in patterns:
@@ -81,3 +97,16 @@ def test_the_lists_name_what_is_there() -> None:
             assert name in text or f"deploy.tests.{name[:-3]}" in text, (
                 f"{workflow} no longer runs {pattern}: take it out of ELSEWHERE"
             )
+
+
+def test_the_secret_scan_tests_its_rules_in_the_merge_result() -> None:
+    """The job checks out the head for its scan, but the workflow comes from the merge
+    result: a head without the present test and examples would fail on them."""
+    text = (ROOT / ".github/workflows/secret-scan.yml").read_text(encoding="utf-8")
+    refs, tested = {}, []
+    for step in yaml.safe_load(text)["jobs"]["gitleaks"]["steps"]:
+        if step.get("uses", "").startswith("actions/checkout@"):
+            refs[step["with"].get("path", ".")] = step["with"].get("ref")
+        if "deploy.tests.test_bruno_credentials" in step.get("run", ""):
+            tested.append(refs.get(step.get("working-directory", ".")))
+    assert tested == ["${{ github.sha }}"]

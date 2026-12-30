@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kdp
+version: 1.0.0
+name: 'FixBookPDF: KDP print rules'
+description: Amazon KDP page, bleed, margin, cover and spine sizes, print cost, royalties and rejection fixes.
+vendor:
+  name: 'FixBookPDF: KDP print rules'
+  domains:
+  - fixbookpdf.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fixbookpdf.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fixbookpdf.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

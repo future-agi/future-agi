@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: video-studio
+version: 1.0.0
+name: Hype Studio
+description: Create faceless short-video series for Shorts, TikTok and Reels, and manage their posting calendar.
+vendor:
+  name: Hype Studio
+  domains:
+  - hypestudio.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://hypestudio.ai/en/ai-social-media-manager
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hypestudio.ai/en/ai-social-media-manager
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

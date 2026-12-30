@@ -364,3 +364,29 @@ def test_no_member_reads_a_key_in_the_status(
     row = response.json()["result"]["servers"][0]
     assert row["healthy"] is False
     assert row["last_error"] == shown
+
+
+def test_the_totals_and_the_default_access_are_passed_on():
+    result, _ = _status(
+        {"docs": {}},
+        {"org_enabled": True, "servers": [], "sessions": 4, "access_default": "deny"},
+    )
+    assert result["sessions"] == 4
+    assert result["access_default"] == "deny"
+    assert "live_status_unavailable" not in result
+
+
+@pytest.mark.parametrize(
+    "error, unavailable",
+    [
+        (GatewayClientError("down", status_code=503), True),
+        (GatewayClientError("down"), True),
+        # Not loaded yet, which is no failure of the gateway.
+        (GatewayClientError("no", status_code=404, error_code="org_not_found"), False),
+        (GatewayClientError("no", status_code=404), True),
+    ],
+)
+def test_an_answer_says_when_the_live_state_is_missing(error, unavailable):
+    result, _ = _status({"docs": {}}, error)
+    assert result.get("live_status_unavailable", False) is unavailable
+    assert result["servers"] == [{"id": "docs", "status": "configured"}]

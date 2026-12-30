@@ -259,6 +259,25 @@ describe("useSharedIssueTrace", () => {
     expect(result.current.data).toEqual({ trace: { id: "trace-1" } });
   });
 
+  it("serves only the first spans of a trace to a view that accepts them", async () => {
+    const partial = { trace: { id: "trace-1" }, spans_truncated: true };
+    axios.get.mockResolvedValue({ data: { status: true, result: partial } });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () => ({
+        refused: useSharedIssueTrace("tok", "trace-1"),
+        accepted: useSharedIssueTrace("tok", "trace-1", {
+          acceptPartial: true,
+        }),
+      }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.accepted.data).toEqual(partial));
+    expect(result.current.refused.isError).toBe(true);
+    expect(result.current.refused.data).toBeUndefined();
+  });
+
   it("passes cluster_id when provided", async () => {
     axios.get.mockResolvedValueOnce({
       data: { status: true, result: { trace: { id: "trace-1" } } },

@@ -165,6 +165,21 @@ func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
 	return textIn, imageIn, textOut, imageOut, true
 }
 
+// SVGUsage is what the model that wrote the svg of the answer used, beside the usage of the
+// picture that it was drawn from. ok is false when the answer has no such counts.
+func (r *ImageResponse) SVGUsage() (model string, input, output int, ok bool) {
+	var used struct {
+		Model        string        `json:"model"`
+		InputTokens  ReportedCount `json:"input_tokens"`
+		OutputTokens ReportedCount `json:"output_tokens"`
+	}
+	if r == nil || json.Unmarshal(r.Extra["svg_usage"], &used) != nil || used.Model == "" {
+		return "", 0, 0, false
+	}
+	input, output = used.InputTokens.Int(), used.OutputTokens.Int()
+	return used.Model, input, output, input+output > 0
+}
+
 // ImageInputDetails splits an image call's input tokens into text and image.
 type ImageInputDetails struct {
 	TextTokens  int `json:"text_tokens"`

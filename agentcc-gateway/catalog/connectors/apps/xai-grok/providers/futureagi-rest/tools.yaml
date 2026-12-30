@@ -1,0 +1,57 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.x.ai
+serverSource: https://docs.x.ai/openapi.json
+tools:
+- name: list_language_models
+  title: List xAI Grok language models
+  description: List Grok language models with context windows and pricing.
+  operation:
+    method: GET
+    path: /v1/language-models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: list_models
+  title: List xAI models
+  description: List all models accessible to the authenticating xAI API key.
+  operation:
+    method: GET
+    path: /v1/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_api_key_info
+  title: Get xAI API key info
+  description: Retrieve metadata and permissions for the authenticating xAI API key.
+  operation:
+    method: GET
+    path: /v1/api-key
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_response
+  title: Run xAI Grok Responses API
+  description: Run a Grok reasoning or web-search turn via POST /v1/responses.
+  operation:
+    method: POST
+    path: /v1/responses
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+  params:
+    describe:
+      body: Responses API request payload with model and input.
+    required:
+    - body

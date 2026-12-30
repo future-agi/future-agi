@@ -49,6 +49,10 @@ export function withApiPathPrefix(config, apiFormat, apiPathPrefix) {
     : config;
 }
 
+// The most seconds the server can store (MAX_PROVIDER_LIMIT in
+// futureagi/agentcc/serializers/contracts.py).
+export const MAX_PROVIDER_TIMEOUT_SECONDS = 2_147_483_647;
+
 export function parseTimeoutSeconds(value) {
   const text = String(value ?? "")
     .trim()

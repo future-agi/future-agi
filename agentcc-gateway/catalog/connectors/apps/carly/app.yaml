@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: carly
+version: 1.0.0
+name: Carly
+description: 'AI executive assistant: email, scheduling, CRM, calls, texts and workflows across thousands of apps'
+vendor:
+  name: Carly
+  domains:
+  - carlyassistant.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.usecarly.com/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.usecarly.com/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

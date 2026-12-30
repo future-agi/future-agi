@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rhobear
+version: 1.0.0
+name: RHOBEAR
+description: 'RHOBEAR tools inside your AI: 3D models from a picture (Forge), designs, web search and teams.'
+vendor:
+  name: RHOBEAR
+  domains:
+  - rhobear.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://rhobear.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rhobear.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

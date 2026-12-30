@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: validate
+version: 1.0.0
+name: email-validation.org email validation
+description: 'Validate emails and run bulk jobs: status, reason and action for each address. Unknown is free.'
+vendor:
+  name: email-validation.org email validation
+  domains:
+  - email-validation.org
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://email-validation.org/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://email-validation.org/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

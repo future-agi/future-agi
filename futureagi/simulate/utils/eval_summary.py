@@ -4,7 +4,10 @@ from typing import Any
 
 import numpy as np
 
-from simulate.models import CallExecution, SimulateEvalConfig
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
+from simulate.models import AgentVersion, CallExecution, SimulateEvalConfig
 from simulate.selectors.runs import user_executions
 
 
@@ -53,9 +56,45 @@ def _get_eval_config_for_agent_version(agent_version):
     ).select_related("eval_template")
 
 
-def _get_eval_configs_with_template(run_test):
-    """Get eval configs with related eval template"""
-    return SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
+def _get_readable_eval_configs_for_agent_version(
+    agent_version: AgentVersion,
+    *,
+    workspace: Workspace | None,
+    user: User | None,
+) -> list[SimulateEvalConfig]:
+    """The version's live eval configs whose template ``user`` may read.
+
+    The same template scope as the run grid: built-in templates, the templates
+    of ``workspace`` (soft-deleted ones included) and the organization's legacy
+    no-workspace templates on the default workspace, or on any workspace for an
+    Admin/Owner. With no workspace, an Admin/Owner reads every template of the
+    organization and anyone else reads the built-in ones only.
+    """
+    eval_configs = list(_get_eval_config_for_agent_version(agent_version))
+    if not eval_configs:
+        return []
+    has_global_access = False
+    if user is not None:
+        organization = agent_version.organization
+        has_global_access = bool(user.has_global_workspace_access(organization))
+    visible_template_ids = visible_eval_template_ids(
+        [config.eval_template_id for config in eval_configs],
+        agent_version.organization_id,
+        workspace,
+        has_global_workspace_access=has_global_access,
+        include_deleted=True,
+        include_legacy_org_level=True,
+    )
+    return [
+        config
+        for config in eval_configs
+        if str(config.eval_template_id) in visible_template_ids
+    ]
+
+
+def _get_eval_configs_with_template(run_test, *scope):
+    """Get eval configs with related eval template, limited by any ``scope`` filters"""
+    return SimulateEvalConfig.objects.filter(*scope, run_test=run_test).select_related(
         "eval_template"
     )
 

@@ -1,0 +1,29 @@
+schema: connector-manifest/v1#app
+id: nws-weather
+version: 2.0.0
+name: National Weather Service
+description: Query US NOAA weather alerts, forecasts, and observation stations via weather.gov.
+vendor:
+  name: NOAA
+  domains:
+  - weather.gov
+eeCategory: data
+group: other
+categories:
+- data
+- weather
+tags:
+- weather
+- alerts
+- noaa
+docsUrl: https://www.weather.gov/documentation/services-web-api
+defaultProvider: futureagi-rest
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.weather.gov/documentation/services-web-api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

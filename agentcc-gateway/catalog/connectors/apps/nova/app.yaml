@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nova
+version: 1.0.0
+name: NOVA MCP
+description: Build, check and deploy apps on NOVA from your AI tool. NOVA asks before anything goes live.
+vendor:
+  name: NOVA MCP
+  domains:
+  - runnova.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://runnova.ai/documentation/nova-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://runnova.ai/documentation/nova-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

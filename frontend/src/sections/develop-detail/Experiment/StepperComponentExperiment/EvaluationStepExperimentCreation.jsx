@@ -29,7 +29,7 @@ import { isDecisionModel } from "src/sections/common/DecisionJudges/decisionMode
 import { getVersionedEvalName } from "src/components/run-tests/common";
 import DirectionIcon from "src/sections/common/Metrics/DirectionIcon";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useEvalDetail } from "src/sections/evals/hooks/useEvalDetail";
 import {
@@ -73,6 +73,11 @@ import {
   mappingWithNames,
   remapReference,
 } from "../readsOnSampleModel";
+import {
+  missingEvalInputs,
+  needsEvalInputs,
+  withEvalInputs,
+} from "../evalInputs";
 
 const OUTPUT = "output";
 // L5 G1: eval keys that read the run's output / the row's reference.
@@ -306,6 +311,7 @@ const EvalCard = ({
     historicalSample &&
     (sampleLoading || sampleFailed || !sampleRow?.version_item_id);
   const mapping = item.config?.mapping ?? item.mapping ?? {};
+  const missingInputs = missingEvalInputs(item);
   const outputCol = (columns ?? []).find(
     (c) =>
       c.role === "output" ||
@@ -573,6 +579,43 @@ const EvalCard = ({
           </CustomTooltip>
         )}
       </Box>
+
+      {missingInputs.length ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={1}
+          role="alert"
+          data-testid="eval-missing-inputs"
+          sx={{
+            px: 1.5,
+            py: 0.5,
+            borderTop: "1px solid",
+            borderColor: "status.danger.border",
+            bgcolor: "status.danger.bg",
+          }}
+        >
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{ color: "status.danger.fg", flexShrink: 0 }}
+          />
+          <Typography
+            typography="s2"
+            color="status.danger.fg"
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            {`Choose a column for ${missingInputs.join(", ")}. The experiment cannot run without it.`}
+          </Typography>
+          <Button
+            size="small"
+            onClick={onEdit}
+            sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+          >
+            {missingInputs.length === 1 ? "Map input" : "Map inputs"}
+          </Button>
+        </Stack>
+      ) : null}
 
       {warning ? (
         <Stack
@@ -1003,6 +1046,13 @@ const EvaluationStepExperimentCreation = ({
       // With none the key stays on the card and the step asks for a column.
       if (!translated[k]) translated[k] = referenceColumnId || null;
     });
+    // Every other input the server requires stays on the card without a
+    // column too: the card and the step ask for one before the run does.
+    if (Array.isArray(evalConfig.optionalKeys))
+      (evalConfig.requiredKeys ?? []).forEach((k) => {
+        if (!evalConfig.optionalKeys.includes(k) && !translated[k])
+          translated[k] = null;
+      });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
     const codeParams =
@@ -1050,6 +1100,11 @@ const EvaluationStepExperimentCreation = ({
       ...(runConfig ? { run_config: runConfig } : {}),
       ...(codeParams ? { params: codeParams } : {}),
     };
+    const requiredKeys = evalConfig.requiredKeys?.length
+      ? evalConfig.requiredKeys
+      : evalConfig.evalTemplate?.requiredKeys ||
+        templateConfig.requiredKeys ||
+        [];
     const entry = {
       evalId: evalConfig.templateId,
       evalTemplateName: evalConfig.name,
@@ -1083,10 +1138,11 @@ const EvaluationStepExperimentCreation = ({
         evalConfig.evalTemplate?.output_type ??
         evalConfig.evalTemplate?.config?.output ??
         null,
-      requiredKeys:
-        evalConfig.evalTemplate?.requiredKeys ||
-        templateConfig.requiredKeys ||
-        [],
+      // The editor may not repeat them: an edited card keeps what it knew.
+      ...(requiredKeys.length || !editingEval ? { requiredKeys } : {}),
+      ...(Array.isArray(evalConfig.optionalKeys)
+        ? { optionalKeys: evalConfig.optionalKeys }
+        : {}),
       ...(weightOverrides ? { compositeWeightOverrides: weightOverrides } : {}),
       // integration S13b: a typed eval's judge calls a row, for the estimate.
       ...(evalConfig.judgeModels
@@ -1114,6 +1170,14 @@ const EvaluationStepExperimentCreation = ({
     setEditingEval(null);
     setPickerOpen(false);
   };
+
+  // An evaluation picked from the list does not name its inputs: they are
+  // read first, so each is mapped, or asked for, before Run.
+  const queryClient = useQueryClient();
+  const addWithInputs = (evalConfig) =>
+    editingEval || !needsEvalInputs(evalConfig)
+      ? handleAddEvaluation(evalConfig)
+      : withEvalInputs(queryClient, evalConfig).then(handleAddEvaluation);
 
   const handleEditEval = (item) => {
     setEditingEval({
@@ -1516,7 +1580,7 @@ const EvaluationStepExperimentCreation = ({
           sourceColumns={sourceColumns}
           extraColumns={experimentVirtualColumns}
           existingEvals={evalFields}
-          onEvalAdded={handleAddEvaluation}
+          onEvalAdded={addWithInputs}
           initialEval={editingEval}
           // IT-R3 G5 P3: Add attaches an existing eval (no form); the
           // pencil opens the form. Rows read like the cards.

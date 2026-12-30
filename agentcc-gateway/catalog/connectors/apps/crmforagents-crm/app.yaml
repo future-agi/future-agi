@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crmforagents-crm
+version: 1.0.0
+name: CRMforAgents
+description: 'The CRM built for AI agents: records, deals, tasks, approvals and undo. Invite-only for now.'
+vendor:
+  name: CRMforAgents
+  domains:
+  - crmforagents.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://crmforagents.ai/features/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://crmforagents.ai/features/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

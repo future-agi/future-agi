@@ -1,0 +1,41 @@
+schema: connector-manifest/v1#provider
+app: leasecommand
+id: vendor-mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://app.leasecommand.com/api/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your LeaseCommand - AI Powered Lease Administration and Lease. account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://leasecommand.com/ai-assistants-mcp/
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://app.leasecommand.com/.well-known/oauth-authorization-server/api/mcp/oauth
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

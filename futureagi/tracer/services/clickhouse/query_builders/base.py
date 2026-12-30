@@ -798,13 +798,18 @@ class BaseQueryBuilder(ABC):
             if ts is None:
                 continue
             normalized = self._normalize_timestamp(ts, interval)
-            point = {"timestamp": _utc_isoformat(normalized)}
+            point: dict[str, Any] = {"timestamp": _utc_isoformat(normalized)}
             for i, col in enumerate(columns[1:], start=1):
                 if isinstance(row, dict):
                     val = row.get(col, 0)
                 else:
                     val = row[i] if i < len(row) else 0
-                point[col] = round(val, 9) if isinstance(val, float) else (val or 0)
+                if val is None:
+                    point[col] = fill
+                elif isinstance(val, float):
+                    point[col] = round(val, 9)
+                else:
+                    point[col] = val or 0
             existing[normalized] = point
 
         # Generate full timestamp range and fill gaps

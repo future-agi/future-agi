@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ballotdata
+version: 1.0.0
+name: BallotData
+description: The only source of AI-optimized U.S. endorsement and election data. Needs a BallotData API key.
+vendor:
+  name: BallotData
+  domains:
+  - ballotdata.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://ballotdata.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ballotdata.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

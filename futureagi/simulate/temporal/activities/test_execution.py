@@ -874,7 +874,7 @@ async def get_unlaunched_call_ids(
     except Exception as e:
         activity.logger.error(f"Failed to get unlaunched calls: {str(e)}")
         activity.logger.exception(f"Failed to get unlaunched calls: {str(e)}")
-        return GetUnlaunchedCallsOutput(call_ids=[])
+        raise
 
 
 @activity.defn(name="finalize_test_execution")

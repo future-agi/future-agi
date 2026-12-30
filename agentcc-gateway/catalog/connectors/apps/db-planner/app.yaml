@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: db-planner
+version: 1.0.0
+name: Db Planner
+description: Read and edit DB Planner database schemas, diagrams and board layouts as an AI agent.
+vendor:
+  name: Db Planner
+  domains:
+  - dbplanner.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dbplanner.io/features
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dbplanner.io/features
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

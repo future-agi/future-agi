@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nyrav
+version: 1.0.0
+name: Nyrav
+description: 'AI visibility & SEO: see if ChatGPT, Gemini and Google recommend your business, approve SEO fixes.'
+vendor:
+  name: Nyrav
+  domains:
+  - nyrav.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://nyrav.ai/docs/connector
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nyrav.ai/docs/connector
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

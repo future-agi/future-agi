@@ -254,7 +254,30 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
-			for _, m := range orgCfg.Providers[providerID].Models {
+			pc := orgCfg.Providers[providerID]
+			providerModels := []string(nil)
+			if pc != nil {
+				providerModels = pc.Models
+			}
+			// Vercel's public catalog is the bounded fallback for an org key
+			// saved without explicit model IDs. Normal org providers still
+			// require their pushed Models list; we do not assume arbitrary
+			// unlisted IDs are routable.
+			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() &&
+				strings.EqualFold(providerID, "vercel") && h.catalog != nil {
+				if cat := h.catalog.Load(); cat != nil {
+					for _, snap := range cat.Snapshots() {
+						if !strings.EqualFold(snap.ProviderID, providerID) {
+							continue
+						}
+						for _, model := range snap.Sorted() {
+							providerModels = append(providerModels, model.ID)
+						}
+						break
+					}
+				}
+			}
+			for _, m := range providerModels {
 				if m == "" {
 					continue
 				}

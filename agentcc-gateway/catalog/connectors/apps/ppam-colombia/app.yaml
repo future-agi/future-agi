@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ppam-colombia
+version: 1.0.0
+name: VALIO — PPAM, SGSPAM & Seguridad de Procesos Colombia
+description: Calcula Regla de la Suma PPAM (Decreto 1347/2021), umbrales Anexo 3 y normativa SGSPAM Colombia.
+vendor:
+  name: VALIO — PPAM, SGSPAM & Seguridad de Procesos Colombia
+  domains:
+  - grupovalio.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.grupovalio.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.grupovalio.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

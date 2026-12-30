@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cleve
+version: 1.0.0
+name: Cleve
+description: Search workspace knowledge, save ideas, update notes, organize folders, and share public links.
+vendor:
+  name: Cleve
+  domains:
+  - cleve.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://cleve.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cleve.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

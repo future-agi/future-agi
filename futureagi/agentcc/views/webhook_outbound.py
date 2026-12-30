@@ -32,7 +32,10 @@ from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
 from agentcc.services.webhook_delivery import (
+    REDIRECT_STATUSES,
+    WEBHOOK_REDIRECTED,
     fixed_webhook_error,
+    post_to_webhook,
     retry_webhook_event,
     shown_delivery_error,
 )
@@ -193,13 +196,11 @@ class AgentccWebhookViewSet(
                 unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
             )
             try:
-                resp = http.post(
-                    instance.url,
-                    data=body,
-                    headers=headers,
-                    timeout=5,
+                status_code = post_to_webhook(
+                    http, instance.url, body, headers, timeout=5
                 )
-                delivered = 200 <= resp.status_code < 300
+                delivered = 200 <= status_code < 300
+                error = WEBHOOK_REDIRECTED if status_code in REDIRECT_STATUSES else ""
                 AgentccWebhookEvent.objects.create(
                     organization=instance.organization,
                     webhook=instance,
@@ -212,14 +213,16 @@ class AgentccWebhookViewSet(
                     ),
                     attempts=1,
                     last_attempt_at=timezone.now(),
-                    last_response_code=resp.status_code,
+                    last_response_code=status_code,
+                    last_error=error,
                 )
-                return self._gm.success_response(
-                    {
-                        "status_code": resp.status_code,
-                        "success": delivered,
-                    }
-                )
+                result: dict[str, object] = {
+                    "status_code": status_code,
+                    "success": delivered,
+                }
+                if error:
+                    result["error"] = error
+                return self._gm.success_response(result)
             except (http_requests.RequestException, ConnectionError, ValueError) as e:
                 fixed_err = fixed_webhook_error(e)
                 AgentccWebhookEvent.objects.create(

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nicia
+version: 1.0.0
+name: Nicia
+description: 'Shared, versioned knowledge store for AI agents: cited records, review, reopening, and receipts.'
+vendor:
+  name: Nicia
+  domains:
+  - nicia.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://nicia.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nicia.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

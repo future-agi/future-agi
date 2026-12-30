@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: presentations
+version: 1.0.0
+name: render.ai Presentations
+description: Create, edit, preview and export designed, editable presentations from a brief or outline.
+vendor:
+  name: render.ai Presentations
+  domains:
+  - render.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://render.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://render.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

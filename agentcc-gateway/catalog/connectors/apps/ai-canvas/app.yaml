@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ai-canvas
+version: 1.0.0
+name: AI Canvas
+description: 'Make and edit designs from 2,000+ templates: social posts, posters, flyers, logos, slides.'
+vendor:
+  name: AI Canvas
+  domains:
+  - usecanvas.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://usecanvas.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://usecanvas.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

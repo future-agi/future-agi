@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: docuguru
+version: 1.0.0
+name: DocuGuru
+description: Journal-formatted PDFs from 2,400+ real templates, real DOI citations, posters & slide decks.
+vendor:
+  name: DocuGuru
+  domains:
+  - docuguru.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://docuguru.ai/features/mcp-connector
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docuguru.ai/features/mcp-connector
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

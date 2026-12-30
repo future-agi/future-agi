@@ -99,12 +99,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	}
 
 	// Parse TTL from header.
-	ttl := async.DefaultResultTTL
-	if v := r.Header.Get("x-agentcc-async-job-result-ttl"); v != "" {
-		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-			ttl = time.Duration(secs) * time.Second
-		}
-	}
+	ttl := asyncResultTTL(r.Header.Get("x-agentcc-async-job-result-ttl"))
 
 	// The job belongs to the org of the key KeyAuth authenticated, the same
 	// org GetAsyncJob and DeleteAsyncJob check, and to that key's principal:
@@ -196,11 +191,10 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		}
 		return true
 	}
-	if (h.asyncStore == nil || !h.asyncStore.Shared()) && rc != nil && rc.Metadata != nil {
-		// Ownership of any pooled-account quota reservation now belongs to the queued job's
-		// executor (jobRC); clear it on rc so ChatCompletion's defer does not release it at 202.
-		delete(rc.Metadata, accountPoolReservationKey)
-	}
+	// Ownership of any pooled-account quota reservation now belongs to the queued job: its
+	// executor (jobRC), or on a shared store the replica that claims it, which reads it from
+	// the job's metadata. Clear it on rc so ChatCompletion's defer does not release it at 202.
+	delete(rc.Metadata, accountPoolReservationKey)
 	if h.asyncStore != nil {
 		if snap := h.asyncStore.Get(jobID); snap != nil {
 			status, expiresAt = snap.Status, snap.ExpiresAt
@@ -217,6 +211,24 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	})
 
 	return true
+}
+
+// asyncResultTTL reads x-agentcc-async-job-result-ttl, whole seconds, held at
+// async.MaxResultTTL. An unreadable value, or one that is not above zero, is
+// ignored: the job keeps async.DefaultResultTTL.
+func asyncResultTTL(v string) time.Duration {
+	secs, err := strconv.ParseInt(v, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		err = nil // ParseInt returned the nearest int64, which the limit below holds
+	}
+	if err != nil || secs <= 0 {
+		return async.DefaultResultTTL
+	}
+	// Compared in seconds: a larger value would overflow time.Duration.
+	if secs > int64(async.MaxResultTTL/time.Second) {
+		return async.MaxResultTTL
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // asyncExecutor returns the job executor for an async request: it runs a copy
@@ -347,23 +359,20 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	// Check ownership and delete in one step and, if the job is running,
 	// cancel its provider call. Another org's or another key's job answers
 	// 404, the same as a missing one, and is left untouched.
-	var queuedReservationID string
-	if !h.asyncStore.Shared() && h.accountPoolMgr != nil {
-		if snap, snapErr := h.asyncStore.GetForOwnerErr(jobID, caller.orgID, caller.principal); snapErr == nil && snap != nil && snap.Status == async.StatusQueued {
-			queuedReservationID = snap.Metadata[accountPoolReservationKey]
-		}
-	}
-	deleted, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
+	removed, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
 	if err != nil {
 		writeStoreUnavailable(w, "async job", err)
 		return
 	}
-	if !deleted {
+	if removed == nil {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
 	}
-	if queuedReservationID != "" && h.accountPoolMgr != nil {
-		h.accountPoolMgr.Quota().Release(queuedReservationID)
+	// A job removed while it was still queued never reaches the executor that
+	// would release its pooled-account quota reservation, so its delete does.
+	// A job that a worker had claimed keeps it until its executor returns.
+	if removed.Status == async.StatusQueued && h.accountPoolMgr != nil {
+		h.accountPoolMgr.Quota().ReleaseFor(removed.Metadata["account_pool_id"], removed.Metadata[accountPoolReservationKey])
 	}
 
 	w.Header().Set("Content-Type", "application/json")

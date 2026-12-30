@@ -6,6 +6,7 @@ import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Collapse from "@mui/material/Collapse";
 import CircularProgress from "@mui/material/CircularProgress";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -26,9 +27,13 @@ import { hasStoredCredential } from "../utils";
 import {
   TTL_KEYS,
   carriedFields,
+  parseHeaderNames,
   probeAuth,
   probeMessage,
+  refusedHeaderName,
   serverForm,
+  storedForwardHeaders,
+  storedTimeoutMs,
 } from "./catalog";
 import {
   SERVER_ID_MAX_LENGTH,
@@ -48,6 +53,12 @@ const NEW_AUTH = [
   { value: "api_key", label: "API key" },
 ];
 
+const TRANSPORTS = [
+  { value: "http", label: "Streamable HTTP (2025-03-26)" },
+  { value: "sse", label: "Legacy HTTP+SSE (2024-11-05)" },
+];
+
+const TIMEOUT_RULE = "The timeout is a whole number of milliseconds above 0.";
 const TTL_RULE = "The tools cache TTL is a whole number of seconds.";
 
 // On edit a stored secret is never shown or sent back. Its field says one is
@@ -79,10 +90,6 @@ const AddMCPServerDialog = ({
   // A new server's values from a registry entry ("Use this server"); an edit
   // keeps the saved server's own.
   const fromRegistry = isEditing ? null : prefill;
-  // Transport is not editable here; existing SSE servers must stay SSE, and
-  // a registry entry keeps the transport it was listed with.
-  const transport =
-    editServer?.config?.transport || fromRegistry?.transport || "http";
   const hasCredential =
     isEditing &&
     (editServer.hasCredential ?? hasStoredCredential(editServer.config));
@@ -130,6 +137,11 @@ const AddMCPServerDialog = ({
   // top of the action row.
   const [notice, setNotice] = useState("");
   const [ttlError, setTtlError] = useState(false);
+  const [timeoutError, setTimeoutError] = useState(false);
+  const [headersError, setHeadersError] = useState("");
+  // null until the user opens or closes it: it then starts open on a server
+  // that has a timeout or forwarded headers.
+  const [advancedChoice, setAdvancedChoice] = useState(null);
   const [secretError, setSecretError] = useState("");
   const serverIdMissing =
     (submitTried || touched.server_id) && !isEditing && typedServerId === "";
@@ -140,6 +152,9 @@ const AddMCPServerDialog = ({
     setTouched({});
     setNotice("");
     setTtlError(false);
+    setTimeoutError(false);
+    setHeadersError("");
+    setAdvancedChoice(null);
     setSecretError("");
     setForm(
       fromRegistry
@@ -147,6 +162,7 @@ const AddMCPServerDialog = ({
             ...serverForm(),
             server_id: fromRegistry.serverId || "",
             url: fromRegistry.url || "",
+            transport: fromRegistry.transport || "http",
           }
         : serverForm(editServer, hasCredential),
     );
@@ -162,10 +178,16 @@ const AddMCPServerDialog = ({
   const handleChange = (field) => (e) => {
     setNotice("");
     if (field === "toolsCacheTtl") setTtlError(false);
+    if (field === "timeoutMs") setTimeoutError(false);
+    if (field === "forwardHeaders") setHeadersError("");
     if (field === "token" || field === "apiKey" || field === "authType")
       setSecretError("");
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
-    if (["url", "authType", "token", "apiKey", "header"].includes(field)) {
+    if (
+      ["url", "transport", "authType", "token", "apiKey", "header"].includes(
+        field,
+      )
+    ) {
       probeVersion.current += 1;
       setProbeResult(null);
     }
@@ -178,7 +200,7 @@ const AddMCPServerDialog = ({
     try {
       const result = await probe.mutateAsync({
         url: form.url.trim(),
-        transport,
+        transport: form.transport,
         ...probeAuth(form, editServer),
       });
       if (version === probeVersion.current && probeAllowed.current) {
@@ -222,13 +244,43 @@ const AddMCPServerDialog = ({
       return;
     }
 
+    // As with the TTL, a value the edit did not touch goes back as stored.
+    const opened = serverForm(isEditing ? editServer : null, hasCredential);
+    const timeout = form.timeoutMs.trim();
+    const timeoutChanged = timeout !== opened.timeoutMs;
+    if (timeoutChanged && timeout && !/^0*[1-9]\d*$/.test(timeout)) {
+      setTimeoutError(true);
+      setAdvancedChoice(true);
+      return;
+    }
+    const headersChanged = form.forwardHeaders !== opened.forwardHeaders;
+    const headerNames = headersChanged
+      ? parseHeaderNames(form.forwardHeaders)
+      : storedForwardHeaders(editServer?.config);
+    const refusedHeader = headersChanged
+      ? refusedHeaderName(headerNames)
+      : null;
+    if (refusedHeader) {
+      setHeadersError(`"${refusedHeader}" cannot be forwarded.`);
+      setAdvancedChoice(true);
+      return;
+    }
+
     const serverConfig = {
       ...(isEditing ? carriedFields(editServer.config) : {}),
       ...(isEditing && form.enabled !== undefined
         ? { enabled: form.enabled }
         : {}),
-      transport,
+      transport: form.transport,
       url: form.url.trim(),
+      ...(timeout
+        ? {
+            timeout_ms: timeoutChanged
+              ? Number(timeout)
+              : storedTimeoutMs(editServer?.config),
+          }
+        : {}),
+      ...(headerNames.length ? { forward_headers: headerNames } : {}),
     };
     if (ttlChanged) {
       // A changed TTL is stored in seconds alone. Empty sends no value: the
@@ -299,6 +351,17 @@ const AddMCPServerDialog = ({
     );
   };
 
+  const showAdvanced =
+    advancedChoice ??
+    (isEditing &&
+      Boolean(
+        storedTimeoutMs(editServer.config) ||
+          storedForwardHeaders(editServer.config).length,
+      ));
+  // A stored transport this list does not know stays as it is.
+  const transportOptions = TRANSPORTS.some((t) => t.value === form.transport)
+    ? TRANSPORTS
+    : [...TRANSPORTS, { value: form.transport, label: form.transport }];
   const authOptions = hasCredential ? STORED_AUTH : NEW_AUTH;
   const saveError = isServerIdRefusal(updateMutation.error)
     ? SERVER_ID_RULE
@@ -363,9 +426,26 @@ const AddMCPServerDialog = ({
             helperText={
               urlMissing
                 ? "URL is required"
-                : `The server's MCP endpoint (${transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}). Include its path. Saving this URL does not connect the server while MCP is off.`
+                : `The server's MCP endpoint (${form.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}). Include its path. The server connects while MCP is on.`
             }
           />
+
+          <TextField
+            label="Transport"
+            value={form.transport}
+            onChange={handleChange("transport")}
+            select
+            fullWidth
+            size="small"
+            SelectProps={{ MenuProps: { disableScrollLock: true } }}
+            inputProps={{ "data-testid": "mcp-server-transport-select" }}
+          >
+            {transportOptions.map((opt) => (
+              <MenuItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </MenuItem>
+            ))}
+          </TextField>
 
           <TextField
             label="Authentication"
@@ -460,6 +540,49 @@ const AddMCPServerDialog = ({
                 : "How often the gateway re-reads this server's tools, resources and prompts. Empty or 0 is 300 seconds."
             }
           />
+
+          <Box>
+            <Button
+              variant="text"
+              size="small"
+              onClick={() => setAdvancedChoice(!showAdvanced)}
+              aria-expanded={showAdvanced}
+            >
+              Advanced (timeout and forwarded headers)
+            </Button>
+            <Collapse in={showAdvanced} unmountOnExit>
+              <Stack spacing={2.5} sx={{ mt: 1.5 }}>
+                <TextField
+                  label="Timeout (ms)"
+                  value={form.timeoutMs}
+                  onChange={handleChange("timeoutMs")}
+                  fullWidth
+                  size="small"
+                  placeholder="30000"
+                  inputProps={{ inputMode: "numeric" }}
+                  error={timeoutError}
+                  helperText={
+                    timeoutError
+                      ? TIMEOUT_RULE
+                      : "How long the gateway waits for this server. Empty uses the gateway's own."
+                  }
+                />
+                <TextField
+                  label="Forwarded headers"
+                  value={form.forwardHeaders}
+                  onChange={handleChange("forwardHeaders")}
+                  fullWidth
+                  size="small"
+                  placeholder="X-Tenant-Id, X-Request-Id"
+                  error={Boolean(headersError)}
+                  helperText={
+                    headersError ||
+                    "Request headers passed on to this server, separated by commas. Authorization and Cookie are never forwarded."
+                  }
+                />
+              </Stack>
+            </Collapse>
+          </Box>
 
           {isEditing && (
             <Box>

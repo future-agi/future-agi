@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: conxt
+version: 1.0.0
+name: Conxt
+description: 'Memory across your AI tools: decisions, coding rules and preferences, personal or shared with a team'
+vendor:
+  name: Conxt
+  domains:
+  - conxt.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.conxt.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.conxt.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

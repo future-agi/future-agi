@@ -184,6 +184,9 @@ describe("CustomContractAndCreditsCard", () => {
       within(card).getByText("Month 1 of 12 · Resets Jan 1"),
     ).toBeInTheDocument();
     expect(within(card).getByText("left for December")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Monthly Scoped Credits"),
+    ).toBeInTheDocument();
     expect(within(card).getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "84",
@@ -274,6 +277,65 @@ describe("CustomContractAndCreditsCard", () => {
       else expect(link).toBeNull();
     },
   );
+
+  describe("the one-time credit of a startup", () => {
+    const show = (left, props) => {
+      const grant = {
+        id: 2,
+        name: "Startup Plan Credits",
+        grant_cadence: "one_time",
+        grant_amount_usd: 1000,
+        monthly_amount_usd: 1000,
+        left_in_month_usd: left,
+        eligible_categories: ["observe", "evaluate"],
+        next_refill_at: null,
+        // The credit outlasts the programme, for the bill of its last month.
+        expires_at: "2028-01-06T00:00:00+00:00",
+      };
+      render(
+        <CustomContractAndCreditsCard
+          customContract={{
+            ...STARTUP_CONTRACT,
+            contract_end_date: "2027-12-01",
+          }}
+          scopedCredits={{
+            month: left === undefined ? undefined : "2027-01",
+            left_in_month_usd: left,
+            total_monthly_usd: 1000,
+            grants: [grant],
+          }}
+          {...props}
+        />,
+      );
+      return screen.getByTestId("scoped-credits-panel");
+    };
+
+    it("is left until the programme ends, not for a month", () => {
+      const panel = show(911);
+      expect(within(panel).getByText("Startup credit")).toBeInTheDocument();
+      expect(panel).toHaveTextContent(
+        "$911.00 / $1,000.00 left until Dec 1, 2027",
+      );
+      expect(panel.textContent).not.toMatch(/month|January/i);
+    });
+
+    it("is used up for good", () => {
+      const panel = show(0);
+      expect(panel).toHaveTextContent(
+        "Used up. More use of these products is not covered by these credits.",
+      );
+      expect(panel.textContent).not.toMatch(/month|January/i);
+    });
+
+    it("is given upfront on the pricing page", () => {
+      const panel = show(undefined, { compact: true });
+      expect(panel).toHaveTextContent("$1,000.00 upfront");
+      expect(
+        within(panel).getByRole("link", { name: "See what is left" }),
+      ).toBeInTheDocument();
+      expect(panel.textContent).not.toMatch(/month/i);
+    });
+  });
 
   it("adds up what is left of two grants, and names the contract once", () => {
     const [grant] = STARTUP_SCOPED_CREDITS.grants;
@@ -801,13 +863,70 @@ describe("BillingPage & PricingPage integration with Custom Contracts & Scoped C
       "Routing: 123456789",
     );
     expect(screen.getByTestId("scoped-credit-grant-101")).toHaveTextContent(
-      "each quarter",
+      "$3,000.00 each quarter",
     );
     expect(screen.getByTestId("scoped-credit-grant-102")).toHaveTextContent(
-      "upfront",
+      "$15,000.00 upfront",
     );
+    expect(screen.getByText("Scoped Credits")).toBeInTheDocument();
     expect(
       screen.getByTestId("custom-contract-invoices-table"),
     ).toHaveTextContent("Pending Transfer");
+  });
+});
+
+describe("the bank transfer section", () => {
+  const CONTRACT = {
+    active: true,
+    status: "active",
+    plan_key: "enterprise",
+    plan_display_name: "Enterprise",
+    payment_rail: "bank_transfer",
+    billing_cadence: "monthly",
+    contract_price_usd: 5000,
+    wire_instructions: "",
+    recent_invoices: [],
+  };
+  const show = (contract) =>
+    render(
+      <CustomContractAndCreditsCard
+        customContract={{ ...CONTRACT, ...contract }}
+        scopedCredits={null}
+      />,
+    );
+  const invoice = (fields) => ({
+    invoice_number: "INV-2",
+    amount_usd: 5000,
+    status: "pending_transfer",
+    ...fields,
+  });
+
+  it("is not there with nothing to say", () => {
+    show({ recent_invoices: [invoice({ status: "paid" })] });
+    expect(screen.queryByTestId("bank-transfer-section")).toBeNull();
+    expect(screen.queryByText(/Bank Transfer \(ACH/)).toBeNull();
+  });
+
+  it("names due date and reference, and whom to ask for the bank details", () => {
+    show({
+      recent_invoices: [
+        invoice({ invoice_number: "INV-3", due_date: "2027-02-10" }),
+        invoice({
+          due_date: "2027-01-10",
+          bank_transfer_reference: "REF-EXAMPLE",
+        }),
+      ],
+    });
+    const open = screen.getByTestId("open-transfer");
+    expect(open).toHaveTextContent("INV-2");
+    expect(open).toHaveTextContent("Jan 10, 2027");
+    expect(open).toHaveTextContent("REF-EXAMPLE");
+    expect(screen.getByTestId("bank-transfer-section")).toHaveTextContent(
+      "Contact your account team for the bank details.",
+    );
+    const table = screen.getByTestId("custom-contract-invoices-table");
+    expect(table).toHaveTextContent("Due");
+    expect(table).toHaveTextContent("Payment reference");
+    expect(table).toHaveTextContent("Feb 10, 2027");
   });
 });

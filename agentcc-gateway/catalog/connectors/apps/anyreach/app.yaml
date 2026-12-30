@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: anyreach
+version: 1.0.0
+name: Anyreach
+description: Build AI agents that handle calls, web chats, and email — and automate everything around them.
+vendor:
+  name: Anyreach
+  domains:
+  - anyreach.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://anyreach.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://anyreach.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nuira
+version: 1.0.0
+name: Nuira
+description: 'Profit-aware ecommerce analytics: revenue, margin, ad spend, ROAS and growth recommendations.'
+vendor:
+  name: Nuira
+  domains:
+  - nuira.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://nuira.ai/en/guides/nuira-api
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nuira.ai/en/guides/nuira-api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

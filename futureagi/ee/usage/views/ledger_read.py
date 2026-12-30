@@ -1,6 +1,7 @@
 """billing-ledger-read-v1 views (phase 2a): balance, entries, usage, invoices.
 
-All GET, JSON unless ``format=csv``, never a Stripe call. Roles (contract
+All GET, JSON unless ``format=csv``. The private billing code reads the invoices
+at the payment provider; nothing else asks it. Roles (contract
 section 2): org-wide routes are Owner or Admin (``Level.ADMIN``); the workspace
 routes also admit that workspace's workspace_admin. The org always comes from
 the caller's membership, never from a parameter; a workspace outside the

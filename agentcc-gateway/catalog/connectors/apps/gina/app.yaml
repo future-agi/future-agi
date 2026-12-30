@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gina
+version: 1.0.0
+name: Ask Gina
+description: Read-only research on tokens, Hyperliquid perps, Polymarket markets and your Ask Gina account.
+vendor:
+  name: Ask Gina
+  domains:
+  - askgina.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://docs.askgina.ai/mcp-access/gina-read
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.askgina.ai/mcp-access/gina-read
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

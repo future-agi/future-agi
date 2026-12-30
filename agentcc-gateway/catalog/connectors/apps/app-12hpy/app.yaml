@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-12hpy
+version: 1.0.0
+name: 12happy website check
+description: 'Check if a website is up from three locations: status code, response time, certificate days left.'
+vendor:
+  name: 12happy website check
+  domains:
+  - 12hpy.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.12hpy.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.12hpy.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

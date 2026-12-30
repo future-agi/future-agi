@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: baseedgelabs-account
+version: 1.0.0
+name: BaseEdge Labs Account
+description: 'Your BaseEdge Labs account in your AI app: the strategy presets your licenses open. Read-only.'
+vendor:
+  name: BaseEdge Labs Account
+  domains:
+  - baseedgelabs.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://baseedgelabs.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://baseedgelabs.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

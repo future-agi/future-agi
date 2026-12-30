@@ -221,8 +221,10 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    TagProjectError,
     clamp_redacted_tag_items,
     normalize_tag_items,
+    parse_tag_project_id,
     span_project_in_scope,
     write_saved_tags,
 )
@@ -231,6 +233,9 @@ from tracer.services.clickhouse.v2.span_selectors import (
     flatten_span_attributes_into_entry,
     merge_content_rows,
     merged_row_span_attributes,
+)
+from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    resolve_session_filter_values,
 )
 from tracer.services.current_tags import current_tag_names
 from tracer.services.derived_metrics.pg_response_hooks import (
@@ -261,6 +266,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -1080,14 +1086,25 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return scope & Q(**{workspace_field: workspace})
 
 
-def _collector_span_project(request, span_id: str) -> Project | None:
-    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
-    no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = (
+def _caller_projects(request) -> QuerySet[Project]:
+    """The live projects the caller can write, read from the primary."""
+    return (
         getattr(Project, "no_workspace_objects", Project.objects)
         .using("default")
         .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
+
+
+def _collector_span_project(
+    request, span_id: str, requested_project_id: uuid.UUID | None = None
+) -> Project | None:
+    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
+    no Postgres row; ``None`` when no project the caller can write holds it.
+    ``requested_project_id`` narrows the lookup to that project; without it, an
+    id several projects hold raises ``TagProjectError``."""
+    projects = _caller_projects(request)
+    if requested_project_id is not None:
+        projects = projects.filter(id=requested_project_id)
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
 
@@ -1527,7 +1544,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "completion_tokens": span.completion_tokens,
             "model": span.model,
             "provider": span.provider,
-            "cost": round(span.cost, 6) if span.cost else 0,
+            "cost": round(span.cost, 6) if span.cost is not None else None,
         }
 
     def _list_spans_postgres(
@@ -1780,6 +1797,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _resolve_eval_config_ids(project_id):
             configs = list(
                 CustomEvalConfig.no_workspace_objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     project__organization=_get_request_organization(request),
                     deleted=False,
@@ -1864,6 +1882,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Build metadata from CH JSON column
         metadata = nonspan_attributes(row.get("metadata_json"))
 
+        # The cost column stores zero for a span with no known price. Serve
+        # null for it, by the rule the trace detail applies to its spans.
+        cost = row.get("cost")
+        if (
+            span_attrs.get("fi.cost.kind") == "unknown"
+            and span_attrs.get("fi.usage.contribution") != "none"
+        ):
+            cost = None
+
         observation_span = {
             "id": str(row["id"]),
             "project": str(row["project_id"]),
@@ -1892,11 +1919,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "total_tokens": row.get("total_tokens"),
             "response_time": None,
             "eval_id": None,
-            "cost": (
-                round(row["cost"], 6)
-                if row.get("cost") and row["cost"] > 0
-                else row.get("cost")
-            ),
+            "cost": round(cost, 6) if cost and cost > 0 else cost,
             "status": row.get("status"),
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
@@ -3184,7 +3207,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # same rule), and a span that exists only in ClickHouse can be tagged
         # too. The PII-scrubbed tags are saved to the Postgres row first, when
         # there is one, and then to the saved-tags table. A failed saved-tags
-        # write answers 500 and leaves the Postgres edit in place.
+        # write answers 500 and leaves the Postgres edit in place. An optional
+        # ``project_id`` limits the edit to that project's span, and is a 404
+        # when the caller has no such project; a collector-only span id that
+        # several projects hold needs it, and is a 400 without it.
         if not saved_tags_enabled():
             return self._update_tags_postgres_only(request)
         try:
@@ -3194,20 +3220,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             raw_tags = request.data.get("tags")
             if raw_tags is None:
                 return self._gm.bad_request("tags field is required")
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": span_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             span = (
                 ObservationSpan.objects.using("default")
                 .select_related("project")
                 .filter(
                     _project_workspace_scope_q(request),
-                    id=span_id,
                     project__organization=_get_request_organization(request),
+                    **lookup,
                 )
                 .first()
             )
+            if span is None and project_id is not None:
+                if not _caller_projects(request).filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
             project = (
                 span.project
                 if span is not None
-                else _collector_span_project(request, str(span_id))
+                else _collector_span_project(request, str(span_id), project_id)
             )
             if project is None:
                 return self._gm.bad_request("Observation span not found")
@@ -3240,6 +3273,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 updated_by=getattr(request.user, "id", None),
             )
             return self._gm.success_response({"id": str(span_id), "tags": tags})
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             logger.exception("Error saving span tags")
             return self._gm.internal_server_error_response("Error updating tags")
@@ -3256,12 +3291,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_id = request.data.get("span_id")
             if not span_id:
                 return self._gm.bad_request("span_id is required")
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": span_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             spans = ObservationSpan.objects.using("default").select_related("project")
-            span = spans.get(
+            span = spans.filter(
                 _project_workspace_scope_q(request),
-                id=span_id,
                 project__organization=_get_request_organization(request),
-            )
+                **lookup,
+            ).first()
+            if span is None:
+                if (
+                    project_id is not None
+                    and not _caller_projects(request).filter(id=project_id).exists()
+                ):
+                    return self._gm.not_found("Project not found")
+                return self._gm.bad_request("Observation span not found")
             tags = request.data.get("tags")
             if tags is None:
                 return self._gm.bad_request("tags field is required")
@@ -3274,8 +3320,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span.save(update_fields=["tags", "updated_at"])
             span_writer.mirror_stored_spans_on_commit([span.pk])
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
-        except ObservationSpan.DoesNotExist:
-            return self._gm.bad_request("Observation span not found")
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except (OperationalError, InterfaceError):
             raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
@@ -3618,6 +3664,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 failure = _SpanListFailure(
                     "recording_verdict_unavailable", exc_class=type(exc).__name__
                 )
+            elif isinstance(exc, ApplicationPostgresReadError):
+                failure = _SpanListFailure(
+                    "postgres_read_unavailable", exc_class=type(exc).__name__
+                )
             elif is_clickhouse_api_read_unavailable_error(exc):
                 failure = _SpanListFailure.from_read_error(exc, self._span_list_phase)
             else:
@@ -3720,6 +3770,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     },
                 }
             )
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=scope_project_ids,
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         if not cursor_token and _span_filtered_page_depth_exceeded(
             filters, page_number, page_size
@@ -4590,7 +4646,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "completion_tokens": row.get("completion_tokens"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
-                "cost": round(cost, 6) if cost else 0,
+                "cost": round(cost, 6) if cost is not None else None,
             }
 
             # Add eval metrics
@@ -4785,6 +4841,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = str(project_version.project_id)
         read_deadline = read_deadline or ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[project_id],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         if _span_filtered_page_depth_exceeded(filters, page_number, page_size):
             logger.info(
@@ -5288,6 +5350,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            evidence_filters = filters
             _property = body["property"]
             interval = body["interval"]
             req_data_config = body["req_data_config"]
@@ -5362,6 +5425,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 else None
             )
             try:
+                try:
+                    filters = resolve_session_filter_values(
+                        filters,
+                        project_ids=[project_id],
+                        analytics=analytics,
+                        deadline=deadline,
+                    )
+                except (DatabaseError, ReadDeadlineExceeded) as exc:
+                    raise GraphActionUnavailable(
+                        "Graph action session filter lookup unavailable"
+                    ) from exc
                 if metric_type == "SYSTEM_METRIC":
                     graph = fetch_system_metric_graph_ch(
                         analytics=analytics,
@@ -5405,7 +5479,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     graph_query_evidence(
                         project_id=project_id,
                         observe_type="span",
-                        filters=filters,
+                        filters=evidence_filters,
                     )
                 )
                 graph = enforce_exact_graph_data_contract(graph)
@@ -6775,12 +6849,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             SpanListQueryBuilderV2,
         )
 
+        analytics = V2AnalyticsQueryService()
+        resolved_filters = resolve_session_filter_values(
+            list(filters or []),
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            timeout_ms=SPAN_NAVIGATION_WALL_DEADLINE_MS,
+        )
         builder = SpanListQueryBuilderV2(
             project_id=str(project_id),
             page_number=0,
             page_size=SPAN_NAVIGATION_CANDIDATE_LIMIT,
             eval_count_mode=project_version_id is None,
-            filters=list(filters or []),
+            filters=resolved_filters,
             project_version_id=(
                 str(project_version_id) if project_version_id is not None else None
             ),
@@ -6795,8 +6876,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
-            analytics=V2AnalyticsQueryService(),
-            filters=list(filters or []),
+            analytics=analytics,
+            filters=resolved_filters,
             key_field="id",
             target_id=str(span_id),
             scan_limit=SPAN_NAVIGATION_CANDIDATE_LIMIT,

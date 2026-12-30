@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: capital-signal
+version: 1.0.0
+name: 'Capital Signal: ASX announcements'
+description: 'Every ASX announcement since 2018 as structured, source-linked data: raises, guidance, trades, cash.'
+vendor:
+  name: 'Capital Signal: ASX announcements'
+  domains:
+  - capitalsignal.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://capitalsignal.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://capitalsignal.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -358,10 +358,20 @@ class StandaloneEvalView(APIView):
 
             # Resolve every template before running any eval, so an unknown or
             # ambiguous eval_id fails the request before earlier evals have run
-            # and been billed.
+            # and been billed. Only built-in templates and those of the request's
+            # workspace count: a template saved elsewhere is unknown here, and one
+            # that shares an eval_id with a visible template does not make it
+            # ambiguous.
             requested_ids = [eval_id for eval_id, _ in requested_evals]
+            organization = getattr(request, "organization", None)
+            visible_q = visible_eval_template_q(
+                getattr(organization, "id", None),
+                getattr(request, "workspace", None),
+            )
             template_counts = dict(
-                EvalTemplate.no_workspace_objects.filter(eval_id__in=requested_ids)
+                EvalTemplate.no_workspace_objects.filter(
+                    visible_q, eval_id__in=requested_ids
+                )
                 .values("eval_id")
                 .annotate(n=Count("id"))
                 .values_list("eval_id", "n")
@@ -381,18 +391,24 @@ class StandaloneEvalView(APIView):
             if gate_response is not None:
                 return gate_response
 
+            # The rows checked here are the rows that run.
+            templates = {
+                requested_id: EvalTemplate.no_workspace_objects.get(
+                    visible_q, eval_id=requested_id
+                )
+                for requested_id in requested_ids
+            }
+
             # Refuse a rule Protect has no model for before any other rule of the
             # request has run and been billed. A single rule is refused by its
             # own run.
             if len(requested_evals) > 1:
-                for template in EvalTemplate.no_workspace_objects.filter(
-                    eval_id__in=requested_ids
-                ):
+                for template in templates.values():
                     _validate_protect_standalone_template(
                         template,
                         protect_kind,
                         inputs={"call_type": protect_kind},
-                        organization=request.organization,
+                        organization=organization,
                     )
 
             output_entries = [{"evaluations": []}]
@@ -416,6 +432,7 @@ class StandaloneEvalView(APIView):
                     request.user,
                     sdk_uuid,
                     workspace=request.workspace,
+                    eval_template=templates[eval_id],
                     # The same on every attempt of one gateway check.
                     guardrail_check_id=(getattr(request, "headers", None) or {}).get(
                         "X-Guardrail-Check-Id"
@@ -979,6 +996,12 @@ class StandaloneEvalView_v2(APIView):
                     )
                 batch_size = next(iter(list_lengths), 0)
                 timing_batch_size = batch_size
+                if batch_size == 0:
+                    return self._gm.custom_error_response(
+                        400,
+                        "Batched input lists must contain at least one item.",
+                        code="invalid_batch_inputs",
+                    )
                 if not is_async:
                     max_sync_batch = _sync_new_eval_max_batch_size()
                     if max_sync_batch is not None and batch_size > max_sync_batch:

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: site
+version: 1.0.0
+name: Auto Security Engineer
+description: Search and read the published pages, articles and answers of Auto Security Engineer. Read-only.
+vendor:
+  name: Auto Security Engineer
+  domains:
+  - autosecurityengineer.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://autosecurityengineer.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://autosecurityengineer.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

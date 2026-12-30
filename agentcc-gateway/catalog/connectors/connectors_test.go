@@ -23,7 +23,7 @@ func TestEmbeddedCatalogLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(mustGunzip(diskGz)) != string(BundleJSON) {
+	if string(diskGz) != string(bundleGzip) {
 		t.Fatal("the embedded bundle differs from dist/catalog.json.gz")
 	}
 	cat, err := Embedded()

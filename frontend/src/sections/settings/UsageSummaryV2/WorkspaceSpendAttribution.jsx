@@ -1,7 +1,8 @@
 /**
- * WorkspaceSpendAttribution — the Usage breakdown grouped by workspace.
+ * WorkspaceSpendAttribution — estimated usage cost per workspace.
  * Each dimension's estimated cost is split by that dimension's
- * per-workspace usage share, then summed per workspace.
+ * per-workspace usage share, then summed per workspace. Prepaid usage is left
+ * out, because it is in no total.
  */
 
 import { useMemo } from "react";
@@ -13,15 +14,18 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   Typography,
 } from "@mui/material";
 
 import EmptyState from "src/components/empty-state";
+import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
+import { isPrepaidDimension } from "./statement-families";
 import { buildWorkspaceAttribution, fMoney } from "./usage-pricing";
 
 const numericCell = { fontVariantNumeric: "tabular-nums" };
@@ -34,7 +38,10 @@ export default function WorkspaceSpendAttribution({
   const url = endpoints?.settings?.v2?.usageWorkspaceBreakdown;
 
   const activeDims = useMemo(
-    () => (dimensions || []).filter((d) => Number(d.estimated_cost || 0) > 0),
+    () =>
+      (dimensions || []).filter(
+        (d) => Number(d.estimated_cost || 0) > 0 && !isPrepaidDimension(d.key),
+      ),
     [dimensions],
   );
 
@@ -45,17 +52,19 @@ export default function WorkspaceSpendAttribution({
         axios.get(url, {
           params: {
             dimension: dim.key,
-            period,
+            ...(period ? { period } : {}),
             ...(periodEnd ? { period_end: periodEnd } : {}),
           },
         }),
       select: (res) => res?.data?.result?.workspaces || [],
-      enabled: Boolean(url && dim.key && period),
+      enabled: Boolean(url && dim.key),
       staleTime: 60000,
+      meta: { errorHandled: true },
     })),
   });
 
   const isLoading = queries.some((q) => q.isLoading);
+  const failed = queries.filter((q) => q.isError && !q.data);
 
   const workspaces = useMemo(() => {
     const byKey = {};
@@ -76,6 +85,16 @@ export default function WorkspaceSpendAttribution({
     );
   }
 
+  // Without one dimension every amount would be too low, so none is shown.
+  if (failed.length > 0) {
+    return (
+      <LoadFailedState
+        title="Workspace costs couldn't be loaded"
+        onRetry={() => failed.forEach((q) => q.refetch())}
+      />
+    );
+  }
+
   if (workspaces.length === 0) {
     return (
       <EmptyState
@@ -87,47 +106,58 @@ export default function WorkspaceSpendAttribution({
     );
   }
 
+  const total = workspaces.reduce((sum, ws) => sum + ws.spend, 0);
+
   return (
-    <Table
-      size="small"
-      sx={{ tableLayout: "fixed" }}
-      data-testid="workspace-spend-attribution"
-    >
-      <colgroup>
-        <col style={{ width: "72%" }} />
-        <col style={{ width: "14%" }} />
-        <col style={{ width: "14%" }} />
-      </colgroup>
-      <TableHead>
-        <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-          <TableCell>Workspace</TableCell>
-          <TableCell align="right">Cost</TableCell>
-          <TableCell align="right">% of total</TableCell>
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {workspaces.map((ws) => (
-          <TableRow key={ws.id} hover sx={{ height: ROW_HEIGHT.default }}>
-            <TableCell>
-              <Typography variant="s1" color="text.primary" noWrap>
-                {ws.name}
-              </Typography>
-            </TableCell>
-            <TableCell align="right" sx={{ ...numericCell, fontWeight: 500 }}>
-              {fMoney(ws.spend)}
-            </TableCell>
-            <TableCell
-              align="right"
-              sx={{ ...numericCell, color: "text.secondary" }}
-            >
-              {ws.share > 0 && ws.share < 1
-                ? "<1%"
-                : `${Math.round(ws.share)}%`}
-            </TableCell>
+    <TableContainer>
+      <Table
+        size="small"
+        sx={{ tableLayout: "fixed" }}
+        data-testid="workspace-spend-attribution"
+      >
+        <colgroup>
+          <col style={{ width: "52%" }} />
+          <col style={{ width: "26%" }} />
+          <col style={{ width: "22%" }} />
+        </colgroup>
+        <TableHead>
+          <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
+            <TableCell>Workspace</TableCell>
+            <TableCell align="right">Cost</TableCell>
+            <TableCell align="right">% of total</TableCell>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {workspaces.map((ws) => (
+            <TableRow key={ws.id} hover sx={{ height: ROW_HEIGHT.default }}>
+              <TableCell>
+                <Typography variant="s1" color="text.primary" noWrap>
+                  {ws.name}
+                </Typography>
+              </TableCell>
+              <TableCell align="right" sx={{ ...numericCell, fontWeight: 500 }}>
+                {fMoney(ws.spend)}
+              </TableCell>
+              <TableCell
+                align="right"
+                sx={{ ...numericCell, color: "text.secondary" }}
+              >
+                {ws.share > 0 && ws.share < 1
+                  ? "<1%"
+                  : `${Math.round(ws.share)}%`}
+              </TableCell>
+            </TableRow>
+          ))}
+          <TableRow sx={{ height: ROW_HEIGHT.default }}>
+            <TableCell sx={{ fontWeight: 600 }}>Total usage charges</TableCell>
+            <TableCell align="right" sx={{ ...numericCell, fontWeight: 600 }}>
+              {fMoney(total)}
+            </TableCell>
+            <TableCell />
+          </TableRow>
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }
 

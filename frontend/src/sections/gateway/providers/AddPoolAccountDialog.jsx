@@ -34,8 +34,10 @@ import {
   extractPoolError,
   isBrowserOAuthCallbackSupported,
   normalizeOAuthProviderId,
+  OAUTH_CLIENT_DELETE_AVAILABLE,
   parseOAuthCallbackInput,
   useCreatePoolAccount,
+  useDeleteOAuthClientConfig,
   useExchangePoolOAuth,
   useSaveOAuthClientConfig,
   useStartPoolOAuth,
@@ -104,10 +106,13 @@ export default function AddPoolAccountDialog({
   initialProvider = null,
   initialLabel = "",
   initialScope = null,
+  allowSharedCodex = false,
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const [providerId, setProviderId] = useState("anthropic");
-  const [scope, setScope] = useState(canEdit ? "workspace_pool" : "personal");
+  const [chosenScope, setScope] = useState(
+    canEdit ? "workspace_pool" : "personal",
+  );
   const [label, setLabel] = useState("");
   const [oauthAccessToken, setOauthAccessToken] = useState("");
   const [oauthRefreshToken, setOauthRefreshToken] = useState("");
@@ -117,7 +122,9 @@ export default function AddPoolAccountDialog({
   const [oauthClientId, setOauthClientId] = useState("");
   const [oauthClientSecret, setOauthClientSecret] = useState("");
   const [showCliConnect, setShowCliConnect] = useState(false);
-  const [showClientConfig, setShowClientConfig] = useState(false);
+  // null until the user opens or closes the section: it then starts open for
+  // a provider that needs its own OAuth app.
+  const [clientConfigChoice, setClientConfigChoice] = useState(null);
   const [oauthSession, setOauthSession] = useState(null);
   const [callbackUrlInput, setCallbackUrlInput] = useState("");
   const [devicePolling, setDevicePolling] = useState(false);
@@ -129,6 +136,7 @@ export default function AddPoolAccountDialog({
   const startOAuth = useStartPoolOAuth();
   const exchangeOAuth = useExchangePoolOAuth();
   const saveClientConfig = useSaveOAuthClientConfig();
+  const deleteClientConfig = useDeleteOAuthClientConfig();
 
   const deviceTimerRef = useRef(null);
   const deviceIntervalSecRef = useRef(5);
@@ -195,7 +203,7 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setCustomBaseUrl("");
     setShowCliConnect(false);
-    setShowClientConfig(false);
+    setClientConfigChoice(null);
   }, [
     open,
     initialProvider,
@@ -240,7 +248,7 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setCustomBaseUrl("");
     setShowCliConnect(false);
-    setShowClientConfig(false);
+    setClientConfigChoice(null);
     onClose();
   }, [onClose, stopDevicePolling]);
 
@@ -358,6 +366,7 @@ export default function AddPoolAccountDialog({
   const handleProviderChange = (nextId) => {
     stopDevicePolling();
     setProviderId(nextId);
+    setClientConfigChoice(null);
     setOauthSession(null);
     setCallbackUrlInput("");
     setOauthClientId("");
@@ -369,6 +378,17 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
+  // The server refuses a team-shared Codex account until the pool policy
+  // allows it, so Codex is personal until then.
+  const codexTeamBlocked = isCodexProvider && !allowSharedCodex;
+  const scope = codexTeamBlocked ? "personal" : chosenScope;
+  const needsClientApp = Boolean(
+    selectedProviderMeta.requiresCustomOAuthClient &&
+      !savedClientConfig?.configured &&
+      !savedClientConfig?.client_id,
+  );
+  const clientIdMissing = needsClientApp && !oauthClientId.trim();
+  const showClientConfig = clientConfigChoice ?? needsClientApp;
   const isClaudeProvider = selectedProviderMeta.id === "anthropic";
   const isDeviceFlowProvider = BUILTIN_DEVICE_FLOW_PROVIDER_IDS.has(
     selectedProviderMeta.id,
@@ -453,7 +473,7 @@ export default function AddPoolAccountDialog({
         selectedProviderMeta.id !== "openrouter"
       ) {
         setOauthSession(null);
-        setShowClientConfig(true);
+        setClientConfigChoice(true);
         setErrorMsg(
           `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below${cliCommand ? " or connect via Terminal / CLI" : ""}.`,
         );
@@ -484,7 +504,7 @@ export default function AddPoolAccountDialog({
       const errCode =
         err?.response?.data?.error?.code || err?.error?.code || "";
       if (errCode === "oauth_client_not_configured") {
-        setShowClientConfig(true);
+        setClientConfigChoice(true);
       } else {
         setShowCliConnect(true);
       }
@@ -578,12 +598,38 @@ export default function AddPoolAccountDialog({
             : undefined,
       });
       setOauthClientSecret("");
+      setClientConfigChoice(true);
       enqueueSnackbar(
         `Saved Custom OAuth Client for ${selectedProviderMeta.shortName}`,
         { variant: "success" },
       );
     } catch (err) {
       setErrorMsg(extractPoolError(err, "Failed to save Custom OAuth Client"));
+    }
+  };
+
+  const handleDeleteClientConfig = async () => {
+    setErrorMsg("");
+    try {
+      const result = await deleteClientConfig.mutateAsync(
+        selectedProviderMeta.oauthProvider || selectedProviderMeta.id,
+      );
+      if (result?.supported === false) {
+        enqueueSnackbar("This server cannot remove a saved OAuth client yet.", {
+          variant: "error",
+        });
+        return;
+      }
+      setOauthClientId("");
+      setOauthClientSecret("");
+      enqueueSnackbar(
+        `Removed the OAuth client for ${selectedProviderMeta.shortName}`,
+        { variant: "success" },
+      );
+    } catch (err) {
+      setErrorMsg(
+        extractPoolError(err, "Failed to remove the saved OAuth client"),
+      );
     }
   };
 
@@ -618,7 +664,8 @@ export default function AddPoolAccountDialog({
     createAccount.isPending ||
     startOAuth.isPending ||
     (exchangeOAuth.isPending && !isDeviceCodeSession) ||
-    saveClientConfig.isPending;
+    saveClientConfig.isPending ||
+    deleteClientConfig.isPending;
 
   const continueCtaLabel =
     selectedProviderMeta.continueLabel ||
@@ -687,7 +734,9 @@ export default function AddPoolAccountDialog({
               }}
             >
               {SCOPE_CARDS.map((card) => {
-                const cardDisabled = card.id === "workspace_pool" && !canEdit;
+                const cardDisabled =
+                  card.id === "workspace_pool" &&
+                  (!canEdit || codexTeamBlocked);
                 const selected = scope === card.id;
                 return (
                   <Box
@@ -744,6 +793,18 @@ export default function AddPoolAccountDialog({
                     >
                       {card.description}
                     </Typography>
+                    {card.id === "workspace_pool" &&
+                      canEdit &&
+                      codexTeamBlocked && (
+                        <Typography
+                          variant="s3"
+                          sx={{ display: "block", mt: 0.5 }}
+                          data-testid="codex-sharing-hint"
+                        >
+                          To share a Codex subscription with the team, turn on
+                          Codex sharing in the pool policy first.
+                        </Typography>
+                      )}
                   </Box>
                 );
               })}
@@ -796,7 +857,7 @@ export default function AddPoolAccountDialog({
                 color="inherit"
                 fullWidth
                 onClick={handleStartOAuth}
-                disabled={busy || httpBlocked}
+                disabled={busy || httpBlocked || clientIdMissing}
                 data-testid="pool-start-oauth-btn"
               >
                 {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
@@ -807,11 +868,21 @@ export default function AddPoolAccountDialog({
                 color="primary"
                 fullWidth
                 onClick={handleStartOAuth}
-                disabled={busy || httpBlocked}
+                disabled={busy || httpBlocked || clientIdMissing}
                 data-testid="pool-start-oauth-btn"
               >
                 {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
               </Button>
+            )}
+
+            {clientIdMissing && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="oauth-client-required"
+              >
+                {`${selectedProviderMeta.shortName} sign-in uses your own OAuth app. Enter its client ID below first.`}
+              </Typography>
             )}
 
             {oauthSession && isDeviceCodeSession && (
@@ -1201,7 +1272,7 @@ export default function AddPoolAccountDialog({
                 fullWidth
                 size="small"
                 variant="text"
-                onClick={() => setShowClientConfig((v) => !v)}
+                onClick={() => setClientConfigChoice(!showClientConfig)}
                 data-testid="toggle-oauth-client-config-btn"
                 sx={{
                   justifyContent: "space-between",
@@ -1324,6 +1395,20 @@ export default function AddPoolAccountDialog({
                         apps.
                       </Typography>
                     )}
+                    {OAUTH_CLIENT_DELETE_AVAILABLE &&
+                      canEdit &&
+                      savedClientConfig?.configured && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          onClick={handleDeleteClientConfig}
+                          disabled={busy}
+                          data-testid="delete-oauth-client-config-btn"
+                        >
+                          Remove saved client
+                        </Button>
+                      )}
                     <Button
                       size="small"
                       variant="outlined"
@@ -1363,5 +1448,6 @@ AddPoolAccountDialog.propTypes = {
   initialProvider: PropTypes.string,
   initialLabel: PropTypes.string,
   initialScope: PropTypes.string,
+  allowSharedCodex: PropTypes.bool,
   defaultStrategy: PropTypes.string,
 };

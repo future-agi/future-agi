@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: exact-match
+version: 1.0.0
+name: Exact Match
+description: 'US consumer and business audience data: build audiences, match and enrich records, export lists.'
+vendor:
+  name: Exact Match
+  domains:
+  - exactmatch.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://mcp.exactmatch.io/docs/v2
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.exactmatch.io/docs/v2
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

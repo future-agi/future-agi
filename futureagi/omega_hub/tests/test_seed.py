@@ -4,6 +4,8 @@ import io
 import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -298,6 +300,46 @@ def test_the_seed_report_names_matching_stale_and_missing_entries(tmp_path):
         report["first-agent"]["codeSha256"]
         == official_seed.load()["entries"]["first-agent"]["codeSha256"]
     )
+
+
+def run_seed_script(tmp_path, root, seeded):
+    """The script as CI runs it, beside a seed file with only the `seeded` entries."""
+    package = tmp_path / "omega_hub"
+    (package / "seeds").mkdir(parents=True, exist_ok=True)
+    shutil.copy(official_seed.__file__, package / "official_seed.py")
+    shutil.copy(official_seed.NPM_FILE, package / "seeds")
+    entries = official_seed.load()["entries"]
+    (package / "seeds" / official_seed.SEED_FILE.name).write_text(
+        json.dumps({"entries": {name: entries[name] for name in seeded}})
+    )
+    return subprocess.run(
+        [sys.executable, "-I", str(package / "official_seed.py"), str(root)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_the_seed_script_fails_until_every_seed_matches(tmp_path):
+    root = omega_tree(tmp_path, legacy=True)
+    every = ("engineering-team", "first-agent", "notes-plugin")
+
+    ran = run_seed_script(tmp_path, root, every)
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert {row["seed"] for row in json.loads(ran.stdout).values()} == {"match"}
+
+    ran = run_seed_script(tmp_path, root, every[1:])
+    assert ran.returncode == 1
+    assert re.search(r"missing \(.*\): engineering-team\n", ran.stderr)
+
+    (root / "hub" / "engineering-team" / "main.ts").write_text("// changed\n")
+    shutil.rmtree(root / "hub" / "notes-plugin")
+    ran = run_seed_script(tmp_path, root, every)
+    assert ran.returncode == 1
+    assert re.search(r"stale \(.*\): engineering-team\n", ran.stderr)
+    assert "without an entry in this commit: notes-plugin\n" in ran.stderr
+    # The fingerprint to record after the text was checked again.
+    assert json.loads(ran.stdout)["engineering-team"]["seed"] == "stale"
 
 
 def test_a_readme_change_does_not_make_a_seed_stale(tmp_path):

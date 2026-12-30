@@ -43,9 +43,14 @@ func resolveVirtualServer(s *Server, cc *CallContext) *Denial {
 	} else {
 		view = s.registry.compose(cc.Principal.OrgID, vs, configured)
 	}
-	if access := cc.OrgConfig.MCPAccess(); !configured && access.Default != "allow" {
-		view.denyAll = ruleAccessDefault
-		view.denyAllStored = access.Stored
+	if access := cc.OrgConfig.MCPAccess(); access.Default != "allow" {
+		if !configured {
+			view.denyAll = ruleAccessDefault
+			view.denyAllStored = access.Stored
+		}
+		if cc.Method == MethodToolsList {
+			cc.SetResponseMeta("io.futureagi/mcp_access_default", access.Default)
+		}
 	}
 	cc.VirtualServer = vs.ID
 	cc.ctx = context.WithValue(cc.Context(), callViewKey{}, view)

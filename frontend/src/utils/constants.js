@@ -227,7 +227,7 @@ export const GENERATE_PROMPT_LOADING_STAGES = {
     icon: "/assets/icons/app/ic_search.svg",
     text: "Analyzing your prompt description...",
   },
-  analyze_prompt_requirements: {
+  analyze_prompt_description: {
     icon: "/assets/icons/components/ic_assemble.svg",
     text: "Gathering requirement...",
   },
