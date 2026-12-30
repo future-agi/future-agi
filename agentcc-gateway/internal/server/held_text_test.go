@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -118,6 +121,108 @@ func TestATextThatIsLostIsNotComplete(t *testing.T) {
 		}
 		if c.applyTo(new(models.ChatCompletionResponse)); c.complete() {
 			t.Errorf("%d bytes were taken twice, and the checks would pass the empty text", len(text))
+		}
+	}
+}
+
+// heldMessages is the reading of a held Responses API stream whose messages came in turns, in
+// fragments of n bytes, the last message first. It gives the whole text as it came, too.
+func heldMessages(t *testing.T, all *heldMemory, texts []string, n int) (*responsesEvents, string) {
+	t.Helper()
+	e := newResponsesEvents(textCapture(t, all, "", n)).(*responsesEvents)
+	var sent strings.Builder
+	for rest := slices.Clone(texts); strings.Join(rest, "") != ""; {
+		for place, text := range slices.Backward(rest) {
+			part := text[:min(n, len(text))]
+			rest[place] = text[len(part):]
+			sent.WriteString(part)
+			e.text(0, part)
+			e.inMessage(responsesItemKey{place: place})
+		}
+	}
+	return e, sent.String()
+}
+
+// The checks read each message of a held stream by itself as it was sent, beside the whole
+// text, wherever a message and a block end.
+func TestEachMessageOfAHeldStreamIsWhatItSent(t *testing.T) {
+	noise, sound := rand.New(rand.NewPCG(7, 8)), make([]byte, 3*heldBlockSize)
+	for i := range sound {
+		sound[i] = byte(noise.Uint32())
+	}
+	words := strings.Repeat("The answer has many words. ", heldBlockSize/9)
+	for name, texts := range map[string][]string{
+		"two messages":     {words, strings.ToUpper(words)},
+		"three messages":   {words, "short", strings.ToUpper(words)},
+		"no text at all":   {string(sound), words},
+		"runes at the end": {words + "\xf0\x9f", "\x98\x80" + words},
+	} {
+		for _, n := range []int{1000, heldBlockSize, heldBlockSize + 1, 4 * heldBlockSize} {
+			for _, packOver := range []int64{0, 1} {
+				all, resp := &heldMemory{packOver: packOver}, new(models.ChatCompletionResponse)
+				e, sent := heldMessages(t, all, texts, n)
+				want, _ := json.Marshal(sent)
+				e.out.applyTo(resp)
+				if len(resp.Choices) != 1 || !bytes.Equal(resp.Choices[0].Message.Content, want) || !slices.Equal(resp.Choices[0].MessageTexts, texts) {
+					t.Fatalf("%s in fragments of %d bytes, packed over %d: the checks read other messages", name, n, packOver)
+				}
+				if left := all.taken.Load(); left != 0 || !e.out.complete() {
+					t.Fatalf("%s: %d bytes are still counted, complete %v", name, left, e.out.complete())
+				}
+			}
+		}
+	}
+}
+
+// When a part is lost, no check reads a message that is too short for the whole one.
+func TestAMessageThatIsLostIsNotRead(t *testing.T) {
+	words := strings.Repeat("words ", heldBlockSize)
+	for _, packOver := range []int64{0, 1} {
+		e, _ := heldMessages(t, &heldMemory{packOver: packOver}, []string{words, words}, 1000)
+		block := &e.out.choices[0].content.blocks[1]
+		block.data = block.data[:len(block.data)/2]
+		resp := new(models.ChatCompletionResponse)
+		if e.out.applyTo(resp); e.out.complete() || len(resp.Choices) != 1 || resp.Choices[0].MessageTexts != nil {
+			t.Errorf("packed over %d: complete %v; want an answer that is not, with no messages", packOver, e.out.complete())
+		}
+	}
+}
+
+// The last event of a stream tells its messages apart when it has the text that was held.
+// To compare them takes nothing out.
+func TestTheLastEventTellsTheMessagesOfAHeldStreamApart(t *testing.T) {
+	first, second := strings.Repeat("words ", heldBlockSize/2), strings.Repeat("WORDS ", heldBlockSize/3)
+	for _, packOver := range []int64{0, 1} {
+		for name, tc := range map[string]struct{ whole, want []string }{
+			"the same text":        {[]string{first, second}, []string{first, second}},
+			"another text":         {[]string{first, second[:len(second)-1] + "!"}, nil},
+			"another first letter": {[]string{"W" + first[1:], second}, nil},
+			"a shorter text":       {[]string{first, second[1:]}, nil},
+			"a longer text":        {[]string{first, second + "more"}, nil},
+		} {
+			all, resp := &heldMemory{packOver: packOver}, new(models.ChatCompletionResponse)
+			e := newResponsesEvents(textCapture(t, all, first+second, 1000)).(*responsesEvents)
+			before := all.taken.Load()
+			if e.wholeMessages(tc.whole); all.taken.Load() != before {
+				t.Errorf("%s, packed over %d: %d of %d bytes are still counted", name, packOver, all.taken.Load(), before)
+			}
+			e.out.applyTo(resp)
+			if text, _ := guardrails.ContentText(resp.Choices[0].Message.Content); !e.out.complete() || text != first+second || !slices.Equal(resp.Choices[0].MessageTexts, tc.want) {
+				t.Errorf("%s, packed over %d: complete %v, %d bytes of text and %d messages", name, packOver, e.out.complete(), len(text), len(resp.Choices[0].MessageTexts))
+			}
+		}
+		letters := strings.Repeat("a", 3*heldBlockSize)
+		content := &textCapture(t, &heldMemory{packOver: packOver}, letters, 1000).choices[0].content
+		if !content.holds(letters) {
+			t.Errorf("packed over %d: the text is not the one that was held", packOver)
+		}
+		content.blocks[1].data = content.blocks[1].data[:len(content.blocks[1].data)/2]
+		if content.holds(letters) {
+			t.Errorf("packed over %d: a text that lost a part is the same", packOver)
+		}
+		content = &textCapture(t, &heldMemory{packOver: packOver}, letters, 1000).choices[0].content
+		if err := content.writeTo(io.Discard); err != nil || content.holds(letters) {
+			t.Errorf("packed over %d: a text that was taken is the same, error %v", packOver, err)
 		}
 	}
 }

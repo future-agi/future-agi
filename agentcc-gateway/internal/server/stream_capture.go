@@ -67,30 +67,6 @@ type messagePiece struct {
 	end     int
 }
 
-// messageTexts is the text of each message in content, in the order of their places in
-// the answer, or nil when it has one alone.
-func (cc *capturedChoice) messageTexts() []string {
-	content, start := cc.content.String(), 0
-	parts := make(map[responsesItemKey][]string)
-	var messages []responsesItemKey
-	for _, piece := range cc.pieces {
-		if _, begun := parts[piece.message]; !begun {
-			messages = append(messages, piece.message)
-		}
-		parts[piece.message] = append(parts[piece.message], content[start:piece.end])
-		start = piece.end
-	}
-	if len(messages) < 2 {
-		return nil
-	}
-	slices.SortStableFunc(messages, func(a, b responsesItemKey) int { return cmp.Compare(a.place, b.place) })
-	texts := make([]string, len(messages))
-	for i, message := range messages {
-		texts[i] = strings.Join(parts[message], "")
-	}
-	return texts
-}
-
 type capturedTool struct {
 	index     int
 	id        string
@@ -434,11 +410,14 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 			continue
 		}
 		msg := models.Message{Role: "assistant"}
+		cutter := newMessageCutter(cc.pieces)
+		content, err := takeText(&cc.content, cutter)
+		messages := cutter.messages()
+		if err != nil {
+			c.truncated, incomplete, messages = true, true, nil
+		}
 		if cc.content.Len() > 0 || (!cc.hasCalls() && !cc.hasRefusal && cc.audio == nil) {
-			var err error
-			if msg.Content, err = takeText(&cc.content); err != nil {
-				c.truncated, incomplete = true, true
-			}
+			msg.Content = content
 		}
 		if cc.hasRefusal {
 			refusal := cc.refusal.String()
@@ -469,7 +448,7 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 			Message:            msg,
 			FinishReason:       cc.finishReason,
 			NativeFinishReason: cc.nativeFinishReason,
-			MessageTexts:       cc.messageTexts(),
+			MessageTexts:       messages,
 		})
 	}
 	if len(choices) > 0 {
