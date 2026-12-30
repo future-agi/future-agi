@@ -940,7 +940,7 @@ def test_environment_event_is_sent_when_its_agent_cannot_be_read(
     job = _make_job(organization, workspace)
 
     with patch(
-        "simulate.selectors.agent_environments.environment_agent_id",
+        "simulate.utils.websocket_notifications.environment_agent_id",
         side_effect=RuntimeError("database down"),
     ) as lookup:
         [event] = _saved_events(job, django_capture_on_commit_callbacks)
@@ -956,7 +956,7 @@ def test_run_event_does_not_look_its_agent_up(
     environment = _make_job(organization, workspace)
     run = _make_job(organization, workspace, environment=environment)
 
-    with patch("simulate.selectors.agent_environments.environment_agent_id") as lookup:
+    with patch("simulate.utils.websocket_notifications.environment_agent_id") as lookup:
         [event] = _saved_events(run, django_capture_on_commit_callbacks)
 
     lookup.assert_not_called()

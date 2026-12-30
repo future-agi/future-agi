@@ -12,6 +12,7 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import transaction
 
+from simulate.selectors.agent_environments import environment_agent_id
 from sockets.org_scope import (
     environment_updates_group,
     epoch_updates_environment_group,
@@ -73,8 +74,6 @@ def _names_an_agent(resource: str, environment_id: Any, job_id: Any) -> bool:
 
 def _environment_agent_id(environment_id: Any) -> Any:
     """The agent an environment tests, or ``None`` when it has none or cannot be read."""
-    from simulate.selectors.agent_environments import environment_agent_id
-
     try:
         return environment_agent_id(environment_id)
     except Exception:
