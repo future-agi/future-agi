@@ -2,13 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 import axios, { endpoints } from "src/utils/axios";
 import useImagineStore, { analysisKey } from "./useImagineStore";
 
-const failedAnalysisText = (analysis) => {
-  const error = analysis.error || "Unknown error";
-  const retry = /403|forbidden/i.test(String(error))
-    ? ""
-    : " Click Rerun to retry.";
-  return `*Analysis failed: ${error}.${retry}*`;
-};
+const failedAnalysisText = (analysis) =>
+  `*Analysis failed: ${analysis.error || "Unknown error"}. Click Rerun to retry.*`;
 
 const triggerFailureText = (error) => {
   const status =
@@ -363,7 +358,7 @@ function startPolling(
         }
       });
 
-      if (allDone && analyses.length > 0) {
+      if (allDone || analyses.length === 0) {
         clearInterval(intervalId);
         if (intervalRef.current === intervalId) {
           intervalRef.current = null;

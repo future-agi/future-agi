@@ -802,6 +802,102 @@ describe("ImagineTab analysis", () => {
       ).toBeInTheDocument();
     });
 
+    it.each(["403 Client Error", "Forbidden"])(
+      "keeps the retry hint when an analysis failed with %s",
+      async (error) => {
+        axios.post.mockResolvedValueOnce({
+          data: {
+            result: {
+              analyses: [{ widget_id: "summary", status: "failed", error }],
+            },
+          },
+        });
+
+        render(
+          tab({
+            savedViewId: VIEW_1,
+            savedWidgets: [summaryWidget()],
+            readOnly: true,
+          }),
+        );
+
+        expect(
+          await screen.findByText(
+            `Analysis failed: ${error}. Click Rerun to retry.`,
+          ),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: "Rerun" }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("stops polling when the server returns no analyses", async () => {
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps polling a pending analysis after a failed trigger and a failed poll", async () => {
+      const reply = (analysis) => ({
+        data: {
+          result: { analyses: [{ widget_id: "summary", ...analysis }] },
+        },
+      });
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        statusCode: 500,
+        message: "server error",
+      });
+      axios.get
+        .mockResolvedValueOnce(reply({ status: "running" }))
+        .mockRejectedValueOnce(new Error("network error"))
+        .mockResolvedValueOnce(
+          reply({ status: "completed", content: "Recovered answer." }),
+        );
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Analyzing this trace...")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(screen.getByText("Recovered answer.")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(3);
+    });
+
     it("ignores a stale poll after switching traces and keeps polling the new trace", async () => {
       let resolveTraceA;
       let traceBPolls = 0;
