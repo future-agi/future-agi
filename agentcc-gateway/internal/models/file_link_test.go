@@ -67,6 +67,7 @@ func TestAFileLinkThatIsLeftOutIsNamed(t *testing.T) {
 		data     = `[{"type":"text","text":"Read this."},{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0="}}]`
 		question = `{"role":"user","content":"Go on."}`
 		calls    = `"tool_calls":[{"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]`
+		custom   = `"tool_calls":[{"id":"call_1","type":"custom","custom":{"name":"f","input":"free text, no JSON"}}]`
 	)
 	claude, all := []ChatRoute{RouteMessages, RouteMiniMax}, []ChatRoute{RouteMessages, RouteMiniMax, RouteGemini}
 	for _, tc := range []struct {
@@ -78,6 +79,7 @@ func TestAFileLinkThatIsLeftOutIsNamed(t *testing.T) {
 		{"in the instructions", `{"role":"system","content":` + link + `},` + question, all},
 		{"in later instructions", question + `,{"role":"system","content":` + link + `}`, claude},
 		{"beside tool calls", question + `,{"role":"assistant","content":` + link + `,` + calls + `},{"role":"tool","tool_call_id":"call_1","content":"done"}`, all},
+		{"beside a custom tool call", question + `,{"role":"assistant","content":` + link + `,` + custom + `},{"role":"tool","tool_call_id":"call_1","content":"done"}`, all},
 		{"in a tool result", question + `,{"role":"assistant",` + calls + `},{"role":"tool","tool_call_id":"call_1","content":` + link + `}`, nil},
 		{"file_data", `{"role":"user","content":` + data + `}`, nil},
 	} {
