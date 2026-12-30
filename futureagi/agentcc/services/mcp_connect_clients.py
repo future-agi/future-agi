@@ -329,15 +329,37 @@ def issuing(
     microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
     ref = None
     unresolved = False
-    # The catalogue entry is the trust anchor; its issuer may be hosted on another origin.
-    issuer_matches_entry = entry is not None
-    if entry is not None and issuer_matches_entry:
+    catalog_origin_ok = False
+    if entry is not None and isinstance(issuer, str):
+        from urllib.parse import urlsplit
+        from agentcc.services import connector_catalog_oauth
+        record = connector_catalog_oauth.provider_record(entry)
+        auth = record.get("auth") if isinstance(record, Mapping) else None
+        spec = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        expected: set[str] = set()
+        if isinstance(spec, Mapping):
+            for key in ("authorizeUrl", "tokenUrl"):
+                value = spec.get(key)
+                if isinstance(value, str):
+                    parts = urlsplit(value)
+                    if parts.scheme and parts.netloc:
+                        expected.add(f"{parts.scheme}://{parts.netloc}")
+            revocation = spec.get("revocation")
+            if isinstance(revocation, Mapping):
+                value = revocation.get("url")
+                if isinstance(value, str):
+                    parts = urlsplit(value)
+                    if parts.scheme and parts.netloc:
+                        expected.add(f"{parts.scheme}://{parts.netloc}")
+        parts = urlsplit(issuer)
+        catalog_origin_ok = bool(parts.scheme and parts.netloc and f"{parts.scheme}://{parts.netloc}" in expected)
+    if entry is not None:
         try:
             ref = resolve(
                 org,
                 server_id,
                 entry,
-                platform=not org_only,
+                platform=not org_only and catalog_origin_ok,
                 issuing_client_id=client_id if restricted else None,
             )
         except ConnectorOAuthClientError as refused:
