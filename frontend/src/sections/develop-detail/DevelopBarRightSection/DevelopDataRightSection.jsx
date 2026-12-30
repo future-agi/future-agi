@@ -299,7 +299,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     if (b.event) trackEvent(b.event, { [PropertyName.id]: dataset });
   };
   const addBlank = () => {
-    if (writeOff) return;
+    if (asOf || !canUpdate || accessEditOff) return;
     // L1 (the capability contract): the real backend has no change-set; a blank row
     // is written at once (dev's add_empty_rows), then the grid refreshes. It
     // follows the Row view's write mode, which can't edit a staged `new-` row.
