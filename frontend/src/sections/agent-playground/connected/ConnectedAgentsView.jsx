@@ -43,6 +43,7 @@ import useCanEditAgent from "../hooks/useCanEditAgent";
 const DELETE_DENIED = "You don't have permission to delete agents.";
 
 const PAGE_SIZE_DEFAULT = 25;
+const NO_AGENTS = [];
 const AGENT_LIST_STALE_MS = 30 * 1000;
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -427,7 +428,8 @@ export default function ConnectedAgentsView({ onConnect }) {
       ) : (
         <DataTable
           columns={columns}
-          data={items}
+          // Another page's rows never stand in for the one asked for: the table shows its skeleton.
+          data={refreshing ? NO_AGENTS : items}
           isLoading={isLoading || refreshing}
           rowCount={total}
           getRowId={(r) => r.id}

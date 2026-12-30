@@ -25,7 +25,7 @@ SERVER_URL_CHANGE_NEEDS_SECRETS = (
 ENDPOINT_KEY_NEEDS_REENTRY = (
     "Enter the API key again to change where the endpoint URL connects."
 )
-STORED_KEY_NEEDS_HTTPS = "This endpoint must use https to receive a stored key."
+STORED_KEY_NEEDS_HTTPS = "This endpoint must use https or wss to receive a stored key."
 ENDPOINT_URL_UNREADABLE = "The endpoint URL can't be read. Enter it again."
 CREDENTIALS_UNREADABLE = (
     "This agent's stored credentials can't be read, so its endpoint can't be "
@@ -189,6 +189,11 @@ def _endpoint(url: str) -> tuple[str, str | None, int | str | None]:
     """Scheme, host and port of a URL, with the scheme's default port filled in."""
     scheme, host, port = _destination(url)
     return scheme, host, _DEFAULT_PORTS.get(scheme) if port is None else port
+
+
+def takes_stored_key(url: str | None) -> bool:
+    """Whether a stored key may go to this URL: only over TLS, so https or wss."""
+    return str(url or "").strip().lower().startswith(("https://", "wss://"))
 
 
 def _ambiguous_url(url: str) -> bool:

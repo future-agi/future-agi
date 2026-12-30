@@ -465,9 +465,16 @@ class AgentVersionDetailResponseSerializer(AgentVersionResponseSerializer):
     """The version detail, with the workers its newest built environment declares (Agent > Definition > Participants)."""
 
     participants = serializers.SerializerMethodField()
+    chat_transport = serializers.SerializerMethodField(
+        help_text="How a chat endpoint is talked to; null for any other agent."
+    )
 
     class Meta(AgentVersionResponseSerializer.Meta):
-        fields = [*AgentVersionResponseSerializer.Meta.fields, "participants"]
+        fields = [
+            *AgentVersionResponseSerializer.Meta.fields,
+            "participants",
+            "chat_transport",
+        ]
         read_only_fields = fields
 
     @swagger_serializer_method(
@@ -478,6 +485,18 @@ class AgentVersionDetailResponseSerializer(AgentVersionResponseSerializer):
         from simulate.services.harness_environment import version_participants
 
         return version_participants(obj)
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.ChoiceField(
+            choices=("http", "sse", "websocket", "process"), allow_null=True
+        )
+    )
+    def get_chat_transport(self, obj) -> str | None:
+        from simulate.services.connected_agent_config import chat_transport_of
+        from simulate.services.harness_releases import chat_endpoint_config
+
+        config = chat_endpoint_config(obj)
+        return chat_transport_of(config) if config else None
 
 
 class AgentVersionChangeResponseSerializer(serializers.Serializer):

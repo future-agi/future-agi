@@ -739,6 +739,7 @@ export default function BuildEnvironmentDrawer({
       }}
       width={DRAWER_PAPER_WIDTH}
       maxWidth={DRAWER_PAPER_MAX_WIDTH}
+      label="Build environment"
       hideClose
     >
       <UploadLockContext.Provider value={reportUpload}>

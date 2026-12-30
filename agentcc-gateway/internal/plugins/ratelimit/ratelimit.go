@@ -370,6 +370,52 @@ func LimitsOfKey(cfg config.RateLimitConfig, orgRL *tenant.RateLimitConfig, key 
 	return rpm, tpm
 }
 
+// keyCounts are the limits that a call of key is held to, and the counters that
+// ProcessRequest holds its requests and its tokens in: which ones depends on what its
+// organization has set. orgRL is the organization's enabled section or nil, name what
+// the key counts under there. key is a snapshot.
+func (p *Plugin) keyCounts(orgID string, orgRL *tenant.RateLimitConfig, key *auth.APIKey) (limits tenant.RateLimitBucket, name string, rpm, tpm redisstate.CounterQuery) {
+	name = key.ID
+	if !p.cfg.Enabled {
+		return limits, name, rpm, tpm
+	}
+	names := []string{key.ID, key.Name, key.KeyPrefix}
+	limits = orgRL.ResolveBucket(tenant.RateLimitScopeKey, names...)
+	limits.RPM, limits.TPM = LimitsOfKey(p.cfg, orgRL, key)
+
+	ownTPM := key.RateLimitTPM
+	if key.LimitsOnlyTighten() {
+		_, every := limitsOfEveryKey(orgRL, p.cfg.GlobalRPM, names...)
+		ownTPM = unlessLooser(ownTPM, every)
+	}
+	multiScope := orgID != "" && orgRL.HasAnyLimits() // processMultiScope
+	fitsFirst := p.unifiedKeyTPM && orgRL.AdmitsByEstimate()
+	if multiScope {
+		name = keyCountName(orgRL, key.ID, names...)
+	}
+
+	rpm = redisstate.CounterQuery{Key: redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "rpm")}
+	if !multiScope && !(fitsFirst && ownTPM > 0) {
+		rpm = redisstate.CounterQuery{Key: key.ID, AdmitLimit: int64(limits.RPM)}
+	}
+	tpm = redisstate.CounterQuery{Key: redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "tpm")}
+	if !fitsFirst && ownTPM > 0 && ownTPM == limits.TPM {
+		tpm = redisstate.CounterQuery{Key: tokenWindowKey(key.ID), PerReplica: true}
+	}
+	return limits, name, rpm, tpm
+}
+
+// keyCountName is what a key counts under in an organization with limits: the first of
+// names that has an entry in rate_limiting.keys, else its ID.
+func keyCountName(orgRL *tenant.RateLimitConfig, keyID string, names ...string) string {
+	for _, name := range names {
+		if _, ok := orgRL.Keys[name]; ok && name != "" {
+			return name
+		}
+	}
+	return keyID
+}
+
 // unlessLooser is own, or 0 when every is a tighter limit.
 func unlessLooser(own, every int) int {
 	if every > 0 && every < own {

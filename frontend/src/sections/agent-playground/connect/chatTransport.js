@@ -8,6 +8,9 @@ export const CHAT_TRANSPORTS = [
   { value: "process", label: "Process" },
 ];
 
+export const chatTransportLabel = (value) =>
+  CHAT_TRANSPORTS.find((one) => one.value === value)?.label ?? value;
+
 export const EMPTY_MAPPING = {
   requestTemplate: "",
   textPath: "",

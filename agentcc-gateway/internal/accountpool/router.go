@@ -5,11 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"io"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -18,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -131,6 +130,7 @@ type Manager struct {
 	usageMu                      sync.Mutex
 	usageRefresh                 map[string]usageRefreshResult
 	usageInflight                map[string]chan struct{}
+	usageProbes                  atomic.Bool // EnableUsageProbes
 	modelDiscoveryMu             sync.Mutex
 	modelDiscoveryCache          map[string]modelDiscoveryResult
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
@@ -1010,6 +1010,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
+	m.probeUsageInBackground(acct.ID)
 	return m.toView(acct), nil
 }
 
@@ -1082,6 +1083,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
+	m.probeUsageInBackground(acct.ID)
 	return m.toView(acct), nil
 }
 
@@ -1493,6 +1495,7 @@ func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Ca
 	if updatedAcct == nil {
 		updatedAcct = acct
 	}
+	m.probeUsageInBackground(acct.ID)
 	return m.toView(updatedAcct), refreshedMat, nil
 }
 
@@ -2451,6 +2454,9 @@ func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID stri
 	m.mu.Unlock()
 }
 
+// maxModelsResponseBytes bounds a provider's model list. OpenRouter's is over 1 MB.
+const maxModelsResponseBytes = 4 << 20
+
 func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) ([]string, bool, error) {
 	return m.fetchLiveProviderModelsWithCreds(ctx, acct, CredentialMaterial{AccessToken: secret})
 }
@@ -2475,10 +2481,10 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		}
 		ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		modelsURL := codexModelsURL
+		modelsURL := codexModelsURL(codexBackendBase)
 		if m.providerBaseOverrides != nil {
 			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["openai-codex"]), "/"); ov != "" {
-				modelsURL = ov + "/backend-api/codex/models?client_version=0.104.0"
+				modelsURL = codexModelsURL(ov)
 			}
 		}
 		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, modelsURL, nil)
@@ -2488,7 +2494,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Authorization", "Bearer "+secret)
 		req.Header.Set("originator", codexOriginatorHeader)
-		req.Header.Set("User-Agent", codexUserAgentHeader)
+		req.Header.Set("User-Agent", codexUserAgent())
 		if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
 			req.Header.Set("ChatGPT-Account-Id", id)
 		} else if id := strings.TrimSpace(creds.ChatGPTAccountID); id != "" {
@@ -2502,27 +2508,30 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return codexFallbackModels(), true, fmt.Errorf("codex models returned HTTP %d", resp.StatusCode)
 		}
-		body, reqErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		body, reqErr := answer.Read(ctx2, resp, maxModelsResponseBytes)
 		if reqErr != nil {
 			return codexFallbackModels(), true, reqErr
 		}
-		var payload struct {
-			Data []struct {
-				ID   string `json:"id"`
-				Slug string `json:"slug"`
-				Name string `json:"name"`
-			} `json:"data"`
-			Models []struct {
-				ID   string `json:"id"`
-				Slug string `json:"slug"`
-				Name string `json:"name"`
-			} `json:"models"`
+		type codexModel struct {
+			ID             string `json:"id"`
+			Slug           string `json:"slug"`
+			Name           string `json:"name"`
+			Visibility     string `json:"visibility"`
+			SupportedInAPI *bool  `json:"supported_in_api"`
 		}
-		if reqErr = json.Unmarshal(body, &payload); reqErr != nil {
+		var payload struct {
+			Data   []codexModel `json:"data"`
+			Models []codexModel `json:"models"`
+		}
+		if reqErr = answer.Unmarshal(ctx2, body, &payload); reqErr != nil {
 			return codexFallbackModels(), true, reqErr
 		}
 		var out []string
 		for _, item := range append(payload.Data, payload.Models...) {
+			// Internal models (codex-auto-review) are listed as hidden.
+			if strings.EqualFold(strings.TrimSpace(item.Visibility), "hide") || (item.SupportedInAPI != nil && !*item.SupportedInAPI) {
+				continue
+			}
 			id := strings.TrimSpace(item.ID)
 			if id == "" {
 				id = strings.TrimSpace(item.Slug)
@@ -2626,7 +2635,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, false, fmt.Errorf("upstream /models returned HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	body, err := answer.Read(reqCtx, resp, maxModelsResponseBytes)
 	if err != nil {
 		return nil, false, errors.New("failed to read upstream /models response")
 	}
@@ -2639,7 +2648,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 			ID   string `json:"id"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := answer.Unmarshal(reqCtx, body, &payload); err != nil {
 		return nil, false, errors.New("upstream /models returned invalid JSON")
 	}
 	out := make([]string, 0, len(payload.Data)+len(payload.Models))

@@ -51,7 +51,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, app *App, msg 
 		}
 		s.discover(w, era, msg)
 	case methodToolsList:
-		lg.outcome = s.listTools(w, app, era, msg)
+		lg.outcome = s.listTools(w, app, era, msg, cred)
 	case methodToolsCall:
 		lg = s.callTool(r.Context(), w, app, era, msg, cred)
 	default:
@@ -88,9 +88,13 @@ func loggedMethod(m string) string {
 // caching fields (public: the runtime's answers to these do not depend on
 // the caller's credential).
 func (s *Server) writeResult(w http.ResponseWriter, era protocol.Era, msg *message, result json.RawMessage) {
+	s.writeResultScoped(w, era, msg, result, protocol.CacheScopePublic)
+}
+
+func (s *Server) writeResultScoped(w http.ResponseWriter, era protocol.Era, msg *message, result json.RawMessage, scope string) {
 	if era.Stateless {
 		env := protocol.Envelope{ServerInfo: s.info, Cacheable: protocol.Cacheable(msg.Method), TTL: listTTL,
-			CacheScope: protocol.CacheScopePublic}
+			CacheScope: scope}
 		result = env.Decorate(result)
 	}
 	writeResult(w, msg.ID, result)
@@ -133,7 +137,8 @@ func (s *Server) discover(w http.ResponseWriter, era protocol.Era, msg *message)
 // listTools serves one page of the app's tools. The cursor is the offset of
 // the next page bound to this tool list, so a cursor from another app or an
 // older build is refused rather than read as a position in this one.
-func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, msg *message) string {
+func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, msg *message, cred *credential) string {
+	listed, hash := app.listedFor(cred)
 	var p struct {
 		Cursor string `json:"cursor"`
 	}
@@ -141,46 +146,58 @@ func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, ms
 	offset := 0
 	if p.Cursor != "" {
 		var ok bool
-		if offset, ok = app.openCursor(p.Cursor); !ok {
+		if offset, ok = openCursorFor(p.Cursor, hash, len(listed)); !ok {
 			writeError(w, http.StatusOK, msg.ID, codeInvalidParams, "invalid cursor", nil)
 			return "invalid_cursor"
 		}
 	}
-	end, more := protocol.Page(len(app.listed), offset, s.pageSize)
-	tools := app.listed[offset:end]
+	end, more := protocol.Page(len(listed), offset, s.pageSize)
+	tools := listed[offset:end]
 	if tools == nil {
 		tools = []json.RawMessage{}
 	}
 	page := map[string]any{"tools": tools}
 	if more {
-		page["nextCursor"] = app.cursor(end)
+		page["nextCursor"] = cursorFor(hash, end)
 	}
 	result, err := json.Marshal(page)
 	if err != nil {
 		writeError(w, http.StatusOK, msg.ID, codeInternal, "the tool list could not be encoded", nil)
 		return "internal_error"
 	}
-	s.writeResult(w, era, msg, result)
+	scope := protocol.CacheScopePublic
+	if app.managedByName != nil {
+		scope = protocol.CacheScopePrivate
+	}
+	s.writeResultScoped(w, era, msg, result, scope)
 	return outcomeOK
 }
 
 // cursor encodes the offset of a page of this app's list.
 func (a *App) cursor(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("v1:" + a.hash + ":" + strconv.Itoa(offset)))
+	return cursorFor(a.hash, offset)
+}
+
+func cursorFor(hash string, offset int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte("v1:" + hash + ":" + strconv.Itoa(offset)))
 }
 
 // openCursor reads a cursor of this app's list.
 func (a *App) openCursor(c string) (int, bool) {
+	return openCursorFor(c, a.hash, len(a.listed))
+}
+
+func openCursorFor(c, hash string, total int) (int, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(c)
 	if err != nil {
 		return 0, false
 	}
 	parts := strings.Split(string(raw), ":")
-	if len(parts) != 3 || parts[0] != "v1" || parts[1] != a.hash {
+	if len(parts) != 3 || parts[0] != "v1" || parts[1] != hash {
 		return 0, false
 	}
 	n, err := strconv.Atoi(parts[2])
-	if err != nil || n <= 0 || n >= len(a.listed) {
+	if err != nil || n <= 0 || n >= total {
 		return 0, false
 	}
 	return n, true
@@ -205,7 +222,7 @@ func (s *Server) callTool(ctx context.Context, w http.ResponseWriter, app *App, 
 		writeError(w, http.StatusOK, msg.ID, codeInvalidParams, "tools/call needs params.name and an arguments object", nil)
 		return callLog{outcome: "invalid_params"}
 	}
-	t := app.Tool(p.Name)
+	t := app.toolFor(p.Name, cred)
 	if t == nil {
 		writeError(w, http.StatusOK, msg.ID, codeInvalidParams, "unknown tool: "+truncate(p.Name, 128), nil)
 		return callLog{outcome: "unknown_tool"}

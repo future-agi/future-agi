@@ -68,7 +68,7 @@ class OrganizationCreateAPIView(APIView):
     Only accessible to authenticated users with no current organization.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @validated_request(
         request_serializer=OrganizationNameRequestSerializer,
@@ -250,7 +250,7 @@ class CreateAdditionalOrganizationView(APIView):
     Does NOT change user.organization FK (primary org stays the same).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @validated_request(
         request_serializer=OrganizationCreateRequestSerializer,

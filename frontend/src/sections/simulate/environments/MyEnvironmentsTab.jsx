@@ -97,7 +97,11 @@ export default function MyEnvironmentsTab({
   }, [data, isPlaceholderData, filtersKey]);
   const filterLoading =
     Boolean(isPlaceholderData) && settledFiltersKey.current !== filtersKey;
-  const rows = filterLoading ? [] : data?.rows || [];
+  // Another page's rows never stand in for the one asked for: the table shows its skeleton.
+  const rows = useMemo(
+    () => (isPlaceholderData ? [] : data?.rows || []),
+    [isPlaceholderData, data?.rows],
+  );
   const total = filterLoading ? 0 : data?.total || 0;
   const loading = isLoading || isPending;
   const settled = !loading && !filterLoading;
@@ -290,7 +294,6 @@ export default function MyEnvironmentsTab({
             setPageSize(n);
             setPage(0);
           }}
-          // Dev's table dims the rows already shown while a new filter loads.
           isLoading={loading || Boolean(isPlaceholderData)}
           pending={!settled}
           onOpen={onOpen}

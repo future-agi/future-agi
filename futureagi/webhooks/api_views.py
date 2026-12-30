@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from webhooks import api_activity, api_policy, config
@@ -20,7 +19,7 @@ from webhooks.api_test import preview
 from webhooks.api_validation import FILTER_KEYS
 from webhooks.core.fanout import CATALOG, GROUPS
 from webhooks.permissions import VIEW, VIEW_LOG
-from webhooks.views import contract, handled, ok
+from webhooks.views import WebhookAPIView, contract, handled, ok
 
 SCHEMAS = (
     Path(__file__).resolve().parent / "core" / "conformance" / "schemas" / "events"
@@ -59,7 +58,7 @@ def catalog() -> dict:
     return {"results": out, "groups": list(GROUPS), "shared_schemas": shared}
 
 
-class DeliveryListView(APIView):
+class DeliveryListView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(query=s.DeliveryListQuery, responses={200: r.DeliveryPageResponse})
@@ -74,7 +73,7 @@ class DeliveryListView(APIView):
         return ok(dl.list_deliveries(caller, params, endpoint))
 
 
-class ActivityView(APIView):
+class ActivityView(WebhookAPIView):
     """This endpoint's audit entries, newest first: who changed what, and when (the endpoint page's Activity card)."""
 
     permission_classes = [IsAuthenticated]
@@ -93,7 +92,7 @@ class ActivityView(APIView):
         return ok(api_activity.list_activity(caller, ep, params))
 
 
-class DeliveryDetailView(APIView):
+class DeliveryDetailView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(responses={200: r.DeliveryDetailResponse})
@@ -102,7 +101,7 @@ class DeliveryDetailView(APIView):
         return ok(dl.delivery_detail(caller, dl.get_delivery(caller, delivery_id)))
 
 
-class RedeliverView(APIView):
+class RedeliverView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(
@@ -115,7 +114,7 @@ class RedeliverView(APIView):
         return ok(dl.redeliver_one(caller, delivery_id), 202)
 
 
-class BulkRedeliverView(APIView):
+class BulkRedeliverView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(
@@ -128,7 +127,7 @@ class BulkRedeliverView(APIView):
         return ok(dl.redeliver_bulk(caller, dict(request.validated_data)))
 
 
-class EventListView(APIView):
+class EventListView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(query=s.EventListQuery, responses={200: r.EventPageResponse})
@@ -137,7 +136,7 @@ class EventListView(APIView):
         return ok(ev.list_events(caller, dict(request.validated_query_data)))
 
 
-class EventTypesView(APIView):
+class EventTypesView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(responses={200: r.EventTypesResponse})
@@ -146,7 +145,7 @@ class EventTypesView(APIView):
         return ok(catalog())
 
 
-class EgressIpsView(APIView):
+class EgressIpsView(WebhookAPIView):
     """The webhook NAT's published addresses per region (section 6.4): ``WEBHOOKS_EGRESS_IPS`` as
     ``region=ip,ip;region=ip``, set by the hosted deployment (WH-1c). Empty where none are published."""
 
@@ -164,7 +163,7 @@ class EgressIpsView(APIView):
         return ok({"hosted": config.is_hosted(), "regions": regions})
 
 
-class PreviewView(APIView):
+class PreviewView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(s.PreviewRequest, responses={200: r.PreviewResponse})
@@ -173,7 +172,7 @@ class PreviewView(APIView):
         return ok(preview(caller, dict(request.validated_data)))
 
 
-class PolicyView(APIView):
+class PolicyView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(responses={200: r.PolicyResponse})

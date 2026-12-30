@@ -143,6 +143,22 @@ describe("DataTable on a table wider than its box", () => {
     expect(declared(actionsCell(), "position")).not.toBe("sticky");
   });
 
+  it("gives the loading overlay height only when there are no rows to push down", async () => {
+    const overlayHeight = () => {
+      const overlay = document.createElement("div");
+      overlay.className = "MuiDataGrid-overlayWrapper";
+      document.querySelector(".MuiDataGrid-root").appendChild(overlay);
+      return declared(overlay, "min-height");
+    };
+    render(<DataTable columns={COLUMNS} data={DATA} rowCount={1} isLoading />);
+    await screen.findByText("The Polite Senior Caller");
+    expect(overlayHeight()).toBe("");
+
+    cleanup();
+    render(<DataTable columns={COLUMNS} data={[]} rowCount={0} isLoading />);
+    expect(overlayHeight()).toBe("200px");
+  });
+
   it("draws the grid's scrollbars as always-visible 8 px bars when asked, and leaves other tables alone", async () => {
     render(
       <>

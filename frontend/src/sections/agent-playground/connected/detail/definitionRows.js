@@ -6,6 +6,7 @@ import {
   isEnteredSource,
   sourceLabel,
 } from "src/sections/common/agents/connectedAgentLabels";
+import { chatTransportLabel } from "../../connect/chatTransport";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
 
 export { TOOL_SHAPES_DOCS_HREF };
@@ -55,6 +56,7 @@ export const factsOf = (agent = {}, version = {}, stored = null) => {
     agentFirst: pick(config.target_speaks_first),
     contactNumber: pick(config.contact_number),
     model: pick(config.model, config.model_details?.model),
+    chatTransport: version.chatTransport ?? null,
     provider: livesIn(agent, version, config),
     assistantId: pick(config.assistant_id),
     apiKey: version.apiKey ?? null,
@@ -93,6 +95,12 @@ export const sourceRows = (facts, { isCode }) => {
       value: facts.provider ? sourceLabel(facts.provider) : null,
     },
   ];
+  if (facts.chatTransport) {
+    rows.push({
+      label: "Transport",
+      value: chatTransportLabel(facts.chatTransport),
+    });
+  }
   if (isCode) {
     const { repository, ref, commit_sha: sha, subfolder } = facts.source ?? {};
     rows.push(

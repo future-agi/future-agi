@@ -727,6 +727,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
             instance = self.get_object()
             partial = kwargs.pop("partial", False)
 
+            if not self._can_manage_annotation(request, instance):
+                return self._gm.forbidden_response(
+                    get_error_message("NOT_AUTHORIZED_TO_UPDATE")
+                )
+
             # Process labels and their requirements
             labels_payload_present = "labels" in request.data
             assigned_users_payload_present = "assigned_users" in request.data
@@ -966,7 +971,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 get_error_message("FAILED_TO_UPDATE_ANNOTATION")
             )
 
-    def _can_delete_annotation(self, request, annotation):
+    def _can_manage_annotation(self, request, annotation):
         membership = get_org_membership(
             request.user, organization=annotation.organization
         )
@@ -990,7 +995,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         try:
             annotation = self.get_object()
 
-            if not self._can_delete_annotation(request, annotation):
+            if not self._can_manage_annotation(request, annotation):
                 return self._gm.forbidden_response(
                     "You do not have permission to delete this annotation."
                 )

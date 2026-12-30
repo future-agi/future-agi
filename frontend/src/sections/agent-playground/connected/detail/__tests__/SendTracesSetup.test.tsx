@@ -188,6 +188,16 @@ describe("autoTracerCatalog helpers", () => {
       "Our simulated calls reach its live deployment, so they show up in phone-line too.",
     );
     expect(endpointCopy).not.toMatch(/tagged as simulated|kept out/i);
+
+    expect(
+      simulationTracesCopy({
+        agentKind: "endpoint",
+        source: "chat_endpoint",
+        projectName: "orders-chat",
+      }),
+    ).toBe(
+      "Our simulated chats reach its live deployment, so they show up in orders-chat too.",
+    );
   });
 
   it("POSIX single-quotes shell tokens and JSON-quotes project names against shell/prompt injection", () => {
