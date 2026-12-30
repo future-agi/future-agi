@@ -67,13 +67,22 @@ func (t optionText) field() Field {
 	return Field{Role: t.kind.role, At: t.at, Text: t.text, Option: true, Sample: t.kind.sample}
 }
 
-// OptionTexts is how many texts of options the checks read. Each of them becomes a message
-// for them.
-func OptionTexts(options models.MediaOptions) (texts int64) {
+// OptionTexts is how many texts of options the checks read, how many of them are empty,
+// and the bytes in the options of those that can be rewritten. Each that is not empty
+// becomes a message.
+func OptionTexts(options models.MediaOptions) (all, empty, bytes int64) {
 	for name, value := range options {
-		eachText(name, value, func(optionText) { texts++ })
+		eachText(name, value, func(t optionText) {
+			all++
+			if !t.kind.fixed {
+				bytes += int64(t.end - t.start)
+			}
+			if t.text == "" {
+				empty++
+			}
+		})
 	}
-	return texts
+	return all, empty, bytes
 }
 
 // withOptions gives f a way to go through its texts without making messages of them: main,

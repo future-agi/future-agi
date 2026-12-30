@@ -189,6 +189,25 @@ func TestARewriteKeepsTheRestOfAnOption(t *testing.T) {
 	}
 }
 
+// The bytes of an option count once, also when a check reads a part of it for itself.
+func TestTheBytesOfAnOptionCountOnce(t *testing.T) {
+	sample := strings.Repeat("Ab1+", 400)
+	for value, texts := range map[string]int64{
+		`"` + sample + `"`:          1,
+		`"` + sample + `\n1234"`:    2,
+		`{"a name of words":"a b"}`: 2,
+	} {
+		want := int64(len(value))
+		if value[0] == '{' {
+			want = int64(len(`"a b"`)) // a name is not rewritten
+		}
+		all, empty, bytes := OptionTexts(models.MediaOptions{"voice_sample": json.RawMessage(value)})
+		if all != texts || empty != 0 || bytes != want {
+			t.Errorf("%.30s: %d texts, %d of them empty, with %d bytes, want %d with %d", value, all, empty, bytes, texts, want)
+		}
+	}
+}
+
 // The texts are the same with messages and without them.
 func TestEachText(t *testing.T) {
 	options := models.MediaOptions{
@@ -211,8 +230,11 @@ func TestEachText(t *testing.T) {
 		}
 		slices.Sort(each)
 		slices.Sort(messages)
-		if !slices.Equal(each, messages) || int64(len(each)-1) > OptionTexts(options) {
+		if !slices.Equal(each, messages) {
 			t.Errorf("%s: %q, want %q", name, each, messages)
+		}
+		if all, empty, bytes := OptionTexts(options); all-empty != int64(len(each)-1) || empty != 1 || bytes < 1600 {
+			t.Errorf("%s: %d texts, %d of them empty, with %d bytes, want %d and one more that is empty", name, all, empty, bytes, len(each)-1)
 		}
 		if view.EachText(func(string, string) {}) {
 			t.Errorf("%s: its messages are not used", name)

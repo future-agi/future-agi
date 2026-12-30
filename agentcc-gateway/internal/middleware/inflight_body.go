@@ -317,24 +317,36 @@ func (room *bodyRoom) hold(ctx context.Context, more int64) *models.APIError {
 	return nil
 }
 
+// OptionTexts are the texts that checks read in the options of a picture or speech
+// request: how many, how many of them are empty, and the bytes that they have in the body.
+type OptionTexts struct{ All, Empty, Bytes int64 }
+
+// memory is what the texts cost with the checks of a caller, for their number and for
+// their bytes. The bytes of the body that they come from are in it.
+func (t OptionTexts) memory(checks CallerChecks) (number, bytes int64) {
+	return (t.All-t.Empty)*optionTexts[checks] + t.Empty*emptyOptionTexts[checks], t.Bytes * optionBytes[checks]
+}
+
 // RoomForOptionTexts gets the room that checks need for texts, those in the options of a
-// picture or speech request whose body has size bytes, or says why the request has to be
-// refused. A request holds at most the room that one can have.
-func RoomForOptionTexts(ctx context.Context, checks CallerChecks, texts, size int64) *models.APIError {
+// request whose body has size bytes, or says why the request has to be refused. A request
+// holds at most the room that one can have.
+func RoomForOptionTexts(ctx context.Context, checks CallerChecks, texts OptionTexts, size int64) *models.APIError {
 	room, _ := ctx.Value(bodyRoomKey{}).(*bodyRoom)
 	if room == nil {
 		return nil
 	}
-	each := optionTexts[checks]
-	more := texts*each/plannedPerByte - size // the bytes of a text count already
+	number, bytes := texts.memory(checks)
+	memory := number + bytes
+	more := memory/plannedPerByte - size
 	if more <= room.small {
 		return nil
 	}
 	most := room.tracker.mostOfOneRequest()
-	if (size+more)/2 > most {
-		possible := 2 * most * plannedPerByte / each
-		slog.WarnContext(ctx, "request has too many texts in its options", "texts", texts, "possible", possible, "body_bytes", size, "expected_memory_bytes", texts*each)
-		return errTooManyEntries(fmt.Sprintf("The options of the request have too many texts: %d, and at most %d are possible", texts, possible))
+	// A few long texts are not too many. They hold the most that a request can.
+	if number/plannedPerByte > most && memory/plannedPerByte/2 > most {
+		possible := int64(float64(texts.All) * float64(2*most*plannedPerByte) / float64(memory)) // of the same kind
+		slog.WarnContext(ctx, "request has too many texts in its options", "texts", texts.All, "possible", possible, "body_bytes", size, "expected_memory_bytes", memory)
+		return errTooManyEntries(fmt.Sprintf("The options of the request have too many texts: %d, and at most %d are possible", texts.All, possible))
 	}
 	return room.hold(ctx, min(more, most-room.charged.Load()))
 }

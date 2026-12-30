@@ -681,7 +681,7 @@ func TestOptionTextsWaitForRoom(t *testing.T) {
 	asks := []chan struct{}{make(chan struct{}), make(chan struct{})}
 	send, budget := roomHandler(t, entriesLimit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
 		<-asks[body[0]-'0']
-		return hasRoomForTexts(w, r, ReadingChecks, texts, body)
+		return hasRoomForTexts(w, r, ReadingChecks, OptionTexts{All: texts}, body)
 	})
 	first := send(entriesRequest(strings.Repeat("0", entriesLimit/4)))
 	second := send(entriesRequest(strings.Repeat("1", entriesLimit/4)))
@@ -704,15 +704,22 @@ func TestOptionTextsWaitForRoom(t *testing.T) {
 
 // A request with too many texts for a check hears how many are possible.
 func TestTooManyOptionTextsAreRefused(t *testing.T) {
-	possible := budgetTexts(2*(entriesLimit+entriesLimit/4), ReadingChecks)
+	const most = 2 * (entriesLimit + entriesLimit/4)
+	read, rewritten := budgetTexts(most, ReadingChecks), budgetTexts(most, RewritingChecks)
 	for name, tc := range map[string]struct {
 		checks CallerChecks
-		texts  int64
+		texts  OptionTexts
 		status int
 	}{
-		"as many as are possible": {ReadingChecks, possible, http.StatusOK},
-		"more":                    {ReadingChecks, possible + possible/100, http.StatusRequestEntityTooLarge},
-		"more without a check":    {NoChecks, possible + possible/100, http.StatusOK},
+		"as many as are possible":                    {ReadingChecks, OptionTexts{All: read}, http.StatusOK},
+		"more":                                       {ReadingChecks, OptionTexts{All: 2 * read}, http.StatusRequestEntityTooLarge},
+		"more without a check":                       {NoChecks, OptionTexts{All: 2 * read}, http.StatusOK},
+		"more, which are empty":                      {ReadingChecks, OptionTexts{All: 2 * read, Empty: 2 * read}, http.StatusOK},
+		"many bytes that are read":                   {ReadingChecks, OptionTexts{All: read, Bytes: entriesLimit / 4}, http.StatusOK},
+		"as many as can be rewritten":                {RewritingChecks, OptionTexts{All: rewritten}, http.StatusOK},
+		"many bytes to rewrite":                      {RewritingChecks, OptionTexts{All: rewritten, Bytes: entriesLimit / 4}, http.StatusRequestEntityTooLarge},
+		"many bytes of a single text":                {RewritingChecks, OptionTexts{All: 1, Bytes: entriesLimit / 4}, http.StatusOK},
+		"a single text of more bytes than the limit": {RewritingChecks, OptionTexts{All: 1, Bytes: 2 * most}, http.StatusOK},
 	} {
 		send, _ := roomHandler(t, entriesLimit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
 			return hasRoomForTexts(w, r, tc.checks, tc.texts, body)
@@ -720,8 +727,18 @@ func TestTooManyOptionTextsAreRefused(t *testing.T) {
 		call := send(entriesRequest(strings.Repeat("a", entriesLimit/4)))
 		close(call.end)
 		got := call.wants(t, tc.status)
-		if tc.status != http.StatusOK && (!strings.Contains(got, `"too_many_entries"`) || !strings.Contains(got, fmt.Sprintf("at most %d are possible", possible))) {
-			t.Errorf("%s: the answer is %s, want one that names %d", name, got, possible)
+		if tc.status == http.StatusOK {
+			continue
+		}
+		// So many of the same kind are possible.
+		var possible int64
+		_, after, _ := strings.Cut(got, "at most ")
+		if _, err := fmt.Sscanf(after, "%d are possible", &possible); err != nil || !strings.Contains(got, `"too_many_entries"`) {
+			t.Fatalf("%s: the answer is %s", name, got)
+		}
+		number, bytes := tc.texts.memory(tc.checks)
+		if memory := float64(number+bytes) * float64(possible) / float64(tc.texts.All); memory > most*plannedPerByte || memory < most*plannedPerByte*0.99 {
+			t.Errorf("%s: %d are possible, which take %.0f bytes of %d", name, possible, memory, most*plannedPerByte)
 		}
 	}
 }
@@ -746,7 +763,7 @@ func TestRequestsThatWaitForOptionTextsDoNotBlockEachOther(t *testing.T) {
 			close(both)
 		}
 		<-both
-		return hasRoomForTexts(w, r, RewritingChecks, budgetTexts(2*entriesLimit, RewritingChecks), body)
+		return hasRoomForTexts(w, r, RewritingChecks, OptionTexts{All: budgetTexts(2*entriesLimit, RewritingChecks)}, body)
 	})
 	var calls []*entriesCall
 	for range 2 {
@@ -759,7 +776,7 @@ func TestRequestsThatWaitForOptionTextsDoNotBlockEachOther(t *testing.T) {
 	}
 }
 
-func hasRoomForTexts(w http.ResponseWriter, r *http.Request, checks CallerChecks, texts int64, body []byte) bool {
+func hasRoomForTexts(w http.ResponseWriter, r *http.Request, checks CallerChecks, texts OptionTexts, body []byte) bool {
 	refusal := RoomForOptionTexts(r.Context(), checks, texts, int64(len(body)))
 	if refusal != nil {
 		models.WriteError(w, refusal)

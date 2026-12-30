@@ -50,7 +50,9 @@ func (h *Handlers) keepOptions(ctx context.Context, r *http.Request, body []byte
 	if checks == middleware.NoChecks {
 		return nil
 	}
-	return middleware.RoomForOptionTexts(ctx, checks, requestview.OptionTexts(*options), int64(len(body)))
+	var texts middleware.OptionTexts
+	texts.All, texts.Empty, texts.Bytes = requestview.OptionTexts(*options)
+	return middleware.RoomForOptionTexts(ctx, checks, texts, int64(len(body)))
 }
 
 // mediaOptionsOf is what p says of the options of a call (openai.Provider.MediaOptions). A
