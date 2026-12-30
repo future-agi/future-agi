@@ -27,7 +27,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import structlog
@@ -947,7 +947,7 @@ def _quick_connect_dcr(
                 if connect.takes_us_by_itself(found) is not None:
                     _register_shared_dcr_client(found, provider)
                     if found is None:
-                        raise ConnectRefused(
+                        raise connect.ConnectRefused(
                             "dcr_discovery_missing",
                             "OAuth discovery is unavailable",
                         )
