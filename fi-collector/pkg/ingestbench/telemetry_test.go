@@ -18,7 +18,7 @@ func TestTelemetryIsVersionedAndCarriesFinalCounts(t *testing.T) {
 	var out bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &runState{counters: Counters{Generated: 12, Attempted: 12, Acknowledged: 8, PartialRejected: 1, WholeRequestRejected: 1, RejectedRetryable: 1, Unacknowledged: 1}, seen: 3, inFlightSpans: 2, inFlightRequests: 1}
-	stop, wait := startTelemetry(ctx, testConfig(), clickHouse{}, s, newTelemetrySink(&out, testConfig().RunID, time.Now()))
+	stop, wait := startTelemetry(ctx, testConfig(), trajectDB{}, s, newTelemetrySink(&out, testConfig().RunID, time.Now()))
 	stop()
 	cancel()
 	if err := wait(); err != nil {
@@ -56,7 +56,7 @@ func TestTelemetryIsVersionedAndCarriesFinalCounts(t *testing.T) {
 
 func TestTelemetryReportsArtifactWriteFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	stop, wait := startTelemetry(ctx, testConfig(), clickHouse{}, &runState{}, newTelemetrySink(failingWriter{}, testConfig().RunID, time.Now()))
+	stop, wait := startTelemetry(ctx, testConfig(), trajectDB{}, &runState{}, newTelemetrySink(failingWriter{}, testConfig().RunID, time.Now()))
 	stop()
 	cancel()
 	if err := wait(); err == nil {

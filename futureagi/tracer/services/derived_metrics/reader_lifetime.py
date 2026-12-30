@@ -2,7 +2,7 @@
 
 The cleanup owner is this supervisor, NOT the request's query subprocess. A
 prepared PostgreSQL transaction retains the existing lifecycle lock across
-supervisor death, connection loss and uncertain ClickHouse cancellation. Only a
+supervisor death, connection loss and uncertain TrajectDB cancellation. Only a
 positive terminal receipt permits ROLLBACK PREPARED. Expiry/client timeout/empty
 system.processes alone never permits release. Unresolved guards require recovery;
 there is deliberately no TTL reaper. Deployments without prepared transactions,
@@ -16,7 +16,7 @@ Existing publication, retention and erasure algorithms are unchanged.
 
 This is a low-level prerequisite. Only compiler-owned, local SELECTs belong here;
 remote/Distributed/parallel-replica queries are not supported. No endpoint or
-fast-path flag invokes this module. Recovery must use the SAME physical CH server
+fast-path flag invokes this module. Recovery must use the SAME physical TrajectDB server
 and primary PG database. A stopped/never-started submission can be released by
 its live supervisor; after supervisor death an absent query is ambiguous and
 must remain protected until an independently verified terminal receipt exists.

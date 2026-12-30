@@ -92,8 +92,8 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.StringVar(&c.Endpoint, "endpoint", c.Endpoint, "collector OTLP endpoint: the full OTLP/HTTP traces URL, or http(s)://host:port for --encoding grpc")
 	f.StringVar(&c.Encoding, "encoding", c.Encoding, "wire path: protobuf (OTLP/HTTP protobuf), json (OTLP/HTTP JSON) or grpc (OTLP/gRPC)")
 	f.BoolVar(&c.Gzip, "gzip", c.Gzip, "gzip-compress request bodies (HTTP) or messages (gRPC), as SDK exporters usually do")
-	f.StringVar(&c.ClickHouseURL, "ch-url", c.ClickHouseURL, "independent read-only ClickHouse HTTP endpoint")
-	f.StringVar(&c.Database, "database", c.Database, "ClickHouse database")
+	f.StringVar(&c.TrajectDBURL, "ch-url", c.TrajectDBURL, "independent read-only TrajectDB HTTP endpoint")
+	f.StringVar(&c.Database, "database", c.Database, "TrajectDB database")
 	f.StringVar(&c.Table, "table", c.Table, "logical spans table (distributed table for a cluster)")
 	f.StringVar(&c.ProjectID, "project-id", "", "dedicated test project UUID")
 	f.StringVar(&c.ProjectName, "project-name", "", "project_name resolved by collector auth")
@@ -129,7 +129,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.StringVar(&c.VerifyCheckpoint, "verify-checkpoint", "", "new file for resumable verification progress (see 'otlpbench verify')")
 	f.StringVar(&c.CollectorHealthURL, "collector-health-url", "", "collector admin /healthz URL, read for its build revision and admission limits")
 	f.Int64Var(&c.CollectorMaxPendingRows, "declared-collector-max-pending-rows", 0, "legacy row collector only; cannot declare current byte-budget sufficiency")
-	f.BoolVar(&c.DirectProbes.Enabled, "direct-probes", c.DirectProbes.Enabled, "measure direct ClickHouse reads (trace, session, attribute filter) during load and after settle")
+	f.BoolVar(&c.DirectProbes.Enabled, "direct-probes", c.DirectProbes.Enabled, "measure direct TrajectDB reads (trace, session, attribute filter) during load and after settle")
 	f.DurationVar(&c.DirectProbes.Interval, "direct-probe-interval", c.DirectProbes.Interval, "direct probe round period during load, >= 500ms")
 	f.DurationVar(&c.DirectProbes.MinAge, "direct-probe-min-age", c.DirectProbes.MinAge, "only probe traces acknowledged at least this long ago")
 	f.IntVar(&c.DirectProbes.AfterSettleSamples, "direct-probe-after-settle", c.DirectProbes.AfterSettleSamples, "direct probe rounds after the settle window")
@@ -145,13 +145,13 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.StringVar(&c.SUTNotes, "sut-notes", "", "free-text description of the system under test (no secrets)")
 	allowHosts := f.String("allow-hosts", "", "comma-separated exact non-loopback hostnames, no wildcard")
 	containers := f.String("containers", "", "comma-separated explicit container names for read-only docker stats")
-	nodes := f.String("nodes", "", "JSON array of named ClickHouse node HTTP URLs for resource measurements")
+	nodes := f.String("nodes", "", "JSON array of named TrajectDB node HTTP URLs for resource measurements")
 	probes := f.String("read-probes", "", "JSON array of actual authenticated read-only application API requests")
 	otlpEnv := f.String("otlp-headers-env", "", "env variable containing JSON header name:value pairs, not written to artifacts")
-	chEnv := f.String("ch-headers-env", "", "env variable containing read-only ClickHouse auth headers")
+	chEnv := f.String("ch-headers-env", "", "env variable containing read-only TrajectDB auth headers")
 	out := f.String("out", "", "new result path; also writes .telemetry.jsonl; refuses overwriting")
 	var declared faultFlags
-	f.Var(&declared, "declare-fault", "name@offset+duration of a disruption YOU perform on an isolated stack during the load (e.g. clickhouse-stop@10m+60m); repeatable; recorded as declared, never performed by the tool")
+	f.Var(&declared, "declare-fault", "name@offset+duration of a disruption YOU perform on an isolated stack during the load (e.g. trajectdb-stop@10m+60m); repeatable; recorded as declared, never performed by the tool")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -186,7 +186,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		options.ClickHouseHeaders, err = ingestbench.HeadersFromEnv(*chEnv)
+		options.TrajectDBHeaders, err = ingestbench.HeadersFromEnv(*chEnv)
 		if err != nil {
 			return err
 		}
@@ -244,7 +244,7 @@ func (f *faultFlags) Set(v string) error {
 	name, window, ok := strings.Cut(v, "@")
 	at, length, ok2 := strings.Cut(window, "+")
 	if !ok || !ok2 {
-		return fmt.Errorf("want name@offset+duration, e.g. clickhouse-stop@10m+60m")
+		return fmt.Errorf("want name@offset+duration, e.g. trajectdb-stop@10m+60m")
 	}
 	offset, err := time.ParseDuration(at)
 	if err != nil {
@@ -330,8 +330,8 @@ func verifyCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	f.SetOutput(stdout)
 	checkpoint := f.String("checkpoint", "", "verification checkpoint written by --verify-checkpoint (updated in place as chunks finish)")
 	out := f.String("out", "", "new path for the verification result; refuses overwriting")
-	chEnv := f.String("ch-headers-env", "", "env variable containing read-only ClickHouse auth headers")
-	confirmRemote := f.String("confirm-remote", "", "must equal the run ID when the ClickHouse URL is not loopback")
+	chEnv := f.String("ch-headers-env", "", "env variable containing read-only TrajectDB auth headers")
+	confirmRemote := f.String("confirm-remote", "", "must equal the run ID when the TrajectDB URL is not loopback")
 	timeout := f.Duration("verify-timeout", 0, "exact-ID budget for this resume; 0 keeps the run's budget")
 	durableTimeout := f.Duration("durable-lag-timeout", 0, "durable lag budget for this resume; 0 keeps the run's budget")
 	queryTimeout := f.Duration("verify-query-timeout", 0, "per chunk query limit; 0 keeps the run's limit")

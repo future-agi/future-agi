@@ -21,7 +21,7 @@ func TestFaultLossSurvivesCheckpointResume(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer srv.Close()
-	c.ClickHouseURL = srv.URL
+	c.TrajectDBURL = srv.URL
 	ledger := newOutcomeLedger(4)
 	for seq := int64(0); seq < 24; seq += 4 {
 		o := exportOutcome{class: outcomeAcknowledged}
@@ -37,7 +37,7 @@ func TestFaultLossSurvivesCheckpointResume(t *testing.T) {
 	// Intentionally unordered ends and equal ends. Request 4 lies after all
 	// windows; request 5 is partial and must not enter full-acknowledgement loss.
 	faults := []FaultResult{{Name: "later", EndS: 3.5}, {Name: "earlier", EndS: 1}, {Name: "equal-end", EndS: 3.5}}
-	ch := clickHouse{cfg: c, client: c.readClient()}
+	ch := trajectDB{cfg: c, client: c.readClient()}
 	defer ch.client.CloseIdleConnections()
 	v := verifyRun(context.Background(), ch, ledger, tl, 24, 0, nil, faults...)
 	if v.Complete || v.Chunks != 1 {
@@ -124,7 +124,7 @@ func TestRecoveryLossCrossingFaultBoundaries(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer collector.Close()
-			c.ClickHouseURL, c.Endpoint = ch.URL, collector.URL
+			c.TrajectDBURL, c.Endpoint = ch.URL, collector.URL
 			r, err := Run(context.Background(), c, Options{})
 			if err != nil || !r.Verification.Complete || r.Counters.Acknowledged != 16 || r.Recovery == nil {
 				t.Fatalf("run failed: err=%v verification=%+v acknowledged=%d", err, r.Verification, r.Counters.Acknowledged)

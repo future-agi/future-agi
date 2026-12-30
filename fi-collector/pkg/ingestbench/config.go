@@ -1,5 +1,5 @@
-// Package ingestbench measures OTLP acknowledgement separately from ClickHouse visibility.
-// It never inserts directly into ClickHouse or retries an ambiguous OTLP export.
+// Package ingestbench measures OTLP acknowledgement separately from TrajectDB visibility.
+// It never inserts directly into TrajectDB or retries an ambiguous OTLP export.
 package ingestbench
 
 import (
@@ -40,7 +40,7 @@ const (
 type Config struct {
 	RunID            string        `json:"run_id"`
 	Endpoint         string        `json:"endpoint"`
-	ClickHouseURL    string        `json:"clickhouse_url"`
+	TrajectDBURL     string        `json:"trajectdb_url"`
 	Database         string        `json:"database"`
 	Table            string        `json:"table"`
 	ProjectID        string        `json:"project_id"`
@@ -114,7 +114,7 @@ type Config struct {
 	// scheduled send of its request.
 	DurableLag bool `json:"durable_lag"`
 	// DeclaredFaults are disruptions an operator performs outside the tool
-	// (for example stopping ClickHouse of an isolated stack). They are recorded
+	// (for example stopping TrajectDB of an isolated stack). They are recorded
 	// as declared, not observed, and analysed like injected ones.
 	DeclaredFaults []DeclaredFault `json:"declared_faults,omitempty"`
 
@@ -128,7 +128,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		Endpoint: "http://127.0.0.1:4318/v1/traces", ClickHouseURL: "http://127.0.0.1:8123",
+		Endpoint: "http://127.0.0.1:4318/v1/traces", TrajectDBURL: "http://127.0.0.1:8123",
 		Database: "default", Table: "spans", Profile: "smoke", Payload: "mixed",
 		Rate: 100, Duration: 5 * time.Second, MaxDuration: time.Minute, MaxBytes: 16 << 20,
 		BatchSize: 100, Concurrency: 2, SpansPerTrace: 8, TracesPerSession: 4,
@@ -265,7 +265,7 @@ func (c Config) Validate() error {
 	if c.Execute && (c.Rate > 1000 || c.Duration > time.Minute || c.MaxBytes > 64<<20) && c.ConfirmLoad != c.RunID {
 		return fmt.Errorf("load above smoke limits requires --confirm-load matching --run-id")
 	}
-	endpoints := []string{c.Endpoint, c.ClickHouseURL}
+	endpoints := []string{c.Endpoint, c.TrajectDBURL}
 	if c.CollectorHealthURL != "" {
 		endpoints = append(endpoints, c.CollectorHealthURL)
 	}

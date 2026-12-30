@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,62 +15,92 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 func TestDirectModeReadsTheSinkConfigurationNotKafka(t *testing.T) {
 	env := map[string]string{
-		"FI_OBSERVED_CATALOG_MODE": "direct", "FI_OBSERVED_CATALOG_CH_URL": "http://clickhouse:8123",
-		"FI_OBSERVED_CATALOG_CH_DATABASE": "property_catalog", "FI_OBSERVED_CATALOG_CH_USERNAME": "observed_catalog_writer",
-		"FI_OBSERVED_CATALOG_CH_PASSWORD": "secret", "FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN": "64",
+		"FI_OBSERVED_CATALOG_MODE": "direct", "FI_OBSERVED_CATALOG_TRAJECTDB_URL": "http://index:4318",
+		"FI_OBSERVED_CATALOG_TRAJECTDB_DATABASE": "catalog", "FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY": "secret",
+		"FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN": "64",
 		// Ignored without Kafka: a stale broker list must not be required or used.
 		"FI_OBSERVED_CATALOG_KAFKA_BROKERS": "",
 	}
 	getenv := func(key string) string { return env[key] }
-	r, err := RuntimeFromEnv(RuntimeConfig{}, getenv)
+	collector := tdbwriter.Config{URL: "http://spans:4318", APIKey: "collector", CACertFile: "/ca.pem", AllowInsecureHTTP: true}
+	r, err := RuntimeFromEnv(RuntimeConfig{}, collector, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ClickHouseConfig{URL: "http://clickhouse:8123", Database: "property_catalog", Username: "observed_catalog_writer", Password: "secret", Timeout: 10 * time.Second}
-	if r.Mode != "direct" || r.ClickHouse != want || len(r.Kafka.Brokers) != 0 || r.Limits != (Limits{64, 256}) ||
+	want := TrajectDBConfig{URL: "http://index:4318", Database: "catalog", APIKey: "secret", Timeout: 10 * time.Second}
+	if r.Mode != "direct" || r.TrajectDB != want || len(r.Kafka.Brokers) != 0 || r.Limits != (Limits{64, 256}) ||
 		r.Spool.Directory != "/var/lib/fi-collector/observed-catalog" || r.Spool.MaxFiles != 10000 || r.Spool.MaxBytes != 512<<20 || r.ReplayInterval != time.Second {
 		t.Fatalf("direct runtime: %+v", r)
 	}
-	if _, err := NewClickHouseSink(r.ClickHouse); err != nil {
+	if _, err := NewTrajectDBSink(r.TrajectDB); err != nil {
 		t.Fatal("direct configuration does not build the consumer's sink", err)
 	}
 	// YAML values stay unless the environment overrides them.
-	r, err = RuntimeFromEnv(RuntimeConfig{Mode: "direct", ClickHouse: ClickHouseConfig{URL: "http://yaml:8123", Database: "yaml_catalog", Password: "yaml"}}, func(key string) string {
-		return map[string]string{"FI_OBSERVED_CATALOG_CH_PASSWORD": "env"}[key]
+	r, err = RuntimeFromEnv(RuntimeConfig{Mode: "direct", TrajectDB: TrajectDBConfig{URL: "http://yaml:4318", Database: "yaml_catalog", APIKey: "yaml"}}, collector, func(key string) string {
+		return map[string]string{"FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY": "env"}[key]
 	})
-	if err != nil || r.ClickHouse.URL != "http://yaml:8123" || r.ClickHouse.Database != "yaml_catalog" || r.ClickHouse.Password != "env" {
-		t.Fatalf("YAML overlay: %+v %v", r.ClickHouse, err)
+	if err != nil || r.TrajectDB.URL != "http://yaml:4318" || r.TrajectDB.Database != "yaml_catalog" || r.TrajectDB.APIKey != "env" {
+		t.Fatalf("YAML overlay: %+v %v", r.TrajectDB, err)
 	}
-	for _, missing := range []string{"FI_OBSERVED_CATALOG_CH_URL", "FI_OBSERVED_CATALOG_CH_DATABASE"} {
-		saved := env[missing]
-		env[missing] = ""
-		// deploy/standalone/bin/start detects direct-mode support by this text.
-		if _, err := RuntimeFromEnv(RuntimeConfig{}, getenv); err == nil || !strings.Contains(err.Error(), "FI_OBSERVED_CATALOG_MODE=direct requires") {
-			t.Fatal("direct mode without its index accepted", missing, err)
-		}
-		env[missing] = saved
-	}
-	for _, mode := range []string{"clickhouse", "Direct", "kafka-direct"} {
+	for _, mode := range []string{"trajectdb", "Direct", "kafka-direct"} {
 		env["FI_OBSERVED_CATALOG_MODE"] = mode
-		if _, err := RuntimeFromEnv(RuntimeConfig{}, getenv); err == nil {
+		if _, err := RuntimeFromEnv(RuntimeConfig{}, collector, getenv); err == nil {
 			t.Fatal("unknown mode accepted", mode)
 		}
 	}
 	env["FI_OBSERVED_CATALOG_MODE"] = "disabled"
-	if r, err := RuntimeFromEnv(RuntimeConfig{}, getenv); err != nil || r.Mode != "disabled" || r.ClickHouse != (ClickHouseConfig{}) {
+	if r, err := RuntimeFromEnv(RuntimeConfig{}, collector, getenv); err != nil || r.Mode != "disabled" || r.TrajectDB != (TrajectDBConfig{}) {
 		t.Fatal("disabled mode read index configuration", r, err)
 	}
 	env["FI_OBSERVED_CATALOG_MODE"], env["FI_OBSERVED_CATALOG_KAFKA_BROKERS"] = "kafka", "localhost:9092"
-	if r, err := RuntimeFromEnv(RuntimeConfig{}, getenv); err != nil || r.ClickHouse != (ClickHouseConfig{}) || len(r.Kafka.Brokers) != 1 {
+	if r, err := RuntimeFromEnv(RuntimeConfig{}, collector, getenv); err != nil || r.TrajectDB != (TrajectDBConfig{}) || len(r.Kafka.Brokers) != 1 {
 		t.Fatal("kafka mode changed", r, err)
 	}
 }
 
-// fakeIndex is a ClickHouse HTTP endpoint that records every JSONEachRow row.
+// The index is on the collector's own TrajectDB unless it has a URL, and the
+// collector's key goes to no other server.
+func TestIndexInheritsTheCollectorsTrajectDB(t *testing.T) {
+	collector := tdbwriter.Config{URL: "https://spans", APIKey: "collector", APIKeyFile: "/key", CACertFile: "/ca.pem", Database: "traces", AllowInsecureHTTP: true}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want TrajectDBConfig
+	}{
+		"everything": {nil, TrajectDBConfig{URL: "https://spans", APIKey: "collector", APIKeyFile: "/key", CACertFile: "/ca.pem", Database: "traces", AllowInsecureHTTP: true}},
+		"own key": {map[string]string{"FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY": "own", "FI_OBSERVED_CATALOG_TRAJECTDB_DATABASE": "catalog"},
+			TrajectDBConfig{URL: "https://spans", APIKey: "own", CACertFile: "/ca.pem", Database: "catalog", AllowInsecureHTTP: true}},
+		"own server": {map[string]string{"FI_OBSERVED_CATALOG_TRAJECTDB_URL": "https://index"},
+			TrajectDBConfig{URL: "https://index", Database: "default"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.want.Timeout = 10 * time.Second
+			r, err := RuntimeFromEnv(RuntimeConfig{Mode: "direct"}, collector, func(key string) string { return tc.env[key] })
+			if err != nil || r.TrajectDB != tc.want {
+				t.Fatalf("index = %+v (%v), want %+v", r.TrajectDB, err, tc.want)
+			}
+		})
+	}
+	// deploy/standalone/bin/start detects direct-mode support by this text.
+	if _, err := RuntimeFromEnv(RuntimeConfig{Mode: "direct"}, tdbwriter.Config{}, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "FI_OBSERVED_CATALOG_MODE=direct requires") {
+		t.Fatal("direct mode without any TrajectDB accepted", err)
+	}
+	// A process with the environment only reads the collector's settings from it.
+	got, err := TrajectDBConfigFromEnv(func(key string) string {
+		return map[string]string{"FI_TRAJECTDB_URL": "https://spans", "FI_TRAJECTDB_API_KEY": "collector"}[key]
+	})
+	if want := (TrajectDBConfig{URL: "https://spans", APIKey: "collector", Database: "default", Timeout: 10 * time.Second}); err != nil || got != want {
+		t.Fatalf("from the environment = %+v (%v), want %+v", got, err, want)
+	}
+}
+
+// fakeIndex is a TrajectDB HTTP endpoint that records every JSONEachRow row.
 type fakeIndex struct {
 	mu      sync.Mutex
 	inserts map[string]int
@@ -81,18 +110,13 @@ type fakeIndex struct {
 }
 
 func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query().Get("query")
-	if strings.HasPrefix(query, "SELECT ") {
-		fmt.Fprint(w, `{"engine":"AggregatingMergeTree"}`)
-		return
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	table := strings.Fields(query)[2]
+	table := tdbtest.Table(r)
 	f.inserts[table]++
 	scanner := bufio.NewScanner(r.Body)
 	scanner.Buffer(make([]byte, MaxRecordBytes), MaxRecordBytes)
@@ -114,7 +138,7 @@ func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func directFixture(t *testing.T) (*Writer, *fakeIndex, *ClickHouseSink, []Batch) {
+func directFixture(t *testing.T) (*Writer, *fakeIndex, *TrajectDBSink, []Batch) {
 	t.Helper()
 	w, err := NewWriter(SpoolConfig{Directory: t.TempDir()}, DefaultLimits())
 	if err != nil {
@@ -122,12 +146,9 @@ func directFixture(t *testing.T) (*Writer, *fakeIndex, *ClickHouseSink, []Batch)
 	}
 	t.Cleanup(func() { w.Close() })
 	index := &fakeIndex{inserts: map[string]int{}}
-	server := httptest.NewServer(index)
+	server := tdbtest.NewServer(index)
 	t.Cleanup(server.Close)
-	sink, err := NewClickHouseSink(ClickHouseConfig{URL: server.URL, Database: "property_catalog", Username: "observed_catalog_writer", Password: "secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	sink := newTestSink(t, TrajectDBConfig{URL: server.URL})
 	// Three records: a repeated identity seen later, and a new value.
 	later, other := testSpan(), testSpan()
 	later.Row["start_time"] = "2026-09-09 01:02:03.123456"

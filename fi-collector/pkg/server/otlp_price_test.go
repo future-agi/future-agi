@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -16,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -421,7 +421,7 @@ func heldByRequest(t *testing.T, body []byte, jsonBody bool) (handler, rows int6
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	r, ids, err := chexp.ConvertWithIdentities(context.Background(), calHold.req.Traces(), nil)
+	r, ids, err := trajectdbexporter.ConvertWithIdentities(context.Background(), calHold.req.Traces(), nil)
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
@@ -500,16 +500,16 @@ func ratio(a, b int64) float64 {
 	return float64(a) / float64(b)
 }
 
-// chBodies is a stub ClickHouse that records every insert body by table.
-type chBodies struct {
+// dbBodies is a stub TrajectDB that records every insert body by table.
+type dbBodies struct {
 	mu     sync.Mutex
 	tables map[string][][]byte
 }
 
-func newCHBodies(t *testing.T) (*chBodies, *chwriter.Writer) {
+func newDBBodies(t *testing.T) (*dbBodies, *tdbwriter.Writer) {
 	t.Helper()
-	c := &chBodies{tables: map[string][][]byte{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := &dbBodies{tables: map[string][][]byte{}}
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		c.mu.Lock()
 		c.tables[insertTable(r)] = append(c.tables[insertTable(r)], b)
@@ -517,7 +517,7 @@ func newCHBodies(t *testing.T) (*chBodies, *chwriter.Writer) {
 		w.WriteHeader(200)
 	}))
 	t.Cleanup(srv.Close)
-	w, err := chwriter.New(chwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
+	w, err := tdbwriter.New(tdbwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
 		MaxBackoff: time.Millisecond, RequestTimeout: 5 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
@@ -527,7 +527,7 @@ func newCHBodies(t *testing.T) (*chBodies, *chwriter.Writer) {
 
 // lines returns the total bytes and the longest line of every body sent for
 // a table.
-func (c *chBodies) lines(table string) (total, longest int64) {
+func (c *dbBodies) lines(table string) (total, longest int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, b := range c.tables[table] {
@@ -557,7 +557,7 @@ func TestPriceCoversRowJSON(t *testing.T) {
 				if err != nil {
 					t.Fatalf("scan: %v", err)
 				}
-				ch, w := newCHBodies(t)
+				ch, w := newDBBodies(t)
 				s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour}, w, nil, nil, nil)
 				req := ptraceotlp.NewExportRequest()
 				if jsonBody {
@@ -568,7 +568,7 @@ func TestPriceCoversRowJSON(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				rows, ids, err := chexp.ConvertWithIdentities(context.Background(), req.Traces(), nil)
+				rows, ids, err := trajectdbexporter.ConvertWithIdentities(context.Background(), req.Traces(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -576,7 +576,7 @@ func TestPriceCoversRowJSON(t *testing.T) {
 				s.drainNow(context.Background())
 				total, longest := ch.lines("spans")
 				var curated int64
-				for _, table := range []string{"end_users", "trace_sessions", "traces"} {
+				for _, table := range []string{"curated_end_users", "curated_trace_sessions", "curated_traces"} {
 					n, _ := ch.lines(table)
 					curated += n
 				}
@@ -612,6 +612,9 @@ func TestClassifyKeyCoversConverterContentKeys(t *testing.T) {
 		{"span.output", keyAltOutput},
 		{"gen_ai.completion", keyAltOutput},
 		{"gen_ai.output.messages", keyAltOutput},
+		{"environment", keyNamed},
+		{"service.version", keyNamed},
+		{"tag.tags", keyTags},
 	}
 	for _, c := range cases {
 		t.Run(c.key, func(t *testing.T) {
@@ -631,8 +634,9 @@ func TestScanContentKeysMatchConverter(t *testing.T) {
 		scan      []string
 		converter []string
 	}{
-		{"input", append([]string{scanHotInputKey}, scanAltInputKeys[:]...), chexp.InputContentKeys()},
-		{"output", append([]string{scanHotOutputKey}, scanAltOutputKeys[:]...), chexp.OutputContentKeys()},
+		{"input", append([]string{scanHotInputKey}, scanAltInputKeys[:]...), trajectdbexporter.InputContentKeys()},
+		{"output", append([]string{scanHotOutputKey}, scanAltOutputKeys[:]...), trajectdbexporter.OutputContentKeys()},
+		{"environment and release", scanNamedKeys[:], trajectdbexporter.NamedKeys()},
 	} {
 		scan := make(map[string]bool, len(dir.scan))
 		for _, k := range dir.scan {
@@ -660,7 +664,7 @@ func TestRowJSONOverheadCoversAnEmptySpan(t *testing.T) {
 		sp.Status().SetCode(ptrace.StatusCodeError)
 	})
 	td.ResourceSpans().At(0).Resource().Attributes().Clear()
-	rows, _, err := chexp.ConvertWithIdentities(context.Background(), td, nil)
+	rows, _, err := trajectdbexporter.ConvertWithIdentities(context.Background(), td, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +781,7 @@ func TestPriceCoversDeepNestingStacks(t *testing.T) {
 					} else {
 						_ = r.UnmarshalProto(c.body)
 					}
-					_, _, _ = chexp.ConvertWithIdentities(context.Background(), r.Traces(), nil)
+					_, _, _ = trajectdbexporter.ConvertWithIdentities(context.Background(), r.Traces(), nil)
 					ran.Done()
 					<-hold // keep the grown stack
 				}()

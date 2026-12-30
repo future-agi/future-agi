@@ -612,14 +612,14 @@ def collect_history(project_id, *, now=None, limit=1000):
 
 
 def unreachable_closed_attempts(project_id, *, now, grace, limit=100):
-    """Closed attempts whose ClickHouse rows no reader can reach, past ``grace``.
+    """Closed attempts whose TrajectDB rows no reader can reach, past ``grace``.
 
     A reader reaches metric rows only through a manifest's allowlist: the
     committed head, a pin's manifest (stale pins included, conservatively) or
     an open attempt's parent. A committed or aborted attempt outside all of them
     can never become reachable again, since a pin captures only the head and the
     head never moves back. Its PG row, ledger and audit hashes stay for
-    collect_history's ATTEMPT_LEDGER_RETENTION; only its ClickHouse rows are
+    collect_history's ATTEMPT_LEDGER_RETENTION; only its TrajectDB rows are
     collected, once, after ``grace`` (longer than a lease, a request pin and a
     statement). Like collect_history, this needs a committed checkpoint.
 

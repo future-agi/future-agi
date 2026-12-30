@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"syscall"
@@ -24,20 +25,16 @@ import (
 )
 
 type options struct {
-	project, mode, checkpointPath string
-	since, until                  time.Time
-	pageSize, maxPages            int
-	delay                         time.Duration
-	apply                         bool
-	source                        *sourceReader
-	kafka                         observedcatalog.KafkaConfig
-	index                         observedcatalog.ClickHouseConfig // direct mode
-	limits                        observedcatalog.Limits
-	pgDSN                         string
-	legacyEpoch                   uint
-	legacyRevision                uint64
-	legacyBuild                   string
-	verifiedLegacy                bool
+	project, checkpointPath string
+	since, until            time.Time
+	pageSize, maxPages      int
+	delay                   time.Duration
+	apply                   bool
+	source                  *sourceReader
+	kafka                   observedcatalog.KafkaConfig
+	index                   observedcatalog.TrajectDBConfig // direct mode
+	limits                  observedcatalog.Limits
+	pgDSN                   string
 }
 
 func parseOptions(args []string, getenv func(string) string) (options, error) {
@@ -46,11 +43,6 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	flags := flag.NewFlagSet("fi-observed-catalog-backfill", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&cfg.project, "project", "", "one current project UUID; ownership is verified in PostgreSQL")
-	flags.StringVar(&cfg.mode, "source", "spans", "source format")
-	flags.UintVar(&cfg.legacyEpoch, "legacy-epoch", 0, "exact historical input epoch (import only)")
-	flags.Uint64Var(&cfg.legacyRevision, "legacy-revision", 0, "exact historical input revision (import only)")
-	flags.StringVar(&cfg.legacyBuild, "legacy-build", "", "exact historical input build UUID (import only)")
-	flags.BoolVar(&cfg.verifiedLegacy, "verified-legacy", false, "confirm this legacy batch was verified and contains no erased observations")
 	flags.StringVar(&since, "since", "", "inclusive RFC3339 observation time")
 	flags.StringVar(&until, "until", "", "exclusive RFC3339 observation time")
 	flags.BoolVar(&cfg.apply, "apply", false, "publish observations to Kafka, or the index in direct mode (default: read-only preview)")
@@ -68,34 +60,18 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	if err != nil || id == uuid.Nil || id.String() != cfg.project {
 		return cfg, errors.New("--project must be a canonical nonzero UUID")
 	}
-	switch cfg.mode {
-	case "spans":
-		cfg.since, err = time.Parse(time.RFC3339Nano, since)
-		if err != nil {
-			return cfg, errors.New("--since must be RFC3339")
-		}
-		cfg.until, err = time.Parse(time.RFC3339Nano, until)
-		if err != nil || !cfg.since.Before(cfg.until) {
-			return cfg, errors.New("--until must be RFC3339 and greater than --since")
-		}
-		cfg.since, cfg.until = cfg.since.UTC(), cfg.until.UTC()
-		if cfg.legacyEpoch != 0 || cfg.legacyRevision != 0 || cfg.legacyBuild != "" || cfg.verifiedLegacy {
-			return cfg, errors.New("legacy flags require --source legacy")
-		}
-	case "legacy":
-		build, err := uuid.Parse(cfg.legacyBuild)
-		if cfg.legacyEpoch == 0 || cfg.legacyEpoch > 65535 || cfg.legacyRevision == 0 || err != nil || build == uuid.Nil || build.String() != cfg.legacyBuild {
-			return cfg, errors.New("legacy import requires the exact nonzero input epoch, revision and build UUID")
-		}
-		if since != "" || until != "" {
-			return cfg, errors.New("legacy import selects a verified batch, not a source time range")
-		}
-		if cfg.apply && !cfg.verifiedLegacy {
-			return cfg, errors.New("legacy apply requires --verified-legacy after preview and source verification")
-		}
-		cfg.since = time.Unix(0, 0).UTC()
-	default:
-		return cfg, errors.New("--source must be spans or legacy")
+	cfg.since, err = time.Parse(time.RFC3339Nano, since)
+	if err != nil {
+		return cfg, errors.New("--since must be RFC3339")
+	}
+	cfg.until, err = time.Parse(time.RFC3339Nano, until)
+	if err != nil || !cfg.since.Before(cfg.until) {
+		return cfg, errors.New("--until must be RFC3339 and greater than --since")
+	}
+	cfg.since, cfg.until = cfg.since.UTC(), cfg.until.UTC()
+	// The scan passes hours to the source as nanoseconds in 64 bits.
+	if cfg.since.Before(time.Unix(0, 0)) || cfg.until.After(time.Unix(0, math.MaxInt64).Add(-time.Hour)) {
+		return cfg, errors.New("--since and --until must be between 1970 and 2262")
 	}
 	if cfg.pageSize < 1 || cfg.pageSize > 256 || cfg.maxPages < 1 || cfg.delay < 0 || cfg.delay > time.Minute {
 		return cfg, errors.New("invalid page bounds/delay")
@@ -103,8 +79,11 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	if cfg.apply && cfg.checkpointPath == "" {
 		return cfg, errors.New("--apply requires --checkpoint")
 	}
-	cfg.source, err = newSourceReader(getenv("FI_OBSERVED_BACKFILL_CH_URL"), getenv("FI_OBSERVED_BACKFILL_CH_DATABASE"), getenv("FI_OBSERVED_BACKFILL_CH_USERNAME"), getenv("FI_OBSERVED_BACKFILL_CH_PASSWORD"))
+	source, err := sourceConfigFromEnv(getenv)
 	if err != nil {
+		return cfg, err
+	}
+	if cfg.source, err = newSourceReader(source); err != nil {
 		return cfg, err
 	}
 	cfg.pgDSN = getenv("FI_PG_DSN")
@@ -118,9 +97,9 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 		case "", "kafka":
 			cfg.kafka, err = observedcatalog.KafkaConfigFromEnv(getenv)
 		case "direct":
-			cfg.index, err = observedcatalog.ClickHouseConfigFromEnv(getenv)
+			cfg.index, err = observedcatalog.TrajectDBConfigFromEnv(getenv)
 			if err == nil {
-				_, err = observedcatalog.NewClickHouseSink(cfg.index)
+				_, err = observedcatalog.NewTrajectDBSink(cfg.index)
 			}
 		default:
 			err = errors.New("--apply requires FI_OBSERVED_CATALOG_MODE kafka or direct")
@@ -175,12 +154,12 @@ func (p *postgresScope) Scope(ctx context.Context, project string) (observedcata
 func scanBinding(cfg options, scope observedcatalog.Scope) string {
 	// Never persist credentials. Include the destination to prevent resuming a
 	// different Kafka cluster/topic with already-published progress.
-	// The leading element versions the binding. It is bumped to 2 because spans
-	// are now replayed newest-hour-first: a checkpoint written by the ascending
-	// scan records a completely different meaning for the same Hour field.
-	binding := []any{2, cfg.mode, cfg.source.url, cfg.source.database, scope, cfg.since, cfg.until, cfg.kafka.Brokers, cfg.kafka.Topic, cfg.legacyEpoch, cfg.legacyRevision, cfg.legacyBuild, cfg.limits}
+	// The leading element versions the binding. It is 3 because the source is
+	// TrajectDB and After holds only a trace and span id: a checkpoint written
+	// by an older backfill cannot be resumed.
+	binding := []any{3, cfg.source.url, cfg.source.database, scope, cfg.since, cfg.until, cfg.kafka.Brokers, cfg.kafka.Topic, cfg.limits}
 	if cfg.index.URL != "" {
-		// Direct writes bind the index instead; Kafka bindings are unchanged.
+		// Direct writes bind the index instead.
 		binding = append(binding, "direct", cfg.index.URL, cfg.index.Database)
 	}
 	data, _ := json.Marshal(binding)
@@ -203,14 +182,6 @@ func buildPage(rows []map[string]any, scope observedcatalog.Scope, since, until 
 	var batches []observedcatalog.Batch
 	var result pageReport
 	for _, row := range rows {
-		_, contentUnavailable := row[contentUnavailableMarker]
-		delete(row, contentUnavailableMarker)
-		if fmt.Sprint(row["is_deleted"]) == "1" {
-			continue
-		}
-		if fmt.Sprint(row["is_deleted"]) != "0" {
-			return observedcatalog.Batch{}, pageReport{}, errors.New("invalid source tombstone")
-		}
 		seen, err := time.Parse(observedcatalog.TimeLayout, fmt.Sprint(row["start_time"]))
 		if err != nil {
 			return observedcatalog.Batch{}, pageReport{}, errors.New("invalid source timestamp")
@@ -223,22 +194,14 @@ func buildPage(rows []map[string]any, scope observedcatalog.Scope, since, until 
 		}
 		org, ok := row["org_id"].(string)
 		if !ok || org != scope.OrganizationID {
-			key, err := rowKey(row)
-			if err != nil {
-				return observedcatalog.Batch{}, pageReport{}, err
-			}
 			result.Quarantined = append(result.Quarantined, quarantinedSpan{
-				Project: scope.ProjectID, Seen: seen.Format(observedcatalog.TimeLayout), Key: key,
+				Project: scope.ProjectID, Seen: seen.Format(observedcatalog.TimeLayout), Key: rowKey(row),
 				Reason: "source_organization_mismatch_or_missing",
 			})
 			continue
 		}
-		canonical, err := canonicalRow(row)
-		if err != nil {
-			return observedcatalog.Batch{}, pageReport{}, err
-		}
 		batch, report, err := observedcatalog.Extract(observedcatalog.ScopedSpan{
-			OrganizationID: scope.OrganizationID, WorkspaceID: scope.WorkspaceID, Row: canonical,
+			OrganizationID: scope.OrganizationID, WorkspaceID: scope.WorkspaceID, Row: row,
 		}, limits)
 		if err != nil {
 			return observedcatalog.Batch{}, pageReport{}, err
@@ -248,68 +211,9 @@ func buildPage(rows []map[string]any, scope observedcatalog.Scope, since, until 
 			return observedcatalog.Batch{}, pageReport{}, err
 		}
 		result.PolicyExclusions += excluded
-		if contentUnavailable {
-			key, err := rowKey(row)
-			if err != nil {
-				return observedcatalog.Batch{}, pageReport{}, err
-			}
-			result.ContentUnavailable = append(result.ContentUnavailable, quarantinedSpan{
-				Project: scope.ProjectID, Seen: seen.Format(observedcatalog.TimeLayout), Key: key,
-				Reason: contentUnavailableReason,
-			})
-		}
 		batches = append(batches, batch)
 	}
 	return observedcatalog.Merge(batches...), result, nil
-}
-
-// JSONEachRow represents typed ClickHouse Maps as objects. Rehydrate their Go
-// types, but leave JSON overflow to the shared extractor/codec. No independent
-// projection, key selection or number/string conversion is implemented here.
-func canonicalRow(row map[string]any) (map[string]any, error) {
-	data, err := json.Marshal(row)
-	if err != nil {
-		return nil, errors.New("invalid source JSON")
-	}
-	var maps struct {
-		Strings  map[string]*string  `json:"attrs_string"`
-		Numbers  map[string]*float64 `json:"attrs_number"`
-		Booleans map[string]*uint8   `json:"attrs_bool"`
-	}
-	if err := json.Unmarshal(data, &maps); err != nil || maps.Strings == nil || maps.Numbers == nil || maps.Booleans == nil {
-		return nil, errors.New("invalid source typed maps")
-	}
-	result := make(map[string]any, len(row))
-	for key, value := range row {
-		result[key] = value
-	}
-	stringsMap, err := nonnullMap(maps.Strings)
-	if err != nil {
-		return nil, err
-	}
-	numbersMap, err := nonnullMap(maps.Numbers)
-	if err != nil {
-		return nil, err
-	}
-	booleansMap, err := nonnullMap(maps.Booleans)
-	if err != nil {
-		return nil, err
-	}
-	result["attrs_string"], result["attrs_number"], result["attrs_bool"] = stringsMap, numbersMap, booleansMap
-	return result, nil
-}
-
-func nonnullMap[T any](input map[string]*T) (map[string]T, error) {
-	result := make(map[string]T, len(input))
-	for key, value := range input {
-		// JSONEachRow represents non-finite Float64 as null. Decoding directly
-		// to float64 would fabricate zero instead of rejecting invalid data.
-		if value == nil {
-			return nil, errors.New("source typed map contains null or a non-finite value")
-		}
-		result[key] = *value
-	}
-	return result, nil
 }
 
 // Replay newest hours first so recent suggestions arrive before older history.
@@ -352,11 +256,7 @@ func runSpans(ctx context.Context, cfg options, scopes scopeReader, publisher ob
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		keys, err := cfg.source.identityPage(ctx, cfg.project, progress.Hour, progress.After, cfg.pageSize)
-		if err != nil {
-			return err
-		}
-		rows, err := cfg.source.payloadPage(ctx, cfg.project, progress.Hour, keys)
+		rows, err := cfg.source.page(ctx, cfg.project, progress.Hour, progress.After, cfg.pageSize)
 		if err != nil {
 			return err
 		}
@@ -364,8 +264,7 @@ func runSpans(ctx context.Context, cfg options, scopes scopeReader, publisher ob
 		if err != nil {
 			return err
 		}
-		if report.PolicyExclusions > ^uint64(0)-progress.PolicyExclusionSpans || uint64(len(report.Quarantined)) > ^uint64(0)-progress.QuarantinedSpans ||
-			uint64(len(report.ContentUnavailable)) > ^uint64(0)-progress.ContentUnavailableSpans {
+		if report.PolicyExclusions > ^uint64(0)-progress.PolicyExclusionSpans || uint64(len(report.Quarantined)) > ^uint64(0)-progress.QuarantinedSpans {
 			return errors.New("checkpoint policy exclusion count would overflow; page not published")
 		}
 		current, err := scopes.Scope(ctx, cfg.project)
@@ -373,10 +272,7 @@ func runSpans(ctx context.Context, cfg options, scopes scopeReader, publisher ob
 			return errors.New("project ownership changed during scan; page not published")
 		}
 		if cfg.apply {
-			// Content gaps are recorded with their own reason, ahead of the
-			// publish and the checkpoint, like rejected identities.
-			receipts := append(append([]quarantinedSpan{}, report.Quarantined...), report.ContentUnavailable...)
-			if err := recordQuarantine(cfg.checkpointPath+".quarantine.jsonl", receipts); err != nil {
+			if err := recordQuarantine(cfg.checkpointPath+".quarantine.jsonl", report.Quarantined); err != nil {
 				return fmt.Errorf("record rejected source identities: %w", err)
 			}
 		}
@@ -389,12 +285,11 @@ func runSpans(ctx context.Context, cfg options, scopes scopeReader, publisher ob
 		progress.Rows += uint64(len(rows))
 		progress.PolicyExclusionSpans += report.PolicyExclusions
 		progress.QuarantinedSpans += uint64(len(report.Quarantined))
-		progress.ContentUnavailableSpans += uint64(len(report.ContentUnavailable))
-		if len(keys) < cfg.pageSize {
+		if len(rows) < cfg.pageSize {
 			progress.Hour = progress.Hour.Add(-time.Hour)
-			progress.After = physicalKey{}
+			progress.After = spanKey{}
 		} else {
-			progress.After = keys[len(keys)-1]
+			progress.After = rowKey(rows[len(rows)-1])
 		}
 		progress.Complete = progress.Hour.Before(cfg.since.Truncate(time.Hour))
 		if cfg.apply {
@@ -403,18 +298,6 @@ func runSpans(ctx context.Context, cfg options, scopes scopeReader, publisher ob
 			}
 		}
 		receipt := map[string]any{"preview": !cfg.apply, "source_rows": len(rows), "keys": len(batch.Keys), "values": len(batch.Values), "scan_complete": progress.Complete, "pages_read": progress.Pages, "consumer_visibility_verified": false, "policy_exclusion_spans": report.PolicyExclusions, "quarantined_spans": len(report.Quarantined)}
-		if len(report.ContentUnavailable) > 0 || progress.ContentUnavailableSpans > 0 {
-			// Trajectory spans whose items are gone: catalogued without the
-			// promoted attribute rather than with its preview. The catalog
-			// of these spans is not the dedup-off one, so the gap is named.
-			receipt["trajectory_content_unavailable_spans"] = len(report.ContentUnavailable)
-			if len(report.ContentUnavailable) > 0 {
-				receipt["gap_reasons"] = []string{contentUnavailableReason}
-			}
-			if cfg.apply {
-				receipt["recorded_trajectory_content_unavailable_spans"] = progress.ContentUnavailableSpans
-			}
-		}
 		if cfg.apply {
 			receipt["recorded_policy_exclusion_spans"] = progress.PolicyExclusionSpans
 			receipt["recorded_quarantined_spans"] = progress.QuarantinedSpans
@@ -459,16 +342,14 @@ Bounds: --page-size 64 --max-pages 100 --page-delay 100ms
 Every hour of the range takes at least one page. A preview keeps no checkpoint:
 raise --max-pages to at least the range's hours or narrow it.
 
-Preview a verified historical batch instead:
-  --source legacy --project UUID --legacy-epoch N --legacy-revision N --legacy-build UUID
-Apply additionally requires --verified-legacy; omit --since and --until.
-
-Source credentials (read-only): FI_PG_DSN and FI_OBSERVED_BACKFILL_CH_URL,
-FI_OBSERVED_BACKFILL_CH_DATABASE, FI_OBSERVED_BACKFILL_CH_USERNAME,
-FI_OBSERVED_BACKFILL_CH_PASSWORD. Apply uses FI_OBSERVED_CATALOG_KAFKA_BROKERS
-and optional KAFKA_TOPIC/KAFKA_GROUP with the same FI_OBSERVED_CATALOG_ prefix.
-With FI_OBSERVED_CATALOG_MODE=direct (installs without Kafka) apply writes the
-index with FI_OBSERVED_CATALOG_CH_URL, CH_DATABASE, CH_USERNAME and CH_PASSWORD.
+Project ownership is read with FI_PG_DSN. Spans are read with the collector's own
+FI_TRAJECTDB_URL, FI_TRAJECTDB_API_KEY (or API_KEY_FILE) and FI_TRAJECTDB_DATABASE;
+each can be overridden with the FI_OBSERVED_BACKFILL_ prefix instead of FI_, e.g.
+FI_OBSERVED_BACKFILL_TRAJECTDB_API_KEY for a key that may only read.
+Apply uses FI_OBSERVED_CATALOG_KAFKA_BROKERS and optional KAFKA_TOPIC/KAFKA_GROUP
+with the same FI_OBSERVED_CATALOG_ prefix. With FI_OBSERVED_CATALOG_MODE=direct
+(installs without Kafka) apply writes the index where the collector does:
+FI_TRAJECTDB_*, or FI_OBSERVED_CATALOG_TRAJECTDB_* for a server of its own.
 Live and backfill share FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN and
 FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN.
 Extraction policy limits omit ineligible suggestions, retaining eligible siblings.
@@ -490,68 +371,6 @@ repair late-arriving spans.
 	}
 }
 
-func runLegacy(ctx context.Context, cfg options, scopes scopeReader, publisher observedcatalog.Publisher, output io.Writer) error {
-	scope, err := scopes.Scope(ctx, cfg.project)
-	if err != nil {
-		return err
-	}
-	selection := legacySelection{Scope: scope, Epoch: uint16(cfg.legacyEpoch), Revision: cfg.legacyRevision, BuildToken: cfg.legacyBuild}
-	progress := checkpoint{Binding: scanBinding(cfg, scope), Hour: cfg.since}
-	if cfg.apply {
-		lock, err := lockCheckpoint(cfg.checkpointPath)
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		progress, err = loadCheckpoint(cfg.checkpointPath, progress.Binding, cfg.since)
-		if err != nil {
-			return err
-		}
-	}
-	encoder := json.NewEncoder(output)
-	for pages := 0; pages < cfg.maxPages && !progress.Complete; pages++ {
-		batch, next, err := importLegacyPage(ctx, cfg.source, selection, progress.Legacy, cfg.pageSize)
-		if err != nil {
-			return err
-		}
-		current, err := scopes.Scope(ctx, cfg.project)
-		if err != nil || current != scope {
-			return errors.New("project ownership changed during legacy import; page not published")
-		}
-		if cfg.apply && !batch.Empty() {
-			if err := publisher.Publish(ctx, batch); err != nil {
-				return err
-			}
-		}
-		progress.Legacy, progress.Complete = next, next.Done
-		progress.Pages++
-		if cfg.apply {
-			if err := saveCheckpoint(cfg.checkpointPath, progress); err != nil {
-				return err
-			}
-		}
-		if err := encoder.Encode(map[string]any{"preview": !cfg.apply, "keys": len(batch.Keys), "values": len(batch.Values), "scan_complete": progress.Complete, "pages_read": progress.Pages, "consumer_visibility_verified": false}); err != nil {
-			return err
-		}
-		if !progress.Complete && cfg.delay > 0 {
-			timer := time.NewTimer(cfg.delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
-		}
-	}
-	if !progress.Complete {
-		if !cfg.apply {
-			return fmt.Errorf("page budget reached (--max-pages %d); legacy preview incomplete, and a preview keeps no checkpoint to resume: raise --max-pages", cfg.maxPages)
-		}
-		return errors.New("page budget reached; legacy import incomplete, resume the same checkpoint")
-	}
-	return nil
-}
-
 func run(ctx context.Context, args []string, getenv func(string) string, output io.Writer) error {
 	cfg, err := parseOptions(args, getenv)
 	if err != nil {
@@ -564,7 +383,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	defer owner.conn.Close(context.Background())
 	var publisher observedcatalog.Publisher
 	if cfg.apply && cfg.index.URL != "" {
-		publisher, err = observedcatalog.NewClickHouseSink(cfg.index)
+		publisher, err = observedcatalog.NewTrajectDBSink(cfg.index)
 		if err != nil {
 			return err
 		}
@@ -575,9 +394,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 		}
 		defer producer.Close()
 		publisher = producer
-	}
-	if cfg.mode == "legacy" {
-		return runLegacy(ctx, cfg, owner, publisher, output)
 	}
 	return runSpans(ctx, cfg, owner, publisher, output)
 }

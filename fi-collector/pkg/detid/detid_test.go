@@ -150,7 +150,7 @@ func TestSentinelCollapse(t *testing.T) {
 
 // ─── DIFFERENTIAL PARITY (Go == Python over random inputs) ──────────────────
 
-// pyParityScript loads futureagi/tracer/services/clickhouse/v2/deterministic_id.py
+// pyParityScript loads futureagi/tracer/services/trajectdb/deterministic_id.py
 // directly by path (argv[1]) via importlib so it needs only the Python stdlib
 // (deterministic_id.py has no Django or third-party imports). It reads
 // TAB-separated rows on stdin and prints the corresponding deterministic id per
@@ -292,7 +292,7 @@ func findDeterministicIDModule(t *testing.T) string {
 	if err != nil {
 		return ""
 	}
-	rel := filepath.Join("futureagi", "tracer", "services", "clickhouse", "v2", "deterministic_id.py")
+	rel := filepath.Join("futureagi", "tracer", "services", "trajectdb", "deterministic_id.py")
 	candidates := []string{
 		filepath.Join(wd, "..", "..", "..", rel),
 		filepath.Join(wd, "..", "..", "..", "..", rel),
@@ -336,6 +336,9 @@ func findPython(t *testing.T) string {
 func runPython(t *testing.T, py, modulePath, stdin string) string {
 	t.Helper()
 	cmd := exec.Command(py, "-c", pyParityScript, modulePath)
+	if root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(modulePath)))); root != "" {
+		cmd.Env = append(os.Environ(), "PYTHONPATH="+root)
+	}
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

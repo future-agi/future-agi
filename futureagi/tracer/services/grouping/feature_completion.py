@@ -1,4 +1,4 @@
-"""Two-store feature publication: CH readback before PostgreSQL visibility."""
+"""Two-store feature publication: TrajectDB readback before PostgreSQL visibility."""
 
 import hashlib
 import json
@@ -73,7 +73,7 @@ def complete_feature_job(
     if not isinstance(error_code, str) or len(error_code) > 100:
         raise GroupingControlError("invalid feature error code")
     # The first transaction reads the source fence but does not hold PG locks
-    # across ClickHouse I/O or MiniLM work.
+    # across TrajectDB I/O or MiniLM work.
     with transaction.atomic():
         job = lock_feature_job(feature_job_id=feature_job_id)
         if job is None or not secrets.compare_digest(

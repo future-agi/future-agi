@@ -5,18 +5,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // RuntimeConfig selects how the collector hands observations on: `kafka`
 // publishes them for fi-property-catalog-consumer, `direct` writes the index
 // itself with the same sink (installs without Kafka). Both replay the spool.
 type RuntimeConfig struct {
-	Mode           string           `yaml:"mode"`
-	Kafka          KafkaConfig      `yaml:"kafka"`
-	ClickHouse     ClickHouseConfig `yaml:"clickhouse"`
-	Spool          SpoolConfig      `yaml:"spool"`
-	Limits         Limits           `yaml:"limits"`
-	ReplayInterval time.Duration    `yaml:"replay_interval"`
+	Mode           string          `yaml:"mode"`
+	Kafka          KafkaConfig     `yaml:"kafka"`
+	TrajectDB      TrajectDBConfig `yaml:"trajectdb"`
+	Spool          SpoolConfig     `yaml:"spool"`
+	Limits         Limits          `yaml:"limits"`
+	ReplayInterval time.Duration   `yaml:"replay_interval"`
 }
 
 const envPrefix = "FI_OBSERVED_CATALOG_"
@@ -89,26 +91,64 @@ func LimitsFromEnv(getenv func(string) string) (Limits, error) {
 	return limits, nil
 }
 
-func ClickHouseConfigFromEnv(getenv func(string) string) (ClickHouseConfig, error) {
-	return clickHouseFromEnv(ClickHouseConfig{}, getenv)
+// TrajectDBConfigFromEnv is where the index is, for a process that has only the
+// environment (the Kafka consumer, the backfill).
+func TrajectDBConfigFromEnv(getenv func(string) string) (TrajectDBConfig, error) {
+	collector, err := tdbwriter.Config{}.WithEnv(getenv)
+	if err != nil {
+		return TrajectDBConfig{}, err
+	}
+	return trajectDBFromEnv(TrajectDBConfig{}, collector, getenv)
 }
 
-func clickHouseFromEnv(c ClickHouseConfig, getenv func(string) string) (ClickHouseConfig, error) {
-	for suffix, target := range map[string]*string{"CH_URL": &c.URL, "CH_DATABASE": &c.Database, "CH_USERNAME": &c.Username, "CH_PASSWORD": &c.Password} {
-		if value := getenv(envPrefix + suffix); value != "" {
+// trajectDBFromEnv lays the FI_OBSERVED_CATALOG_TRAJECTDB_* settings over c.
+// Without a URL of its own the index is on the server the spans go to: it then
+// takes the collector's settings where it has none. A URL of its own takes
+// nothing, so the collector's key is never sent to another server.
+func trajectDBFromEnv(c TrajectDBConfig, collector tdbwriter.Config, getenv func(string) string) (TrajectDBConfig, error) {
+	const prefix = "TRAJECTDB_"
+	for suffix, target := range map[string]*string{
+		"URL": &c.URL, "API_KEY": &c.APIKey, "API_KEY_FILE": &c.APIKeyFile, "CA_CERT_FILE": &c.CACertFile, "DATABASE": &c.Database,
+	} {
+		if value := getenv(envPrefix + prefix + suffix); value != "" {
 			*target = value
 		}
 	}
-	if err := durationEnv(getenv, "CH_TIMEOUT", &c.Timeout, maxClickHouseRequestTimeout); err != nil {
+	if value := getenv(envPrefix + prefix + "ALLOW_INSECURE_HTTP"); value != "" {
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			return c, fmt.Errorf("%s%sALLOW_INSECURE_HTTP must be true or false", envPrefix, prefix)
+		}
+		c.AllowInsecureHTTP = allow
+	}
+	if err := durationEnv(getenv, prefix+"TIMEOUT", &c.Timeout, maxRequestTimeout); err != nil {
 		return c, err
 	}
 	if c.Timeout == 0 {
 		c.Timeout = 10 * time.Second
 	}
+	if c.URL == "" {
+		c.URL = collector.URL
+		if c.APIKey == "" && c.APIKeyFile == "" {
+			c.APIKey, c.APIKeyFile = collector.APIKey, collector.APIKeyFile
+		}
+		if c.CACertFile == "" {
+			c.CACertFile = collector.CACertFile
+		}
+		if c.Database == "" {
+			c.Database = collector.Database
+		}
+		c.AllowInsecureHTTP = c.AllowInsecureHTTP || collector.AllowInsecureHTTP
+	}
+	if c.Database == "" {
+		c.Database = "default"
+	}
 	return c, nil
 }
 
-func RuntimeFromEnv(c RuntimeConfig, getenv func(string) string) (RuntimeConfig, error) {
+// RuntimeFromEnv lays the FI_OBSERVED_CATALOG_* settings over c. collector is
+// where the collector writes its spans (see trajectDBFromEnv).
+func RuntimeFromEnv(c RuntimeConfig, collector tdbwriter.Config, getenv func(string) string) (RuntimeConfig, error) {
 	for _, name := range []string{"FI_CATALOG_MODE", "FI_PROPERTY_CATALOG_MODE"} {
 		if value := getenv(name); value != "" && value != "disabled" {
 			return c, fmt.Errorf("%s is obsolete; configure FI_OBSERVED_CATALOG_MODE", name)
@@ -130,11 +170,11 @@ func RuntimeFromEnv(c RuntimeConfig, getenv func(string) string) (RuntimeConfig,
 	if c.Mode == "kafka" {
 		c.Kafka, err = kafkaFromEnv(c.Kafka, getenv)
 	} else {
-		c.ClickHouse, err = clickHouseFromEnv(c.ClickHouse, getenv)
-		// deploy/standalone/bin/start looks for this text to tell whether a
-		// collector binary supports direct mode.
-		if err == nil && (c.ClickHouse.URL == "" || c.ClickHouse.Database == "") {
-			err = fmt.Errorf("FI_OBSERVED_CATALOG_MODE=direct requires FI_OBSERVED_CATALOG_CH_URL and FI_OBSERVED_CATALOG_CH_DATABASE")
+		c.TrajectDB, err = trajectDBFromEnv(c.TrajectDB, collector, getenv)
+		// deploy/standalone/bin/start looks for "FI_OBSERVED_CATALOG_MODE=direct"
+		// to tell whether a collector binary supports direct mode.
+		if err == nil && c.TrajectDB.URL == "" {
+			err = fmt.Errorf("FI_OBSERVED_CATALOG_MODE=direct requires FI_OBSERVED_CATALOG_TRAJECTDB_URL or FI_TRAJECTDB_URL")
 		}
 	}
 	if err != nil {

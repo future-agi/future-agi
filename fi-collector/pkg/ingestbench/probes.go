@@ -171,18 +171,18 @@ func localResources() ResourceSnapshot {
 	return r
 }
 
-func resourceSnapshots(ctx context.Context, ch clickHouse) []ResourceSnapshot {
+func resourceSnapshots(ctx context.Context, ch trajectDB) []ResourceSnapshot {
 	out := []ResourceSnapshot{localResources()}
 	for _, node := range ch.cfg.Nodes {
 		c := ch
-		c.cfg.ClickHouseURL = node.URL
+		c.cfg.TrajectDBURL = node.URL
 		for _, item := range []struct{ name, query string }{
 			{"system.asynchronous_metrics", "SELECT metric, value FROM system.asynchronous_metrics WHERE metric LIKE '%CPU%' OR metric LIKE '%Memory%' OR metric LIKE '%LoadAverage%' OR metric LIKE '%CGroup%' OR metric LIKE '%Uptime%'"},
 			{"system.disks", "SELECT name, total_space, free_space, unreserved_space FROM system.disks"},
 			{"system.metrics", "SELECT metric, value FROM system.metrics WHERE metric IN ('MemoryTracking', 'Query', 'Merge', 'BackgroundPoolTask', 'DistributedSend')"},
 			{"table_storage", "SELECT table, sum(rows) AS rows, sum(bytes_on_disk) AS physical_bytes, sum(data_uncompressed_bytes) AS uncompressed_bytes FROM system.parts WHERE active AND database = {db:String} GROUP BY table"},
 		} {
-			r := ResourceSnapshot{At: time.Now().UTC(), Source: "clickhouse-node:" + node.Name + ":" + item.name}
+			r := ResourceSnapshot{At: time.Now().UTC(), Source: "trajectdb-node:" + node.Name + ":" + item.name}
 			body, err := c.query(ctx, item.query, map[string]string{"db": c.cfg.Database})
 			if err != nil {
 				r.Error = err.Error()

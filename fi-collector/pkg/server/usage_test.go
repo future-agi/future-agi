@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -183,7 +183,7 @@ func TestConvertLeavesTheBilledPayloadUnchanged(t *testing.T) {
 		sp.Attributes().PutStr("session.id", "usage-session-1")
 	}
 
-	if _, _, err := chexp.ConvertWithIdentities(context.Background(), traces, nil); err != nil {
+	if _, _, err := trajectdbexporter.ConvertWithIdentities(context.Background(), traces, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := traces.SpanCount(); got != 3 {

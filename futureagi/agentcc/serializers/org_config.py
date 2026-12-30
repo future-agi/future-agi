@@ -85,6 +85,21 @@ _BUILTINS = BUILTIN_CONFIG_NAMES | {
 _ENABLED = TypeAdapter(bool)
 _Identity = TypeVar("_Identity")
 
+
+def _clean_semantic_backend_config(value: object) -> dict[str, Any]:
+    """Keep org semantic settings limited to the gateway's enabled toggle.
+
+    Backend credentials and routing are operator-owned. Older org rows may
+    still contain those keys, so remove them before either validation output or
+    API representation rather than exposing stale external-store settings.
+    """
+    normalized = normalize_cache_config(value)
+    semantic = normalized.get("semantic")
+    if isinstance(semantic, dict):
+        for key in ("backend", "dimensions", "qdrant", "weaviate", "pinecone", "trajectdb"):
+            semantic.pop(key, None)
+    return normalized
+
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -1032,7 +1047,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["cost_tracking"] = normalize_cost_tracking_config(
             data.get("cost_tracking")
         )
-        data["cache"] = normalize_cache_config(data.get("cache"))
+        data["cache"] = _clean_semantic_backend_config(data.get("cache"))
         # Saved MCP server credentials read as the placeholder, for every role.
         data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
@@ -1300,7 +1315,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := cache_semantic_threshold_error(value):
             raise serializers.ValidationError(reason)
-        return normalize_cache_config(value)
+        return _clean_semantic_backend_config(value)
 
     def validate_rate_limiting(self, value):
         if not isinstance(value, dict):

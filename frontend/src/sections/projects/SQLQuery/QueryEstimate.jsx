@@ -4,11 +4,13 @@ import { Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { sqlApi } from "./api";
 import { ESTIMATE_DEBOUNCE_MS, describeEstimate } from "./estimateText";
+import { isStandaloneAtql } from "./queryDialect";
 import { warningText } from "./queryUiConfig";
 
 export default function QueryEstimate({
   projectId,
   sql,
+  dialect = "sql",
   hours,
   enabled = true,
 }) {
@@ -16,6 +18,10 @@ export default function QueryEstimate({
   useEffect(() => {
     if (!enabled || !projectId || !sql.trim()) {
       setState({ status: "idle" });
+      return undefined;
+    }
+    if (isStandaloneAtql(dialect, sql)) {
+      setState({ status: "standalone" });
       return undefined;
     }
     const controller = new AbortController();
@@ -27,6 +33,7 @@ export default function QueryEstimate({
           {
             project_id: projectId,
             sql,
+            dialect,
             start: new Date(end.getTime() - hours * 3600000).toISOString(),
             end: end.toISOString(),
           },
@@ -43,7 +50,7 @@ export default function QueryEstimate({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [projectId, sql, hours, enabled]);
+  }, [projectId, sql, dialect, hours, enabled]);
   if (state.status === "idle") return null;
   const { tone, text } = describeEstimate(state);
   return (
@@ -81,6 +88,7 @@ export default function QueryEstimate({
 QueryEstimate.propTypes = {
   projectId: PropTypes.string,
   sql: PropTypes.string.isRequired,
+  dialect: PropTypes.oneOf(["sql", "atql"]),
   hours: PropTypes.number.isRequired,
   enabled: PropTypes.bool,
 };

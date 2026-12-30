@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // M1: each sentinel's read-visible lag is bracketed from the SCHEDULED send:
@@ -132,7 +132,7 @@ func TestDurableLagCoversEveryStoredSpanAndIsFalsifiable(t *testing.T) {
 		mutate(store)
 		ch := httptest.NewServer(http.HandlerFunc(store.serve))
 		defer ch.Close()
-		c.ClickHouseURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
+		c.TrajectDBURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
 		store.cfg = c
 		r, err := Run(context.Background(), c, Options{})
 		if err != nil {
@@ -253,7 +253,7 @@ func TestCoordinatedOmissionIsCorrectedFromTheScheduledSend(t *testing.T) {
 	proxy := &pausingProxy{target: startFixtureCollector(t, ch.URL), after: 500 * time.Millisecond, pause: 1400 * time.Millisecond}
 	front := httptest.NewServer(proxy)
 	defer front.Close()
-	c.ClickHouseURL, c.Endpoint = ch.URL, front.URL+"/v1/traces"
+	c.TrajectDBURL, c.Endpoint = ch.URL, front.URL+"/v1/traces"
 	store.cfg = c
 	r, err := Run(context.Background(), c, Options{})
 	if err != nil {
@@ -294,19 +294,19 @@ func TestCoordinatedOmissionIsCorrectedFromTheScheduledSend(t *testing.T) {
 // start a new one on the same ports in the middle of a run.
 type restartableCollector struct {
 	t                             *testing.T
-	wcfg                          chwriter.Config
+	wcfg                          tdbwriter.Config
 	sc                            server.Config
 	httpAddr, grpcAddr, adminAddr string
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan error
-	writer *chwriter.Writer
+	writer *tdbwriter.Writer
 	admin  *http.Server
 	starts int
 }
 
-func newRestartableCollector(t *testing.T, wcfg chwriter.Config, sc server.Config) *restartableCollector {
+func newRestartableCollector(t *testing.T, wcfg tdbwriter.Config, sc server.Config) *restartableCollector {
 	t.Helper()
 	if wcfg.RequestTimeout == 0 {
 		wcfg.RequestTimeout = 5 * time.Second
@@ -337,7 +337,7 @@ func (rc *restartableCollector) start() error {
 	if rc.cancel != nil {
 		return nil
 	}
-	writer, err := chwriter.New(rc.wcfg)
+	writer, err := tdbwriter.New(rc.wcfg)
 	if err != nil {
 		return err
 	}
@@ -398,7 +398,7 @@ func (rc *restartableCollector) stop() error {
 	case err = <-rc.done:
 	case <-time.After(20 * time.Minute):
 		// The final drain waits for in-flight inserts (minutes on a slow
-		// shared ClickHouse).
+		// shared TrajectDB).
 		return context.DeadlineExceeded
 	}
 	_ = rc.admin.Close()
@@ -414,8 +414,8 @@ func (rc *restartableCollector) stop() error {
 func (rc *restartableCollector) endpoint() string { return "http://" + rc.httpAddr + "/v1/traces" }
 func (rc *restartableCollector) health() string   { return "http://" + rc.adminAddr + "/healthz" }
 
-// pauseProxy sits between the collector's writer and ClickHouse. While paused it
-// holds every request (as a stopped ClickHouse process holds an accepted
+// pauseProxy sits between the collector's writer and TrajectDB. While paused it
+// holds every request (as a stopped TrajectDB process holds an accepted
 // connection) and forwards it on resume.
 type pauseProxy struct {
 	proxy *httputil.ReverseProxy
@@ -514,9 +514,9 @@ func requireRecovered(t *testing.T, r Result, name string) FaultResult {
 		}
 		return strconv.FormatFloat(*v, 'f', 3, 64)
 	}
-	t.Logf("%s (%s, ClickHouse %s): fault %.3f-%.3fs; recovery %ss = max(first ack %ss, backlog at baseline %ss, earlier sentinels visible %ss); "+
+	t.Logf("%s (%s, TrajectDB %s): fault %.3f-%.3fs; recovery %ss = max(first ack %ss, backlog at baseline %ss, earlier sentinels visible %ss); "+
 		"backlog max %d rows, slope %.1f rows/s; requests during fault %+v; acknowledged-missing %d; visible duplicates %d; ambiguous persisted %d; read-visible upper p99 %.0f ms",
-		name, r.Config.Environment, r.Provenance.ClickHouse.Version, f.StartS, f.EndS, opt(f.RecoverySeconds), opt(f.FirstAckAfterEndS), opt(f.BacklogDrainedAfterEnd), opt(f.EarlierVisibleAfterEndS),
+		name, r.Config.Environment, r.Provenance.TrajectDB.Version, f.StartS, f.EndS, opt(f.RecoverySeconds), opt(f.FirstAckAfterEndS), opt(f.BacklogDrainedAfterEnd), opt(f.EarlierVisibleAfterEndS),
 		r.Backlog.MaxBufferedRows, r.Backlog.SlopeRowsPerSecond, f.RequestsScheduledDuring, rec.AcknowledgedMissing, rec.VisibleDuplicates, rec.AmbiguousPersisted, r.Lag.FromScheduled.P99)
 	return f
 }
@@ -530,9 +530,9 @@ func TestRecoveryFromACollectorRestartLosesNoAcknowledgedSpan(t *testing.T) {
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
 	// This case also asserts a finite crash-loss bound, so opt into a budget.
-	collector := newRestartableCollector(t, chwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{IngestBudgetMiB: 16})
+	collector := newRestartableCollector(t, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{IngestBudgetMiB: 16})
 	c := recoveryConfig(collector)
-	c.ClickHouseURL = ch.URL
+	c.TrajectDBURL = ch.URL
 	store.cfg = c
 	var telemetry bytes.Buffer
 	r, err := Run(context.Background(), c, Options{ResourceWriter: &telemetry, Faults: []Fault{{Name: "collector-restart", At: 1500 * time.Millisecond, Duration: 800 * time.Millisecond,
@@ -582,9 +582,9 @@ func TestRecoveryNeedsAnObservedBacklogDrain(t *testing.T) {
 	store := &mockStorage{}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
-	collector := newRestartableCollector(t, chwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{})
+	collector := newRestartableCollector(t, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{})
 	c := recoveryConfig(collector)
-	c.ClickHouseURL, c.CollectorHealthURL = ch.URL, ""
+	c.TrajectDBURL, c.CollectorHealthURL = ch.URL, ""
 	store.cfg = c
 	r, err := Run(context.Background(), c, Options{Faults: []Fault{{Name: "collector-restart", At: 1500 * time.Millisecond, Duration: 800 * time.Millisecond,
 		Inject: func(context.Context) error { return collector.stop() }, Restore: func(context.Context) error { return collector.start() }}}})
@@ -600,26 +600,26 @@ func TestRecoveryNeedsAnObservedBacklogDrain(t *testing.T) {
 	}
 }
 
-// M2: ClickHouse is paused (every writer request held) for 1.5 s while the
+// M2: TrajectDB is paused (every writer request held) for 1.5 s while the
 // collector runs with a small byte budget. Row leases build up, and the
 // collector refuses with a retry hint instead of dropping, the held inserts
 // complete on resume, the backlog drains and no acknowledged span is lost.
-func TestRecoveryFromAClickHousePauseLosesNoAcknowledgedSpan(t *testing.T) {
+func TestRecoveryFromATrajectDBPauseLosesNoAcknowledgedSpan(t *testing.T) {
 	store := &mockStorage{}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
 	front := newPauseProxy(t, ch.URL)
 	defer front.Close()
 	proxy := front.Config.Handler.(*pauseProxy)
-	collector := newRestartableCollector(t, chwriter.Config{URL: front.URL, Table: "spans", Database: "default"}, server.Config{IngestBudgetMiB: 2, IngestMaxWait: time.Millisecond, InsertConcurrency: 1})
+	collector := newRestartableCollector(t, tdbwriter.Config{URL: front.URL, Table: "spans", Database: "default"}, server.Config{IngestBudgetMiB: 2, IngestMaxWait: time.Millisecond, InsertConcurrency: 1})
 	c := recoveryConfig(collector)
-	c.ClickHouseURL = ch.URL
+	c.TrajectDBURL = ch.URL
 	store.cfg = c
-	r, err := Run(context.Background(), c, Options{Faults: []Fault{{Name: "clickhouse-pause", At: time.Second, Duration: 1500 * time.Millisecond, Inject: proxy.pause, Restore: proxy.resume}}})
+	r, err := Run(context.Background(), c, Options{Faults: []Fault{{Name: "trajectdb-pause", At: time.Second, Duration: 1500 * time.Millisecond, Inject: proxy.pause, Restore: proxy.resume}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := requireRecovered(t, r, "clickhouse-pause")
+	f := requireRecovered(t, r, "trajectdb-pause")
 	if proxy.held.Load() == 0 {
 		t.Fatal("no writer request was held by the pause")
 	}

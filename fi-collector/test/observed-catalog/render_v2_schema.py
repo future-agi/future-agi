@@ -1,8 +1,8 @@
-"""Render every v2 ClickHouse schema file into statements for the integration job.
+"""Render every v2 TrajectDB schema file into statements for the integration job.
 
 Stdlib only, like render_schema.py. Statements are split by the application's
 own apply_schema_rewriter.split_statements, unrewritten (the integration
-ClickHouse is a single node). Output: {"files": {"<file>.sql": [statement, ...]}}.
+TrajectDB is a single node). Output: {"files": {"<file>.sql": [statement, ...]}}.
 Usage: python3 render_v2_schema.py OUTPUT.json
 """
 
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-v2 = root / "futureagi/tracer/services/clickhouse/v2"
+v2 = root / "futureagi/tracer/services/trajectdb/v2"
 spec = importlib.util.spec_from_file_location(
     "schema_rewriter", v2 / "apply_schema_rewriter.py"
 )

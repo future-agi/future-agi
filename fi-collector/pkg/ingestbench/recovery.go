@@ -10,9 +10,9 @@ import (
 )
 
 // Recovery measurement. A fault is a disruption of the system under test during
-// the load: a collector restart or crash, or a ClickHouse pause. The TOOL never
+// the load: a collector restart or crash, or a TrajectDB pause. The TOOL never
 // performs one on infrastructure: a test harness that owns its collector or a
-// proxy in front of ClickHouse injects it through Options.Faults, and an
+// proxy in front of TrajectDB injects it through Options.Faults, and an
 // operator who stops something on an isolated stack declares the window with
 // --declare-fault (the tool records it as declared, not observed). Either way
 // the same exact-ID verification decides what was lost, and the recovery
@@ -217,7 +217,7 @@ type RecoveryResult struct {
 	LossWithinBound *bool  `json:"acknowledged_loss_within_bound,omitempty"`
 	// DeadLetteredRows: rows the collector's writer gave up on and wrote to its
 	// dead-letter file during the run (from /healthz, when sampled). Such rows
-	// are acknowledged and missing from ClickHouse until an operator replays
+	// are acknowledged and missing from TrajectDB until an operator replays
 	// them.
 	DeadLetteredRows *uint64 `json:"collector_rows_dead_lettered,omitempty"`
 	Complete         bool    `json:"verification_complete"`

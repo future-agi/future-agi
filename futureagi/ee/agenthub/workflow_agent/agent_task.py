@@ -1,4 +1,6 @@
 import json
+import time
+import uuid
 import traceback
 
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
@@ -6,7 +8,83 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.functions import camel_or_snake_to_normal
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.params import identifier
+
+
+class _WorkflowVectorStore:
+    """TrajectDB adapter for workflow key/value collections."""
+
+    def __init__(self):
+        self.client = get_trajectdb_client("app")
+        self._version = 0
+
+    def create_table(self, table_name: str):
+        table_name = identifier(table_name)
+        self.client.command(
+            f"CREATE TABLE IF NOT EXISTS {table_name} ("
+            "id String, embedding Nullable(Vector(384)), metadata_json String DEFAULT '{}', "
+            "_version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) "
+            "ENGINE = ReplacingMergeTree(_version) ORDER BY id "
+            "SETTINGS allow_experimental_replacing_merge_with_cleanup = 1"
+        )
+
+    def _next_version(self):
+        self._version = max(time.time_ns(), self._version + 1)
+        return self._version
+
+    def _decode(self, result):
+        return [dict(zip(result.columns, row, strict=True)) for row in result.rows]
+
+    @staticmethod
+    def _meta(row):
+        try:
+            value = json.loads(row.get("metadata_json") or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    def _matching(self, table_name, filters):
+        clauses = ["is_deleted = 0"]
+        params = {}
+        for i, (key, value) in enumerate(filters.items()):
+            clauses.append(f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}")
+            params[f"key{i}"] = key
+            params[f"value{i}"] = str(value)
+        result = self.client.query(
+            f"SELECT id, embedding, metadata_json, _version, is_deleted FROM {identifier(table_name)} WHERE {' AND '.join(clauses)}",
+            params,
+        )
+        return self._decode(result)
+
+    def upsert_vector(self, table_name, eval_id, vector, metadata, unique_keys, **_):
+        old = self._matching(table_name, {key: metadata[key] for key in unique_keys if key in metadata})
+        if old:
+            self.client.insert_rows(table_name, [{**row, "embedding": None, "_version": self._next_version(), "is_deleted": 1} for row in old])
+        self.client.insert_rows(table_name, [{
+            "id": str(uuid.uuid4()), "embedding": [float(v) for v in vector],
+            "metadata_json": json.dumps(dict(metadata), ensure_ascii=False, separators=(",", ":")),
+            "_version": self._next_version(), "is_deleted": 0,
+        }])
+
+    def vector_similarity_search(self, table_name, query_vector, filter_by=None, top_k=5, **_):
+        filters = filter_by or {}
+        clauses = ["is_deleted = 0", "embedding IS NOT NULL"]
+        params = {"query_vector": [float(v) for v in query_vector], "limit": int(top_k)}
+        for i, (key, value) in enumerate(filters.items()):
+            clauses.append(f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}")
+            params[f"key{i}"] = key
+            params[f"value{i}"] = str(value)
+        result = self.client.query(
+            f"SELECT id, embedding, metadata_json, cosineDistance(embedding, {{query_vector:Array(Float32)}}) AS distance FROM {identifier(table_name)} WHERE {' AND '.join(clauses)} ORDER BY distance LIMIT {{limit:UInt32}}",
+            params,
+        )
+        return [(str(row[0]), row[1] or [], self._meta({"metadata_json": row[2]}), float(row[3])) for row in result.rows]
+
+    def execute_read(self, sql, params=None):
+        return self.client.query(sql, params).rows
+
+
 from .prompts import (
     EXPLANATION_PROMPT,
     EXTRACTING_VALUE_FROM_CHAT_PROMPT,
@@ -43,7 +121,7 @@ class AgentTask:
         self.key_table_name = key_table_name
         self.value_table_name = value_table_name
         self.model = get_embedding_model()
-        db = ClickHouseVectorDB()
+        db = _WorkflowVectorStore()
         db.create_table(self.key_table_name)
         db.create_table(self.value_table_name)
         self.db_connector = db
@@ -255,6 +333,7 @@ class AgentTask:
             if not existing_value:
                 self.db_connector.upsert_vector(
                     self.value_table_name,
+                    "",
                     encoded_new_value,
                     {"value": new_value[0], "key": key, "type": "value"},
                     ["key", "value"],
@@ -340,6 +419,7 @@ class AgentTask:
             if len(similar_values) == 0 or similar_values[0][3] > 0.2:
                 self.db_connector.upsert_vector(
                     self.value_table_name,
+                    "",
                     encoded_value,
                     {"value": value, "key": key, "type": "value"},
                     unique_keys=["key", "value"],
@@ -370,6 +450,7 @@ class AgentTask:
             self.upsert_values(key, values)
             self.db_connector.upsert_vector(
                 self.key_table_name,
+                "",
                 encoded_explanation,
                 {"key": key, "explanation": explanation, "type": "key"},
                 unique_keys=["key"],

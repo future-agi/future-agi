@@ -17,7 +17,7 @@ import tempfile
 
 import pytest
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
@@ -553,9 +553,9 @@ class TestSearchAndDelete:
 def _soft_delete_manager(mocker, table_exists=True):
     """A bare ``EmbeddingManager`` whose ClickHouse client is a mock."""
     manager = object.__new__(EmbeddingManager)
-    db = object.__new__(ClickHouseVectorDB)
+    db = object.__new__(TrajectDBVectorDB)
     db.client = mocker.MagicMock()
-    db.client.execute.side_effect = lambda sql, *a, **k: (
+    db.execute_read.side_effect = lambda sql, *a, **k: (
         [(1 if table_exists else 0,)] if sql.startswith("EXISTS TABLE") else []
     )
     manager.db_client = db
@@ -570,25 +570,15 @@ class TestSoftDeleteFileChunks:
 
         manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
 
-        statements = [call.args[0] for call in client.execute.call_args_list]
-        mutations = [s for s in statements if s.startswith("ALTER TABLE")]
-        assert len(mutations) == 1
-        sql = mutations[0]
-        assert sql.startswith(f"ALTER TABLE {KB_TABLE_NAME} UPDATE deleted = 1 WHERE ")
-        assert "eval_id = 'kb-1'" in sql
-        assert "metadata.value[indexOf(metadata.key, 'file_id')] = 'file-1'" in sql
-        assert (
-            "metadata.value[indexOf(metadata.key, 'organization_id')] = 'org-1'" in sql
-        )
-        for statement in statements:
-            assert "DELETE" not in statement.replace("deleted", "")
+        db = manager.db_client
+        db.mark_file_chunks_deleted.assert_called_once_with(KB_TABLE_NAME, "kb-1", "file-1", "org-1")
 
     def test_missing_table_is_a_noop_success(self, mocker):
         manager, client = _soft_delete_manager(mocker, table_exists=False)
 
         manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
 
-        statements = [call.args[0] for call in client.execute.call_args_list]
+        statements = [call.args[0] for call in client.execute_read.call_args_list]
         assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
 
     def test_missing_table_does_not_fail_removal(self, mocker):
@@ -638,22 +628,19 @@ class TestRemoveDatasetChunks:
 
         indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
 
-        exists, sql = [call.args[0] for call in client.execute.call_args_list]
-        assert exists == f"EXISTS TABLE {KB_TABLE_NAME}"
-        assert sql.startswith(f"ALTER TABLE {KB_TABLE_NAME} UPDATE deleted = 1 WHERE ")
-        assert "eval_id = 'kb-1'" in sql
-        for key, value in (
-            (KB_SOURCE_DATASET_KEY, "ds-1"),
-            ("organization_id", "org-1"),
-        ):
-            assert f"metadata.value[indexOf(metadata.key, '{key}')] = '{value}'" in sql
+        assert client.execute_read.call_args_list[0].args[0] == f"EXISTS TABLE {KB_TABLE_NAME}"
+        manager.db_client.mark_deleted_by_metadata.assert_called_once_with(
+            KB_TABLE_NAME,
+            {KB_SOURCE_DATASET_KEY: "ds-1", "organization_id": "org-1"},
+            eval_id="kb-1",
+        )
 
     def test_missing_table_is_a_noop(self, mocker):
         indexer, client = self._indexer(mocker, table_exists=False)
 
         indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
 
-        statements = [call.args[0] for call in client.execute.call_args_list]
+        statements = [call.args[0] for call in client.execute_read.call_args_list]
         assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
 
     @pytest.mark.parametrize(
@@ -665,4 +652,4 @@ class TestRemoveDatasetChunks:
         with pytest.raises(ValueError, match="are required"):
             indexer.remove_dataset_chunks_from_kb(*ids)
 
-        client.execute.assert_not_called()
+        client.execute_read.assert_not_called()

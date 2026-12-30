@@ -36,6 +36,13 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
     require_full_content,
 )
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import (
+    ERROR_EMBEDDINGS_TABLE,
+    ensure_error_embeddings_table,
+    read_rows,
+    write_error_embeddings,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -1550,23 +1557,20 @@ class TraceErrorAnalysisDB:
                         exc_info=True,
                     )
                 return None
-            from agentic_eval.core.embeddings.embedding_manager import (
-                EmbeddingManager,
-                model_manager,
-            )
+            from agentic_eval.core.embeddings.embedding_manager import model_manager
 
             clusterer = ErrorEmbeddingClusterer()
             text_embed = model_manager.text_model
-            em = EmbeddingManager()
+            client = get_trajectdb_client()
+            ensure_error_embeddings_table(client)
 
-            vectors = []
-            metadata_list = []
+            rows = []
 
             for detail in error_details:
                 try:
                     # Check if already embedded
                     if self._embedding_exists_for_detail(
-                        detail.id, clusterer.table_name, project_id=analysis.project_id
+                        detail.id, project_id=analysis.project_id
                     ):
                         logger.debug(
                             f"Embedding already exists for error detail {detail.id}"
@@ -1583,21 +1587,18 @@ class TraceErrorAnalysisDB:
                     if not embedding:
                         continue
 
-                    # Prepare metadata
-                    metadata = {
-                        "error_detail_pk": str(detail.id),
-                        "error_id": detail.error_id or "",
-                        "trace_id": str(analysis.trace_id),
-                        "project_id": str(analysis.project_id),
-                        "category": detail.category or "Uncategorized",
-                        "family": clusterer._normalize_category_family(detail.category),
-                        "input_type": "text",
-                        "embedded_at": datetime.now().isoformat(),
-                        "clustered": "false",  # Track if assigned to cluster yet
-                    }
-
-                    vectors.append(embedding)
-                    metadata_list.append(metadata)
+                    rows.append(
+                        {
+                            "error_detail_pk": detail.id,
+                            "error_id": detail.error_id,
+                            "trace_id": analysis.trace_id,
+                            "category": detail.category or "Uncategorized",
+                            "family": clusterer._normalize_category_family(
+                                detail.category
+                            ),
+                            "vector": embedding,
+                        }
+                    )
 
                 except Exception as e:
                     logger.error(
@@ -1606,22 +1607,16 @@ class TraceErrorAnalysisDB:
                     continue
 
             # Bulk insert embeddings
-            if vectors and metadata_list:
-                try:
-                    em.db_client.bulk_upsert_vectors(
-                        table_name=clusterer.table_name,
-                        eval_id=str(analysis.project_id),
-                        vectors=vectors,
-                        metadata_list=metadata_list,
-                        unique_keys=["error_detail_pk"],
-                    )
-                    logger.info(
-                        f"Ingested {len(vectors)} embeddings for trace {trace_id}"
-                    )
-                finally:
-                    em.close()
+            if rows:
+                write_error_embeddings(
+                    client,
+                    organization_id=analysis.project.organization_id,
+                    project_id=analysis.project_id,
+                    rows=rows,
+                )
+                logger.info(f"Ingested {len(rows)} embeddings for trace {trace_id}")
 
-            return len(vectors)
+            return len(rows)
 
         except Exception as e:
             logger.exception(
@@ -1630,38 +1625,29 @@ class TraceErrorAnalysisDB:
             return 0
 
     def _embedding_exists_for_detail(
-        self, error_detail_id: str, table_name: str, *, project_id: Any
+        self, error_detail_id: str, *, project_id: Any
     ) -> bool:
         """Check if embedding already exists for an error detail.
 
-        The embeddings are stored under ``eval_id = project_id``, the first
-        column of the table's sorting key. Without it the check scans every
-        project's embeddings."""
+        ``(project_id, error_detail_pk)`` is the table's sorting key. Without
+        the project the check scans every project's embeddings."""
         try:
-            from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-            db = ClickHouseVectorDB()
-            try:
-                # Correctly check if error_detail_pk = detail_id in the metadata
-                query = f"""
-                    SELECT 1
-                    FROM {table_name}
-                    WHERE eval_id = %(project_id)s
-                    AND deleted = 0
-                    AND metadata.value[indexOf(metadata.key, 'error_detail_pk')] = %(detail_id)s
-                    LIMIT 1
-                """
-                result = db.execute_read(
-                    query,
-                    {
-                        "project_id": str(project_id),
-                        "detail_id": str(error_detail_id),
-                    },
-                    max_result_rows=1,
-                )
-                return len(result) > 0
-            finally:
-                db.close()
+            rows = read_rows(
+                get_trajectdb_client(),
+                f"""
+                SELECT 1
+                FROM {ERROR_EMBEDDINGS_TABLE}
+                WHERE project_id = {{project_id:String}}
+                AND error_detail_pk = {{detail_id:String}}
+                AND is_deleted = 0
+                LIMIT 1
+                """,
+                {
+                    "project_id": str(project_id),
+                    "detail_id": str(error_detail_id),
+                },
+            )
+            return len(rows) > 0
         except Exception as e:
             logger.warning(f"Error checking embedding existence: {str(e)}")
             return False

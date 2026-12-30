@@ -17,10 +17,11 @@ from tracer.services.derived_metrics.formula import FormulaError
 from tracer.services.derived_metrics.typed_fields import (
     COMPARISONS,
     REDUCERS,
-    comparison_sql,
+    comparison,
     compile_conditions,
+    input_type,
     reduced_type,
-    span_value_sql,
+    span_value,
     validate_descriptor,
 )
 from tracer.services.derived_metrics.unit_reads import field_recipe
@@ -164,17 +165,11 @@ def normalize_spec(data):
             )
         if item["source"] == "span":
             # Exercise the SAME extraction/type checks the refresh compiler uses.
-            from tracer.services.derived_metrics.queries import SPAN_MEASURE_SQL
+            from tracer.services.derived_metrics.queries import SPAN_MEASURES
 
-            span_value_sql(item, {}, SPAN_MEASURE_SQL)
+            span_value(item, SPAN_MEASURES)
         if item.get("condition_stage") == "observation":
-            comparison_sql(
-                "value",
-                item.get("value_type", "number"),
-                item["condition"],
-                {},
-                prefix="check",
-            )
+            comparison(input_type(item), item["condition"])
     if spec.get("conditions"):
         compile_conditions(spec["conditions"], inputs)
     elif kind in {"share", "count"}:

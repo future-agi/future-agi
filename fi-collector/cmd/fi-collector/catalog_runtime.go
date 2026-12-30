@@ -9,7 +9,7 @@ import (
 )
 
 // runObservedReplay drains the spool with replay (Writer.Replay for Kafka,
-// Writer.ReplayMerged for the direct ClickHouse sink) until ctx ends.
+// Writer.ReplayMerged for the direct TrajectDB sink) until ctx ends.
 func runObservedReplay(ctx context.Context, replay func(context.Context, observedcatalog.Publisher) (int, error), publisher observedcatalog.Publisher, interval time.Duration, log *slog.Logger) {
 	timer := time.NewTicker(interval)
 	defer timer.Stop()

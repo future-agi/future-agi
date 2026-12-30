@@ -2,7 +2,7 @@
 import pandas as pd
 from pydantic import BaseModel
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
 from typing import Any, Optional
 
@@ -85,25 +85,25 @@ def main() -> None:
     Main function to demonstrate the usage of DataClusterer.
 
     This function:
-    1. Fetches data from a ClickHouse database.
+    1. Fetches data from TrajectDB.
     2. Creates a DataFrame from the fetched data.
     3. Initializes a DataClusterer and performs clustering on the data.
     4. Prints information about the resulting clusters.
     """
-    db = ClickHouseVectorDB()
-    query = '''
-        SELECT id, vector, `metadata.key`, `metadata.value`
-        FROM `default`.events_embedding
-        WHERE deleted = 0
-        AND NOT has(`metadata.key`, 'node_id')
-    '''
-    results = db.fetch_vectors_by_query(query=query)
-
-    # Create a DataFrame from the results
+    db = TrajectDBVectorDB()
+    rows = db.execute_read(
+        "SELECT id, embedding, metadata_json FROM events_embedding WHERE is_deleted = 0"
+    )
     data = []
-    for id, vector, metadata in results:
-        row = {'id': id, 'vector': vector}
-        row.update(metadata)
+    import json
+    for row_id, vector, metadata_json in rows:
+        try:
+            metadata = json.loads(metadata_json or "{}")
+        except (TypeError, ValueError):
+            metadata = {}
+        row = {"id": row_id, "vector": vector or []}
+        if isinstance(metadata, dict):
+            row.update(metadata)
         data.append(row)
 
     df = pd.DataFrame(data)

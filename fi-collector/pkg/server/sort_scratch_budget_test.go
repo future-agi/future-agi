@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -56,7 +56,7 @@ func TestCatalogSortScratchCoversActualMergeAllocations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, _, err := chexp.ConvertWithIdentities(context.Background(), td, nil)
+			rows, _, err := trajectdbexporter.ConvertWithIdentities(context.Background(), td, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

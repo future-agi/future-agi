@@ -19,7 +19,7 @@ import (
 // and the derived value is exactly what that already-stored string holds.
 //
 // Must match derive_metadata_scalars in
-// futureagi/tracer/services/clickhouse/v2/adapter.py.
+// futureagi/tracer/services/trajectdb/v2/adapter.py.
 const (
 	metadataAttribute      = "metadata"
 	metadataDerivedPrefix  = "metadata."

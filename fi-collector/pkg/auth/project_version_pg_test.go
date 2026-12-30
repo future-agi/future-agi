@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	tdbexp "github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -454,7 +454,7 @@ func TestPostgresStampedProjectVersionReachesSpanAndTraceRows(t *testing.T) {
 		t.Fatalf("observe project got %d version rows", n)
 	}
 
-	rows, batch, err := chexp.ConvertWithIdentities(ctx, td, nil)
+	rows, batch, err := tdbexp.ConvertWithIdentities(ctx, td, nil)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("convert: rows=%d err=%v", len(rows), err)
 	}

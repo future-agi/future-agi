@@ -1,161 +1,207 @@
-"""Frozen committed sketches plus typed, removable conversation contributions.
+"""The frozen rows of one run: typed units, copied sketches and their rollups.
 
-Initial buckets are copied from the exact KPI manifest, including its folded
-cohorts and opaque states. Erasure discards ALL frozen states before rebuilding
-from surviving typed units; sketches are not subtractable. No telemetry or live
-manifest is consulted on that path. Native row/memory/time limits still throw.
+A saved snapshot of a distinct count or a percentile copies the KPI's own bucket
+states, with their folded cohorts, so both show the same estimate. A sketch
+cannot be subtracted from: erasure deletes every frozen state and rebuilds them
+from the surviving units. Neither path reads telemetry or a live manifest.
+
+``derived_metric_snapshot_units`` is only ever deleted from. It repeated the
+units of ``derived_metric_inputs`` in bucket order; here one ordered read of the
+inputs serves the rebuild, and no second private copy has to be erased.
 """
 
-from tracer.services.derived_metrics.buckets import live_parts_select
-from tracer.services.derived_metrics.formula import compile_formula
-from tracer.services.derived_metrics.frozen_relations import (
-    FrozenRelationOverflow,
-    FrozenRelations,
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from functools import partial
+from typing import Any
+
+from tracer.services.derived_metrics.bounded_reads import (
+    READ_PAGE_ROWS,
+    committed_pages,
+    keyset_after,
 )
-from tracer.services.derived_metrics.parts import stratum_parts_select
+from tracer.services.derived_metrics.buckets import (
+    KEYS,
+    SKETCH_KINDS,
+    STATS,
+    combine_definition,
+    definition_parts,
+    fold_parts,
+    merge_buckets,
+)
+from tracer.services.derived_metrics.key_slices import paged_slices, range_clause
+from tracer.services.derived_metrics.parts import (
+    LEGACY_SCOPE,
+    combine_parts,
+    merge_parts,
+    stratum_parts,
+)
 from tracer.services.derived_metrics.queries import (
-    QUERY_SETTINGS,
     SCOPE_SQL,
-    rollup_group_sql,
+    Scope,
+    definition_formula,
 )
-from tracer.services.derived_metrics.unit_reads import field_recipe
-
-BUCKET_TABLE = "derived_metric_snapshot_buckets"
-UNIT_TABLE = "derived_metric_snapshot_units"
-UNIT_COLUMNS = (
-    "org_id",
-    "workspace_id",
-    "project_id",
-    "snapshot_id",
-    "unit_id",
-    "session_id",
-    "user_id",
-    "cohort",
-    "unit_start",
-    "bucket_start",
-    "status",
-    "value_bool",
-    "value_number",
-    "value_text",
-    "input_number",
-    "probability",
-    "invalid_probability",
-    "sampling_scope",
-    "sampling_stratum",
-    "sampling_design",
-    "population_size",
-)
-BUCKET_COLUMNS = (
-    "bucket_start",
-    "group_key",
-    "scope_key",
-    "stratum_key",
-    "unit_count",
-    "valid_count",
-    "missing_count",
-    "invalid_count",
-    "known_sampled",
-    "nonempty_scope_count",
-    "scope_min",
-    "scope_max",
-    "uniq_state",
-    "quantile_state",
-)
-INPUT_COLUMNS = (
-    "org_id",
-    "workspace_id",
-    "project_id",
-    "snapshot_id",
-    "unit_id",
-    "session_id",
-    "user_id",
-    "cohort",
-    "day",
-    "input_values",
-    "probability",
-    "invalid_probability",
-    "source_rows",
-    "sampling_scope",
-    "sampling_stratum",
-    "sampling_design",
-    "population_size",
-    "unit_start",
-    "bucket_start",
-    "status",
-    "value_bool",
-    "value_number",
-    "value_text",
+from tracer.services.derived_metrics.storage import (
+    FIELD_VALUES,
+    SNAPSHOT_BUCKETS,
+    SNAPSHOT_INPUTS,
+    SNAPSHOT_UNITS,
 )
 
+BUCKET_TABLE = SNAPSHOT_BUCKETS.name
+UNIT_TABLE = SNAPSHOT_UNITS.name
+NAMESPACE_SQL = f"{SCOPE_SQL} AND snapshot_id = %(snapshot_id)s"
+# Rows of one frozen insert, so one submission receipt covers a useful amount.
+FROZEN_WRITE_ROWS = 5000
+_CELL = ("group_key", "scope_key", "stratum_key")
+# The frozen column a grouped rollup is read by. These groups can be as many as
+# the units, so they stream in group order instead of being held.
+_GROUP_COLUMNS = {"session": "session_id", "user": "user_id"}
+# Parts are merged once this many have gathered beyond the last merge.
+_MERGE_PARTS = 10_000
 
-class _BoundedStore:
-    """Scratch statements retain the snapshot lane's read/group/result limits."""
+Row = dict[str, Any]
 
-    def __init__(self, store):
-        self.client = store.client
 
-    def execute(self, sql, params=None):
-        return self.client.execute(
-            sql,
-            params or {},
-            settings={
-                **QUERY_SETTINGS,
-                # FrozenRelations + live_parts_select use ClickHouse 25 analyzer
-                # CTE scoping (matching WRITE_SETTINGS on the live writer path).
-                "enable_analyzer": 1,
-                "log_queries": 0,
-                "use_query_cache": 0,
-            },
+def is_sketch(definition) -> bool:
+    return definition.kind in SKETCH_KINDS
+
+
+def scope_for(run) -> Scope:
+    metric = run.definition.metric
+    return Scope(metric.organization_id, metric.workspace_id, metric.project_id)
+
+
+def namespace(run) -> dict[str, str]:
+    return {**scope_for(run).parameters(), "snapshot_id": str(run.snapshot_id)}
+
+
+def frozen_pages(
+    store,
+    table,
+    run,
+    *,
+    keys: Sequence[str] = ("unit_id",),
+    where: str = "1",
+    params: dict[str, Any] | None = None,
+    page_rows: int = READ_PAGE_ROWS,
+) -> Iterator[list[Row]]:
+    """A run's frozen rows in the order of ``keys``, which must identify a row.
+
+    ``where`` is compiler-owned and names stored columns.
+    """
+    keys = tuple(keys)
+    bound = {**namespace(run), **(params or {})}
+
+    def read(after, bounds):
+        clause, cursor = range_clause(keys[0], bounds, "frozen_slice")
+        if after is not None:
+            later, position = keyset_after(
+                keys, tuple(after[key] for key in keys), "frozen_after"
+            )
+            clause, cursor = f"{clause} AND ({later})", {**cursor, **position}
+        return store.rows(
+            table,
+            f"SELECT {', '.join(table.physical_columns)} FROM {table.name} "
+            f"WHERE {NAMESPACE_SQL} AND ({where}) AND {clause} "
+            f"ORDER BY {', '.join(keys)} LIMIT {int(page_rows)}",
+            {**bound, **cursor},
         )
 
-
-def is_sketch(definition):
-    return definition.kind in {"unique_count", "percentile"}
-
-
-def bucket_insert(source):
-    columns = ", ".join(BUCKET_COLUMNS)
-    return (
-        f"INSERT INTO {BUCKET_TABLE} "
-        f"(org_id, workspace_id, project_id, snapshot_id, {columns}) "
-        f"SELECT %(org_id)s, %(workspace_id)s, %(project_id)s, %(snapshot_id)s, "
-        f"{columns} FROM ({source})"
+    yield from paged_slices(
+        read, keys[0], keys, page_rows=page_rows, kind=table.types[keys[0]]
     )
 
 
-def capture_units_select(run, start, end):
-    from tracer.services.derived_metrics.snapshots import scope_for
+def frozen_aggregate(store, table, run, select: str, tail: str = "") -> Iterator[tuple]:
+    """Rows of an aggregate over a run's frozen rows, one set per slice."""
+    for rows in store.sliced(
+        table,
+        f"SELECT {select} FROM {table.name} WHERE {NAMESPACE_SQL}",
+        namespace(run),
+        tail,
+    ):
+        yield from rows
 
-    columns = ", ".join(UNIT_COLUMNS)
-    return (
-        f"INSERT INTO {UNIT_TABLE} ({columns}) SELECT {columns} FROM "
-        "(SELECT *, input_values[%(value_alias)s] AS input_number FROM derived_metric_inputs "
-        f"WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s AND unit_start >= %(start)s AND unit_start < %(end)s)",
-        {
-            **scope_for(run).parameters(),
-            "snapshot_id": str(run.snapshot_id),
-            "value_alias": field_recipe(run.definition).value_alias,
-            "start": start,
-            "end": end,
+
+# -- capture -----------------------------------------------------------------
+
+
+def captured_units(store, run, manifest) -> Iterator[list[Row]]:
+    """Frozen inputs of the window's settled units, from the pinned manifest."""
+    scope = scope_for(run)
+    for page in committed_pages(
+        store,
+        FIELD_VALUES,
+        manifest,
+        org_id=scope.organization,
+        project_id=scope.project,
+        key_in={
+            "field_id": (run.definition.metric_id,),
+            "field_version": (run.definition.version,),
+            "level": (run.supported_grain,),
         },
-    )
+        where="row_deleted = 0 AND status != 'open' "
+        "AND workspace_id = %(capture_workspace)s "
+        "AND unit_start >= %(capture_start)s AND unit_start < %(capture_end)s",
+        params={
+            "capture_workspace": str(scope.workspace),
+            "capture_start": run.window_start,
+            "capture_end": run.window_end,
+        },
+        page_rows=FROZEN_WRITE_ROWS,
+    ):
+        yield [
+            {
+                **namespace(run),
+                "unit_id": row["unit_id"],
+                "session_id": row["session_id"],
+                "user_id": row["user_id"],
+                "cohort": row["group_key"],
+                "day": row["unit_start"].date(),
+                "unit_start": row["unit_start"],
+                "bucket_start": row["bucket_start"],
+                "input_values": row["inputs"],
+                "probability": row["sample_probability"],
+                "invalid_probability": row["invalid_probability"],
+                "source_rows": 1,
+                "sampling_scope": row["sampling_scope"],
+                "sampling_stratum": row["sampling_stratum"],
+                "sampling_design": row["sampling_design"],
+                "population_size": row["population_size"],
+                "status": row["status"],
+                "value_bool": row["value_bool"],
+                "value_number": row["value_number"],
+                "value_text": row["value_text"],
+            }
+            for row in page
+        ]
 
 
-def capture_buckets_select(run, manifest, start, end):
-    from tracer.services.derived_metrics.reads import bucket_select
-    from tracer.services.derived_metrics.snapshots import scope_for
+def _bucket_rows(run, parts) -> list[Row]:
+    return [
+        {**namespace(run), **{name: part[name] for name in (*KEYS, *STATS)}}
+        for part in parts
+    ]
 
-    sql, params = bucket_select(
+
+def captured_buckets(store, run, manifest) -> Iterator[list[Row]]:
+    """The KPI's own bucket states of the window, unchanged."""
+    from tracer.services.derived_metrics.reads import bucket_pages
+
+    for page in bucket_pages(
+        store,
         run.definition.metric,
         run.definition,
         manifest,
-        {"window_start": start, "window_end": end},
-    )
-    params.update(scope_for(run).parameters(), snapshot_id=str(run.snapshot_id))
-    return bucket_insert(sql), params
+        {"window_start": run.window_start, "window_end": run.window_end},
+    ):
+        yield _bucket_rows(run, page)
 
 
-def assert_complete_capture(store, run):
+def assert_complete_capture(store, run) -> None:
     """Do not save a KPI whose contributing units can no longer be erased.
 
     Retired anonymous parts are rejected upstream. A temporarily absent bucket
@@ -163,166 +209,181 @@ def assert_complete_capture(store, run):
     capturing an empty KPI that later turns nonempty on snapshot recomputation.
     """
     from tracer.models.derived_metric import MetricStateConflict
-    from tracer.services.derived_metrics.snapshots import scope_for
 
-    params = {**scope_for(run).parameters(), "snapshot_id": str(run.snapshot_id)}
-    where = f"{SCOPE_SQL} AND snapshot_id = %(snapshot_id)s"
-    for table, count in ((UNIT_TABLE, "count()"), (BUCKET_TABLE, "sum(unit_count)")):
-        mismatch = _BoundedStore(store).execute(
-            "SELECT count() FROM "
-            f"(SELECT bucket_start, count() AS units FROM derived_metric_inputs WHERE {where} GROUP BY bucket_start) u "
-            f"FULL OUTER JOIN (SELECT bucket_start, {count} AS units FROM {table} WHERE {where} GROUP BY bucket_start) b "
-            "ON u.bucket_start = b.bucket_start WHERE ifNull(u.units, 0) != ifNull(b.units, 0)",
-            params,
-        )[0][0]
-        if mismatch:
-            raise MetricStateConflict("snapshot sketch contributions are incomplete")
+    units, buckets = Counter(), Counter()
+    for table, count, found in (
+        (SNAPSHOT_INPUTS, "count()", units),
+        (SNAPSHOT_BUCKETS, "sum(unit_count)", buckets),
+    ):
+        for bucket, held in frozen_aggregate(
+            store,
+            table,
+            run,
+            f"toString(bucket_start) AS bucket, {count} AS units",
+            "GROUP BY bucket_start",
+        ):
+            found[bucket] += int(held)
+    if units != +buckets:
+        raise MetricStateConflict("snapshot sketch contributions are incomplete")
 
 
-def rebuild_buckets(store, run):
-    """Rebuild complete buckets through the live writer's bounded scratch store.
+def rebuild_buckets(store, run) -> None:
+    """Rebuild every frozen state from the units an erasure left.
 
-    Only bucket timestamps cross the wire (at most 8,640 in the 90-day window),
-    never identities or payloads. The frozen unit index prunes each bucket.
-    Capture the child once, then merge/fold checked, connection-owned relations;
-    no repeated field compiler hidden inside the top-50 ranking SQL. Scratch row,
-    byte and native execution budgets are the same as the live writer's.
-
-    The caller drains submissions and deletes ALL old states before each retry.
-    Interrupted rebuilds therefore cannot retain erased data or double-count.
+    The caller drains submissions and deletes ALL old states before each try, so
+    an interrupted rebuild can neither keep erased data nor count twice. Units
+    arrive in bucket order and a bucket is folded only once it is complete.
     """
-    from tracer.services.derived_metrics.snapshots import _write, scope_for
+    from tracer.services.derived_metrics.snapshots import _write
 
-    params = {
-        **scope_for(run).parameters(),
-        "snapshot_id": str(run.snapshot_id),
-        "start": run.window_start,
-        "end": run.window_end,
+    def write(rows):
+        for first in range(0, len(rows), FROZEN_WRITE_ROWS):
+            batch = rows[first : first + FROZEN_WRITE_ROWS]
+            _write(store, run, partial(store.insert_logical, SNAPSHOT_BUCKETS, batch))
+
+    held: list[Row] = []
+    done: list[Row] = []
+    for page in frozen_pages(
+        store, SNAPSHOT_INPUTS, run, keys=("bucket_start", "unit_id")
+    ):
+        held = merge_buckets(
+            [
+                *held,
+                *definition_parts(
+                    run.definition, page, rollup="cohort", bucketed=True
+                ),
+            ]
+        )
+        current = page[-1]["bucket_start"]
+        done.extend(
+            _bucket_rows(
+                run, fold_parts(part for part in held if part["bucket_start"] != current)
+            )
+        )
+        held = [part for part in held if part["bucket_start"] == current]
+        if len(done) >= FROZEN_WRITE_ROWS:
+            write(done)
+            done = []
+    done.extend(_bucket_rows(run, fold_parts(held)))
+    write(done)
+
+
+# -- rollups -----------------------------------------------------------------
+
+
+def window_scope(store, run) -> tuple[str, bool]:
+    """The run's one sampling scope or ``""``, and whether it has several."""
+    scopes = {
+        str(scope)
+        for ends in frozen_aggregate(
+            store,
+            SNAPSHOT_INPUTS,
+            run,
+            "minIf(sampling_scope, sampling_scope != ''), "
+            "maxIf(sampling_scope, sampling_scope != '')",
+        )
+        for scope in ends
+        if scope
     }
-    bounded = _BoundedStore(store)
-    starts = bounded.execute(
-        f"SELECT arraySort(groupUniqArray(bucket_start)) FROM {UNIT_TABLE} "
-        f"WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s "
-        "AND bucket_start >= %(start)s AND bucket_start < %(end)s",
-        params,
-    )[0][0]
-    recipe = field_recipe(run.definition)
-    params.update(recipe.formula.parameters if recipe.formula else {})
-    params["value_alias"] = recipe.value_alias
-    from clickhouse_driver.errors import ServerException
-
-    # Amortize scratch setup across at most one day's worth of complete buckets.
-    # A wide batch is split, never truncated or retried with larger budgets.
-    pending = [starts[i : i + 96] for i in range(0, len(starts), 96)][::-1]
-    while pending:
-        buckets = pending.pop()
-        params["buckets"] = tuple(buckets)
-        retry = False
-        # Percentile completeness uses the original numeric input, even when an
-        # invalid probability masks the display value. One required input suffices;
-        # there is no second copy of every input map in the bucket-indexed store.
-        source = f"""SELECT unit_id, '' AS session_id, '' AS user_id,
-            cohort AS group_key, unit_start, bucket_start,
-            map(%(value_alias)s, input_number) AS inputs,
-            probability AS sample_probability, invalid_probability, sampling_scope,
-            sampling_stratum, sampling_design, population_size,
-            status, value_bool, value_number, value_text, toUInt8(0) AS is_deleted
-            FROM {UNIT_TABLE} WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s
-            AND bucket_start IN %(buckets)s ORDER BY bucket_start, unit_id"""
-        with FrozenRelations(
-            bounded,
-            org_id=run.definition.metric.organization_id,
-            project_id=run.definition.metric.project_id,
-            attempt_id=run.attempt_id,
-            source=[str(run.snapshot_id), [start.isoformat() for start in buckets]],
-        ) as relations:
-            try:
-                child = relations.materialize(
-                    live_parts_select(run.definition, source), params, role="child"
-                )
-                relations.materialize(
-                    f"SELECT * FROM ({relations.select(child, role='child')}) WHERE 0",
-                    {},
-                    role="retired",
-                )
-                folded = relations.finish(expected_children=1)
-            except (FrozenRelationOverflow, ServerException) as exc:
-                overflow = isinstance(exc, FrozenRelationOverflow) or (
-                    isinstance(exc, ServerException)
-                    and (
-                        exc.code in {158, 159, 241, 396}
-                        or (
-                            exc.code == 395
-                            and "metric_frozen_relation_budget" in exc.message
-                        )
-                    )
-                )
-                if not overflow or len(buckets) == 1:
-                    raise
-                retry = True
-            if not retry:
-                # Outside the split handler: an ambiguous persisted INSERT must
-                # drain and purge on retry, never replay a successful prefix.
-                _write(
-                    store,
-                    run,
-                    bucket_insert(relations.select(folded, role="complete-folded")),
-                    params,
-                )
-        if retry:
-            mid = len(buckets) // 2
-            pending.extend([buckets[mid:], buckets[:mid]])
+    return (scopes.pop(), False) if len(scopes) == 1 else ("", bool(scopes))
 
 
-def rollup_source(rollup):
-    """Use copied KPI buckets for overall/cohort/day; units for identity rollups."""
-    if rollup in {"overall", "cohort", "day"}:
-        group = (
-            "toString(toDate(bucket_start, 'UTC'))" if rollup == "day" else "group_key"
+def reject_scoped(units: list[Row]) -> list[Row]:
+    """The units of a window that mixes sampling scopes: no scoped one counts."""
+    return [
+        {**unit, "invalid_probability": 1} if unit["sampling_scope"] else unit
+        for unit in units
+    ]
+
+
+class FrozenRollups:
+    """Result rows of a run's frozen units, one bounded page of groups at a time.
+
+    A raw run and a snapshot use the same estimator. They differ in the window's
+    scope guard: a raw run has no scope key in its parts, a snapshot keeps it,
+    as the live buckets do.
+    """
+
+    def __init__(self, store, run):
+        self.store, self.run, self.definition = store, run, run.definition
+        self.snapshot = getattr(run, "kind", "run") == "snapshot"
+        self.sketch = self.snapshot and is_sketch(self.definition)
+        self.formula = None if self.snapshot else definition_formula(self.definition)
+        # Scope validation is WINDOW-wide, not page-local. Otherwise paging
+        # groups could turn a mixed-scope run into valid estimates.
+        self.scope, self.mixed = window_scope(store, run)
+
+    def of(self, rollup: str) -> Iterator[list[Row]]:
+        if self.sketch and rollup not in _GROUP_COLUMNS:
+            parts = self._merged(self._bucket_parts(rollup))
+        elif rollup in _GROUP_COLUMNS:
+            yield from self._grouped(rollup)
+            return
+        else:
+            parts = self._merged(
+                self._parts(page, rollup)
+                for page in frozen_pages(self.store, SNAPSHOT_INPUTS, self.run)
+            )
+        rows = self._combine(parts, rollup)
+        for first in range(0, len(rows), FROZEN_WRITE_ROWS):
+            yield rows[first : first + FROZEN_WRITE_ROWS]
+
+    def _merged(self, pages) -> list[Row]:
+        gathered: list[Row] = []
+        merged = 0
+        for parts in pages:
+            gathered.extend(parts)
+            if len(gathered) > max(_MERGE_PARTS, 2 * merged):
+                gathered = merge_parts(gathered, _CELL, sketches=self.sketch)
+                merged = len(gathered)
+        return merge_parts(gathered, _CELL, sketches=self.sketch)
+
+    def _bucket_parts(self, rollup: str) -> Iterator[list[Row]]:
+        for page in frozen_pages(self.store, SNAPSHOT_BUCKETS, self.run, keys=KEYS):
+            if rollup != "cohort":
+                page = [
+                    {
+                        **part,
+                        "group_key": part["bucket_start"].date().isoformat()
+                        if rollup == "day"
+                        else "",
+                    }
+                    for part in page
+                ]
+            yield page
+
+    def _parts(self, units: list[Row], rollup: str) -> list[Row]:
+        if self.mixed:
+            units = reject_scoped(units)
+        if self.formula is None:
+            return definition_parts(self.definition, units, rollup=rollup)
+        return stratum_parts(
+            units, self.formula, rollup=rollup, scope_column=LEGACY_SCOPE
         )
-        return BUCKET_TABLE, group
-    return "derived_metric_inputs", rollup_group_sql(rollup)[0]
 
+    def _combine(self, parts: list[Row], rollup: str) -> list[Row]:
+        if self.formula is None:
+            return combine_definition(self.definition, parts, rollup=rollup)
+        return combine_parts(parts, self.formula, rollup=rollup)
 
-def aggregate_select(
-    run, rollup, params, *, group_range=None, mixed_scope=False, unit_range=False
-):
-    from tracer.services.derived_metrics.reads import _aggregate_select
-
-    table, group = rollup_source(rollup)
-    predicate = "1"
-    if group_range is not None:
-        params.update(group_min=group_range[0], group_max=group_range[1])
-        predicate = f"{group} >= %(group_min)s AND {group} <= %(group_max)s"
-        if unit_range:
-            predicate += " AND unit_id >= %(group_min)s AND unit_id <= %(group_max)s"
-    source = f"SELECT * FROM {table} WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s AND ({predicate})"
-    if table == BUCKET_TABLE:
-        # Guard is snapshot-wide even when group keyset pages cover one scope.
-        if mixed_scope:
-            source = f"SELECT * REPLACE(if(notEmpty(scope_key), unit_count, invalid_count) AS invalid_count) FROM ({source})"
-        # Preserve bucket_start for stable sketch merge ordering.
-        if rollup == "day":
-            source = f"SELECT * REPLACE({group} AS group_key) FROM ({source})"
-    else:
-        invalid = (
-            "toUInt8(if(notEmpty(sampling_scope), 1, invalid_probability))"
-            if mixed_scope
-            else "invalid_probability"
-        )
-        source = f"""SELECT * REPLACE({invalid} AS invalid_probability,
-            mapUpdate(input_values, map('sketch_present', if(status = 'ok', 1., NULL))) AS input_values)
-            FROM ({source}) ORDER BY unit_id"""
-        recipe = field_recipe(run.definition)
-        source = stratum_parts_select(
-            source,
-            recipe.formula
-            or compile_formula("mean(sketch_present)", ["sketch_present"]),
-            rollup=rollup,
-            sketch_value=recipe.value_column,
-            sketch_kind=recipe.kind,
-            bucket_column="bucket_start",
-        )
-    return _aggregate_select(
-        source, run.definition, params, grouped=rollup != "overall"
-    )
+    def _grouped(self, rollup: str) -> Iterator[list[Row]]:
+        """Complete groups only: the last group of a page waits for the next."""
+        column = _GROUP_COLUMNS[rollup]
+        held: list[Row] = []
+        for page in frozen_pages(
+            self.store,
+            SNAPSHOT_INPUTS,
+            self.run,
+            keys=(column, "unit_id"),
+            where=f"{column} != ''",
+        ):
+            held = self._merged([held, self._parts(page, rollup)])
+            current = page[-1][column]
+            rows = self._combine(
+                [part for part in held if part["group_key"] != current], rollup
+            )
+            held = [part for part in held if part["group_key"] == current]
+            if rows:
+                yield rows
+        if held:
+            yield self._combine(held, rollup)

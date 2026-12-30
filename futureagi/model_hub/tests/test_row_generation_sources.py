@@ -172,7 +172,7 @@ def _vector_db(monkeypatch, rows):
     db = Mock()
     db.execute_read.return_value = rows
     monkeypatch.setattr(
-        "agentic_eval.core.database.ch_vector.ClickHouseVectorDB", lambda: db
+        "agentic_eval.core.database.tdb_vector.TrajectDBVectorDB", lambda: db
     )
     return db
 
@@ -185,8 +185,8 @@ def test_passages_come_only_from_the_knowledge_bases_own_files(monkeypatch):
         sources.indexed_passages(kb, ["file-1"])
     db.close.assert_called_once()
     query, params = db.execute_read.call_args.args
-    assert "IN %(files)s" in query
-    assert params["files"] == ("file-1",)
+    assert "file_id IN {files:Array(String)}" in query
+    assert params["files"] == ["file-1"]
 
 
 def test_passages_read_only_the_values_they_use(monkeypatch):
@@ -202,7 +202,7 @@ def test_passages_read_only_the_values_they_use(monkeypatch):
     ]
     query = db.execute_read.call_args.args[0]
     assert "SELECT metadata.key" not in query
-    assert "indexOf(metadata.key, 'chunk_text')" in query
+    assert "chunk_text" in query and "organization_id" in query
 
 
 @pytest.mark.django_db

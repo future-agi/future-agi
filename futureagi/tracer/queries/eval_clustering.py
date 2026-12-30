@@ -22,7 +22,6 @@ from django.db.models import CharField, Exists, Max, Min, OuterRef, Q, QuerySet
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.embedding_manager import model_manager
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.trace_error_analysis import (
@@ -31,9 +30,12 @@ from tracer.models.trace_error_analysis import (
     FeedIssueStatus,
     TraceErrorGroup,
 )
-from tracer.services.clickhouse.clustering_tables import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import (
     CENTROIDS_TABLE,
     ensure_centroid_table,
+    read_rows,
+    write_centroid,
 )
 from tracer.types.eval_cluster_types import ClusterableEvalResult, EvalClusterMeta
 
@@ -429,7 +431,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 
 
 # ---------------------------------------------------------------------------
-# Centroid operations (shared ClickHouse table, eval-specific family)
+# Centroid operations (shared TrajectDB table, eval-specific family)
 # ---------------------------------------------------------------------------
 
 
@@ -440,7 +442,7 @@ def _eval_family(eval_name: str, target_type: str = "span") -> str:
     span keeps the legacy unprefixed ``eval:{name}`` key on purpose: every
     centroid created before trace/session targets existed was span-level, so
     leaving span unprefixed means those existing centroids keep matching with
-    no ClickHouse backfill. trace/session get explicit prefixes.
+    no backfill. trace/session get explicit prefixes.
     """
     if target_type == "span":
         return f"eval:{eval_name}"
@@ -470,41 +472,35 @@ def find_nearest_centroid(
     Scoped to the (target_type, eval_name) family so a span result can never
     match a trace/session cluster. Returns (cluster_id, distance) or None.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        vector_str = "[" + ",".join(map(str, embedding)) + "]"
-        family = _eval_family(eval_name, target_type)
-        # Every assignment inserts a new row for its cluster, and the older rows
-        # stay until a background merge. Keep each cluster's current centroid
-        # before sorting by distance, or a stale one can be the nearest.
-        # last_updated has one-second precision; member_count only grows, so it
-        # orders the updates inside one second.
-        rows = db.execute_read(
-            f"""
-            SELECT
-                cluster_id,
-                cosineDistance(centroid, {vector_str}) AS distance
-            FROM (
-                SELECT cluster_id, centroid
-                FROM {CENTROIDS_TABLE}
-                WHERE project_id = %(project_id)s
-                AND family = %(family)s
-                ORDER BY last_updated DESC, member_count DESC
-                LIMIT 1 BY cluster_id
-            )
-            ORDER BY distance ASC
-            LIMIT 1
-            """,
-            {"project_id": project_id, "family": family},
-            max_result_rows=1,
-        )
-
-        if rows and rows[0][1] < COSINE_THRESHOLD:
-            return rows[0][0], rows[0][1]
-        return None
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    # Every assignment inserts a new row for its cluster. TrajectDB keeps the
+    # highest ``_version`` per cluster before it filters and sorts, so a stale
+    # centroid can never be the nearest.
+    rows = read_rows(
+        client,
+        f"""
+        SELECT
+            cluster_id,
+            cosineDistance(centroid, {{embedding:Array(Float32)}}) AS distance
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND family = {{family:String}}
+        AND is_deleted = 0
+        AND centroid IS NOT NULL
+        ORDER BY distance ASC NULLS LAST, cluster_id ASC
+        LIMIT 1
+        """,
+        {
+            "embedding": embedding,
+            "project_id": project_id,
+            "family": _eval_family(eval_name, target_type),
+        },
+    )
+    # The distance is NULL when no stored centroid is comparable.
+    if rows and rows[0][1] is not None and rows[0][1] < COSINE_THRESHOLD:
+        return rows[0][0], rows[0][1]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -815,7 +811,7 @@ def create_cluster(
     embedding: list[float],
 ) -> str | None:
     """
-    Create a new TraceErrorGroup cluster for an eval result + ClickHouse centroid.
+    Create a new TraceErrorGroup cluster for an eval result + TrajectDB centroid.
 
     Returns the new cluster_id, or None when the eval was deleted meanwhile.
     """
@@ -931,28 +927,16 @@ def create_cluster(
         assign_to_cluster(cluster_id, project_id, result, embedding)
         return cluster_id
 
-    # Store centroid in ClickHouse
-    family = _eval_family(result.eval_name, result.target_type)
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        db.client.execute(
-            f"""
-            INSERT INTO {CENTROIDS_TABLE}
-            (cluster_id, project_id, centroid, member_count, family, last_updated)
-            VALUES
-            (%(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now())
-            """,
-            {
-                "cluster_id": cluster_id,
-                "project_id": project_id,
-                "centroid": embedding,
-                "member_count": 1,
-                "family": family,
-            },
-        )
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    write_centroid(
+        client,
+        project_id=project_id,
+        cluster_id=cluster_id,
+        family=_eval_family(result.eval_name, result.target_type),
+        centroid=embedding,
+        member_count=1,
+    )
 
     logger.info(
         "eval_cluster_created",
@@ -1105,52 +1089,39 @@ def assign_to_cluster(
 
         request_evaluation(cluster.pk)
 
-    # Incrementally update centroid in ClickHouse
-    family = _eval_family(result.eval_name, result.target_type)
-    db = ClickHouseVectorDB()
-    try:
-        # The current row, by the order find_nearest_centroid uses: member_count
-        # is the weight of the running mean, so a stale one skews every later
-        # update. GROUP BY keeps "no stored centroid" at zero rows; without it an
-        # aggregate returns one row of defaults.
-        rows = db.execute_read(
-            f"""
-            SELECT
-                argMax(centroid, (last_updated, member_count)),
-                argMax(member_count, (last_updated, member_count))
-            FROM {CENTROIDS_TABLE}
-            WHERE project_id = %(project_id)s AND cluster_id = %(cluster_id)s
-            GROUP BY cluster_id
-            """,
-            {"project_id": project_id, "cluster_id": cluster_id},
-            max_result_rows=1,
-        )
-
-        if rows:
-            old_centroid, old_count = rows[0]
-            new_centroid = _update_centroid(old_centroid, embedding, old_count)
-            new_count = old_count + 1
-        else:
-            new_centroid = embedding
-            new_count = 1
-
-        db.client.execute(
-            f"""
-            INSERT INTO {CENTROIDS_TABLE}
-            (cluster_id, project_id, centroid, member_count, family, last_updated)
-            VALUES
-            (%(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now())
-            """,
-            {
-                "cluster_id": cluster_id,
-                "project_id": project_id,
-                "centroid": new_centroid,
-                "member_count": new_count,
-                "family": family,
-            },
-        )
-    finally:
-        db.close()
+    # Incrementally update centroid in TrajectDB. The read returns the cluster's
+    # current row only: member_count is the weight of the running mean, so a
+    # stale one would skew every later update.
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT centroid, member_count, _version
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND cluster_id = {{cluster_id:String}}
+        AND is_deleted = 0
+        """,
+        {"project_id": project_id, "cluster_id": cluster_id},
+    )
+    if rows:
+        old_centroid, old_count, old_version = rows[0]
+        new_centroid = _update_centroid(old_centroid, embedding, old_count)
+        new_count = old_count + 1
+    else:
+        new_centroid = embedding
+        new_count = 1
+        old_version = 0
+    write_centroid(
+        client,
+        project_id=project_id,
+        cluster_id=cluster_id,
+        family=_eval_family(result.eval_name, result.target_type),
+        centroid=new_centroid,
+        member_count=new_count,
+        after_version=old_version,
+    )
 
     logger.info(
         "eval_result_assigned_to_cluster",

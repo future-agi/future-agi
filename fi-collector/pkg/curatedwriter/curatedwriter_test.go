@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
-// newTestWriter builds a chwriter.Writer pointed at the given httptest URL.
-func newTestWriter(t *testing.T, url string) *chwriter.Writer {
+// newTestWriter builds a tdbwriter.Writer pointed at the given httptest URL.
+func newTestWriter(t *testing.T, url string) *tdbwriter.Writer {
 	t.Helper()
-	w, err := chwriter.New(chwriter.Config{
+	w, err := tdbwriter.New(tdbwriter.Config{
 		URL:            url,
 		Database:       "default",
 		Table:          "spans",
@@ -29,27 +30,26 @@ func newTestWriter(t *testing.T, url string) *chwriter.Writer {
 		DeadLetterFile: filepath.Join(t.TempDir(), "dead.jsonl"),
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 	// Close the dead-letter files before t.TempDir is removed.
 	t.Cleanup(func() { _ = w.Close() })
 	return w
 }
 
-// captured is one insert the fake CH server received.
+// captured is one insert the fake TrajectDB received.
 type captured struct {
 	table string
 	rows  []map[string]any
 }
 
-// fakeCH returns an httptest server that records each INSERT's target table and
-// decoded JSONEachRow rows. `fail` (if set) forces an HTTP 500 so the
+// fakeTrajectDB returns an httptest server that records each INSERT's target
+// table and decoded JSONEachRow rows. `fail` (if set) forces an HTTP 500 so the
 // best-effort path can be exercised.
-func fakeCH(t *testing.T, fail bool, sink *[]captured) *httptest.Server {
+func fakeTrajectDB(t *testing.T, fail bool, sink *[]captured) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("query")
-		table := tableFromQuery(q)
+	return tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		table := tdbtest.Table(r)
 		body, _ := io.ReadAll(r.Body)
 		var rows []map[string]any
 		for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
@@ -66,25 +66,9 @@ func fakeCH(t *testing.T, fail bool, sink *[]captured) *httptest.Server {
 		*sink = append(*sink, captured{table: table, rows: rows})
 		if fail {
 			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte("DB::Exception: forced"))
-			return
+			_, _ = w.Write([]byte("forced"))
 		}
-		w.WriteHeader(http.StatusOK)
 	}))
-}
-
-// tableFromQuery pulls the table name out of "INSERT INTO <table> FORMAT ...".
-func tableFromQuery(q string) string {
-	const pfx = "INSERT INTO "
-	i := strings.Index(q, pfx)
-	if i < 0 {
-		return ""
-	}
-	rest := q[i+len(pfx):]
-	if j := strings.IndexByte(rest, ' '); j >= 0 {
-		return rest[:j]
-	}
-	return rest
 }
 
 func find(sink []captured, table string) (captured, bool) {
@@ -172,7 +156,7 @@ func TestBatch_DedupKeepsLastCarriedHashAndMetadata(t *testing.T) {
 }
 
 // A row without hash and metadata is versioned at the epoch so it never
-// replaces a stored row in the end_users RMT; a row carrying either is `now`.
+// replaces a stored row in curated_end_users; a row carrying either is `now`.
 // The cases are shared with the Python writer's test.
 func TestEndUserRow_VersionEpochWithoutHashAndMetadata(t *testing.T) {
 	raw, err := os.ReadFile("testdata/end_user_carries.json")
@@ -197,7 +181,7 @@ func TestEndUserRow_VersionEpochWithoutHashAndMetadata(t *testing.T) {
 	}
 	now := time.Date(2026, 6, 1, 12, 30, 45, 123456000, time.UTC)
 	nowText := formatDateTime64(now)
-	versions := map[string]string{"epoch": "1970-01-01 00:00:00.000000", "now": nowText}
+	versions := map[string]uint64{"epoch": 0, "now": uint64(now.UnixNano())}
 	base := EndUser{ProjectID: "p", EndUserID: "eu-A", OrganizationID: "o", UserID: "ua"}
 	for _, tc := range doc.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
@@ -235,12 +219,12 @@ func TestBatch_EmptyAndBlankIDsIgnored(t *testing.T) {
 }
 
 // --------------------------------------------------------------------------
-// Write: rows land in the right tables with the 017/018 column mapping.
+// Write: rows land in the right tables with the right columns.
 // --------------------------------------------------------------------------
 
 func TestWrite_EndUsersAndSessions_ColumnMapping(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, false, &sink)
+	srv := fakeTrajectDB(t, false, &sink)
 	defer srv.Close()
 
 	cw := New(newTestWriter(t, srv.URL))
@@ -266,7 +250,7 @@ func TestWrite_EndUsersAndSessions_ColumnMapping(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	// end_users row — every 017 column present + correct.
+	// curated_end_users row — every column present + correct.
 	euCap, ok := find(sink, tableEndUsers)
 	if !ok {
 		t.Fatalf("no insert into %s; captured: %+v", tableEndUsers, sink)
@@ -276,22 +260,22 @@ func TestWrite_EndUsersAndSessions_ColumnMapping(t *testing.T) {
 	}
 	eu := euCap.rows[0]
 	wantEU := map[string]any{
-		"project_id":      "11111111-1111-4111-8111-111111111111",
-		"end_user_id":     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		"organization_id": "22222222-2222-4222-8222-222222222222",
-		"user_id":         "sarthak@futureagi.com",
-		"user_id_type":    "email",
-		"user_id_hash":    "deadbeef",
-		"metadata":        `{"plan":"pro"}`,
+		"project_id":   "11111111-1111-4111-8111-111111111111",
+		"end_user_id":  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		"org_id":       "22222222-2222-4222-8222-222222222222",
+		"user_id":      "sarthak@futureagi.com",
+		"user_id_type": "email",
+		"user_id_hash": "deadbeef",
+		"metadata":     `{"plan":"pro"}`,
 	}
 	for k, want := range wantEU {
 		if eu[k] != want {
 			t.Errorf("end_users[%s]: got %#v want %#v", k, eu[k], want)
 		}
 	}
-	// Exactly the 017 columns — no extras, no missing.
+	// Exactly these columns: TrajectDB does not refuse one the table lacks.
 	wantCols := []string{
-		"project_id", "end_user_id", "organization_id", "user_id", "user_id_type",
+		"project_id", "end_user_id", "org_id", "user_id", "user_id_type",
 		"user_id_hash", "metadata", "first_seen", "version", "is_deleted",
 	}
 	assertExactKeys(t, "end_users", eu, wantCols)
@@ -300,11 +284,12 @@ func TestWrite_EndUsersAndSessions_ColumnMapping(t *testing.T) {
 	if f, _ := eu["is_deleted"].(float64); f != 0 {
 		t.Errorf("end_users.is_deleted: got %#v want 0", eu["is_deleted"])
 	}
-	// version + first_seen parse as a CH DateTime64(6) text value.
-	assertDateTime64(t, "end_users.version", eu["version"])
+	if eu["version"] != float64(now.UnixNano()) {
+		t.Errorf("end_users.version = %#v, want %d", eu["version"], now.UnixNano())
+	}
 	assertDateTime64(t, "end_users.first_seen", eu["first_seen"])
 
-	// trace_sessions row — 018 columns.
+	// curated_trace_sessions row.
 	sCap, ok := find(sink, tableTraceSessions)
 	if !ok {
 		t.Fatalf("no insert into %s", tableTraceSessions)
@@ -322,16 +307,16 @@ func TestWrite_EndUsersAndSessions_ColumnMapping(t *testing.T) {
 		"project_id", "trace_session_id", "external_session_id",
 		"first_seen", "version", "is_deleted",
 	})
-	assertDateTime64(t, "trace_sessions.version", s["version"])
+	if s["version"] != float64(now.UnixNano()) {
+		t.Errorf("trace_sessions.version = %#v, want %d", s["version"], now.UnixNano())
+	}
 }
 
-// TestWrite_EmptyTypeIsSQLNull proves the "" sentinel → SQL NULL: an untyped
-// end_user must omit user_id_type as a NULL (the dict's single source of truth
-// round-trips NULL for the ~85% untyped rows). JSONEachRow encodes a nil map
-// value as JSON null → decodes back to Go nil.
-func TestWrite_EmptyTypeIsSQLNull(t *testing.T) {
+// A user without a type gets "", never null: user_id_type is a String, and
+// TrajectDB would keep the null, which no `= ”` filter finds.
+func TestWrite_EmptyTypeIsNotNull(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, false, &sink)
+	srv := fakeTrajectDB(t, false, &sink)
 	defer srv.Close()
 	cw := New(newTestWriter(t, srv.URL))
 
@@ -344,13 +329,8 @@ func TestWrite_EmptyTypeIsSQLNull(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 	euCap, _ := find(sink, tableEndUsers)
-	row := euCap.rows[0]
-	v, present := row["user_id_type"]
-	if !present {
-		t.Fatal("user_id_type key must be present (as JSON null), not omitted")
-	}
-	if v != nil {
-		t.Errorf("empty user_id_type must serialize as SQL NULL (JSON null); got %#v", v)
+	if v := euCap.rows[0]["user_id_type"]; v != "" {
+		t.Errorf(`user_id_type = %#v, want ""`, v)
 	}
 }
 
@@ -363,7 +343,7 @@ func TestWrite_EmptyTypeIsSQLNull(t *testing.T) {
 
 func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, true /*fail*/, &sink)
+	srv := fakeTrajectDB(t, true /*fail*/, &sink)
 	defer srv.Close()
 	cw := New(newTestWriter(t, srv.URL))
 
@@ -375,7 +355,7 @@ func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
 	// are still attempted despite the first failing.
 	err := cw.Write(context.Background(), b, time.Now().UTC())
 	if err == nil {
-		t.Fatal("expected a non-nil error from the forced-failure CH (best-effort returns it for the caller to swallow)")
+		t.Fatal("expected a non-nil error from the forced failure (best-effort returns it for the caller to swallow)")
 	}
 	// Every table's error is returned, not only the first.
 	for _, table := range []string{tableEndUsers, tableTraceSessions} {
@@ -393,7 +373,7 @@ func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
 
 func TestWrite_NilAndEmptyBatch_Noop(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, false, &sink)
+	srv := fakeTrajectDB(t, false, &sink)
 	defer srv.Close()
 	cw := New(newTestWriter(t, srv.URL))
 
@@ -404,7 +384,7 @@ func TestWrite_NilAndEmptyBatch_Noop(t *testing.T) {
 		t.Errorf("empty batch must be a no-op, got %v", err)
 	}
 	if len(sink) != 0 {
-		t.Errorf("no-op writes must not hit CH; captured %d", len(sink))
+		t.Errorf("no-op writes must not reach TrajectDB; captured %d", len(sink))
 	}
 }
 
@@ -428,7 +408,7 @@ func assertExactKeys(t *testing.T, label string, row map[string]any, want []stri
 	}
 }
 
-// assertDateTime64 checks the value is the CH DateTime64(6) text form
+// assertDateTime64 checks the value is the DateTime64(6) text form
 // "YYYY-MM-DD HH:MM:SS.ffffff" — i.e. parses with that layout.
 func assertDateTime64(t *testing.T, label string, v any) {
 	t.Helper()
@@ -442,8 +422,8 @@ func assertDateTime64(t *testing.T, label string, v any) {
 	}
 }
 
-// traces: the root-span-derived CH `traces` row (schema 015) so trace_dict
-// resolves project_id/name for direct-to-collector SDK & sim traffic.
+// traces: the root-span-derived `traces` row, for direct-to-collector SDK & sim
+// traffic.
 
 func TestBatch_TraceDedupWithinBatch(t *testing.T) {
 	b := NewBatch()
@@ -463,7 +443,7 @@ func TestBatch_TraceDedupWithinBatch(t *testing.T) {
 	}
 }
 
-// The traces RMT is keyed (project_id, id), so the same trace id exported to two
+// The traces table is keyed (project_id, id), so the same trace id exported to two
 // projects must keep one row per project, first occurrence per project winning.
 func TestBatch_TraceDedupPerProject(t *testing.T) {
 	b := NewBatch()
@@ -553,7 +533,7 @@ func TestBatch_Merge_FoldsTraces(t *testing.T) {
 
 func TestWrite_Traces_ColumnMapping(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, false, &sink)
+	srv := fakeTrajectDB(t, false, &sink)
 	defer srv.Close()
 	cw := New(newTestWriter(t, srv.URL))
 
@@ -582,13 +562,14 @@ func TestWrite_Traces_ColumnMapping(t *testing.T) {
 	}
 	row := tCap.rows[0]
 	wantStr := map[string]any{
-		"id":         "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-		"project_id": "11111111-1111-4111-8111-111111111111",
-		"name":       "agent.run",
-		"input":      "hi",
-		"output":     "hello",
-		"session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-		"created_at": "2026-06-01 12:30:45.123456",
+		"trace_id":              "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		"project_id":            "11111111-1111-4111-8111-111111111111",
+		"name":                  "agent.run",
+		"input":                 "hi",
+		"output":                "hello",
+		"trace_session_id":      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		"error_analysis_status": "PENDING",
+		"created_at":            "2026-06-01 12:30:45.123456",
 	}
 	for k, want := range wantStr {
 		if row[k] != want {
@@ -596,26 +577,25 @@ func TestWrite_Traces_ColumnMapping(t *testing.T) {
 		}
 	}
 	assertExactKeys(t, "traces", row, []string{
-		"id", "project_id", "name", "session_id", "input", "output",
-		"created_at", "updated_at", "is_deleted", "_version",
+		"trace_id", "project_id", "name", "trace_session_id", "input", "output",
+		"error_analysis_status", "created_at", "updated_at", "is_deleted", "version",
 	})
 	assertDateTime64(t, "traces.updated_at", row["updated_at"])
 	if f, _ := row["is_deleted"].(float64); f != 0 {
 		t.Errorf("traces.is_deleted: got %#v want 0", row["is_deleted"])
 	}
-	// _version (UInt64 → JSONEachRow → float64) must be the root span's start
+	// version (UInt64 → JSONEachRow → float64) must be the root span's start
 	// nanos, so the app mirror's later time.time_ns wins.
-	if f, _ := row["_version"].(float64); f != 1700000000000000000 {
-		t.Errorf("traces._version: got %#v want 1700000000000000000", row["_version"])
+	if f, _ := row["version"].(float64); f != 1700000000000000000 {
+		t.Errorf("traces.version: got %#v want 1700000000000000000", row["version"])
 	}
 }
 
 // TestWrite_Traces_NameSessionOmittedWhenEmpty: empty Name/SessionID must be
-// OMITTED so the Nullable columns land as SQL NULL, not an empty string that
-// would shadow it.
+// OMITTED, so the columns take their defaults.
 func TestWrite_Traces_NameSessionOmittedWhenEmpty(t *testing.T) {
 	var sink []captured
-	srv := fakeCH(t, false, &sink)
+	srv := fakeTrajectDB(t, false, &sink)
 	defer srv.Close()
 	cw := New(newTestWriter(t, srv.URL))
 
@@ -632,10 +612,10 @@ func TestWrite_Traces_NameSessionOmittedWhenEmpty(t *testing.T) {
 	tCap, _ := find(sink, tableTraces)
 	row := tCap.rows[0]
 	if _, present := row["name"]; present {
-		t.Errorf("empty Name must be omitted (→ SQL NULL), got %#v", row["name"])
+		t.Errorf("empty Name must be omitted, got %#v", row["name"])
 	}
-	if _, present := row["session_id"]; present {
-		t.Errorf("empty SessionID must be omitted (→ SQL NULL), got %#v", row["session_id"])
+	if _, present := row["trace_session_id"]; present {
+		t.Errorf("empty SessionID must be omitted, got %#v", row["trace_session_id"])
 	}
 	// input/output keep their non-null String DEFAULT '' (present, empty).
 	if row["input"] != "" || row["output"] != "" {
@@ -665,7 +645,7 @@ func TestTraceRow_IncludesTagsWhenPresent(t *testing.T) {
 		Version:   43,
 	}, now)
 	if _, present := withoutTags["tags"]; present {
-		t.Fatalf("expected empty tags to be omitted so CH default applies, got %#v", withoutTags["tags"])
+		t.Fatalf("expected empty tags to be omitted so the column default applies, got %#v", withoutTags["tags"])
 	}
 
 	b := NewBatch()

@@ -134,7 +134,7 @@ func TestLeaseGrow(t *testing.T) {
 // A waiter keeps its place while the pool is busy freeing capacity (for the
 // work pool, a drain storing rows), even when nothing was given back for
 // longer than the wait. (Before, a waiter gave up whenever one drain took
-// longer than the wait, as large drains to a slow ClickHouse do.)
+// longer than the wait, as large drains to a slow TrajectDB do.)
 func TestPoolWaiterWaitsWhileThePoolIsBusy(t *testing.T) {
 	p := newMemPool("work", 100)
 	p.wait = 200 * time.Millisecond

@@ -291,29 +291,53 @@ Datastore endpoints
 {{- end -}}
 {{- end -}}
 
-{{- define "futureagi.clickhouse.host" -}}
-{{- if eq .Values.clickhouse.mode "bundled" -}}
-{{- include "futureagi.component" (dict "root" . "component" "clickhouse") -}}
+{{- define "futureagi.trajectdb.host" -}}
+{{- if eq .Values.trajectdb.mode "bundled" -}}
+{{- include "futureagi.component" (dict "root" . "component" "trajectdb") -}}
 {{- else -}}
-{{- .Values.clickhouse.external.host -}}
+{{- .Values.trajectdb.external.host -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "futureagi.clickhouse.httpPort" -}}
-{{- if eq .Values.clickhouse.mode "bundled" -}}8123{{- else -}}{{ .Values.clickhouse.external.httpPort }}{{- end -}}
+{{- define "futureagi.trajectdb.port" -}}
+{{- if eq .Values.trajectdb.mode "bundled" -}}4318{{- else -}}{{ .Values.trajectdb.external.port | default 4318 }}{{- end -}}
 {{- end -}}
 
-{{- define "futureagi.clickhouse.nativePort" -}}
-{{- if eq .Values.clickhouse.mode "bundled" -}}9000{{- else -}}{{ .Values.clickhouse.external.nativePort }}{{- end -}}
+{{- define "futureagi.trajectdb.healthPort" -}}
+{{- if eq .Values.trajectdb.mode "bundled" -}}8081{{- else -}}{{ .Values.trajectdb.external.healthPort | default 8081 }}{{- end -}}
 {{- end -}}
 
-{{/* dict "root" $ "name" <env name> */}}
-{{- define "futureagi.clickhouse.passwordEnv" -}}
-{{- $v := .root.Values.clickhouse -}}
+{{- define "futureagi.trajectdb.url" -}}
+{{- $scheme := "http" -}}
+{{- if or (and (eq .Values.trajectdb.mode "bundled") .Values.trajectdb.bundled.tls.enabled) (and (eq .Values.trajectdb.mode "external") .Values.trajectdb.external.tls) }}{{ $scheme = "https" }}{{ end -}}
+{{- printf "%s://%s:%s" $scheme (include "futureagi.trajectdb.host" .) (include "futureagi.trajectdb.port" .) -}}
+{{- end -}}
+
+{{/* dict "root" $ "name" <env name>. Empty when TrajectDB auth is disabled. */}}
+{{- define "futureagi.trajectdb.apiKeyEnv" -}}
+{{- $v := .root.Values.trajectdb -}}
 {{- if $v.existingSecret -}}
-{{ include "futureagi.secretEnv" (dict "name" .name "secret" $v.existingSecret "key" $v.existingSecretPasswordKey) }}
-{{- else -}}
-{{ include "futureagi.secretEnv" (dict "name" .name "secret" (include "futureagi.secretName" .root) "key" "CH_PASSWORD") }}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" $v.existingSecret "key" ($v.existingSecretApiKeyKey | default "TRAJECTDB_API_KEY")) }}
+{{- else if or $v.apiKey $v.bundled.auth.enabled -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" (include "futureagi.secretName" .root) "key" "TRAJECTDB_API_KEY") }}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.readerApiKeyEnv" -}}
+{{- $v := .root.Values.trajectdb -}}
+{{- if $v.existingSecret -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" $v.existingSecret "key" ($v.existingSecretReaderApiKeyKey | default "TRAJECTDB_READER_API_KEY") "optional" true) }}
+{{- else if $v.readerApiKey -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" (include "futureagi.secretName" .root) "key" "TRAJECTDB_READER_API_KEY") }}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.adminApiKeyEnv" -}}
+{{- $v := .root.Values.trajectdb -}}
+{{- if $v.existingSecret -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" $v.existingSecret "key" ($v.existingSecretAdminApiKeyKey | default "TRAJECTDB_ADMIN_API_KEY") "optional" true) }}
+{{- else if $v.adminApiKey -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" (include "futureagi.secretName" .root) "key" "TRAJECTDB_ADMIN_API_KEY") }}
 {{- end -}}
 {{- end -}}
 
@@ -405,7 +429,7 @@ workers and the backend run with. fi-collector and the gateway follow it. */}}
 
 {{/* Any datastore bundled? */}}
 {{- define "futureagi.anyBundled" -}}
-{{- if or (eq .Values.postgres.mode "bundled") (eq .Values.clickhouse.mode "bundled") (eq .Values.redis.mode "bundled") (eq .Values.temporal.mode "bundled") (eq .Values.objectStorage.mode "bundled") -}}true{{- end -}}
+{{- if or (eq .Values.postgres.mode "bundled") (eq .Values.trajectdb.mode "bundled") (eq .Values.redis.mode "bundled") (eq .Values.temporal.mode "bundled") (eq .Values.objectStorage.mode "bundled") -}}true{{- end -}}
 {{- end -}}
 
 {{/* When the bootstrap job runs on install: bootstrap.installHook, with

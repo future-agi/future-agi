@@ -3,19 +3,19 @@ package server
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 func TestDrainResetsPendingSinceOnEverySwap(t *testing.T) {
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer ch.Close()
-	w, err := chwriter.New(chwriter.Config{URL: ch.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	defer db.Close()
+	w, err := tdbwriter.New(tdbwriter.Config{URL: db.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}

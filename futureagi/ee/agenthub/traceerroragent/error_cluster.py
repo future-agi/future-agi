@@ -3,7 +3,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from tracer.services.trajectdb.client import get_trajectdb_client
 from ee.agenthub.traceerroragent.prompts import ERROR_TAXONOMY
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
@@ -587,7 +587,7 @@ class ErrorEmbeddingClusterer:
             blocks.setdefault(fam, []).append(pk)
 
         allowed_pks = set(details_by_pk.keys())
-        db = ClickHouseVectorDB()
+        db = get_trajectdb_client("app")
 
         def _l2_normalize(vec: list[float]) -> list[float]:
             s = 0.0
@@ -603,20 +603,18 @@ class ErrorEmbeddingClusterer:
             tuple[str, list[float], dict[str, Any]]
         ]:
             try:
-                query = f"SELECT id, vector, metadata.key AS keys, metadata.value AS values FROM {self.table_name} WHERE deleted = 0 AND eval_id = %(project_id)s"
-                rows = db.client.execute(query, {"project_id": project_id})
+                query = (
+                    f"SELECT id, vector, error_detail_pk, error_id, trace_id, category "
+                    f"FROM {self.table_name} WHERE project_id = {{project_id:String}} "
+                    "AND is_deleted = 0 AND vector IS NOT NULL"
+                )
+                rows = db.query(query, {"project_id": str(project_id)}).rows
                 out: list[tuple[str, list[float], dict[str, Any]]] = []
-                for rid, vec, keys, values in rows:
-                    meta: dict[str, Any] = {}
-                    try:
-                        meta = (
-                            dict(zip(keys, values, strict=False))
-                            if keys and values
-                            else {}
-                        )
-                    except Exception:
-                        meta = {}
-                    out.append((rid, vec, meta))
+                for rid, vec, error_detail_pk, error_id, trace_id, category in rows:
+                    out.append((str(rid), list(vec or []), {
+                        "error_detail_pk": str(error_detail_pk), "error_id": str(error_id),
+                        "trace_id": str(trace_id), "category": str(category),
+                    }))
                 return out
             except Exception:
                 return []

@@ -79,7 +79,7 @@ validate.yaml requires the name. */}}
       "microsoft" "auth.microsoft.existingSecret"
       "admin" "bootstrap.admin.existingSecret"
       "postgres" "postgres.existingSecret"
-      "clickhouse" "clickhouse.existingSecret"
+      "trajectdb" "trajectdb.existingSecret"
       "redis" "redis.existingSecret"
       "objectStorage" "objectStorage.existingSecret" -}}
 {{- $name := $.Values -}}
@@ -157,7 +157,7 @@ Proxy, CA bundle and air-gap
 {{- end -}}
 
 {{/* NO_PROXY: localhost, the cluster's service suffixes, every Service of the
-release, the PostgreSQL, ClickHouse, Redis and Temporal hosts, then
+release, the PostgreSQL, TrajectDB, Redis and Temporal hosts, then
 global.proxy.noProxy. An external object-storage endpoint is left out: a
 public S3 endpoint may only be reachable through the proxy. */}}
 {{- define "futureagi.noProxy" -}}
@@ -165,11 +165,11 @@ public S3 endpoint may only be reachable through the proxy. */}}
 {{- $v := .Values -}}
 {{- $ns := .Release.Namespace -}}
 {{- $hosts := list "localhost" "127.0.0.1" "::1" (printf ".%s" $ns) (printf ".%s.svc" $ns) ".svc" ".cluster.local" -}}
-{{- range $c := list "backend" "frontend" "fi-collector" "agentcc-gateway" "serving" "code-executor" "postgres" "clickhouse" "redis" "temporal" "minio" -}}
+{{- range $c := list "backend" "frontend" "fi-collector" "agentcc-gateway" "serving" "code-executor" "postgres" "trajectdb" "pg-mirror" "redis" "temporal" "minio" -}}
 {{- $hosts = append $hosts (include "futureagi.component" (dict "root" $root "component" $c)) -}}
 {{- end -}}
 {{- $hosts = append $hosts (include "futureagi.postgres.host" $root) -}}
-{{- $hosts = append $hosts (include "futureagi.clickhouse.host" $root) -}}
+{{- $hosts = append $hosts (include "futureagi.trajectdb.host" $root) -}}
 {{- $hosts = append $hosts (include "futureagi.redis.host" $root) -}}
 {{- $hosts = append $hosts (include "futureagi.temporal.address" $root | splitList ":" | first) -}}
 {{- with dig "pooler" "host" "" (.Values.postgres | default dict) }}{{ $hosts = append $hosts . }}{{ end -}}

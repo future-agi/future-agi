@@ -1,14 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // One pass over an OTLP trace request, before it is decoded, measures what
-// decoding it, converting it to rows and writing those rows to ClickHouse will
+// decoding it, converting it to rows and writing those rows to TrajectDB will
 // cost. Decoding allocates per element, not per byte: an empty span is 2 bytes
 // of protobuf and over 4 KiB once converted, so a body's size says little
 // about its cost. The pass allocates nothing. It follows the OTLP trace schema
@@ -106,7 +108,7 @@ type otlpShape struct {
 	rootSpans              int64
 
 	// rowJSONBytes is the JSON that the rows of this request write to
-	// ClickHouse (JSONEachRow), and maxRowJSON the largest single row.
+	// TrajectDB (JSONEachRow), and maxRowJSON the largest single row.
 	rowJSONBytes, maxRowJSON int64
 	// curatedJSONBytes is the JSON of the curated end user, session and trace
 	// rows the request can produce.
@@ -153,7 +155,8 @@ func (s *otlpShape) checkAttributes() error {
 // Attribute keys the scan prices specially. hotInput/hotOutput are copied to
 // a column of their own (converter.go overflowAsString); the curated keys
 // are copied into the curated dimension rows; a string "metadata" has typed
-// entries derived from it (derivedMetadataBound).
+// entries derived from it (derivedMetadataBound); the named keys are copied to
+// the environment or release column, and "tag.tags" to the tags column.
 type keyClass uint8
 
 const (
@@ -164,7 +167,14 @@ const (
 	keyMetadata
 	keyAltInput
 	keyAltOutput
+	keyNamed
+	keyTags
 )
+
+// tagsJSONFactor bounds the tags column by the tag.tags text it is read from:
+// in a list of numbers, 1e20 (5 bytes with its comma) becomes
+// "100000000000000000000", (24).
+const tagsJSONFactor = 5
 
 // The converter's content keys, split into the one copied verbatim to a column
 // of its own (hot) and the alternates.
@@ -176,6 +186,11 @@ const (
 var (
 	scanAltInputKeys  = [...]string{"span.input", "gen_ai.prompt", "gen_ai.input.messages"}
 	scanAltOutputKeys = [...]string{"span.output", "gen_ai.completion", "gen_ai.output.messages"}
+	// scanNamedKeys must equal trajectdbexporter.NamedKeys (tested).
+	scanNamedKeys = [...]string{
+		"langfuse.environment", "deployment.environment.name", "deployment.environment", "environment",
+		"langfuse.release", "release", "service.version",
+	}
 )
 
 // classifyKey mirrors the converter's inputContentKeys and outputContentKeys
@@ -184,7 +199,7 @@ var (
 // span.output, gen_ai.completion and gen_ai.output.messages. The alternates
 // are bounded by the largest one (spanAccum.altInput, altOutput), since the
 // converter picks only one. A test holds the hot key plus the alternates equal
-// to clickhouse25exporter.InputContentKeys and OutputContentKeys.
+// to trajectdbexporter.InputContentKeys and OutputContentKeys.
 func classifyKey(k []byte) keyClass {
 	for _, alt := range scanAltInputKeys {
 		if string(k) == alt {
@@ -196,6 +211,11 @@ func classifyKey(k []byte) keyClass {
 			return keyAltOutput
 		}
 	}
+	for _, named := range scanNamedKeys {
+		if string(k) == named {
+			return keyNamed
+		}
+	}
 	switch string(k) {
 	case scanHotInputKey:
 		return keyHotInput
@@ -205,8 +225,29 @@ func classifyKey(k []byte) keyClass {
 		return keyCurated
 	case "metadata":
 		return keyMetadata
+	case "tag.tags":
+		return keyTags
 	}
 	return keyPlain
+}
+
+// scanReservedNames are the attribute names the converter stores under a longer
+// one (trajectdbexporter.ReservedName).
+var scanReservedNames = func() (names [][]byte) {
+	for _, name := range trajectdbexporter.ReservedNames() {
+		names = append(names, []byte(name))
+	}
+	return names
+}()
+
+// renamedKeyJSON is what a key's JSON grows by when the converter renames it.
+func renamedKeyJSON(k []byte) int64 {
+	for _, name := range scanReservedNames {
+		if bytes.EqualFold(k, name) {
+			return int64(len(trajectdbexporter.ReservedPrefix))
+		}
+	}
+	return 0
 }
 
 // Typed metadata derivation (adapter/metadata.go, deriveMetadataScalars, run
@@ -304,7 +345,7 @@ type valueInfo struct {
 	// without changing it), -1 a non-string, >=2 the final string's JSON length.
 	// The other fields sum overwritten values to cover decoding allocations.
 	lastStringJSON int64
-	json           int64 // as chwriter encodes it (HTML characters unescaped)
+	json           int64 // as tdbwriter encodes it (HTML characters unescaped)
 	htmlJSON       int64 // as json.Marshal encodes it (HTML characters escaped)
 	raw            int64 // string and bytes payload bytes inside it
 	scalar         bool  // string, bool, int, double or empty
@@ -374,9 +415,9 @@ func runeEscapedLen(r rune, size int) int64 {
 	return int64(size)
 }
 
-// spanEventsJSON(n) bounds the span_events column for an event name of n
-// bytes: the converter writes the name with %q (at most 4 bytes per byte),
-// and the column is a string, so the whole is escaped again.
+// spanEventJSON bounds what one event adds to the events column beyond its
+// attributes, for a name of nameLen bytes: JSON writes a byte as at most 6, and
+// the field names, the timestamp and the dropped attribute count take 104.
 func spanEventJSON(nameLen int64) int64 { return 8*nameLen + 128 }
 
 // Number of JSON bytes for a number, bool or null value. A number is written
@@ -482,7 +523,7 @@ type kvContext uint8
 const (
 	kvResource kvContext = iota
 	kvSpan
-	kvEvent // event attributes stored in a JSON string
+	kvEvent // event attributes, encoded when the span is converted
 	kvOther // scope and native link attrs (links also materialized before final scan)
 )
 
@@ -497,7 +538,8 @@ func (s *otlpShape) addKV(ctx kvContext, kv kvInfo, rs *rsAccum, sp *spanAccum) 
 			rs.stampSeen[k], rs.stampValues[k] = true, kv.val
 		}
 		// The value may also be copied into a column of its own (service
-		// name, project, org, semconv), so it is counted twice.
+		// name, project, org, semconv, environment, release), so it is
+		// counted twice.
 		rs.resourceJSON += 2 * (kv.keyJSON + 4 + kv.val.asResourceColumn())
 		rs.resourceBytes += kv.keyRaw + kv.val.raw
 	case kvSpan:
@@ -539,6 +581,16 @@ func (s *otlpShape) addKV(ctx kvContext, kv kvInfo, rs *rsAccum, sp *spanAccum) 
 				s.derivedEntries += n
 				s.derivedKeyBytes += keyBytes
 			}
+		case keyNamed:
+			// Only a string is copied, trimmed.
+			sp.json += kv.val.lastStringJSON
+		case keyTags:
+			// Encoded when the span is converted, and again as text in the
+			// trace's curated row.
+			extra := tagsJSONFactor*kv.val.htmlJSON + 2
+			sp.json += extra
+			s.hotCopyBytes += extra
+			s.curatedJSONBytes += 2 * extra
 		}
 	}
 }
@@ -766,7 +818,7 @@ func (s *otlpShape) protoEvent(b []byte, sp *spanAccum) error {
 			continue
 		}
 		switch num {
-		case 2: // name, written into the span_events column
+		case 2: // name, written into the events column
 			s.protoString(val)
 			nameLen += int64(len(val))
 		case 3:
@@ -824,6 +876,7 @@ func (s *otlpShape) protoKeyValue(b []byte, depth int) (kvInfo, error) {
 		switch num {
 		case 1: // key; the last one wins, but any special key prices the value
 			kv.keyJSON, kv.keyHTML = s.protoString(val)
+			kv.keyJSON += renamedKeyJSON(val)
 			kv.keyRaw = int64(len(val))
 			kv.promoted = promotedStringKey(val)
 			kv.stampKey = resourceStampKey(val)

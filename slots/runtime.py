@@ -44,22 +44,17 @@ DEFAULT_MEMORY_CAP_MIB = 16 * 1024
 ADMISSION_RATIO = 0.75
 CONTROL_PLANE_MEMORY_MIB = 2_600
 SIMULATION_WHEEL = "agent_learning_kit-0.1.0-py3-none-any.whl"
-STATE_COUPLED_GROUPS = frozenset(("simulation", "collector", "peerdb"))
+STATE_COUPLED_GROUPS = frozenset(("simulation", "collector", "trajectdb"))
 ISOLATED_MEMORY_MIB = {
     "postgres": 700,
-    "clickhouse": 1_000,
+    "trajectdb": 1_000,
     "redis": 200,
     "rabbitmq": 500,
     "minio": 500,
     "temporal": 900,
 }
-COMPOSE_GROUP_MEMBERS: dict[str, tuple[str, ...]] = {
-    "backend": ("backend", "worker"),
-    # The PeerDB template owns this aggregate target.  Its dependency graph
-    # starts catalog, Temporal/init, MinIO, flow, server, UI and setup jobs.
-    "peerdb": ("peerdb",),
-}
-COMPOSE_GROUP_PRIMARY: dict[str, str] = {"peerdb": "peerdb-ui"}
+COMPOSE_GROUP_MEMBERS: dict[str, tuple[str, ...]] = {"backend": ("backend", "worker")}
+COMPOSE_GROUP_PRIMARY: dict[str, str] = {}
 BUILDABLE_GROUPS = frozenset(
     ("frontend", "backend", "simulation", "gateway", "collector", "serving", "executor")
 )
@@ -78,21 +73,7 @@ SHARED_PROVIDER_OVERRIDES: dict[str, dict[str, str]] = {
     "serving": {"SLOT_SERVING_NAME": "shared-serving"},
     "executor": {"SLOT_EXECUTOR_NAME": "shared-executor"},
     "observability": {"SLOT_OBSERVABILITY_NAME": "shared-observability"},
-    "peerdb": {
-        "SLOT_PEERDB_AGGREGATE_NAME": "shared-peerdb-aggregate",
-        "SLOT_PEERDB_CATALOG_NAME": "shared-peerdb-catalog",
-        "SLOT_PEERDB_TEMPORAL_NAME": "shared-peerdb-temporal",
-        "SLOT_PEERDB_TEMPORAL_INIT_NAME": "shared-peerdb-temporal-init",
-        "SLOT_PEERDB_MINIO_NAME": "shared-peerdb-minio",
-        "SLOT_PEERDB_MINIO_INIT_NAME": "shared-peerdb-minio-init",
-        "SLOT_PEERDB_FLOW_API_NAME": "shared-peerdb-flow-api",
-        "SLOT_PEERDB_FLOW_WORKER_NAME": "shared-peerdb-flow-worker",
-        "SLOT_PEERDB_SERVER_NAME": "shared-peerdb-server",
-        "SLOT_PEERDB_UI_NAME": "shared-peerdb-ui",
-        "SLOT_PEERDB_INIT_NAME": "shared-peerdb-init",
-        "SLOT_PEERDB_CATALOG_VOLUME": "futureagi-shared-peerdb-catalog-data",
-        "SLOT_PEERDB_MINIO_VOLUME": "futureagi-shared-peerdb-minio-data",
-    },
+
 }
 
 
@@ -145,7 +126,6 @@ def routes_for_slot(slot: int, http_port: str = "80") -> dict[str, str]:
     }
     for service in (
         "temporal",
-        "peerdb",
         "minio",
         "minio-console",
         "rabbitmq",
@@ -517,21 +497,18 @@ class SlotRuntime:
                 execute_commands(
                     plan.commands[replacement_count : replacement_count + 2], executor
                 )
+                external_attempted = True
+                execute_commands(plan.commands[replacement_count + 2 :], executor)
                 if plan.state_commands:
                     state = build_state_plan(
                         plan.record.slot,
-                        provider_slot=plan.record.slot
-                        if plan.record.providers["backend"]
-                        == provider_name(plan.record.slot, "backend", True)
-                        else None,
+                        provider_slot=plan.record.slot,
                         isolate_infra=plan.record.isolated_infra,
                     )
                     external_attempted = True
                     apply_provision_plan(
                         ProvisionPlan(state, plan.state_commands), state_executor
                     )
-                external_attempted = True
-                execute_commands(plan.commands[replacement_count + 2 :], executor)
                 updated = self._attach(registry, plan.record)
                 updated, handoffs = self._handoff_shared_owners(
                     updated,
@@ -713,7 +690,7 @@ class SlotRuntime:
             state = self._purge_state_plan(record)
             state_commands = build_purge_plan(
                 state,
-                state_dir=self.store.state_dir if state.isolated_infra else None,
+                state_dir=self.store.state_dir,
                 confirm=confirmation,
             ).commands
         retired_volumes = self._retired_private_volume_commands(record)
@@ -750,9 +727,7 @@ class SlotRuntime:
                 purge_state = self._purge_state_plan(record)
                 purge_commands = build_purge_plan(
                     purge_state,
-                    state_dir=(
-                        self.store.state_dir if purge_state.isolated_infra else None
-                    ),
+                    state_dir=self.store.state_dir,
                     confirm=confirmation,
                 ).commands
             if purge_commands and state_executor is None:
@@ -1190,7 +1165,7 @@ class SlotRuntime:
                 "SLOT_ENV_FILE": str(self._shared_env_path(group)),
                 "SLOT_STATE_ID": shared_state.temporal_namespace,
                 "SLOT_PG_DB": shared_state.postgres_database,
-                "SLOT_CH_DATABASE": shared_state.clickhouse_database,
+                "SLOT_TRAJECTDB_DATABASE": shared_state.trajectdb_database,
                 "SLOT_REDIS_DB": str(shared_state.redis_databases[0]),
                 "SLOT_REDIS_DB_CACHE": str(shared_state.redis_databases[1]),
                 "SLOT_REDIS_DB_LOCK": str(shared_state.redis_databases[2]),
@@ -1232,7 +1207,7 @@ class SlotRuntime:
             "SLOTS_HTTP_PORT": record.http_port,
             "SLOTS_TRAEFIK_NAME": "futureagi-slots-traefik",
             "SLOTS_POSTGRES_NAME": "futureagi-slots-postgres",
-            "SLOTS_CLICKHOUSE_NAME": "futureagi-slots-clickhouse",
+            "SLOTS_TRAJECTDB_NAME": "futureagi-slots-trajectdb",
             "SLOTS_REDIS_NAME": "futureagi-slots-redis",
             "SLOTS_RABBITMQ_NAME": "futureagi-slots-rabbitmq",
             "SLOTS_MINIO_NAME": "futureagi-slots-minio",
@@ -1245,12 +1220,6 @@ class SlotRuntime:
             "SLOTS_TRAEFIK_STATIC_CONFIG": str(
                 self.store.state_dir / "control-plane" / "traefik.yaml"
             ),
-            "SLOTS_CLICKHOUSE_STORAGE_CONFIG": str(
-                self.store.state_dir / "control-plane" / "clickhouse-storage-policy.xml"
-            ),
-            "SLOTS_CLICKHOUSE_TEST_CONFIG": str(
-                self.store.state_dir / "control-plane" / "clickhouse-test-config.xml"
-            ),
             "SLOT_WORKTREE": record.worktree,
             "SLOT_ENV_FILE": str(self.store.state_dir / "slots" / slot_id / "slot.env"),
             "SLOT_ROUTE_FILE": str(
@@ -1259,7 +1228,7 @@ class SlotRuntime:
             "SLOT_PORT_BASE": str(20000 + record.slot * 100),
             "SLOT_STATE_ID": record.state.temporal_namespace,
             "SLOT_PG_DB": record.state.postgres_database,
-            "SLOT_CH_DATABASE": record.state.clickhouse_database,
+            "SLOT_TRAJECTDB_DATABASE": record.state.trajectdb_database,
             "SLOT_REDIS_DB": str(record.state.redis_databases[0]),
             "SLOT_REDIS_DB_CACHE": str(record.state.redis_databases[1]),
             "SLOT_REDIS_DB_LOCK": str(record.state.redis_databases[2]),
@@ -1278,7 +1247,7 @@ class SlotRuntime:
                     (),
                     (
                         "postgres",
-                        "clickhouse",
+                        "trajectdb",
                         "redis",
                         "rabbitmq",
                         "minio",
@@ -1307,31 +1276,16 @@ class SlotRuntime:
             if record.providers["backend"].startswith(f"slot-{slot_id}-")
             else "futureagi/slot-backend:00"
         )
-        peerdb_prefix = f"futureagi-slot-{slot_id}-peerdb"
-        if record.providers["peerdb"].startswith(f"slot-{slot_id}-"):
-            values.update(
-                {
-                    "SLOT_PEERDB_AGGREGATE_NAME": f"{peerdb_prefix}-aggregate",
-                    "SLOT_PEERDB_CATALOG_NAME": f"{peerdb_prefix}-catalog",
-                    "SLOT_PEERDB_TEMPORAL_NAME": f"{peerdb_prefix}-temporal",
-                    "SLOT_PEERDB_TEMPORAL_INIT_NAME": f"{peerdb_prefix}-temporal-init",
-                    "SLOT_PEERDB_MINIO_NAME": f"{peerdb_prefix}-minio",
-                    "SLOT_PEERDB_MINIO_INIT_NAME": f"{peerdb_prefix}-minio-init",
-                    "SLOT_PEERDB_FLOW_API_NAME": f"{peerdb_prefix}-flow-api",
-                    "SLOT_PEERDB_FLOW_WORKER_NAME": f"{peerdb_prefix}-flow-worker",
-                    "SLOT_PEERDB_SERVER_NAME": f"{peerdb_prefix}-server",
-                    "SLOT_PEERDB_UI_NAME": f"{peerdb_prefix}-ui",
-                    "SLOT_PEERDB_INIT_NAME": f"{peerdb_prefix}-init",
-                    "SLOT_PEERDB_CATALOG_VOLUME": f"{peerdb_prefix}-catalog-data",
-                    "SLOT_PEERDB_MINIO_VOLUME": f"{peerdb_prefix}-minio-data",
-                }
-            )
-        else:
-            values["SLOT_PEERDB_UI_NAME"] = "shared-peerdb-ui"
+        # TrajectDB is always private and has no browser route.
         values["SLOTS_TEMPORAL_UI_NAME"] = "futureagi-slots-temporal-ui"
+        values["SLOT_TRAJECTDB_NAME"] = f"futureagi-slot-{slot_id}-trajectdb"
+        values["SLOT_TRAJECTDB_HOST"] = values["SLOT_TRAJECTDB_NAME"]
+        values["SLOT_TRAJECTDB_PORT"] = str(20000 + record.slot * 100 + 2)
+        values["SLOT_TRAJECTDB_VOLUME"] = f"futureagi-slot-{slot_id}-trajectdb-data"
+        values["SLOT_ISOLATED_TRAJECTDB_NAME"] = f"futureagi-slot-{slot_id}-trajectdb"
         isolated_names = {
             "postgres": f"futureagi-slot-{slot_id}-postgres",
-            "clickhouse": f"futureagi-slot-{slot_id}-clickhouse",
+            "trajectdb": f"futureagi-slot-{slot_id}-trajectdb",
             "redis": f"futureagi-slot-{slot_id}-redis",
             "rabbitmq": f"futureagi-slot-{slot_id}-rabbitmq",
             "minio": f"futureagi-slot-{slot_id}-minio",
@@ -1351,7 +1305,7 @@ class SlotRuntime:
             prefix = f"futureagi-slot-{slot_id}"
             hosts = {
                 "postgres": ("SLOT_PG_HOST", f"{prefix}-postgres"),
-                "clickhouse": ("SLOT_CH_HOST", f"{prefix}-clickhouse"),
+                "trajectdb": ("SLOT_TRAJECTDB_HOST", f"{prefix}-trajectdb"),
                 "redis": ("SLOT_REDIS_HOST", f"{prefix}-redis"),
                 "rabbitmq": ("SLOT_RABBITMQ_HOST", f"{prefix}-rabbitmq"),
                 "minio": ("SLOT_MINIO_HOST", f"{prefix}-minio"),
@@ -1390,7 +1344,7 @@ class SlotRuntime:
             if requested == ("all",)
             else (() if requested == ("none",) else requested)
         )
-        private = effective_private_groups(requested_private)
+        private = tuple(dict.fromkeys(("trajectdb", "backend", "simulation", "collector", *effective_private_groups(requested_private))))
         services = expand_services(requested)
         isolated = parse_isolated_infra(isolated_infra_value)
         if isolated and "backend" not in private:
@@ -1455,13 +1409,13 @@ class SlotRuntime:
         if backend_needs_state:
             state = build_state_plan(
                 slot,
-                provider_slot=slot if "backend" in private else None,
+                provider_slot=slot,
                 isolate_infra=isolated,
             )
             adapt_orchestrator_state(record.state)
             state_commands = build_provision_plan(
                 state,
-                state_dir=self.store.state_dir if isolated else None,
+                state_dir=self.store.state_dir,
             ).commands
         for group in default_groups:
             if group in BUILDABLE_GROUPS:
@@ -1499,11 +1453,6 @@ class SlotRuntime:
             "collector": ("fi-collector",),
             "serving": ("futureagi/model_serving",),
             "executor": ("futureagi/code-executor",),
-            "peerdb": (
-                "futureagi/config/peerdb",
-                "futureagi/docker-compose.peerdb.yml",
-                "futureagi/scripts/peerdb-setup-mirrors.sh",
-            ),
             "observability": (
                 "futureagi/tracer",
                 "futureagi/docker-compose.observability.yml",
@@ -1598,7 +1547,6 @@ class SlotRuntime:
             "__COLLECTOR_NAME__": values["SLOT_COLLECTOR_NAME"],
             "__EXECUTOR_NAME__": values["SLOT_EXECUTOR_NAME"],
             "__OBSERVABILITY_NAME__": values["SLOT_OBSERVABILITY_NAME"],
-            "__PEERDB_UI_NAME__": values["SLOT_PEERDB_UI_NAME"],
         }
         for token, value in replacements.items():
             template = template.replace(token, value)
@@ -1610,17 +1558,7 @@ class SlotRuntime:
         route_path = self._route_path(record)
         control_dir = self.store.state_dir / "control-plane"
         control_files = {
-            control_dir / "traefik.yaml": Path(__file__).parent
-            / "traefik"
-            / "traefik.yaml",
-            control_dir / "clickhouse-storage-policy.xml": Path(__file__).parent.parent
-            / "futureagi"
-            / ".ci"
-            / "clickhouse-storage-policy.xml",
-            control_dir / "clickhouse-test-config.xml": Path(__file__).parent.parent
-            / "futureagi"
-            / ".ci"
-            / "clickhouse-test-config.xml",
+            control_dir / "traefik.yaml": Path(__file__).parent / "traefik" / "traefik.yaml",
         }
         snapshots = {
             path: path.read_bytes() if path.exists() else None
@@ -1753,12 +1691,7 @@ class SlotRuntime:
     def _state_plan_for(self, record: SlotRecord):
         return build_state_plan(
             record.slot,
-            provider_slot=(
-                record.slot
-                if record.providers["backend"]
-                == provider_name(record.slot, "backend", True)
-                else None
-            ),
+            provider_slot=record.slot,
             isolate_infra=record.isolated_infra,
         )
 
@@ -1880,8 +1813,6 @@ class SlotRuntime:
             f"{prefix}-frontend-node-modules",
             f"{prefix}-backend-media",
             f"{prefix}-collector-data",
-            f"{prefix}-peerdb-catalog-data",
-            f"{prefix}-peerdb-minio-data",
         )
         return tuple(
             Command(

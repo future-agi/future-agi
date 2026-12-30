@@ -1,29 +1,23 @@
-"""ClickHouse rows for the Insights demo seed (``seed_insights_demo``).
+"""TrajectDB rows for the Insights demo seed (``seed_insights_demo``).
 
 The seed's Topics rows are read straight from Postgres, but everything behind
 the transcript drawer, the hub filters, Split by, Ask and Observe reads
-ClickHouse. This module writes a bounded, deterministic set of rows there:
+TrajectDB. This module writes a bounded, deterministic set of rows there:
 spans, traces, trace sessions and end users, shaped as collector ingest
 writes them. No Postgres trace or span row is written, as the collector
-writes none either, so nothing reaches ClickHouse twice through CDC.
+writes none either.
 
 With ``--every-unit`` (``Every``), every unit the Topics rows count gets its
 rows instead, both weeks, so every view reads the population Topics counts.
 The units are kept while the Topics rows are made and written after the
-commit, in small statements: a span costs ClickHouse about 50 KB while it
-goes in, and each trace about 1.3 KB of the trace dictionary it then holds
-in memory, twice that while the dictionary reloads, so pick ``--scale`` for
-the ClickHouse at hand.
+commit, in inserts of a few MiB.
 
-Such a run is written once to a project id. The span rollups
-(``spans_hourly_rollup``, ``spans_per_session``, ``trace_count_rollup``) add
-up every live span written and never subtract a tombstone, so the same id
-written again would count twice there. A ``--reset`` therefore retires the
-project and writes a new copy of it under a new id (``spent``,
-``seed_insights_demo.replace_project``). The retired copy's rows are not
-removed: they stay in ClickHouse, where they keep costing storage and, as the
-trace dictionary loads every trace, that memory for good. Each reset adds
-another run's worth.
+Such a run is written once to a project id: erasing millions of spans to
+write them again holds the server's write lock for each trace. A ``--reset``
+therefore retires the project and writes a new copy of it under a new id
+(``spent``, ``seed_insights_demo.replace_project``). The retired copy's rows
+are not removed: they stay in TrajectDB, where they keep costing storage. Each
+reset adds another run's worth.
 
 Which units otherwise: for each want topic, this week's newest, as many as
 its share of ``--span-units`` (at least ``FLOOR``, or the topic's whole week
@@ -45,22 +39,20 @@ tokens are split over its LLM spans, and each error it counts is a tool call
 that timed out. Picking and building draw nothing from the seed's random
 generator, so the Topics rows are the same with or without spans.
 
-Publication runs after the Topics rows are committed, through the adapter the
-app's own demo publisher uses (``accounts.user_onboard``). Each seeded project
+Publication runs after the Topics rows are committed, through the adapter every
+write to TrajectDB uses (``trajectdb.writers``). Each seeded project
 records the ``--end`` of every run whose rows may still be live (``RUNS_KEY``
 in its metadata, which a reset keeps): this run's goes in with the commit,
 and once publication succeeds only the run now live is left. With
 ``--span-units``, publication first reads what is live for the project around
 every recorded run. A trace with live spans that the new rows do not have is
-tombstoned with the app's insert-only helper
-(``collector_tombstones.tombstone_spans``) and written again; trace, session
-and end-user rows no longer seeded are written again deleted; and only rows
+erased (``writers.deletes.clear_traces``) and written again; trace, session
+and end-user rows no longer seeded are hidden; and only rows
 not already live are inserted. A project that gets no spans this run, but has
 a recorded run, is published empty, so its earlier rows go. A rerun with the
-same ``--end`` therefore writes nothing twice (the per-session rollups add
-every insert up), and another ``--end``, or ``--span-units 0``, replaces every
-run before; the rollups named above still count the spans it tombstoned. With
-no recorded run and no spans to write, no client is opened.
+same ``--end`` therefore writes nothing twice, and another ``--end``, or
+``--span-units 0``, replaces every run before. With no recorded run and no
+spans to write, nothing is read or written.
 """
 
 from __future__ import annotations
@@ -98,18 +90,15 @@ FLOOR = 60
 # The release topic's sessions spanned on each day of the week, about, on top
 # of its newest (``picker_for``).
 SPREAD_PER_DAY = 40
-INSERT_BATCH = 5000
-# Ids per tombstone call and per read of rows by id: a statement binds each
-# id, and ClickHouse parses at most 256 KiB of one.
-ID_BATCH = 500
+# Live spans read at a time.
+READ_PAGE = 20_000
 # Where an earlier run's spans are looked for: its 14 days and a day over.
 LOOK_BACK = timedelta(days=15)
 # The seeded project's metadata key that holds, as ISO times, the --end of
-# every run whose ClickHouse rows may still be live.
+# every run whose TrajectDB rows may still be live.
 RUNS_KEY = "seed_span_runs"
 # The seeded project's metadata flag that a run's spans were written, or may
-# have been. It stays when ``RUNS_KEY`` is cleared, as the span rollups still
-# count them.
+# have been. It stays when ``RUNS_KEY`` is cleared.
 WRITTEN_KEY = "seed_span_written"
 # A fact's cost has five decimals; it is split over its LLM spans in these.
 COST_UNITS = 100_000
@@ -210,13 +199,11 @@ CODING_TOOLS: dict[str, tuple[dict, dict]] = {
 CODING_FAILED_TESTS = {"passed": 40, "failed": 2}
 CODING_DONE = "Done. The change is in and the checks pass."
 REFUSED = (
-    "Topics rows are saved; ClickHouse refused the spans ({reason}). Run again "
+    "Topics rows are saved; TrajectDB refused the spans ({reason}). Run again "
     "with --reset --end {end}."
 )
-SPAN_INSERT_SETTINGS = {"insert_allow_materialized_columns": 1, "async_insert": 0}
-# A live span's key, as the spans table orders it: (trace id, span id, type,
-# service name, start hour as Unix seconds).
-SpanKey = tuple[str, str, str, str, int]
+# A live span: (trace id, span id, start in epoch nanoseconds).
+SpanKey = tuple[str, str, int]
 
 
 @dataclass(frozen=True)
@@ -246,7 +233,7 @@ class Plan:
     runs: list[datetime] = field(default_factory=list)
     # Written by ``Every``: ``units`` are this week's units of every unit
     # written, ``earlier`` the week before's, and the rows themselves are
-    # already in ClickHouse.
+    # already in TrajectDB.
     every: bool = False
     earlier: list[SpanUnit] = field(default_factory=list)
 
@@ -261,7 +248,7 @@ class Plan:
 @dataclass(frozen=True)
 class Published:
     """What one project's publication wrote: rows inserted, and spans of an
-    earlier run tombstoned."""
+    earlier run erased (``tombstoned``)."""
 
     name: str
     project_id: str
@@ -276,9 +263,9 @@ class Published:
     def summary(self) -> str:
         sessions = f", {self.sessions:,} sessions" if self.sessions else ""
         return (
-            f"{self.name}: ClickHouse got {self.spans:,} spans, {self.traces:,} "
+            f"{self.name}: TrajectDB got {self.spans:,} spans, {self.traces:,} "
             f"traces{sessions} and {self.end_users:,} end users; "
-            f"{self.tombstoned:,} spans of an earlier run were tombstoned."
+            f"{self.tombstoned:,} spans of an earlier run were erased."
         )
 
     def backfill(self) -> str:
@@ -493,7 +480,7 @@ def plans(seeds: list[seed.ProjectSeed], prompt: dict) -> list[Plan]:
 
 # ── The runs whose rows may be live ─────────────────────────────────────────
 def live_runs(project: Project) -> list[datetime]:
-    """The ``--end`` of every run whose rows may still be live in ClickHouse,
+    """The ``--end`` of every run whose rows may still be live in TrajectDB,
     oldest first, as the seeded project records them."""
     found = (project.metadata or {}).get(RUNS_KEY)
     ends: set[datetime] = set()
@@ -538,7 +525,7 @@ def spent(project: Project, every: bool) -> bool:
 
 def note_run(seeds: list[seed.ProjectSeed]) -> None:
     """Adds this run's ``--end`` to each project that gets spans. Called in
-    the Topics rows' transaction, before ClickHouse is written, so rows a
+    the Topics rows' transaction, before TrajectDB is written, so rows a
     refusal leaves behind are known to the next run. A project whose every
     unit is written (``Every``) is marked so."""
     for project_seed in seeds:
@@ -985,85 +972,19 @@ EVERY_BATCH = 50_000
 # next reset retires the project and writes a new copy (``spent``).
 EVERY_KEY = "seed_span_every"
 EVERY_REFUSED = (
-    "Topics rows are saved; ClickHouse refused the spans ({reason}). Run "
+    "Topics rows are saved; TrajectDB refused the spans ({reason}). Run "
     "again with --reset: it writes new copies of these projects, and what "
-    "this run wrote stays in ClickHouse."
+    "this run wrote stays in TrajectDB."
 )
-# The seed's own statements are capped, so on a stack whose ClickHouse is
-# small (the live one has 3 GiB) a statement of the seed's fails before the
-# server has to stop someone else's read.
-SEED_MEMORY = 600_000_000
-EVERY_INSERT_SETTINGS = {
-    **SPAN_INSERT_SETTINGS,
-    "max_threads": 1,
-    "max_insert_threads": 1,
-    "max_memory_usage": SEED_MEMORY,
-}
-# Spans in one insert (each goes through the rollups' materialized views
-# too, about 50 KB of memory a span), and a breath between inserts for the
-# merges.
-EVERY_INSERT = 1_000
-EVERY_PAUSE = 0.25
-
-
-@dataclass(frozen=True)
-class Budget:
-    """How hard the seed's own statements may press the ClickHouse at hand
-    (``budget_for``): rows in one insert, the memory one statement may use,
-    and the seconds between span inserts."""
-
-    insert: int
-    memory: int
-    pause: float
-    # Processes building and writing the units' rows at once (1: this one).
-    workers: int = 1
-
-
-# A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
-# breath between inserts for the merges, from this process alone.
-SMALL_BUDGET = Budget(insert=EVERY_INSERT, memory=SEED_MEMORY, pause=EVERY_PAUSE)
-# A ClickHouse allowed at least ROOMY_MEMORY (the live stack's 30 GiB) takes
-# inserts of ROOMY_INSERT spans, about 1 GB on the way in, with no pause. One
-# statement still uses at most a STATEMENT_SHARE of the server's memory, and
-# never more than STATEMENT_MEMORY, so the reads it serves meanwhile keep
-# theirs.
-ROOMY_MEMORY = 8 * 2**30
-ROOMY_INSERT = 20_000
-STATEMENT_SHARE = 8
-STATEMENT_MEMORY = 4 * 2**30
-# Building a span costs this process more than ClickHouse takes to write
-# it, so on such a server ROOMY_WORKERS processes (at most one a CPU) build
-# and write the units' rows at once, each statement still capped as above.
-ROOMY_WORKERS = 6
-SERVER_MEMORY = (
-    "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'"
-)
-
-
-def budget_for(client) -> Budget:
-    """The budget for the server ``client`` talks to, from the memory it is
-    allowed (``max_server_memory_usage``): the small one when that is below
-    ROOMY_MEMORY, unset (0) or cannot be read."""
-    try:
-        rows = client.query(SERVER_MEMORY).result_rows
-        limit = int(rows[0][0])
-    except Exception:  # noqa: BLE001 - an unread limit takes the small budget
-        return SMALL_BUDGET
-    if limit < ROOMY_MEMORY:
-        return SMALL_BUDGET
-    memory = min(limit // STATEMENT_SHARE, STATEMENT_MEMORY)
-    workers = max(1, min(ROOMY_WORKERS, os.cpu_count() or 1))
-    return Budget(
-        insert=ROOMY_INSERT,
-        memory=memory,
-        pause=0.0,
-        workers=workers,
-    )
+# Processes that build and write the units' rows at once, at most one a CPU:
+# building a span costs more than storing it. Each sends inserts of a few MiB
+# (the client cuts them), one at a time.
+WORKERS = 4
 
 
 class Every:
     """Keeps every unit of a spanned project, both weeks, as the seed makes
-    it, and after the Topics rows are committed writes them to ClickHouse
+    it, and after the Topics rows are committed writes them to TrajectDB
     (``write``): support-agent a session a unit and a trace a turn,
     coding-agent a trace a unit, each built as the newest units are
     (``build``), ``EVERY_BATCH`` spans at a time. The project is one no run
@@ -1079,16 +1000,15 @@ class Every:
         self.spec = project_seed.spec
         self.timeline = project_seed.timeline
         self.prompt = prompt
-        # The ClickHouse client ``write`` is handed; untyped, as elsewhere here.
+        # The TrajectDB client ``write`` is handed; untyped, as elsewhere here.
         self.client: Any = None
         self.entries: list[dict] = []
         self.plan = Plan(self.project, self.spec, [], every=True)
         self.counts: Counter = Counter()
         self.first: datetime | None = None
         self.last: datetime | None = None
-        self.types: dict | None = None
         self.version = 0
-        self.budget = SMALL_BUDGET
+        self.workers = max(1, min(WORKERS, os.cpu_count() or 1))
 
     def offer(self, entry: dict) -> None:
         self.entries.append(entry)
@@ -1100,14 +1020,11 @@ class Every:
 
     def write(self, client) -> Published:
         """Writes every kept unit's rows and every end user, and says what
-        went in. Raises what ClickHouse raises."""
+        went in. Raises what TrajectDB raises."""
         self.client = client
-        # Statements sized for the server at hand (``budget_for``).
-        self.budget = budget_for(client)
         self.version = time.time_ns()
-        self.types = _span_types(client)
         end = self.timeline.end
-        if self.budget.workers > 1:
+        if self.workers > 1:
             self._write_at_once(end)
         else:
             for entry in self.entries:
@@ -1131,8 +1048,7 @@ class Every:
         )
 
     def flush(self) -> None:
-        plan, budget = self.plan, self.budget
-        self._took(_write_plan(self.client, plan, budget, self.version, self.types))
+        self._took(_write_plan(self.client, self.plan, self.version))
 
     def _took(self, done: dict) -> None:
         """Adds what one write put in to the run's counts and time span."""
@@ -1144,12 +1060,12 @@ class Every:
             self.last = high if self.last is None else max(self.last, high)
 
     def _write_at_once(self, end) -> None:
-        """Builds and writes the units' rows in ``budget.workers`` processes
-        at once, ``WORKER_UNITS`` units a job, each process with its own
-        ClickHouse client and the same version; their end users come back
-        to this one, which writes them once (``_end_users``). The processes
-        are started fresh (spawn), so none shares this one's database
-        connections; they read and write ClickHouse only."""
+        """Builds and writes the units' rows in ``workers`` processes at once,
+        ``WORKER_UNITS`` units a job, each process with its own TrajectDB
+        client and the same version; their end users come back to this one,
+        which writes them once (``_end_users``). The processes are started
+        fresh (spawn), so none shares this one's database connections; they
+        read and write TrajectDB only."""
         import multiprocessing
 
         from tracer.management.commands import _insights_demo_workers as workers
@@ -1160,15 +1076,13 @@ class Every:
             "prompt": self.prompt,
             "end": end,
             "version": self.version,
-            "types": self.types,
-            "budget": self.budget,
         }
         chunks = [
             self.entries[start : start + WORKER_UNITS]
             for start in range(0, len(self.entries), WORKER_UNITS)
         ]
         context = multiprocessing.get_context("spawn")
-        with context.Pool(self.budget.workers, initializer=workers.ready) as pool:
+        with context.Pool(self.workers, initializer=workers.ready) as pool:
             jobs = [(job, chunk) for chunk in chunks]
             for done in pool.imap_unordered(workers.write_units, jobs):
                 self._took(done)
@@ -1178,20 +1092,10 @@ class Every:
                         self.plan.end_users[user.user_id] = user
 
     def _end_users(self) -> None:
-        from tracer.services.clickhouse.v2.curated_writer import (
-            _END_USER_COLUMNS,
-            end_user_to_row,
-        )
-
         users = list(self.plan.end_users.values())
-        step = self.budget.insert
-        for start in range(0, len(users), step):
-            self.client.insert(
-                "end_users",
-                [end_user_to_row(user) for user in users[start : start + step]],
-                column_names=list(_END_USER_COLUMNS),
-                settings={"async_insert": 0, "max_memory_usage": self.budget.memory},
-            )
+        self.client.insert_rows(
+            "curated_end_users", (_user_row(user, self.version) for user in users)
+        )
         self.counts["end_users"] = len(users)
 
 
@@ -1199,23 +1103,58 @@ class Every:
 WORKER_UNITS = 5_000
 
 
-def _write_plan(client, plan: Plan, budget: Budget, version: int, types) -> dict:
+def _span_row(span: dict, version: int) -> dict:
+    """A span's row at ``version``: newer than any run's before it, so a span
+    written again under the same id is the one that stays."""
+    from tracer.services.trajectdb.writers.adapter import span_row
+
+    row = span_row(span, ingested_at_ns=time.time_ns())
+    return {**row, "_version": version}
+
+
+def _session_row(session: TraceSession, version: int) -> dict:
+    from tracer.services.trajectdb.writers.dimensions import (
+        CuratedSession,
+        session_row,
+    )
+
+    return session_row(
+        CuratedSession(session.project_id, session.id, session.name or ""),
+        version_ns=version,
+        first_seen=session.created_at,
+    )
+
+
+def _user_row(user: EndUser, version: int) -> dict:
+    from tracer.services.trajectdb.writers.dimensions import (
+        CuratedEndUser,
+        end_user_row,
+    )
+
+    row = end_user_row(
+        CuratedEndUser(
+            project_id=user.project_id,
+            end_user_id=user.id,
+            organization_id=user.organization_id,
+            user_id=user.user_id,
+            user_id_type=user.user_id_type,
+            user_id_hash=user.user_id_hash,
+            metadata=user.metadata,
+        ),
+        version_ns=version,
+        first_seen=user.created_at,
+    )
+    # Also for a user with neither a hash nor metadata: an earlier run's delete
+    # marker must not outlive it.
+    return {**row, "version": version}
+
+
+def _write_plan(client, plan: Plan, version: int) -> dict:
     """Writes a plan's built spans, traces and sessions with ``client`` and
     empties them. Returns how many of each went in, and the first and last
     span's start (None when there were no spans)."""
-    from tracer.services.clickhouse.v2.adapter import (
-        CH_INSERT_COLUMNS,
-        adapt,
-        row_to_tuple,
-    )
-    from tracer.services.clickhouse.v2.curated_writer import (
-        _TRACE_SESSION_COLUMNS,
-        trace_session_to_row,
-    )
-    from tracer.services.clickhouse.v2.trace_writer import (
-        _TRACE_COLUMNS,
-        _trace_to_row,
-    )
+    from tracer.services.trajectdb.writers.adapter import trace_row
+    from tracer.services.trajectdb.writers.traces import insert_trace_rows
 
     done = {
         "spans": len(plan.spans),
@@ -1227,33 +1166,14 @@ def _write_plan(client, plan: Plan, budget: Budget, version: int, types) -> dict
     if plan.spans:
         starts = [span["start_time"] for span in plan.spans]
         done["first"], done["last"] = min(starts), max(starts)
-        rows = [(span, row_to_tuple(adapt(span))) for span in plan.spans]
-        _insert_spans(
-            client,
-            rows,
-            CH_INSERT_COLUMNS,
-            version,
-            types=types,
-            batch=budget.insert,
-            settings={**EVERY_INSERT_SETTINGS, "max_memory_usage": budget.memory},
-            pause=budget.pause,
-        )
-    settings = {"async_insert": 0, "max_memory_usage": budget.memory}
-    for start in range(0, len(plan.traces), budget.insert):
-        chunk = plan.traces[start : start + budget.insert]
-        client.insert(
-            "traces",
-            [_trace_to_row(trace) for trace in chunk],
-            column_names=list(_TRACE_COLUMNS),
-            settings=settings,
-        )
-    if plan.sessions:
-        client.insert(
-            "trace_sessions",
-            [trace_session_to_row(session) for session in plan.sessions],
-            column_names=list(_TRACE_SESSION_COLUMNS),
-            settings=settings,
-        )
+        client.insert_rows("spans", (_span_row(span, version) for span in plan.spans))
+    insert_trace_rows(
+        (trace_row(trace, version_ns=version) for trace in plan.traces), client=client
+    )
+    client.insert_rows(
+        "curated_trace_sessions",
+        (_session_row(session, version) for session in plan.sessions),
+    )
     plan.spans, plan.traces, plan.sessions = [], [], []
     return done
 
@@ -1264,7 +1184,7 @@ def _write_units(args) -> dict:
     what went in with the end users it met."""
     job, entries = args
     spec = next(s for s in seed.PROJECTS if s.key == job["spec"])
-    project, budget = job["project"], job["budget"]
+    project, version = job["project"], job["version"]
     plan = Plan(project, spec, [], every=True)
     totals = {"spans": 0, "traces": 0, "sessions": 0, "first": None, "last": None}
 
@@ -1275,12 +1195,12 @@ def _write_units(args) -> dict:
             totals["first"] = min(filter(None, (totals["first"], done["first"])))
             totals["last"] = max(filter(None, (totals["last"], done["last"])))
 
-    with _client() as client:
-        for entry in entries:
-            build(plan, SpanUnit(entry, project, spec), job["prompt"], job["end"])
-            if len(plan.spans) >= EVERY_BATCH:
-                took(_write_plan(client, plan, budget, job["version"], job["types"]))
-        took(_write_plan(client, plan, budget, job["version"], job["types"]))
+    client = _client()
+    for entry in entries:
+        build(plan, SpanUnit(entry, project, spec), job["prompt"], job["end"])
+        if len(plan.spans) >= EVERY_BATCH:
+            took(_write_plan(client, plan, version))
+    took(_write_plan(client, plan, version))
     return {**totals, "end_users": list(plan.end_users.values())}
 
 
@@ -1293,22 +1213,22 @@ def every_for(project_seed: seed.ProjectSeed, prompt: dict) -> Every | None:
 
 
 def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published]:
-    """Writes each project's kept units to ClickHouse, after the Topics rows
+    """Writes each project's kept units to TrajectDB, after the Topics rows
     are committed (``Every.write``). Any failure raises a CommandError that
     says the Topics rows are saved and how to finish; the projects record
     this run, so the next reset leaves them and writes new copies."""
     if not writers:
         return []
     try:
-        with _client() as client:
-            return [writer.write(client) for writer in writers]
+        client = _client()
+        return [writer.write(client) for writer in writers]
     except Exception as exc:
         raise CommandError(EVERY_REFUSED.format(reason=_reason(exc))) from exc
 
 
 # ── Publication ─────────────────────────────────────────────────────────────
 def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
-    """Writes every plan's rows to ClickHouse, after the Topics rows are
+    """Writes every plan's rows to TrajectDB, after the Topics rows are
     committed, reading each project's live rows around every run it records.
     Any failure raises a CommandError that says the Topics rows are saved and
     how to finish, and leaves the record as it was. Once all is written, each
@@ -1317,10 +1237,10 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
         return []
     end = timeline.end
     try:
-        with _client() as client:
-            published = [
-                _publish(client, plan, look_window(plan.runs, end)) for plan in plans
-            ]
+        client = _client()
+        published = [
+            _publish(client, plan, look_window(plan.runs, end)) for plan in plans
+        ]
     except Exception as exc:
         raise CommandError(
             REFUSED.format(reason=_reason(exc), end=end.isoformat())
@@ -1331,20 +1251,10 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
 
 
 def _client():
-    """One ClickHouse client for the whole publication, as the onboarding
-    demo publisher opens one."""
-    from clickhouse_connect import get_client
+    """This process's TrajectDB client."""
+    from tracer.services.trajectdb.client import get_trajectdb_client
 
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    config = get_v2_config()
-    return get_client(
-        host=config["host"],
-        port=config["http_port"],
-        username=config["user"],
-        password=config["password"] or "",
-        database=config["database"],
-    )
+    return get_trajectdb_client()
 
 
 def _reason(exc: Exception) -> str:
@@ -1357,63 +1267,53 @@ def _rfc3339(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _micros(value: datetime) -> int:
-    return round(value.astimezone(UTC).timestamp() * 1_000_000)
-
-
-def _hour(value: datetime) -> int:
-    hour = value.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-    return int(hour.timestamp())
-
-
-def _service(span: dict) -> str:
-    return str((span.get("resource_attributes") or {}).get("service.name") or "")
-
-
-def span_key(span: dict) -> SpanKey:
-    return (
-        str(span["trace_id"]),
-        str(span["id"]),
-        str(span["observation_type"]),
-        _service(span),
-        _hour(span["start_time"]),
-    )
-
-
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def _window_params(project_id: str, window: tuple[datetime, datetime]) -> dict:
-    return {
-        "project": project_id,
-        "lo": _micros(window[0]),
-        "hi": _micros(window[1]),
-    }
+def span_key(span: dict) -> SpanKey:
+    from tracer.services.trajectdb.writers.adapter import epoch_ns
+
+    start = _aware(span["start_time"]).astimezone(UTC)
+    return str(span["trace_id"]), str(span["id"]), epoch_ns(start)
 
 
 def _live_spans(
     client, project_id: str, window: tuple[datetime, datetime]
-) -> tuple[dict[str, set[SpanKey]], int]:
-    """The project's live span keys in the window, by trace, and the newest
-    version among them. Reads only the seed's own project."""
-    rows = client.query(
-        "SELECT trace_id, id, observation_type, service_name, "
-        "toUnixTimestamp(toStartOfHour(start_time)) AS hour, _version "
-        "FROM spans FINAL "
-        "WHERE project_id = {project:UUID} "
-        "AND start_time >= fromUnixTimestamp64Micro({lo:Int64}, 'UTC') "
-        "AND start_time < fromUnixTimestamp64Micro({hi:Int64}, 'UTC') "
-        "AND is_deleted = 0",
-        parameters=_window_params(project_id, window),
-    ).result_rows
+) -> dict[str, set[SpanKey]]:
+    """The project's live span keys in the window, by trace. Reads only the
+    seed's own project."""
+    from tracer.services.trajectdb.writers.adapter import epoch_ns
+
     live: dict[str, set[SpanKey]] = defaultdict(set)
-    newest = 0
-    for trace, span, kind, service, hour, version in rows:
-        key = (str(trace), str(span), str(kind), str(service), int(hour))
-        live[str(trace)].add(key)
-        newest = max(newest, int(version or 0))
-    return live, newest
+    low, high = (epoch_ns(edge.astimezone(UTC)) for edge in window)
+    after = ("", "")
+    while True:
+        rows = client.query(
+            """
+            SELECT trace_id, span_id, start_ns
+            FROM spans
+            WHERE project_id = {project:String}
+              AND start_ns >= {lo:Int64} AND start_ns < {hi:Int64}
+              AND (trace_id > {trace:String}
+                   OR (trace_id = {trace:String} AND span_id > {span:String}))
+            ORDER BY trace_id, span_id
+            LIMIT {page:UInt32}
+            """,
+            {
+                "project": project_id,
+                "lo": low,
+                "hi": high,
+                "trace": after[0],
+                "span": after[1],
+                "page": READ_PAGE,
+            },
+        ).rows
+        for trace, span, start in rows:
+            live[str(trace)].add((str(trace), str(span), int(start)))
+        if len(rows) < READ_PAGE:
+            return live
+        after = (str(rows[-1][0]), str(rows[-1][1]))
 
 
 def _live_ids(
@@ -1426,172 +1326,101 @@ def _live_ids(
 ) -> set[str]:
     """The ids of a table's live rows of the project that began in the window.
     ``table``, ``column`` and ``since`` come only from this module."""
+    from tracer.services.trajectdb.params import datetime_text
+
+    # A time is stored as text of one width, which orders as the time does.
     rows = client.query(
-        f"SELECT toString({column}) FROM {table} FINAL "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0 "
-        f"AND {since} >= fromUnixTimestamp64Micro({{lo:Int64}}, 'UTC') "
-        f"AND {since} < fromUnixTimestamp64Micro({{hi:Int64}}, 'UTC')",
-        parameters=_window_params(project_id, window),
-    ).result_rows
+        f"SELECT {column} FROM {table} FINAL "
+        "WHERE project_id = {project:String} AND is_deleted = 0 "
+        f"AND {since} >= {{lo:String}} AND {since} < {{hi:String}}",
+        {
+            "project": project_id,
+            "lo": datetime_text(window[0]),
+            "hi": datetime_text(window[1]),
+        },
+    ).rows
     return {str(row[0]) for row in rows}
 
 
 def _bury(
-    client,
-    table: str,
-    columns: tuple[str, ...],
-    column: str,
-    project_id: str,
-    ids: set[str],
-) -> int:
-    """Writes the live rows of these ids again with ``is_deleted = 1`` and a
-    newer version, read back whole so each lands on its own key and
-    partition. ``table`` and ``column`` come only from this module."""
-    version_column = "_version" if "_version" in columns else "version"
-    deleted_at = columns.index("is_deleted")
-    version_at = columns.index(version_column)
-    updated_at = columns.index("updated_at") if "updated_at" in columns else None
-    ordered = sorted(ids)
-    buried = 0
-    for start in range(0, len(ordered), ID_BATCH):
-        rows = client.query(
-            f"SELECT {', '.join(columns)} FROM {table} FINAL "
-            "WHERE project_id = {project:UUID} AND is_deleted = 0 "
-            f"AND has({{ids:Array(String)}}, toString({column}))",
-            parameters={
-                "project": project_id,
-                "ids": ordered[start : start + ID_BATCH],
-            },
-        ).result_rows
-        if not rows:
-            continue
-        now = datetime.now(UTC)
-        out = []
-        for row in rows:
-            values = list(row)
-            values[deleted_at] = 1
-            old = values[version_at]
-            if version_column == "_version":
-                values[version_at] = max(time.time_ns(), int(old or 0) + 1)
-            else:
-                floor = _aware(old) + timedelta(microseconds=1) if old else now
-                values[version_at] = max(now, floor)
-            if updated_at is not None:
-                values[updated_at] = now
-            out.append(values)
-        client.insert(
-            table, out, column_names=list(columns), settings={"async_insert": 0}
-        )
-        buried += len(out)
-    return buried
-
-
-def _tombstone(project_id: str, trace_ids: list[str], live: dict) -> int:
-    """Tombstones every live span of these traces with the app's own
-    insert-only helper, ``ID_BATCH`` traces a call."""
-    from tracer.services.clickhouse.v2 import collector_tombstones
-
-    written = 0
-    for start in range(0, len(trace_ids), ID_BATCH):
-        chunk = trace_ids[start : start + ID_BATCH]
-        # Spans of these traces outside the window count too, so the limit
-        # leaves room over the ones read.
-        limit = 2 * sum(len(live.get(trace, ())) for trace in chunk) + 100
-        written += collector_tombstones.tombstone_spans(project_id, chunk, limit=limit)
-    return written
+    client, table: str, column: str, project_id: str, ids: set[str], version: int
+) -> None:
+    """Hides the live rows of these ids: a row of the same key with
+    ``is_deleted = 1`` and a newer version. ``table`` and ``column`` come only
+    from this module."""
+    client.insert_rows(
+        table,
+        (
+            {
+                "project_id": project_id,
+                column: row_id,
+                "version": version,
+                "is_deleted": 1,
+            }
+            for row_id in sorted(ids)
+        ),
+    )
 
 
 def _publish(client, plan: Plan, window: tuple[datetime, datetime]) -> Published:
-    from tracer.services.clickhouse.v2.adapter import (
-        CH_INSERT_COLUMNS,
-        adapt,
-        row_to_tuple,
-    )
-    from tracer.services.clickhouse.v2.curated_writer import (
-        _END_USER_COLUMNS,
-        _TRACE_SESSION_COLUMNS,
-        end_user_to_row,
-        trace_session_to_row,
-    )
-    from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS, _trace_to_row
+    from tracer.services.trajectdb.writers import deletes
+    from tracer.services.trajectdb.writers.adapter import trace_row
+    from tracer.services.trajectdb.writers.traces import insert_trace_rows
 
     project_id = str(plan.project.id)
+    version = time.time_ns()
     # Built before anything is written, so a row the adapter refuses stops the
     # publication before its first insert.
-    spans = [(span, span_key(span), row_to_tuple(adapt(span))) for span in plan.spans]
-    wanted: dict[str, set[SpanKey]] = defaultdict(set)
-    for _, key, _ in spans:
-        wanted[key[0]].add(key)
+    spans = [(span_key(span), _span_row(span, version)) for span in plan.spans]
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for key, _ in spans:
+        wanted[key[0]].add(key[1])
 
-    live, newest = _live_spans(client, project_id, window)
+    live = _live_spans(client, project_id, window)
     # A trace with a live span the new rows lack is replaced whole: its spans
-    # are tombstoned and all its new ones written. A trace whose live spans
-    # are a part of the new ones only gets the rest.
-    stale = sorted(trace for trace, keys in live.items() if keys - wanted[trace])
-    tombstoned = _tombstone(project_id, stale, live) if stale else 0
+    # are erased and all its new ones written. Otherwise only the spans that
+    # are missing, or that start at another time, are written.
+    stale = sorted(
+        trace
+        for trace, keys in live.items()
+        if {span for _, span, _ in keys} - wanted[trace]
+    )
+    tombstoned = deletes.clear_traces(project_id, stale, client=client)
     redo = set(stale)
 
     traces = {str(trace.id): trace for trace in plan.traces}
     sessions = {str(session.id): session for session in plan.sessions}
     users = {str(user.id): user for user in plan.end_users.values()}
-    live_traces = _live_ids(client, "traces", "id", "created_at", project_id, window)
-    live_sessions = _live_ids(
-        client, "trace_sessions", "trace_session_id", "first_seen", project_id, window
-    )
-    live_users = _live_ids(
-        client, "end_users", "end_user_id", "first_seen", project_id, window
-    )
-    _bury(client, "traces", _TRACE_COLUMNS, "id", project_id, live_traces - set(traces))
-    _bury(
-        client,
-        "trace_sessions",
-        _TRACE_SESSION_COLUMNS,
-        "trace_session_id",
-        project_id,
-        live_sessions - set(sessions),
-    )
-    _bury(
-        client,
-        "end_users",
-        _END_USER_COLUMNS,
-        "end_user_id",
-        project_id,
-        live_users - set(users),
-    )
+    tables = {
+        "curated_traces": ("trace_id", "created_at", traces),
+        "curated_trace_sessions": ("trace_session_id", "first_seen", sessions),
+        "curated_end_users": ("end_user_id", "first_seen", users),
+    }
+    had: dict[str, set[str]] = {}
+    for table, (column, since, rows) in tables.items():
+        had[table] = _live_ids(client, table, column, since, project_id, window)
+        _bury(client, table, column, project_id, had[table] - set(rows), version)
 
     new_traces = [
-        trace for key, trace in traces.items() if key not in live_traces or key in redo
+        trace
+        for key, trace in traces.items()
+        if key not in had["curated_traces"] or key in redo
     ]
-    new_sessions = [s for key, s in sessions.items() if key not in live_sessions]
-    new_users = [u for key, u in users.items() if key not in live_users]
+    new_sessions = [
+        s for key, s in sessions.items() if key not in had["curated_trace_sessions"]
+    ]
+    new_users = [u for key, u in users.items() if key not in had["curated_end_users"]]
     new_spans = [
-        (span, row)
-        for span, key, row in spans
-        if key[0] in redo or key not in live.get(key[0], ())
+        row for key, row in spans if key[0] in redo or key not in live.get(key[0], ())
     ]
-    if new_traces:
-        client.insert(
-            "traces",
-            [_trace_to_row(trace) for trace in new_traces],
-            column_names=list(_TRACE_COLUMNS),
-            settings={"async_insert": 0},
-        )
-    if new_sessions:
-        client.insert(
-            "trace_sessions",
-            [trace_session_to_row(session) for session in new_sessions],
-            column_names=list(_TRACE_SESSION_COLUMNS),
-            settings={"async_insert": 0},
-        )
-    if new_users:
-        client.insert(
-            "end_users",
-            [end_user_to_row(user) for user in new_users],
-            column_names=list(_END_USER_COLUMNS),
-            settings={"async_insert": 0},
-        )
-    if new_spans:
-        _insert_spans(client, new_spans, CH_INSERT_COLUMNS, newest)
+    insert_trace_rows(
+        (trace_row(trace, version_ns=version) for trace in new_traces), client=client
+    )
+    client.insert_rows(
+        "curated_trace_sessions", (_session_row(s, version) for s in new_sessions)
+    )
+    client.insert_rows("curated_end_users", (_user_row(u, version) for u in new_users))
+    client.insert_rows("spans", new_spans)
     since_until = plan.window()
     return Published(
         name=plan.spec.name,
@@ -1604,47 +1433,3 @@ def _publish(client, plan: Plan, window: tuple[datetime, datetime]) -> Published
         since=since_until[0] if since_until else None,
         until=since_until[1] if since_until else None,
     )
-
-
-def _span_types(client) -> dict[str, str]:
-    """The server's own type of each column of ``spans``."""
-    return {
-        column["name"]: column["type"]
-        for column in client.query("DESCRIBE TABLE spans").named_results()
-    }
-
-
-def _insert_spans(
-    client,
-    rows: list[tuple[dict, tuple]],
-    columns: tuple[str, ...],
-    newest: int,
-    *,
-    types: dict[str, str] | None = None,
-    batch: int = INSERT_BATCH,
-    settings: dict | None = None,
-    pause: float = 0.0,
-) -> None:
-    """Inserts spans as the onboarding publisher does: with the trace's name
-    (its dictionary may not hold a new trace yet) and the server's own column
-    types (the client's lookup leaves materialized columns out). Every row
-    carries one version newer than any span read live, so a span written
-    again after its tombstone is the one that stays. ``pause`` seconds pass
-    between inserts."""
-    names = [*columns, "trace_name", "_version"]
-    if types is None:
-        types = _span_types(client)
-    version = max(time.time_ns(), newest + 2)
-    for start in range(0, len(rows), batch):
-        if pause and start:
-            time.sleep(pause)
-        client.insert(
-            "spans",
-            [
-                (*row, span["trace_name"], version)
-                for span, row in rows[start : start + batch]
-            ],
-            column_names=names,
-            column_type_names=[types[name] for name in names],
-            settings=settings or SPAN_INSERT_SETTINGS,
-        )

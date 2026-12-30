@@ -8,7 +8,6 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
-from clickhouse_driver.errors import NetworkError, SocketTimeoutError
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, transaction
 from django.db.models import (
@@ -57,6 +56,11 @@ from tracer.queries.grouping import (
     canonical_snapshot_digest,
     export_grouping_snapshot,
     grouping_feature_policy,
+)
+from tracer.services.trajectdb.errors import (
+    TrajectDbConnectionError,
+    TrajectDbTimeoutError,
+    TrajectDbUnavailableError,
 )
 
 FEATURE_LEASE_SECONDS = 120
@@ -379,7 +383,8 @@ def _scope_for_report(report: TraceInvestigationReport) -> TraceGroupingScope:
 def mark_feature_ready(
     *, job: TraceGroupingFeatureJob, feature_digest: str, serving_release: str
 ) -> dict:
-    """Call inside the feature-completion transaction, after verified CH writes."""
+    """Call inside the feature-completion transaction, after verified TrajectDB
+    writes."""
     scope = _scope_for_report(job.report)
     scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(pk=scope.pk)
     scope.pending_revision = F("pending_revision") + 1
@@ -781,7 +786,7 @@ def claim_grouping_work(*, worker_id: str, limit: int) -> dict:
                 )
                 claimed.append((attempt, token, snapshot, pending_snapshots))
                 break
-    # Candidate retrieval and ClickHouse I/O occur after releasing PG locks.
+    # Candidate retrieval and TrajectDB I/O occur after releasing PG locks.
     from tracer.services.grouping.context import build_claim_context
 
     claims = []
@@ -821,8 +826,9 @@ def claim_grouping_work(*, worker_id: str, limit: int) -> dict:
                     OperationalError,
                     ConnectionError,
                     TimeoutError,
-                    NetworkError,
-                    SocketTimeoutError,
+                    TrajectDbConnectionError,
+                    TrajectDbTimeoutError,
+                    TrajectDbUnavailableError,
                 ),
             ):
                 code = "control_server_error"

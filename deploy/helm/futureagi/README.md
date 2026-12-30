@@ -35,11 +35,11 @@ installs the open-source and the Enterprise edition.
 | API (Django on Granian, REST and WebSockets) | `<release>-backend` Deployment | `futureagi/future-agi` |
 | Temporal workers: every generic queue, plus the single-slot exact-aggregation queue and optional per-queue workers | `<release>-worker*` Deployments | `futureagi/future-agi` |
 | UI | `<release>-frontend` Deployment | `futureagi/frontend` |
-| OTLP collector (traces into ClickHouse) | `<release>-fi-collector` Deployment | `futureagi/fi-collector` |
+| OTLP collector (traces into TrajectDB) | `<release>-fi-collector` Deployment | `futureagi/fi-collector` |
 | LLM gateway | `<release>-agentcc-gateway` Deployment | `futureagi/agentcc-gateway` |
 | Embedding model server (optional) | `<release>-serving` Deployment | `futureagi/serving` |
 | Code eval sandbox (optional, non-privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
-| Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm `pre-install`/`pre-upgrade` hook) | `futureagi/future-agi` |
+| Schema, seeds, TrajectDB schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm `pre-install`/`pre-upgrade` hook) | `futureagi/future-agi` |
 | Post-rollout data reconciliation (encrypts legacy monitor webhook URLs) | `<release>-post-upgrade` Job (Helm `post-upgrade` / Argo `PostSync` hook) | `futureagi/future-agi` |
 
 Every Future AGI image takes one tag, `image.tag`, which defaults to the
@@ -48,15 +48,14 @@ its release built (`image.digests`); a digest applies only while the image's
 tag is the chart's `appVersion` and its repository is the published one, so
 `--set image.tag=...` runs that tag as usual.
 
-The datastores are **external** by default: PostgreSQL, ClickHouse, Redis,
+The datastores are **external** by default: PostgreSQL, TrajectDB, Redis,
 Temporal and S3-compatible object storage that you run and back up. For an
 evaluation, the chart can run each of them itself (**bundled**: one replica
 each, not highly available, no backups).
 
-Postgres changes reach ClickHouse through the outbox change data capture
-(`FI_CDC_MODE=outbox`: triggers plus a drain in the Temporal workers). There
-is no PeerDB and no RabbitMQ; live updates use Redis. The chart has no
-subcharts.
+Postgres changes reach TrajectDB through the single bundled `trajectdb pg-mirror`
+deployment, which consumes one logical replication slot and persists its checkpoint
+on a PVC. Live updates use Redis. The chart has no subcharts.
 
 To run everything on one machine with Docker instead, use the Standalone
 install (`./bin/install`); `./bin/install --distributed` runs this same
@@ -295,7 +294,6 @@ fi-collector also fills the observed-attribute index: the span attributes and
 values that trace filters, dashboard widgets and tasks suggest. It writes the
 index itself, as its `observed_catalog_writer` user
 (`FI_OBSERVED_CATALOG_MODE=direct`); no Kafka is involved. With
-`bootstrap.propertyCatalog=false`, create the index and that user before
 sending traces. To publish to your own Kafka and `fi-property-catalog-consumer`
 instead, set `FI_OBSERVED_CATALOG_KAFKA_BROKERS` in `fiCollector.extraEnv`;
 `FI_OBSERVED_CATALOG_MODE: disabled` there turns suggestions off.
@@ -321,7 +319,7 @@ instead, set `FI_OBSERVED_CATALOG_KAFKA_BROKERS` in `fiCollector.extraEnv`;
 | Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (`NET_ADMIN` cap on init and `allowPrivilegeEscalation` for init file capabilities) |
 | Helm and GitOps | Helm 3.22, Helm 4.3; Argo CD 3.6.1 and Flux 2.10.0 controller acceptance (scope below) | older Helm 3 from 3.10; other Argo CD / Flux versions | |
 | PostgreSQL | 16 (11 or newer works), direct connection, password auth | PgBouncer in transaction mode (`postgres.pooler`); a read replica | IAM database authentication |
-| ClickHouse | 25.3 or newer, single node, with the `tiered` storage policy | an operator-managed single-node server (Altinity) | TLS-only endpoints (ClickHouse Cloud); replicated clusters |
+| TrajectDB | 25.3 or newer, single node, with the `tiered` storage policy | an operator-managed single-node server (Altinity) | TLS-only endpoints (TrajectDB Cloud); replicated clusters |
 | Redis | 6 or newer, databases 0 to 4, plain or TLS for the app | managed Redis (ElastiCache, Memorystore, Azure Cache) | TLS for the LLM gateway (it has no Redis TLS) and for fi-collector |
 | Temporal | self-hosted 1.2x, plain gRPC | the temporalio/temporal chart | Temporal Cloud (TLS, API keys) |
 | Object storage | AWS S3, S3-compatible (MinIO) with access keys | GCS through HMAC keys | IAM roles for service accounts, Workload Identity, Entra ID; Azure Blob |
@@ -344,7 +342,7 @@ contract an external datastore has to meet:
 - `postgres.external.sslMode`: `require`, or `verify-full` with the server's
   CA (below).
 - `PG_HOST` (`postgres.external.host`) must reach PostgreSQL **directly**: the
-  outbox CDC holds a session advisory lock and migrations set session
+  PostgreSQL mirror holds a session advisory lock and migrations set session
   options, which a transaction-mode pooler breaks. Django's own connections
   can go through PgBouncer with `postgres.pooler` (`pool_mode=transaction`,
   `server_reset_query_always=1`,
@@ -447,25 +445,25 @@ feature keys only), or to `[]` (or `enabled: false`) to read everything from
 the primary again. Other model names, and the user, organization and
 membership models in particular, need the same review first.
 
-### ClickHouse
+### TrajectDB
 
-- ClickHouse 25.3 or newer, **single node**, over plain HTTP (8123) and the
+- TrajectDB 25.3 or newer, **single node**, over plain HTTP (8123) and the
   native protocol (9000): the schema installer and fi-collector do not speak
-  TLS to ClickHouse, and the schema uses non-replicated engines.
+  TLS to TrajectDB, and the schema uses non-replicated engines.
 - The spans table needs a storage policy named `tiered` with a `cold`
   volume: parts move to `cold` after 7 days and are deleted after 90. The
   bootstrap job stops with `native tiered storage policy required` without
   it. A server config file such as:
 
   ```xml
-  <clickhouse>
+  <trajectdb>
     <storage_configuration>
       <disks>
-        <cold_local><path>/var/lib/clickhouse/cold/</path></cold_local>
+        <cold_local><path>/var/lib/trajectdb/cold/</path></cold_local>
         <!-- or an object-storage disk:
         <cold_s3>
           <type>s3</type>
-          <endpoint>https://s3.us-east-1.amazonaws.com/my-bucket/clickhouse-cold/</endpoint>
+          <endpoint>https://s3.us-east-1.amazonaws.com/my-bucket/trajectdb-cold/</endpoint>
           <use_environment_credentials>true</use_environment_credentials>
         </cold_s3> -->
       </disks>
@@ -479,14 +477,12 @@ membership models in particular, need the same review first.
         </tiered>
       </policies>
     </storage_configuration>
-  </clickhouse>
+  </trajectdb>
   ```
 
-  The bundled ClickHouse ships the same policy
-  ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user (`clickhouse.user`) is the application's ClickHouse
+  The bundled TrajectDB ships the same policy
+  ([`files/trajectdb/config.d/storage-policy.xml`](files/trajectdb/config.d/storage-policy.xml)).
   user and the bootstrap job's. It keeps read and write access to the
-  database: the application uses it, and with `config.cdcMode=outbox` (the
   default) the bootstrap job also creates, reads and writes the
   change-data-capture landing tables with it. The job's native schema step
   also needs the privileges below. It reads the storage policy, the
@@ -513,10 +509,9 @@ membership models in particular, need the same review first.
   and columns they list.
 
   With a password set, each dictionary keeps the user and password it was
-  created with. When `clickhouse.user` or the password differs from those (a
   new user, a changed password, or a password set for the first time), the
   job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
-  ClickHouse builds each one under a temporary name, swaps it in and drops
+  TrajectDB builds each one under a temporary name, swaps it in and drops
   the old one, so for that run the user also needs:
 
   ```sql
@@ -529,12 +524,9 @@ membership models in particular, need the same review first.
   together with `SELECT` on `system.storage_policies`, which a grant on the
   database does not include. For the observed-attribute index it also needs
   CREATE DATABASE, CREATE USER and GRANT (or set
-  `bootstrap.propertyCatalog=false` and create them yourself). The bundled
-  ClickHouse has only the `default` user, so `clickhouse.user` stays
   `default` with it.
 - The bundled stacks run the app and the collector as the `default` user
-  defined in the server's XML configuration. An external ClickHouse with a
-  narrower SQL user (`clickhouse.user`) must give it read access to the
+  defined in the server's XML configuration. An external TrajectDB with a
   system tables the app reads, for example:
 
   ```sql
@@ -558,11 +550,11 @@ membership models in particular, need the same review first.
   ```
 - Keep `access_control_improvements.select_from_system_db_requires_grant`
   at its default, `true`. With it, system tables other than the few
-  ClickHouse always allows (such as `system.one` and `system.settings`),
+  TrajectDB always allows (such as `system.one` and `system.settings`),
   including `system.query_log` and `system.processes`, need an explicit
-  grant; the SQL workbench's ClickHouse users must not read them. The bundled
-  ClickHouse sets this explicitly
-  ([`files/clickhouse/config.d/zz-access-control.xml`](files/clickhouse/config.d/zz-access-control.xml)).
+  grant; the SQL workbench's TrajectDB users must not read them. The bundled
+  TrajectDB sets this explicitly
+  ([`files/trajectdb/config.d/zz-access-control.xml`](files/trajectdb/config.d/zz-access-control.xml)).
 
 ### Redis
 
@@ -676,7 +668,7 @@ between them.
 | Datastore | External: set | Bundled: runs | Bundled image |
 | --- | --- | --- | --- |
 | PostgreSQL | `postgres.external.host`, `postgres.password` or `postgres.existingSecret` | StatefulSet, 20 GiB volume | `postgres:16.15-trixie`, pinned by digest |
-| ClickHouse | `clickhouse.external.host` (password optional) | StatefulSet, 50 GiB volume, the Standalone install's low-memory settings | `clickhouse/clickhouse-server:25.3-alpine` |
+| TrajectDB | `trajectdb.external.host` (password optional) | StatefulSet, 50 GiB volume, the Standalone install's low-memory settings | `trajectdb/trajectdb-server:25.3-alpine` |
 | Redis | `redis.external.host` (password optional) | StatefulSet with a password, append-only file on 2 GiB | `redis:7.4.11-alpine`, pinned by digest |
 | Temporal | `temporal.external.address` | the single-binary dev server, SQLite on a 5 GiB volume | `temporalio/temporal:1.9.1` |
 | Object storage | `objectStorage.backend`, keys, `objectStorage.external.endpoint` | one MinIO server, 20 GiB volume | the last community MinIO release (as in Docker Compose), pinned by digest |
@@ -686,7 +678,7 @@ no backups, and upgrades of their images are yours to plan. PostgreSQL,
 Redis and MinIO are pinned by digest on their default tags only: another
 `<datastore>.bundled.image.tag`, or `image.pinDigests=false`, runs by tag
 unless you also set that image's `digest`. Moving from bundled to external
-means migrating the data yourself (`pg_dump`, `clickhouse-backup`,
+means migrating the data yourself (`pg_dump`, `trajectdb-backup`,
 `mc mirror`).
 
 When any datastore is bundled, the bootstrap job runs after the release's
@@ -700,7 +692,7 @@ The check is read-only and does not cover replica lag or non-Django routes
 diagnostics, including setup-checks. The guard defaults off outside Helm and,
 with a ready schema, stays ready even when newer-image migrations are present.
 Temporal workers also wait for migrations.
-Installation is complete only when bootstrap finishes, including ClickHouse,
+Installation is complete only when bootstrap finishes, including TrajectDB,
 seeding and first-admin creation; Helm waits for that job to finish.
 
 ### Install-time settings
@@ -711,7 +703,7 @@ keys are therefore fixed at install:
 
 - `<datastore>.bundled.persistence.size` and `.storageClass` (and
   `global.storageClass`, which they default to), for `postgres`,
-  `clickhouse`, `redis`, `temporal` and `objectStorage`;
+  `trajectdb`, `redis`, `temporal` and `objectStorage`;
 - `redis.bundled.persistence.enabled`.
 
 `helm upgrade` refuses a change to them and names the key (it compares with
@@ -1129,7 +1121,6 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `INTEGRATION_ENCRYPTION_KEY` | Fernet key of stored integration credentials | stored credentials cannot be decrypted |
 | `AGENTCC_INTERNAL_API_KEY` | the backend's key on the LLM gateway | the pods pick up the new one on restart |
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
-| `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
 | `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
@@ -1160,8 +1151,6 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=INTEGRATION_ENCRYPTION_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
   --from-literal=AGENTCC_INTERNAL_API_KEY="$(openssl rand -hex 32)" \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
-  --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
   --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
   --from-literal=FI_API_SECRET_PEPPER="$(openssl rand -hex 32)" \
@@ -1169,7 +1158,7 @@ kubectl -n futureagi create secret generic futureagi-app \
 ```
 
 Every other credential also takes an existing Secret: `postgres`,
-`clickhouse`, `redis` and `objectStorage` (`existingSecret`),
+`trajectdb`, `redis` and `objectStorage` (`existingSecret`),
 `secrets.llm.existingSecret` (any of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
 `GOOGLE_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),
 `license.existingSecret`, `auth.*.existingSecret`,
@@ -1242,7 +1231,7 @@ qualification.
 - **Migrations:** existing pods can keep serving while the bootstrap job runs.
   Establish that old writers tolerate the target schema; otherwise use a planned
   maintenance outage. The chart cannot infer expand/contract safety for arbitrary
-  Django or ClickHouse migrations.
+  Django or TrajectDB migrations.
 - **Gateway stop time.** The gateway's default stop time is now 85 s, not 45 s.
   Your own value stays: keep it at least the preStop wait, if there is one, plus
   `shutdown_timeout` plus 45 s.
@@ -1272,7 +1261,7 @@ image/configuration rollback only after establishing that the exact migration
 path permits it. The documented default leaves a failed rollout for diagnosis.
 
 The bootstrap job (`<release>-bootstrap`) runs first (`pre-upgrade`) with the new image:
-migrations, seeds, ClickHouse schema, CDC and schedules, all idempotent.
+migrations, seeds, TrajectDB schema, CDC and schedules, all idempotent.
 Only then are the Deployments rolled. Generated secrets are read back and
 never regenerated.
 
@@ -1406,7 +1395,7 @@ What to back up, and how:
 | Data | Holds | Back it up with |
 | --- | --- | --- |
 | PostgreSQL | accounts, projects, datasets, evals, the CDC outbox | managed point-in-time recovery, CloudNativePG backups, or `pg_dump` |
-| ClickHouse | traces, spans and analytics | `BACKUP DATABASE ... TO S3(...)` (25.3 or newer) or `clickhouse-backup`, including the `cold` volume |
+| TrajectDB | traces, spans and analytics | `BACKUP DATABASE ... TO S3(...)` (25.3 or newer) or `trajectdb-backup`, including the `cold` volume |
 | Object storage | uploads, datasets and exports | bucket versioning and replication |
 | Temporal | workflow state and schedules | its own database; bundled Temporal: a volume snapshot |
 | `<release>-secrets` (or your `secrets.existingSecret`) | `SECRET_KEY`, `INTEGRATION_ENCRYPTION_KEY`, ... | export it and keep it offline, next to the database backups |
@@ -1425,8 +1414,8 @@ snapshots and storage layout; see [failed rollout and recovery](UPGRADING.md#fai
 1. Pause the deployment owner in its source of truth and wait for active
    operations and bootstrap Jobs to finish. Stop all application writers and
    prevent reconciliation or autoscaling from recreating them during recovery.
-2. Restore PostgreSQL, ClickHouse, object storage, Temporal persistence and
-   application keys to a coordinated recovery point. A later ClickHouse backup
+2. Restore PostgreSQL, TrajectDB, object storage, Temporal persistence and
+   application keys to a coordinated recovery point. A later TrajectDB backup
    is not automatically consistent with an earlier PostgreSQL backup.
 3. Choose the application/chart revision compatible with the restored data.
    Preserve the original encryption key and externally managed Secrets. Set
@@ -1508,7 +1497,7 @@ controllers on separate disposable kind clusters, using four source-built produc
 images and bundled datastores. It checks digest immutability, missing-artifact and
 wrong-key refusals (external verification for Argo, native verification for Flux),
 failed bootstrap, explicit forward repair and reviewed image/configuration rollback.
-Synthetic PostgreSQL/ClickHouse rows, an S3 object, migration inventory, application
+Synthetic PostgreSQL/TrajectDB rows, an S3 object, migration inventory, application
 keys and PVC identities must survive. A real Chromium login/profile check runs
 after install, repair and rollback. The fixture uses test signing keys and the
 same application source across synthetic chart versions: it does **not** qualify
@@ -1584,7 +1573,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | `helm install` fails at once with "fix these values" | the listed keys |
 | `helm install` times out | `kubectl logs job/<release>-bootstrap`; let a running job finish before retrying; raise `--timeout` together with `bootstrap.activeDeadlineSeconds` (the first bootstrap migrates an empty database) |
 | bootstrap: `... is not reachable after 600s` | the host and port in the values, NetworkPolicies, DNS, `global.proxy.noProxy` |
-| bootstrap: `native tiered storage policy required` | the ClickHouse [storage policy](#clickhouse) |
+| bootstrap: `native tiered storage policy required` | the TrajectDB [storage policy](#trajectdb) |
 | bootstrap: `Unknown command: 'bootstrap_install'` | the backend image predates this chart (every image published before this chart does): set `image.tag` to images built from the chart's checkout |
 | bootstrap or fi-collector: certificate verify failed | `global.caBundle`, or `PGSSLROOTCERT` and the CA mount (see [PostgreSQL](#postgresql)) |
 | `helm upgrade`: `... cannot change` (StatefulSet ...) | [Install-time settings](#install-time-settings) |
@@ -1596,7 +1585,6 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach `code-executor`. With `codeExecutor.enabled=false` (the default) there is none and every code eval fails closed (`codeExecutor.localFallback` is ignored and never falls back to worker pods). Set `codeExecutor.enabled=true` (non-privileged; prepare node seccomp/AppArmor profiles or set `codeExecutor.confinement=relaxed`, see [Security](#security) and [Upgrading](#upgrading)), then check `kubectl get pods` and the `code-executor` pod's logs |
 | The `code-executor` pod runs and does not get ready, and `helm upgrade --wait` times out | `kubectl logs deploy/<release>-code-executor`: `sandbox_unavailable` names what the node refuses (see [Upgrading](#upgrading)); `CODE_EXECUTOR_API_TOKEN` in the line means that the Secret lacks that key ([Secrets](#secrets)). To upgrade without code evals, set `codeExecutor.enabled=false` |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
-| Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 
 When you ask for help, attach a support bundle. It collects the release's
 status and values (with passwords, keys, tokens, proxy URLs and the logins
@@ -1661,7 +1649,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.existingSecret` | `""` | Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values. |
-| `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
+| `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, TrajectDB, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
 | `global.caBundle.configMap` | `""` | ConfigMap holding the PEM bundle. Use `configMap` or `secret`, not both. |
 | `global.caBundle.secret` | `""` | Secret holding the PEM bundle. |
 | `global.caBundle.key` | `"ca.crt"` | Key of the PEM bundle in the ConfigMap or Secret. It must contain every CA the pods need, public roots included when the pods also reach the internet: it replaces the image's trust store [SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, NODE_EXTRA_CA_CERTS; PGSSLROOTCERT when `postgres.external.sslMode` is verify-ca or verify-full]. |
@@ -1686,7 +1674,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. Also points the gateway at the backend's Redis for usage pauses and free limits [AGENTCC_QUOTA_REDIS_URL]. A variable that an own REDIS_URL refers to reaches the gateway only from the extraEnv of config, backend or worker; give one from another source to agentccGateway as well, or the gateway stops at its start. |
-| `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
 | `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
 | `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
 | `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
@@ -1699,7 +1686,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -1744,7 +1731,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `externalSecrets.apiVersion` | `"external-secrets.io/v1"` | API version of the ExternalSecret objects. |
 | `externalSecrets.secretStoreRef` | `{"name": "", "kind": "ClusterSecretStore"}` | SecretStore or ClusterSecretStore every ExternalSecret reads from, e.g. `{name: vault, kind: ClusterSecretStore}`. An entry's own `secretStoreRef` wins. |
 | `externalSecrets.refreshInterval` | `"1h"` | How often the operator re-reads the store. |
-| `externalSecrets.secrets` | `{}` | One ExternalSecret per entry, as `<group>: {data: {<SECRET_KEY>: {key, property}}, dataFrom: [...], secretStoreRef: {...}}`. Groups and the Secret each creates: `app` (secrets.existingSecret), `llm` (secrets.llm.existingSecret), `license` (license.existingSecret), `email` (config.email.existingSecret), `google`, `github`, `microsoft` (auth.*.existingSecret), `admin` (bootstrap.admin.existingSecret), `postgres`, `clickhouse`, `redis`, `objectStorage` (<store>.existingSecret). That existingSecret value must be set. See examples/external-secrets.yaml. |
+| `externalSecrets.secrets` | `{}` | One ExternalSecret per entry, as `<group>: {data: {<SECRET_KEY>: {key, property}}, dataFrom: [...], secretStoreRef: {...}}`. Groups and the Secret each creates: `app` (secrets.existingSecret), `llm` (secrets.llm.existingSecret), `license` (license.existingSecret), `email` (config.email.existingSecret), `google`, `github`, `microsoft` (auth.*.existingSecret), `admin` (bootstrap.admin.existingSecret), `postgres`, `trajectdb`, `redis`, `objectStorage` (<store>.existingSecret). That existingSecret value must be set. See examples/external-secrets.yaml. |
 | `reloader.enabled` | `false` | Add `reloader.annotations` to every Future AGI Deployment (needs Stakater Reloader, or a tool that reads the same annotations). |
 | `reloader.annotations` | `{"reloader.stakater.com/auto": "true"}` | Annotations added to the Deployments' metadata. |
 | `postgres.mode` | `"external"` | `external` or `bundled`. |
@@ -1756,7 +1743,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.external.host` | `""` | [PG_HOST] PostgreSQL 16 server (11 or newer works), reached directly: the outbox CDC holds a session advisory lock and migrations set session options. Put a pooler in `postgres.pooler`, not here. |
 | `postgres.external.port` | `5432` | [PG_PORT] |
 | `postgres.external.sslMode` | `"prefer"` | [PGSSLMODE] disable, allow, prefer, require, verify-ca or verify-full. verify-ca and verify-full need the server's CA: mount it with `backend`, `worker`, `bootstrap` and `fiCollector` `extraVolumes`/`extraVolumeMounts`, and point PGSSLROOTCERT at it in `config.extraEnv` and `fiCollector.extraEnv`. |
-| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`. |
+| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (pg-mirror and migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`. |
 | `postgres.pooler.host` | `""` | [PGBOUNCER_HOST] host of the pooler. |
 | `postgres.pooler.port` | `6432` | [PGBOUNCER_PORT] port of the pooler. |
 | `postgres.readReplica.enabled` | `false` | Register a read replica (or a pooler in front of one) for the backend and workers [PGBOUNCER_READ_HOST, PGBOUNCER_READ_PORT, PG_READ_DB]. Only the models and features in `optIn` read from it; everything else stays on the primary. |
@@ -1777,29 +1764,51 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.affinity` | `{}` | Affinity of the bundled PostgreSQL. Empty: the top-level `affinity`. |
 | `postgres.bundled.podSecurityContext` | `{}` | Pod securityContext merged over the chart's (runAsNonRoot, the image's user and group, fsGroup, RuntimeDefault seccomp). `global.compatibility.openshift.adaptSecurityContext` drops the fixed IDs. |
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
-| `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
-| `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
-| `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
-| `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
-| `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |
-| `clickhouse.propertyCatalogDatabase` | `"property_catalog"` | [PROPERTY_CATALOG_DATABASE] database of the observed-attribute index; must differ from `database`. |
-| `clickhouse.external.host` | `""` | [CH_HOST] ClickHouse host. Plain HTTP and native protocol: the schema installer and fi-collector do not speak TLS to ClickHouse. |
-| `clickhouse.external.httpPort` | `8123` | [CH_HTTP_PORT] |
-| `clickhouse.external.nativePort` | `9000` | [CH_PORT] native protocol port. |
-| `clickhouse.bundled.image.registry` | `"docker.io"` | Registry of the bundled ClickHouse image. |
-| `clickhouse.bundled.image.repository` | `"clickhouse/clickhouse-server"` | Repository of the bundled ClickHouse image. |
-| `clickhouse.bundled.image.tag` | `"25.3-alpine"` | Tag of the bundled ClickHouse image. 25.3 is the floor for the v2 spans schema. |
-| `clickhouse.bundled.image.digest` | `""` | Optional digest (`sha256:...`) pinned after the tag. |
-| `clickhouse.bundled.lowMemory` | `true` | Small caches and merge pools and no system log tables (deploy/standalone/clickhouse), as in the Standalone install. Turn off on nodes with 8 GiB or more for ClickHouse. |
-| `clickhouse.bundled.persistence.size` | `"50Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
-| `clickhouse.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
-| `clickhouse.bundled.resources` | see values.yaml | Resources of the bundled ClickHouse. |
-| `clickhouse.bundled.nodeSelector` | `{}` | Node selector of the bundled ClickHouse. Empty: the top-level `nodeSelector`. |
-| `clickhouse.bundled.tolerations` | `[]` | Tolerations of the bundled ClickHouse. Empty: the top-level `tolerations`. |
-| `clickhouse.bundled.affinity` | `{}` | Affinity of the bundled ClickHouse. Empty: the top-level `affinity`. |
-| `clickhouse.bundled.podSecurityContext` | `{}` | Pod securityContext merged over the chart's (runAsNonRoot, the image's user and group, fsGroup, RuntimeDefault seccomp). `global.compatibility.openshift.adaptSecurityContext` drops the fixed IDs. |
-| `clickhouse.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
+| `trajectdb.mode` | `"external"` | `external` or `bundled`. TrajectDB is the only telemetry and analytics store. |
+| `trajectdb.database` | `"default"` | [TRAJECTDB_DATABASE] logical database for spans, traces, scores and custom tables. |
+| `trajectdb.apiKey` | `""` | Optional application API key. Prefer existingSecret for production. |
+| `trajectdb.readerApiKey` | `""` | Optional reader API key for read-only clients. |
+| `trajectdb.adminApiKey` | `""` | Optional administrator API key for schema and maintenance operations. |
+| `trajectdb.existingSecret` | `""` | Existing Secret holding TrajectDB API keys. |
+| `trajectdb.existingSecretApiKeyKey` | `"TRAJECTDB_API_KEY"` | Key of the application API key in existingSecret. |
+| `trajectdb.existingSecretReaderApiKeyKey` | `"TRAJECTDB_READER_API_KEY"` | Key of the reader API key in existingSecret. |
+| `trajectdb.existingSecretAdminApiKeyKey` | `"TRAJECTDB_ADMIN_API_KEY"` | Key of the administrator API key in existingSecret. |
+| `trajectdb.external.host` | `""` | [TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318. |
+| `trajectdb.external.port` | `4318` | External TrajectDB HTTP port. |
+| `trajectdb.external.healthPort` | `8081` | External TrajectDB health listener port. |
+| `trajectdb.external.tls` | `false` | Use HTTPS for the external TrajectDB endpoint. |
+| `trajectdb.bundled.image.registry` | `"ghcr.io"` | Registry of the bundled TrajectDB image. |
+| `trajectdb.bundled.image.repository` | `"future-agi/trajectdb"` | Repository of the bundled TrajectDB image. |
+| `trajectdb.bundled.image.tag` | `"v1.14.2"` | Exact bundled TrajectDB image tag. |
+| `trajectdb.bundled.image.digest` | `""` | Optional digest for the bundled TrajectDB image. |
+| `trajectdb.bundled.persistence` | `{"size": "50Gi", "storageClass": ""}` | Persistent data volume mounted at /data. |
+| `trajectdb.bundled.maxQueryMemoryMb` | `2048` | TrajectDB query memory ceiling in MiB. |
+| `trajectdb.bundled.tls` | see values.yaml | Optional TLS and API-key authentication for the bundled server. |
+| `trajectdb.bundled.auth.enabled` | `false` | Enable API-key authentication for the bundled server. |
+| `trajectdb.bundled.auth.existingSecret` | `""` | Existing Secret containing the API-key file. |
+| `trajectdb.bundled.auth.apiKeysKey` | `"api-keys"` | Key in the auth Secret containing the API-key file. |
+| `trajectdb.bundled.resources` | see values.yaml | Resources of the bundled TrajectDB server. |
+| `trajectdb.bundled.nodeSelector` | `{}` | Node selector of the bundled TrajectDB. |
+| `trajectdb.bundled.tolerations` | `[]` | Tolerations of the bundled TrajectDB. |
+| `trajectdb.bundled.affinity` | `{}` | Affinity of the bundled TrajectDB. |
+| `trajectdb.bundled.podSecurityContext` | `{}` | Pod securityContext of the bundled TrajectDB. |
+| `trajectdb.bundled.containerSecurityContext` | `{}` | Container securityContext of the bundled TrajectDB. |
+| `trajectdb.coordinator` | see values.yaml | Dimension tables copied to every coordinator shard before initial load. |
+| `trajectdb.pgMirror.enabled` | `true` | Run the single-replica PostgreSQL logical replication mirror. |
+| `trajectdb.pgMirror.slot` | `"futureagi_pg_mirror"` | PostgreSQL logical replication slot. |
+| `trajectdb.pgMirror.publication` | `"futureagi_publication"` | PostgreSQL publication consumed by pg-mirror. |
+| `trajectdb.pgMirror.tables` | see values.yaml | The 17 active PostgreSQL OLTP tables mirrored into TrajectDB. |
+| `trajectdb.pgMirror.targetPrefix` | `"pg_"` | Prefix for mirrored table names to avoid built-in table collisions. |
+| `trajectdb.pgMirror.autoCreatePublication` | `true` | Create the publication when it does not exist. |
+| `trajectdb.pgMirror.metricsPort` | `8082` | Prometheus and readiness listener port. |
+| `trajectdb.pgMirror.checkpoint.size` | `"10Gi"` | Checkpoint PVC size. |
+| `trajectdb.pgMirror.checkpoint.storageClass` | `""` | Checkpoint PVC StorageClass. |
+| `trajectdb.pgMirror.resources` | see values.yaml | Resources of pg-mirror. |
+| `trajectdb.pgMirror.nodeSelector` | `{}` | Node selector of pg-mirror. |
+| `trajectdb.pgMirror.tolerations` | `[]` | Tolerations of pg-mirror. |
+| `trajectdb.pgMirror.affinity` | `{}` | Affinity of pg-mirror. |
+| `trajectdb.pgMirror.podSecurityContext` | `{}` | Pod securityContext of pg-mirror. |
+| `trajectdb.pgMirror.containerSecurityContext` | `{}` | Container securityContext of pg-mirror. |
 | `redis.mode` | `"external"` | `external` or `bundled`. Cache, locks and the live-update channel layer. |
 | `redis.password` | `""` | [REDIS_PASSWORD] Must be URL-safe (letters, digits, `-._~`): it is part of the Redis URLs. External: empty means no AUTH. Bundled: empty generates one. |
 | `redis.existingSecret` | `""` | Existing Secret holding the password. |
@@ -1877,9 +1886,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.granian.threads` | `2` | Runtime threads per Granian worker. |
 | `backend.granian.accessLog` | `false` | Log every request. |
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
-| `backend.trajectoryStore.readMode` | `""` | [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty). |
-| `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
-| `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |
 | `backend.service.annotations` | `{}` | Service annotations. |
@@ -2012,7 +2018,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `fiCollector.replicas` | `1` | Replicas when autoscaling is off. |
 | `fiCollector.preStopSleepSeconds` | `10` | Seconds each collector pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it spans first. 0: none. |
-| `fiCollector.terminationGracePeriodSeconds` | `45` | Seconds a stopping collector gets: the preStop sleep, then it flushes its batches to ClickHouse. |
+| `fiCollector.terminationGracePeriodSeconds` | `45` | Seconds a stopping collector gets: the preStop sleep, then it flushes its batches to TrajectDB. |
 | `fiCollector.service.type` | `"ClusterIP"` | Service type. `LoadBalancer` exposes OTLP/gRPC (4317) outside the cluster; OTLP/HTTP can go through the ingress instead. |
 | `fiCollector.service.grpcPort` | `4317` | OTLP/gRPC port. |
 | `fiCollector.service.httpPort` | `4318` | OTLP/HTTP port (POST /v1/traces). |
@@ -2023,15 +2029,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.maxBodyMiB` | `0` | [FI_OTLP_MAX_BODY_MIB] largest OTLP/HTTP body, in MiB, as sent and after gzip decompression (413 above it). 0: 16, lowered when the ingest budget cannot hold a body that size. |
 | `fiCollector.grpcMaxRecvMiB` | `0` | [FI_GRPC_MAX_RECV_MIB] largest OTLP/gRPC message, in MiB (INVALID_ARGUMENT above it). 0: the OTLP/HTTP body cap, lowered like it. |
 | `fiCollector.maxConnections` | `0` | [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap. |
-| `fiCollector.trajectory.dedupMode` | `"off"` | [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`. |
-| `fiCollector.trajectory.canaryProjects` | `""` | [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used). |
-| `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
-| `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
-| `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
-| `fiCollector.trajectory.seenRedis.address` | `""` | [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused. |
-| `fiCollector.trajectory.seenRedis.tls` | `false` | [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does). |
-| `fiCollector.trajectory.seenRedis.existingSecret` | `""` | Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`. |
-| `fiCollector.trajectory.seenRedis.passwordKey` | `"password"` | Key of the password in `existingSecret`. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -2155,9 +2152,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `codeExecutor.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `bootstrap.installHook` | `"auto"` | When the job runs on install. `auto`: pre-install when every datastore is external (the app starts on a ready schema), post-install when any is bundled (they must exist first). It always runs pre-upgrade. Argo CD runs a pre-install job in PreSync, a post-install one after the bundled datastores and before the rest of the release. |
-| `bootstrap.propertyCatalog` | `true` | Create the observed-attribute index database and its two ClickHouse users (needs CREATE USER and GRANT). `false`: create them yourself. |
 | `bootstrap.waitTimeoutSeconds` | `600` | Seconds to wait for each datastore to accept connections. |
-| `bootstrap.clickhouseTimeoutSeconds` | `600` | Deadline of the ClickHouse schema step, in seconds. |
+| `bootstrap.trajectdbTimeoutSeconds` | `600` | Deadline of the TrajectDB schema step, in seconds. |
 | `bootstrap.backoffLimit` | `2` | Retries of a failed job. |
 | `bootstrap.activeDeadlineSeconds` | `1080` | Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration. |
 | `bootstrap.ttlSecondsAfterFinished` | `86400` | Seconds a finished job (and its logs) is kept. `0`: deleted as soon as it finishes. Empty: kept until the next install or upgrade replaces it. |

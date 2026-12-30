@@ -17,6 +17,8 @@ import threading
 
 from opentelemetry import trace
 
+from tfc.utils.sql_fingerprint import query_log_fields
+
 from .error_fields import format_exception_without_messages
 
 # Cache service name to avoid repeated env lookups
@@ -339,6 +341,30 @@ def redact_clickhouse_query_sql(logger, method_name: str, event_dict: dict) -> d
         normalized.encode("utf-8")
     ).hexdigest()[:16]
     event_dict["query_tables"] = tables
+    return event_dict
+
+
+def redact_trajectdb_query_sql(logger, method_name: str, event_dict: dict) -> dict:
+    """Replace SQL text in ``trajectdb_*`` log events with its fingerprint and
+    drop server error text, which can quote the statement and its values."""
+    del logger, method_name
+    event = event_dict.get("event")
+    if not isinstance(event, str) or not event.startswith("trajectdb_"):
+        return event_dict
+    for key in ("query", "sql", "statement"):
+        if isinstance(event_dict.get(key), str):
+            event_dict.update(query_log_fields(event_dict.pop(key)))
+    for key in ("error", "detail"):
+        value = event_dict.pop(key, None)
+        code = getattr(value, "code", None)
+        if isinstance(value, BaseException):
+            event_dict.setdefault("error_type", type(value).__name__)
+        elif isinstance(value, str) and (
+            match := _CLICKHOUSE_ERROR_CODE_RE.match(value)
+        ):
+            code = int(match.group(1))
+        if isinstance(code, int):
+            event_dict.setdefault("error_code", code)
     return event_dict
 
 

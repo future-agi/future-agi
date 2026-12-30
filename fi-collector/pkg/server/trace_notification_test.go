@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
 	"github.com/google/uuid"
 )
@@ -31,7 +31,7 @@ func TestRootNotificationFollowsSuccessfulCanonicalInsert(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stored", true: "write_failed"}[fail], func(t *testing.T) {
 			stored := false
-			ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if fail {
 					w.WriteHeader(400)
 					return
@@ -40,7 +40,7 @@ func TestRootNotificationFollowsSuccessfulCanonicalInsert(t *testing.T) {
 				w.WriteHeader(200)
 			}))
 			defer ch.Close()
-			writer, err := chwriter.New(chwriter.Config{URL: ch.URL, Database: "default", Table: "spans", MaxRetries: 1,
+			writer, err := tdbwriter.New(tdbwriter.Config{URL: ch.URL, Database: "default", Table: "spans", MaxRetries: 1,
 				RequestTimeout: time.Second, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 			if err != nil {
 				t.Fatal(err)
@@ -71,12 +71,12 @@ func TestRootNotificationFollowsSuccessfulCanonicalInsert(t *testing.T) {
 
 func TestSimulatedTraceSkipsOnlyItsOwnProjectRoots(t *testing.T) {
 	stored := false
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stored = true
 		w.WriteHeader(200)
 	}))
 	defer ch.Close()
-	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, Database: "default", Table: "spans", MaxRetries: 1,
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: ch.URL, Database: "default", Table: "spans", MaxRetries: 1,
 		RequestTimeout: time.Second, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)

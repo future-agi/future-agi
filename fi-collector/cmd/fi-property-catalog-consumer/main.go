@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,11 +24,14 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := observedcatalog.ClickHouseConfigFromEnv(getenv)
+	cfg, err := observedcatalog.TrajectDBConfigFromEnv(getenv)
 	if err != nil {
 		return err
 	}
-	sink, err := observedcatalog.NewClickHouseSink(cfg)
+	if cfg.URL == "" {
+		return errors.New("FI_OBSERVED_CATALOG_TRAJECTDB_URL or FI_TRAJECTDB_URL is required")
+	}
+	sink, err := observedcatalog.NewTrajectDBSink(cfg)
 	if err != nil {
 		return err
 	}

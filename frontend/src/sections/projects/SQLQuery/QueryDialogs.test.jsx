@@ -125,7 +125,8 @@ describe.each(["light", "dark"])(
       fireEvent.click(
         within(dialog).getByRole("button", { name: /SELECT count/ }),
       );
-      expect(onSelect).toHaveBeenCalledWith(sql);
+      // The whole item: the editor needs its dialect as well as its text.
+      expect(onSelect).toHaveBeenCalledWith(props.history[0]);
       rerender(
         <ThemeProvider theme={productionTheme(mode)}>
           <QueryHistoryDialog {...props} history={[]} />

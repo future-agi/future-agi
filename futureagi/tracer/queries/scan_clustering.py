@@ -3,7 +3,7 @@ DB helpers for scanner issue clustering + success trace matching.
 
 Handles: embedding generation, centroid matching, cluster creation/update,
          trace input embedding storage, and KNN success trace search.
-Uses ClickHouse for centroid storage + cosine similarity search.
+Uses TrajectDB for centroid storage + cosine similarity search.
 Online incremental approach: each issue embedded → nearest centroid → assign or create.
 """
 
@@ -14,7 +14,6 @@ import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -22,15 +21,20 @@ from tracer.models.trace_error_analysis import (
     TraceErrorGroup,
 )
 from tracer.models.trace_scan import TraceScanIssue, TraceScanResult, TraceScanStatus
-from tracer.services.clickhouse.clustering_tables import (
+from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.trajectory_hydration import unavailable_sides
+from tracer.services.grouping.human_edits import is_grouping_issue
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import (
     CENTROIDS_TABLE,
     TRACE_INPUTS_TABLE,
     ensure_centroid_table,
     ensure_trace_inputs_table,
+    read_rows,
+    tombstone_centroid,
+    write_centroid,
+    write_trace_inputs,
 )
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.trajectory_hydration import unavailable_sides
-from tracer.services.grouping.human_edits import is_grouping_issue
 from tracer.types.scan_types import ClusterableIssue, TraceInputData
 from tracer.utils.semantic_conventions import get_attribute
 
@@ -169,7 +173,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 
 
 # ---------------------------------------------------------------------------
-# Centroid operations (ClickHouse)
+# Centroid operations (TrajectDB)
 # ---------------------------------------------------------------------------
 
 
@@ -195,49 +199,32 @@ def find_nearest_centroid(
     Returns (cluster_id, distance) or None if no match.
     Partitions by category (subcategory) to keep clusters precise.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        vector_str = "[" + ",".join(map(str, embedding)) + "]"
-        family_clause = "AND family = %(family)s" if PARTITION_BY_CATEGORY else ""
-        # ``cluster_centroids`` is a ReplacingMergeTree and assign_to_cluster
-        # INSERTs a new row per member rather than updating, so every historical
-        # version of a centroid coexists until a background merge collapses them.
-        # Reading the table directly therefore compares the query vector against
-        # stale centroids as well as current ones, and which one wins is decided
-        # by whichever happens to be nearest — not by recency.
-        #
-        # ``LIMIT 1 BY cluster_id`` over an explicit recency ordering collapses
-        # each cluster to its current centroid before the distance sort. This is
-        # preferred over FINAL: it needs no schema change, and member_count
-        # breaks ties that last_updated cannot, because that column is
-        # second-granularity and two updates to one cluster inside the same
-        # second are otherwise unordered.
-        rows = db.execute_read(
-            f"""
-            SELECT
-                cluster_id,
-                cosineDistance(centroid, {vector_str}) AS distance
-            FROM (
-                SELECT cluster_id, centroid
-                FROM {CENTROIDS_TABLE}
-                WHERE project_id = %(project_id)s
-                {family_clause}
-                ORDER BY last_updated DESC, member_count DESC
-                LIMIT 1 BY cluster_id
-            )
-            ORDER BY distance ASC
-            LIMIT 1
-            """,
-            {"project_id": project_id, "family": category},
-            max_result_rows=1,
-        )
-
-        if rows and rows[0][1] < COSINE_THRESHOLD:
-            return rows[0][0], rows[0][1]
-        return None
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    family_clause = "AND family = {family:String}" if PARTITION_BY_CATEGORY else ""
+    # assign_to_cluster adds a row per member. TrajectDB collapses them to the
+    # highest ``_version`` per cluster before the filters and the sort, so only
+    # current centroids compete here.
+    rows = read_rows(
+        client,
+        f"""
+        SELECT
+            cluster_id,
+            cosineDistance(centroid, {{embedding:Array(Float32)}}) AS distance
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        {family_clause}
+        AND is_deleted = 0
+        AND centroid IS NOT NULL
+        ORDER BY distance ASC NULLS LAST, cluster_id ASC
+        LIMIT 1
+        """,
+        {"embedding": embedding, "project_id": project_id, "family": category},
+    )
+    # The distance is NULL when no stored centroid is comparable.
+    if rows and rows[0][1] is not None and rows[0][1] < COSINE_THRESHOLD:
+        return rows[0][0], rows[0][1]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +239,7 @@ def create_cluster(
     on_join: Callable[[], None] | None = None,
 ) -> str:
     """
-    Create a new TraceErrorGroup cluster + ClickHouse centroid.
+    Create a new TraceErrorGroup cluster + TrajectDB centroid.
 
     Returns the cluster_id — which may be an EXISTING cluster's, when the issue
     turns out to be a repeat that the centroid lookup failed to match. Callers
@@ -269,9 +256,9 @@ def create_cluster(
     # A row already under this ID is almost always the SAME failure arriving
     # again, not an md5 collision: the ID hashes (project, category, brief), so
     # a repeat brief repeats the hash by construction. We land here when the
-    # centroid lookup missed a cluster it should have matched — cluster_centroids
-    # is a ReplacingMergeTree read without FINAL, so a just-written centroid is
-    # not reliably visible. Minting a fresh ID here is what produced pairs of
+    # centroid lookup missed a cluster it should have matched — its centroid was
+    # never stored, or a concurrent run created the cluster after the lookup.
+    # Minting a fresh ID here is what produced pairs of
     # clusters with byte-identical titles seconds apart; join the existing one
     # instead. Only a row whose (category, title) actually DIFFERS is a real
     # hash collision and still needs a distinct ID — note the ID hashes
@@ -355,27 +342,16 @@ def create_cluster(
         source_key=f"scanner-create:{issue.issue_id}",
     )
 
-    # Store centroid in ClickHouse
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        db.client.execute(
-            f"""
-            INSERT INTO {CENTROIDS_TABLE}
-            (cluster_id, project_id, centroid, member_count, family, last_updated)
-            VALUES
-            (%(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now())
-            """,
-            {
-                "cluster_id": cluster_id,
-                "project_id": project_id,
-                "centroid": embedding,
-                "member_count": 1,
-                "family": issue.category,
-            },
-        )
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    write_centroid(
+        client,
+        project_id=project_id,
+        cluster_id=cluster_id,
+        family=issue.category,
+        centroid=embedding,
+        member_count=1,
+    )
 
     logger.info(
         "cluster_created",
@@ -387,7 +363,7 @@ def create_cluster(
 
 
 def delete_centroid(cluster_id: str, project_id: str) -> None:
-    """Drop a cluster's centroid rows.
+    """Drop a cluster's centroid.
 
     Centroids outlive their TraceErrorGroup: nothing removes them when a cluster
     is deleted, so the store accumulates rows pointing at clusters that no longer
@@ -396,17 +372,10 @@ def delete_centroid(cluster_id: str, project_id: str) -> None:
     swallows, dropping the issue silently. Callers use this to self-heal when
     they discover an orphan.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        db.client.execute(
-            f"ALTER TABLE {CENTROIDS_TABLE} DELETE "
-            f"WHERE cluster_id = %(cluster_id)s AND project_id = %(project_id)s",
-            {"cluster_id": cluster_id, "project_id": project_id},
-        )
-        logger.info("centroid_deleted", cluster_id=cluster_id)
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    tombstone_centroid(client, project_id=project_id, cluster_id=cluster_id)
+    logger.info("centroid_deleted", cluster_id=cluster_id)
 
 
 # Cluster sizes at which the title is recomputed from members. A cluster's title
@@ -419,7 +388,8 @@ _RETITLE_AT = (2, 5, 10, 25, 50, 100, 250)
 
 
 def _cosine_distance(a: list[float], b: list[float]) -> float:
-    """1 - cosine similarity. Mirrors ClickHouse's cosineDistance."""
+    """1 - cosine similarity, as TrajectDB's cosineDistance, except that a zero
+    vector gives 1.0 here and NULL there."""
     dot = sum(x * y for x, y in zip(a, b, strict=False))
     na = sum(x * x for x in a) ** 0.5
     nb = sum(y * y for y in b) ** 0.5
@@ -603,60 +573,40 @@ def assign_to_cluster(
     )
     alert_after_count = issue_snapshot(cluster)
 
-    # Incrementally update centroid in ClickHouse
-    db = ClickHouseVectorDB()
-    try:
-        # Same ReplacingMergeTree hazard ``find_nearest_cluster`` documents above, on
-        # the write side: this function INSERTs a new row per member, so every
-        # historical version of a centroid coexists until a background merge. A bare
-        # ``LIMIT 1`` therefore reads an arbitrary version — and because
-        # ``member_count`` is the weight in ``_update_centroid``, a stale count does
-        # not merely skip an update, it mis-weights every later one.
-        #
-        # argMax needs no schema change and no FINAL. The key is a tuple because
-        # ``last_updated`` is second-granularity and two members joining one cluster
-        # inside the same second are otherwise unordered; ``member_count`` grows
-        # monotonically, so it orders them correctly. GROUP BY is load-bearing: an
-        # aggregate without it always returns one row, so a cluster with no stored
-        # centroid would come back as empty defaults instead of no rows.
-        rows = db.execute_read(
-            f"""
-            SELECT
-                argMax(centroid, (last_updated, member_count)),
-                argMax(member_count, (last_updated, member_count))
-            FROM {CENTROIDS_TABLE}
-            WHERE project_id = %(project_id)s AND cluster_id = %(cluster_id)s
-            GROUP BY cluster_id
-            """,
-            {"project_id": project_id, "cluster_id": cluster_id},
-            max_result_rows=1,
-        )
-
-        if rows:
-            old_centroid, old_count = rows[0]
-            new_centroid = _update_centroid(old_centroid, embedding, old_count)
-            new_count = old_count + 1
-        else:
-            new_centroid = embedding
-            new_count = 1
-
-        db.client.execute(
-            f"""
-            INSERT INTO {CENTROIDS_TABLE}
-            (cluster_id, project_id, centroid, member_count, family, last_updated)
-            VALUES
-            (%(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now())
-            """,
-            {
-                "cluster_id": cluster_id,
-                "project_id": project_id,
-                "centroid": new_centroid,
-                "member_count": new_count,
-                "family": issue.category,
-            },
-        )
-    finally:
-        db.close()
+    # Incrementally update centroid in TrajectDB. ``member_count`` is the weight
+    # in ``_update_centroid``, so a stale count would mis-weight every later
+    # update: the read returns the cluster's current row only, and the new row
+    # is versioned above it.
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT centroid, member_count, _version
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND cluster_id = {{cluster_id:String}}
+        AND is_deleted = 0
+        """,
+        {"project_id": project_id, "cluster_id": cluster_id},
+    )
+    if rows:
+        old_centroid, old_count, old_version = rows[0]
+        new_centroid = _update_centroid(old_centroid, embedding, old_count)
+        new_count = old_count + 1
+    else:
+        new_centroid = embedding
+        new_count = 1
+        old_version = 0
+    write_centroid(
+        client,
+        project_id=project_id,
+        cluster_id=cluster_id,
+        family=issue.category,
+        centroid=new_centroid,
+        member_count=new_count,
+        after_version=old_version,
+    )
 
     # Re-title from the members at growth points, so a cluster stops being named
     # after whichever brief arrived first. Never allowed to break the assignment.
@@ -804,7 +754,7 @@ def store_trace_input_embeddings(
     embeddings: list[list[float]],
 ) -> int:
     """
-    Store kevinified root input embeddings in ClickHouse.
+    Store kevinified root input embeddings in TrajectDB.
 
     Args:
         inputs: TraceInputData objects (aligned with embeddings)
@@ -812,32 +762,20 @@ def store_trace_input_embeddings(
 
     Returns number of embeddings stored.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        rows = [
-            {
-                "trace_id": inp.trace_id,
-                "project_id": inp.project_id,
-                "embedding": emb,
-                "has_issues": inp.has_issues,
-            }
-            for inp, emb in zip(inputs, embeddings, strict=False)
-        ]
-
-        if rows:
-            db.client.execute(
-                f"""
-                INSERT INTO {TRACE_INPUTS_TABLE}
-                (trace_id, project_id, embedding, has_issues)
-                VALUES
-                """,
-                rows,
-            )
-
-        return len(rows)
-    finally:
-        db.close()
+    rows = [
+        {
+            "trace_id": inp.trace_id,
+            "project_id": inp.project_id,
+            "embedding": emb,
+            "has_issues": inp.has_issues,
+        }
+        for inp, emb in zip(inputs, embeddings, strict=False)
+    ]
+    if not rows:
+        return 0
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    return write_trace_inputs(client, rows)
 
 
 def find_success_trace_baseline(
@@ -854,34 +792,33 @@ def find_success_trace_baseline(
     Compare-with-passing match (build once, use twice). Returns a list of
     (trace_id, cosine_distance) — empty if no success traces exist.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        vector_str = "[" + ",".join(map(str, query_embedding)) + "]"
-
-        exclude_clause = ""
-        if exclude_trace_ids:
-            ids_str = ",".join(f"'{tid}'" for tid in exclude_trace_ids)
-            exclude_clause = f"AND trace_id NOT IN ({ids_str})"
-
-        rows = db.execute_read(
-            f"""
-            SELECT
-                trace_id,
-                cosineDistance(embedding, {vector_str}) AS distance
-            FROM {TRACE_INPUTS_TABLE}
-            WHERE project_id = %(project_id)s
-            AND has_issues = false
-            {exclude_clause}
-            ORDER BY distance ASC
-            LIMIT {int(k)}
-            """,
-            {"project_id": project_id},
-            max_result_rows=max(1, int(k)),
-        )
-        return [(str(tid), dist) for tid, dist in rows]
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    excluded = [str(tid) for tid in exclude_trace_ids or () if tid]
+    exclude_clause = "AND trace_id NOT IN {excluded:Array(String)}" if excluded else ""
+    rows = read_rows(
+        client,
+        f"""
+        SELECT
+            trace_id,
+            cosineDistance(embedding, {{embedding:Array(Float32)}}) AS distance
+        FROM {TRACE_INPUTS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND has_issues = 0
+        AND is_deleted = 0
+        AND embedding IS NOT NULL
+        {exclude_clause}
+        ORDER BY distance ASC NULLS LAST, trace_id ASC
+        LIMIT {{k:UInt32}}
+        """,
+        {
+            "embedding": query_embedding,
+            "project_id": project_id,
+            "excluded": excluded,
+            "k": int(k),
+        },
+    )
+    return [(str(tid), dist) for tid, dist in rows if dist is not None]
 
 
 def find_nearest_success_trace(
@@ -910,8 +847,7 @@ def get_cluster_trace_embeddings(
     Picks the first (oldest) trace linked to the cluster that has an embedding.
     Returns (trace_id, embedding) or None.
     """
-    # Get trace IDs in this cluster. Session members have trace_id NULL —
-    # interpolating None into the CH IN-clause is a UUID parse error.
+    # Get trace IDs in this cluster. Session members have trace_id NULL.
     trace_ids = [
         str(tid)
         for tid in ErrorClusterTraces.objects.filter(
@@ -924,27 +860,24 @@ def get_cluster_trace_embeddings(
     if not trace_ids:
         return None
 
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        ids_str = ",".join(f"'{tid}'" for tid in trace_ids)
-        rows = db.execute_read(
-            f"""
-            SELECT trace_id, embedding
-            FROM {TRACE_INPUTS_TABLE}
-            WHERE trace_id IN ({ids_str})
-            AND project_id = %(project_id)s
-            LIMIT 1
-            """,
-            {"project_id": project_id},
-            max_result_rows=1,
-        )
-
-        if rows:
-            return str(rows[0][0]), list(rows[0][1])
-        return None
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT trace_id, embedding
+        FROM {TRACE_INPUTS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND trace_id IN {{trace_ids:Array(String)}}
+        AND is_deleted = 0
+        AND embedding IS NOT NULL
+        LIMIT 1
+        """,
+        {"project_id": project_id, "trace_ids": trace_ids},
+    )
+    if rows:
+        return str(rows[0][0]), list(rows[0][1])
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -965,7 +898,7 @@ def get_cluster_trace_embeddings(
 # A full re-cluster would fix both but reassigns every issue and churns every cluster
 # id under live users. This is the smaller change that targets the measured defect:
 # a periodic pass that merges clusters whose CENTROIDS are already within threshold.
-# It needs no re-embedding (centroids are in ClickHouse), touches only genuine
+# It needs no re-embedding (centroids are in TrajectDB), touches only genuine
 # duplicates, and moves the grouping toward the order-invariant answer over time.
 
 
@@ -1090,43 +1023,35 @@ def _absorb_centroid(keep_id: str, absorb_id: str, project_id: str) -> None:
     to converge is exactly what got deleted. Weighted mean, matching the incremental
     update ``assign_to_cluster`` already performs.
     """
-    db = ClickHouseVectorDB()
-    try:
-        rows = db.execute_read(
-            f"""
-            SELECT cluster_id, argMax(centroid, last_updated), argMax(member_count, last_updated),
-                   argMax(family, last_updated)
-            FROM {CENTROIDS_TABLE}
-            WHERE project_id = %(p)s AND cluster_id IN (%(a)s, %(b)s)
-            GROUP BY cluster_id
-            """,
-            {"p": str(project_id), "a": keep_id, "b": absorb_id},
-            max_result_rows=2,
-        )
-        by = {str(r[0]): (r[1], r[2] or 1, r[3]) for r in rows}
-        k, a = by.get(keep_id), by.get(absorb_id)
-        if not k or not a:
-            return
-        nk, na = max(int(k[1]), 1), max(int(a[1]), 1)
-        merged = [
-            (x * nk + y * na) / (nk + na) for x, y in zip(k[0], a[0], strict=False)
-        ]
-        db.client.execute(
-            f"""
-            INSERT INTO {CENTROIDS_TABLE}
-            (cluster_id, project_id, centroid, member_count, family, last_updated)
-            VALUES (%(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now())
-            """,
-            {
-                "cluster_id": keep_id,
-                "project_id": str(project_id),
-                "centroid": merged,
-                "member_count": nk + na,
-                "family": k[2],
-            },
-        )
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT cluster_id, centroid, member_count, family, _version
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND cluster_id IN {{cluster_ids:Array(String)}}
+        AND is_deleted = 0
+        AND centroid IS NOT NULL
+        """,
+        {"project_id": project_id, "cluster_ids": [keep_id, absorb_id]},
+    )
+    by = {str(r[0]): r[1:] for r in rows}
+    k, a = by.get(keep_id), by.get(absorb_id)
+    if not k or not a:
+        return
+    nk, na = max(int(k[1] or 1), 1), max(int(a[1] or 1), 1)
+    merged = [(x * nk + y * na) / (nk + na) for x, y in zip(k[0], a[0], strict=False)]
+    write_centroid(
+        client,
+        project_id=project_id,
+        cluster_id=keep_id,
+        family=k[2],
+        centroid=merged,
+        member_count=nk + na,
+        after_version=k[3],
+    )
 
 
 def merge_duplicate_clusters(
@@ -1169,21 +1094,20 @@ def merge_duplicate_clusters(
     ``max_merges`` bounds a single pass: this runs periodically, so it is better to
     make steady progress than to hold a long transaction over a pathological project.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_centroid_table(db)
-        rows = db.execute_read(
-            f"""
-            SELECT cluster_id, argMax(centroid, last_updated), argMax(member_count, last_updated),
-                   argMax(family, last_updated)
-            FROM {CENTROIDS_TABLE}
-            WHERE project_id = %(project_id)s
-            GROUP BY cluster_id
-            """,
-            {"project_id": str(project_id)},
-        )
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_centroid_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT cluster_id, centroid, member_count, family
+        FROM {CENTROIDS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND is_deleted = 0
+        AND centroid IS NOT NULL
+        ORDER BY cluster_id
+        """,
+        {"project_id": project_id},
+    )
     if len(rows) < 2:
         return 0
 

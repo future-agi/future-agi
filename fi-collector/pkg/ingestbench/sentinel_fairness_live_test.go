@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-func TestLiveClickHouseSentinelPollingFairness(t *testing.T) {
+func TestLiveTrajectDBSentinelPollingFairness(t *testing.T) {
 	lt := requireLiveTarget(t)
 	c := lt.apply(testConfig())
-	c.RunID, c.ClickHouseURL = NewRunID(), lt.url
+	c.RunID, c.TrajectDBURL = NewRunID(), lt.url
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -23,7 +23,7 @@ func TestLiveClickHouseSentinelPollingFairness(t *testing.T) {
 		s.registerSentinel(seq, start, start, start)
 		s.sentinelFinished(seq, true)
 	}
-	ch := clickHouse{cfg: c, client: c.readClient(), headers: lt.headers}
+	ch := trajectDB{cfg: c, client: c.readClient(), headers: lt.headers}
 	defer ch.client.CloseIdleConnections()
 	s.pollOnce(ctx, ch)
 	s.pollOnce(ctx, ch)
@@ -35,5 +35,5 @@ func TestLiveClickHouseSentinelPollingFairness(t *testing.T) {
 			t.Fatalf("missing sentinel %d has invalid bounds", seq)
 		}
 	}
-	t.Logf("real ClickHouse: visible tail observed within two bounded ticks despite 4096 missing earlier identities; synthetic acknowledgements, run_id=%s", c.RunID)
+	t.Logf("real TrajectDB: visible tail observed within two bounded ticks despite 4096 missing earlier identities; synthetic acknowledgements, run_id=%s", c.RunID)
 }

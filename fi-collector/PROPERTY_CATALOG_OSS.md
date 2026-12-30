@@ -6,7 +6,7 @@ observation topic and one consumer:
 `fi-collector → futureagi.observed-attributes.v1 → fi-property-catalog-consumer`
 
 The consumer writes `observed_attribute_keys` and `observed_attribute_values`
-in the isolated `property_catalog` ClickHouse database. Standalone
+in the isolated `property_catalog` TrajectDB database. Standalone
 (`docker-compose.yml`) and the Helm chart have no Kafka: their collector runs
 with `FI_OBSERVED_CATALOG_MODE=direct` and replays its spool straight into the
 same two tables with the consumer's sink, as the same writer user:
@@ -75,7 +75,7 @@ dependencies. The consumer image is built from this checkout and also contains
 The application uses a separate, ordered native-data bootstrap:
 
 ```text
-PG migrations/seeds → native ClickHouse tables → PeerDB initial snapshot/CDC
+PG migrations/seeds → native TrajectDB tables → PeerDB initial snapshot/CDC
                                               → CDC schema checks → backend/workers
 ```
 
@@ -86,7 +86,7 @@ existing PostgreSQL rows before switching to CDC. The separate span-backfill
 command below handles historical span observations.
 
 All bootstrap jobs use the same backend image as the application. Django's old
-broad ClickHouse migration is skipped; the native initializer creates only its
+broad TrajectDB migration is skipped; the native initializer creates only its
 explicit native objects, and the CDC initializer owns only derived dependencies.
 Existing peer bindings, destination schemas and source ownership are checked
 before setup. No existing mirror is reset, resynced or silently reconfigured.
@@ -112,11 +112,11 @@ fresh-install mutations. Native/source/collector databases must currently be
 co-located; incompatible split routing fails validation. Hosted/replicated
 installation still requires its separately qualified deployment path.
 
-The pinned PeerDB/ClickHouse combination mirrors a whole SQL NULL in
+The pinned PeerDB/TrajectDB combination mirrors a whole SQL NULL in
 `simulate_agent_definition.languages` as an empty `Array(String)`. PeerDB's
 [nullable mapping excludes arrays](https://github.com/PeerDB-io/peerdb/blob/v0.36.9/flow/model/qvalue/kind.go#L98-L104),
-and ClickHouse does not support
-[`Nullable(Array(...))`](https://clickhouse.com/docs/reference/data-types/nullable).
+and TrajectDB does not support
+[`Nullable(Array(...))`](https://trajectdb.com/docs/reference/data-types/nullable).
 Current catalog readers do not consume this column; agent APIs retain their
 PostgreSQL source. This is a specific raw-mirror fidelity limitation, not a
 general equivalence between NULL and empty values. Scalar nullability, JSON eval
@@ -173,7 +173,7 @@ The backend uses `PROPERTY_CATALOG_CH_HOST`, `PROPERTY_CATALOG_CH_PORT`
 `PROPERTY_CATALOG_CH_PASSWORD`. Compose supplies the dedicated reader identity
 with `readonly=2`, which permits per-request query settings without permitting
 writes. Bootstrap binds password
-parameters with ClickHouse escaped-text encoding; `+/=`, quotes, backslashes and
+parameters with TrajectDB escaped-text encoding; `+/=`, quotes, backslashes and
 Unicode secrets are supported.
 
 ## Storage and recovery
@@ -276,7 +276,7 @@ catalog. Confirm these flags against the shipped binary's `--help`.
 The collector keeps both its observation spool and the existing span dead-letter
 file on `fi-collector-data`. Kafka keeps `property-catalog-kafka-data`.
 Removing obsolete service/volume declarations does not remove existing physical
-volumes. Preserve old sequencer state, Kafka topics, ClickHouse tables and rows
+volumes. Preserve old sequencer state, Kafka topics, TrajectDB tables and rows
 during upgrades. Retire only the inventoried old lifecycle processes and
 schedules as a coordinated deployment step; do not use broad orphan/volume
 cleanup to migrate.
@@ -284,7 +284,7 @@ cleanup to migrate.
 ## Schema
 
 Local bootstrap applies
-`futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql` directly
+`futureagi/tracer/services/trajectdb/v2/observed_catalog/schema.sql` directly
 to the isolated database. It grants the writer SELECT/INSERT and the reader
 SELECT on the two new tables only. Before credentials or grants are changed,
 a read-only metadata gate checks the actual column names/types, min/max timestamp
@@ -308,7 +308,7 @@ Service-free deployment checks:
 python3 -m unittest discover -s deploy/tests -p 'test_observed_catalog_*.py' -v
 ```
 
-For bounded ClickHouse/Kafka/PostgreSQL and OTLP HTTP integration without the
+For bounded TrajectDB/Kafka/PostgreSQL and OTLP HTTP integration without the
 root application stack, use the three-service fixture and explicit loopback
 commands in [TESTING.md](../TESTING.md#observed-catalog-integration-isolated-dependencies).
 The CI job uses this fixture, repeats bootstrap, and rejects missing or skipped

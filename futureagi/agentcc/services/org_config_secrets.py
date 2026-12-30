@@ -168,6 +168,8 @@ _COLLECTIONS = (
         targets=(("container",), ("connection_string",), ("connectionString",)),
     ),
     _Collection("cache", ("gcs",), entries=False, targets=(("bucket",), ("project",))),
+    # Keep masking stale rows during the migration window. The gateway no
+    # longer reads these backends, but old database values must never surface.
     _Collection("cache", ("semantic", "qdrant"), entries=False, targets=(("url",),)),
     _Collection("cache", ("semantic", "weaviate"), entries=False, targets=(("url",),)),
     _Collection("cache", ("semantic", "pinecone"), entries=False, targets=(("url",),)),

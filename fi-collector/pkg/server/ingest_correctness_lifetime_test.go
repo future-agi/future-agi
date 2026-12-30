@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -52,7 +52,7 @@ func TestCorrectnessPromotedPrecedenceAndOverwrites(t *testing.T) {
 			if err := req.UnmarshalJSON(body); err != nil {
 				t.Fatal(err)
 			}
-			rows, err := chexp.Convert(req.Traces())
+			rows, err := trajectdbexporter.Convert(req.Traces())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -212,7 +212,7 @@ func TestCorrectnessCancelledPartialDrainRetainsSidecarLease(t *testing.T) {
 	second := make(chan struct{})
 	catalogEntered := make(chan struct{})
 	catalogRelease := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if bytes.Contains(b, []byte(`"id":"cancel"`)) {
 			close(second)
@@ -307,7 +307,7 @@ func TestCorrectnessPromotedRetainedAndEncodingHeap(t *testing.T) {
 			if err = req.UnmarshalProto(body); err != nil {
 				t.Fatal(err)
 			}
-			rows, ids, err := chexp.ConvertWithIdentities(context.Background(), req.Traces(), nil)
+			rows, ids, err := trajectdbexporter.ConvertWithIdentities(context.Background(), req.Traces(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

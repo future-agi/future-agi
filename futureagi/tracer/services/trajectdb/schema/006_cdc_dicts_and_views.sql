@@ -1,0 +1,47 @@
+-- PostgreSQL mirror compatibility objects. Source rows are all String-compatible.
+CREATE TABLE IF NOT EXISTS pg_model_hub_dataset_source (id String, organization_id String DEFAULT '', workspace_id String DEFAULT '', name String DEFAULT '', metadata String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_column_source (id String, dataset_id String DEFAULT '', name String DEFAULT '', column_type String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_row_source (id String, dataset_id String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_cell_source (id String, dataset_id String DEFAULT '', column_id String DEFAULT '', row_id String DEFAULT '', value String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_prompt_version_source (id String, template_id String DEFAULT '', version String DEFAULT '', config String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_prompt_template_source (id String, name String DEFAULT '', config String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_prompt_label_source (id String, prompt_version_id String DEFAULT '', label String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_scenario_source (id String, name String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_agent_definition_source (id String, name String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_agent_version_source (id String, agent_definition_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_run_test_source (id String, payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_test_execution_source (id String, agent_definition_id String DEFAULT '', scenario_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_simulate_call_execution_source (id String, scenario_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_usage_apicalllog_source (id String, organization_id String DEFAULT '', source_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_trace_annotation_source (id String, trace_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE TABLE IF NOT EXISTS pg_model_hub_score_source (id String, trace_id String DEFAULT '', payload String DEFAULT '', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+
+CREATE VIEW IF NOT EXISTS pg_model_hub_dataset AS SELECT * FROM pg_model_hub_dataset_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_column AS SELECT * FROM pg_model_hub_column_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_row AS SELECT * FROM pg_model_hub_row_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_cell AS SELECT * FROM pg_model_hub_cell_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_promptversion AS SELECT * FROM pg_model_hub_prompt_version_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_prompttemplate AS SELECT * FROM pg_model_hub_prompt_template_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_promptlabel AS SELECT * FROM pg_model_hub_prompt_label_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_scenarios AS SELECT * FROM pg_simulate_scenario_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_agent_definition AS SELECT * FROM pg_simulate_agent_definition_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_agent_version AS SELECT * FROM pg_simulate_agent_version_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_run_test AS SELECT * FROM pg_simulate_run_test_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_test_execution AS SELECT * FROM pg_simulate_test_execution_source;
+CREATE VIEW IF NOT EXISTS pg_simulate_call_execution AS SELECT * FROM pg_simulate_call_execution_source;
+CREATE VIEW IF NOT EXISTS pg_usage_apicalllog AS SELECT * FROM pg_usage_apicalllog_source;
+CREATE VIEW IF NOT EXISTS pg_trace_annotation AS SELECT * FROM pg_trace_annotation_source;
+CREATE VIEW IF NOT EXISTS pg_model_hub_score AS SELECT * FROM pg_model_hub_score_source;
+CREATE VIEW IF NOT EXISTS dataset_cells AS SELECT * FROM pg_model_hub_cell_source;
+CREATE VIEW IF NOT EXISTS simulate_calls AS SELECT * FROM pg_simulate_call_execution_source;
+
+CREATE DICTIONARY IF NOT EXISTS pg_dataset_dict (id String DEFAULT '', name String DEFAULT '', organization_id String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_dataset_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_column_dict (id String DEFAULT '', dataset_id String DEFAULT '', name String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_column_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_prompt_version_dict (id String DEFAULT '', template_id String DEFAULT '', version String DEFAULT '', config String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_prompt_version_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_prompt_template_dict (id String DEFAULT '', name String DEFAULT '', config String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_prompt_template_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_prompt_label_dict (id String DEFAULT '', prompt_version_id String DEFAULT '', label String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_prompt_label_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_simulate_scenario_dict (id String DEFAULT '', name String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_simulate_scenario_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_simulate_agent_dict (id String DEFAULT '', name String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_simulate_agent_definition_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_simulate_version_dict (id String DEFAULT '', agent_definition_id String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_simulate_agent_version_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_simulate_run_test_dict (id String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_simulate_run_test_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());
+CREATE DICTIONARY IF NOT EXISTS pg_simulate_test_execution_dict (id String DEFAULT '', scenario_id String DEFAULT '') PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_simulate_test_execution_source')) LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED());

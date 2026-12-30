@@ -36,7 +36,10 @@ class Scope:
     start: datetime
     end: datetime
     eval_config_ids: tuple[UUID, ...] = ()
-    eval_table: str = "tracer_eval_logger"
+    # ``tracer_eval_logger_v2`` is the TrajectDB custom table that carries
+    # evaluation ownership and provenance.  ``scores`` remains the native
+    # annotation table and is never used as an eval-log substitute.
+    eval_table: str = "tracer_eval_logger_v2"
     database: str = "default"
     derived_metrics_enabled: bool = False
     # Project-owned configurations that were later soft-deleted. Their results
@@ -62,7 +65,7 @@ class Scope:
             raise ValueError("Invalid evaluation configuration scope.")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", self.database):
             raise ValueError("Invalid SQL source database.")
-        if self.eval_table not in {"tracer_eval_logger", "tracer_eval_logger_v2"}:
+        if self.eval_table != "tracer_eval_logger_v2":
             raise ValueError("Unsupported evaluation store.")
 
 
@@ -71,6 +74,7 @@ class Scope:
 COLUMNS = {
     "spans": {
         "id": "String",
+        "span_id": "String",
         "trace_id": "String",
         "session_id": "Nullable(UUID)",
         "raw_session_id": "Nullable(UUID)",
@@ -84,7 +88,15 @@ COLUMNS = {
         "model": "String",
         "provider": "String",
         "total_tokens": "Int32",
+        "input_tokens": "Int32",
+        "output_tokens": "Int32",
         "cost": "Float64",
+        "cost_usd": "Float64",
+        "duration_ms": "Int32",
+        "kind": "String",
+        "input_text": "Nullable(String)",
+        "output_text": "Nullable(String)",
+        "tags": "Array(String)",
         "attrs_string": "Map(String, String)",
         "attrs_number": "Map(String, Float64)",
     },
@@ -96,6 +108,12 @@ COLUMNS = {
         "external_id": "Nullable(String)",
         "created_at": "DateTime64",
         "metadata": "String",
+        "span_count": "UInt64",
+        "duration_ms": "Float64",
+        "input_tokens": "UInt64",
+        "output_tokens": "UInt64",
+        "total_tokens": "UInt64",
+        "cost_usd": "Float64",
     },
     "sessions": {
         "id": "UUID",
@@ -229,23 +247,23 @@ def ownership_predicates(scope: Scope) -> dict[str, str]:
     DB policy restricts that project-owned config set; the published view also
     checks typed target ownership through bounded candidate lookups.
     """
-    project = f"toUUID('{scope.project_id}')"
-    org = f"toUUID('{scope.organization_id}')"
-    workspace = f"toUUID('{scope.workspace_id}')"
-    configs = ", ".join(f"toUUID('{value}')" for value in scope.eval_config_ids)
+    # TrajectDB's built-in and migrated tables store tenant ids as String.
+    # Keep the literals String-typed so comparisons remain valid before and
+    # after the optional custom-table schema is applied.
+    project = f"'{scope.project_id}'"
+    org = f"'{scope.organization_id}'"
+    workspace = f"'{scope.workspace_id}'"
+    configs = ", ".join(f"'{value}'" for value in scope.eval_config_ids)
     config_scope = f"custom_eval_config_id IN ({configs})" if configs else "0"
-    live_eval = (
-        "is_deleted = 0"
-        if scope.eval_table.endswith("_v2")
-        else "deleted = 0 AND _peerdb_is_deleted = 0"
-    )
+    live_eval = "is_deleted = 0"
     return {
-        "spans": f"project_id = {project} AND org_id = {org} AND is_deleted = 0",
-        "traces": f"project_id = {project} AND is_deleted = 0",
-        "trace_sessions": f"project_id = {project} AND is_deleted = 0",
-        "end_users": f"project_id = {project} AND organization_id = {org} AND is_deleted = 0",
+        "spans": f"project_id = {project} AND org_id = {org}",
+        "traces": f"project_id = {project}",
+        "curated_trace_sessions": f"project_id = {project}",
+        "curated_end_users": f"project_id = {project} AND org_id = {org}",
         scope.eval_table: f"{live_eval} AND {config_scope}",
-        "model_hub_score": f"organization_id = {org} AND workspace_id = {workspace} AND tracer_project_id = {project} AND deleted = 0 AND _peerdb_is_deleted = 0",
+        "scores": f"project_id = {project} AND org_id = {org}",
+        "pg_model_hub_score": f"project_id = {project} AND org_id = {org}",
     }
 
 
@@ -258,47 +276,6 @@ DERIVED_METRIC_RELATIONS = (
 )
 
 
-def intrinsic_ownership(scope: Scope) -> dict[str, str]:
-    """Per physical relation: ownership columns that never change across versions.
-
-    Sent as ClickHouse ``additional_table_filters``, a server-side second
-    barrier that applies to every read of a listed table in one query,
-    independently of the AST rewrite: ``x IN <table>`` reads, views, joins,
-    scalar subqueries and FINAL included (checked on the owned 25.3 server by
-    ``test_server_table_filters_block_unscoped_sql_under_the_locked_profile``).
-    Deletion flags and event times are deliberately absent: a filter that hid
-    the newest (deleted) version before FINAL could surface an older one.
-
-    Derived-metric relations are always listed, even when the feature is off,
-    because an operator may have granted them; a key for a table that does not
-    exist is ignored by the server. ``<table>_local`` keys cover the shard
-    tables behind a Distributed source on a cluster installation.
-    """
-    project = f"toUUID('{scope.project_id}')"
-    org = f"toUUID('{scope.organization_id}')"
-    workspace = f"toUUID('{scope.workspace_id}')"
-    configs = ", ".join(f"toUUID('{value}')" for value in scope.eval_config_ids)
-    tenant = f"org_id = {org} AND workspace_id = {workspace} AND project_id = {project}"
-    result = {
-        "spans": f"project_id = {project} AND org_id = {org}",
-        "traces": f"project_id = {project}",
-        "trace_sessions": f"project_id = {project}",
-        "end_users": f"project_id = {project} AND organization_id = {org}",
-        # No eval relation is readable unless this query was scoped to the
-        # project's configurations; either evaluation store may be granted.
-        "tracer_eval_logger": (
-            f"custom_eval_config_id IN ({configs})" if configs else "0"
-        ),
-        "model_hub_score": (
-            f"organization_id = {org} AND workspace_id = {workspace} "
-            f"AND tracer_project_id = {project}"
-        ),
-        **dict.fromkeys(DERIVED_METRIC_RELATIONS, tenant),
-    }
-    result["tracer_eval_logger_v2"] = result["tracer_eval_logger"]
-    return result
-
-
 # Per physical relation: (catalog dataset it is reported as, the ownership
 # columns a scope pins, the column that identifies one project). An index
 # estimate counts whole granules. When the sort key starts with ownership
@@ -309,19 +286,15 @@ def intrinsic_ownership(scope: Scope) -> dict[str, str]:
 ESTIMATE_SOURCES = {
     "spans": ("spans", ("project_id", "org_id"), "project_id"),
     "traces": ("traces", ("project_id",), "project_id"),
-    "trace_sessions": ("sessions", ("project_id",), "project_id"),
-    "end_users": ("users", ("project_id", "organization_id"), "project_id"),
-    "tracer_eval_logger": (
-        "eval_results",
-        ("custom_eval_config_id",),
-        "custom_eval_config_id",
-    ),
+    "curated_trace_sessions": ("sessions", ("project_id",), "project_id"),
+    "curated_end_users": ("users", ("project_id", "org_id"), "project_id"),
     "tracer_eval_logger_v2": (
         "eval_results",
         ("custom_eval_config_id",),
         "custom_eval_config_id",
     ),
-    "model_hub_score": (
+    "scores": ("annotations", ("project_id", "org_id"), "project_id"),
+    "pg_model_hub_score": (
         "annotations",
         ("organization_id", "workspace_id", "tracer_project_id"),
         "tracer_project_id",
@@ -333,28 +306,11 @@ ESTIMATE_SOURCES = {
 }
 
 
-def additional_table_filters(scope: Scope) -> str:
-    """The per-query ``additional_table_filters`` map with database-qualified keys."""
-
-    def quoted(text):
-        return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-    filters = {}
-    for table, predicate in intrinsic_ownership(scope).items():
-        for name in (table, f"{table}_local"):
-            filters[f"{scope.database}.{name}"] = predicate
-    return (
-        "{"
-        + ", ".join(f"{quoted(key)}: {quoted(value)}" for key, value in filters.items())
-        + "}"
-    )
-
-
 def sources(scope: Scope, *, session_locale: bool = True) -> dict[str, str]:
     """Only canonical UUIDs and datetimes enter these server-authored templates."""
-    project = f"toUUID('{scope.project_id}')"
-    org = f"toUUID('{scope.organization_id}')"
-    workspace = f"toUUID('{scope.workspace_id}')"
+    project = f"'{scope.project_id}'"
+    org = f"'{scope.organization_id}'"
+    workspace = f"'{scope.workspace_id}'"
     start = scope.start.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
     end = scope.end.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
 
@@ -366,21 +322,23 @@ def sources(scope: Scope, *, session_locale: bool = True) -> dict[str, str]:
 
     ownership = ownership_predicates(scope)
     span_scope = f"{ownership['spans']} AND {window('start_time')}"
-    trace_scope = f"{ownership['traces']} AND {window('created_at')}"
-    session_scope = f"{ownership['trace_sessions']} AND {window('first_seen')}"
+    session_scope = f"{ownership['curated_trace_sessions']} AND {window('first_seen')}"
     # Materialize no unbounded project-wide id set. Candidate ids come only from
     # live, config-owned evals CREATED in the selected window. Historical target
     # lookup has ownership + candidate predicates, NOT the eval's time predicate.
-    candidate_columns = "id, trace_id, observation_span_id, trace_session_id, custom_eval_config_id, target_type, output_float, output_bool, output_str, error, created_at, eval_task_id, output_metadata"
-    eligible_evals = f"SELECT {candidate_columns} FROM {scope.eval_table} FINAL WHERE {ownership[scope.eval_table]} AND {window('created_at')}"
+    # The migrated eval table has a deliberately small, stable shape.  Typed
+    # score projections are materialized below as NULLs when the source did not
+    # carry a value, which preserves the virtual catalog contract.
+    candidate_columns = "id, trace_id, observation_span_id, trace_session_id, custom_eval_config_id, target_type, status, created_at, output_metadata"
+    eligible_evals = f"SELECT {candidate_columns} FROM {scope.eval_table} WHERE {ownership[scope.eval_table]} AND {window('created_at')}"
     span_candidates = f"SELECT observation_span_id FROM {EVAL_CANDIDATES_CTE} WHERE target_type = 'span' AND observation_span_id IS NOT NULL"
     span_trace_candidates = f"SELECT toString(trace_id) FROM {EVAL_CANDIDATES_CTE} WHERE target_type = 'span' AND trace_id IS NOT NULL"
     trace_candidates = f"SELECT trace_id FROM {EVAL_CANDIDATES_CTE} WHERE target_type = 'trace' AND trace_id IS NOT NULL"
     session_candidates = f"SELECT trace_session_id FROM {EVAL_CANDIDATES_CTE} WHERE target_type = 'session' AND trace_session_id IS NOT NULL"
     targets = (
-        f"((target_type = 'span' AND trace_id IS NOT NULL AND tuple(observation_span_id, toString(trace_id)) IN (SELECT id, trace_id FROM spans FINAL WHERE {ownership['spans']} AND id IN ({span_candidates}) AND trace_id IN ({span_trace_candidates}))) "
-        f"OR (target_type = 'trace' AND trace_id IN (SELECT id FROM traces FINAL WHERE {ownership['traces']} AND id IN ({trace_candidates}))) "
-        f"OR (target_type = 'session' AND trace_session_id IN (SELECT trace_session_id FROM trace_sessions FINAL WHERE {ownership['trace_sessions']} AND trace_session_id IN ({session_candidates}))))"
+        f"((target_type = 'span' AND trace_id IS NOT NULL AND tuple(observation_span_id, toString(trace_id)) IN (SELECT id, trace_id FROM spans WHERE {ownership['spans']} AND id IN ({span_candidates}) AND trace_id IN ({span_trace_candidates}))) "
+        f"OR (target_type = 'trace' AND trace_id IN (SELECT trace_id FROM spans WHERE {ownership['spans']} AND trace_id IN ({trace_candidates}))) "
+        f"OR (target_type = 'session' AND trace_session_id IN (SELECT trace_session_id FROM curated_trace_sessions WHERE {ownership['curated_trace_sessions']} AND trace_session_id IN ({session_candidates}))))"
     )
 
     def sampling(key, data_type="String"):
@@ -402,9 +360,9 @@ def sources(scope: Scope, *, session_locale: bool = True) -> dict[str, str]:
             "parseDateTime64BestEffortOrNull(JSONExtractString(output_metadata, '_task_selection', 'sampling', 'window', 'end'), 6, 'UTC') AS sampling_window_end",
             f"if({population} >= 0, toUInt64({population}), NULL) AS population_size",
             (
-                "toUInt8(custom_eval_config_id IN ({}))".format(
+            "toUInt8(custom_eval_config_id IN ({}))".format(
                     ", ".join(
-                        f"toUUID('{value}')" for value in scope.deleted_eval_config_ids
+                        f"'{value}'" for value in scope.deleted_eval_config_ids
                     )
                 )
                 if scope.deleted_eval_config_ids
@@ -414,17 +372,20 @@ def sources(scope: Scope, *, session_locale: bool = True) -> dict[str, str]:
         ]
     )
     result = {
-        "spans": f"SELECT id, trace_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, end_user_id AS user_id, end_user_id AS raw_user_id, name, start_time, end_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number FROM spans FINAL WHERE {span_scope}",
-        "traces": f"SELECT id, session_id, session_id AS raw_session_id, name, external_id, created_at, metadata FROM traces FINAL WHERE {trace_scope}",
-        "sessions": f"SELECT s.trace_session_id AS id, s.trace_session_id AS raw_id, s.external_session_id AS external_id, s.first_seen, coalesce(l.locale, '') AS locale FROM (SELECT trace_session_id, external_session_id, first_seen FROM trace_sessions FINAL WHERE {session_scope}) AS s LEFT JOIN (SELECT trace_session_id, argMaxIf(attrs_string['locale'], tuple(start_time, id), mapContains(attrs_string, 'locale')) AS locale FROM spans FINAL WHERE {span_scope} AND trace_session_id IS NOT NULL GROUP BY trace_session_id) AS l ON s.trace_session_id = l.trace_session_id",
-        "users": f"SELECT end_user_id AS id, end_user_id AS raw_id, user_id AS external_id, user_id_type, first_seen, metadata FROM end_users FINAL WHERE project_id = {project} AND organization_id = {org} AND is_deleted = 0 AND {window('first_seen')}",
-        "eval_results": f"WITH {EVAL_CANDIDATES_CTE} AS ({eligible_evals}) SELECT id, trace_id, observation_span_id AS span_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, custom_eval_config_id AS config_id, target_type, output_float AS score, output_bool AS passed, output_str AS label, error, created_at, CAST(NULL AS Nullable(String)) AS run_id, eval_task_id, {sampling_projection} FROM {EVAL_CANDIDATES_CTE} WHERE {targets}",
-        "annotations": f"SELECT id, trace_id, observation_span_id AS span_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, label_id, value, notes, created_at, score_source FROM model_hub_score FINAL WHERE organization_id = {org} AND workspace_id = {workspace} AND tracer_project_id = {project} AND deleted = 0 AND _peerdb_is_deleted = 0 AND {window('created_at')}",
+        "spans": f"SELECT span_id AS id, span_id, trace_id, session_id, session_id AS raw_session_id, user_id, user_id AS raw_user_id, name, start_time, end_time, duration_ms AS latency_ms, duration_ms, status, kind, model, provider, total_tokens, input_tokens, output_tokens, cost_usd AS cost, cost_usd, ifNull(attributes['input'], '') AS input_text, ifNull(attributes['output'], '') AS output_text, tags, attributes AS attrs_string, map() AS attrs_number FROM spans WHERE {span_scope}",
+        # TrajectDB's traces rollup has no project_id or event timestamp. Build
+        # the virtual trace dataset from tenant-scoped spans instead so OIDC
+        # RLS and the selected time window apply before aggregation.
+        "traces": f"SELECT trace_id AS id, any(conversation_id) AS session_id, any(conversation_id) AS raw_session_id, any(agent_name) AS name, '' AS external_id, min(start_time) AS created_at, '' AS metadata, count() AS span_count, dateDiff('millisecond', min(start_time), max(end_time)) AS duration_ms, sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, sum(total_tokens) AS total_tokens, sum(cost_usd) AS cost_usd FROM spans WHERE {span_scope} GROUP BY trace_id",
+        "sessions": f"SELECT s.trace_session_id AS id, s.trace_session_id AS raw_id, s.external_session_id AS external_id, s.first_seen, coalesce(l.locale, '') AS locale FROM (SELECT trace_session_id, external_session_id, first_seen FROM curated_trace_sessions WHERE {session_scope}) AS s LEFT JOIN (SELECT session_id AS trace_session_id, argMaxIf(attributes['locale'], tuple(start_time, span_id), mapContains(attributes, 'locale')) AS locale FROM spans WHERE {span_scope} AND session_id != '' GROUP BY session_id) AS l ON s.trace_session_id = l.trace_session_id",
+        "users": f"SELECT end_user_id AS id, end_user_id AS raw_id, user_id AS external_id, user_id_type, first_seen, metadata FROM curated_end_users WHERE project_id = {project} AND org_id = {org} AND is_deleted = 0 AND {window('first_seen')}",
+        "eval_results": f"WITH {EVAL_CANDIDATES_CTE} AS ({eligible_evals}) SELECT id, trace_id, observation_span_id AS span_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, custom_eval_config_id AS config_id, target_type, CAST(NULL AS Nullable(Float64)) AS score, CAST(NULL AS Nullable(UInt8)) AS passed, CAST(NULL AS Nullable(String)) AS label, toUInt8(status = 'error') AS error, created_at, CAST(NULL AS Nullable(String)) AS run_id, CAST('' AS String) AS eval_task_id, {sampling_projection} FROM {EVAL_CANDIDATES_CTE} WHERE {targets}",
+        "annotations": f"SELECT score_id AS id, trace_id, span_id, CAST(NULL AS Nullable(String)) AS session_id, CAST(NULL AS Nullable(String)) AS raw_session_id, CAST(NULL AS String) AS label_id, coalesce(value_cat, toString(value_num), toString(value_bool)) AS value, rationale AS notes, toDateTime64(created_ns / 1000000000, 6, 'UTC') AS created_at, source AS score_source FROM scores WHERE project_id = {project} AND org_id = {org} AND created_ns >= {int(scope.start.timestamp() * 1_000_000_000)} AND created_ns < {int(scope.end.timestamp() * 1_000_000_000)}",
     }
 
     if not session_locale:
         result["sessions"] = (
-            f"SELECT trace_session_id AS id, trace_session_id AS raw_id, external_session_id AS external_id, first_seen FROM trace_sessions FINAL WHERE {session_scope}"
+            f"SELECT trace_session_id AS id, trace_session_id AS raw_id, external_session_id AS external_id, first_seen FROM curated_trace_sessions WHERE {session_scope}"
         )
 
     if scope.derived_metrics_enabled:

@@ -91,12 +91,11 @@ def _issue(project, trace_id=None, brief="agent skipped the required tool call")
     )
 
 
-def _mock_ch():
+def _mock_tdb():
     """Centroid store that accepts writes and reports no prior version."""
-    db = MagicMock()
-    db.return_value.client.execute.return_value = []
-    db.return_value.execute_read.return_value = []
-    return db
+    client = MagicMock()
+    client.return_value.query.return_value.rows = []
+    return client
 
 
 @pytest.mark.django_db
@@ -111,7 +110,7 @@ class TestErrorCountIsDerived:
         cluster = _cluster(project)
         issue = _issue(project)
 
-        with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _mock_ch()):
+        with patch("tracer.queries.scan_clustering.get_trajectdb_client", _mock_tdb()):
             for _ in range(5):
                 assign_to_cluster(cluster.cluster_id, str(project.id), issue, _EMBED)
 
@@ -127,7 +126,7 @@ class TestErrorCountIsDerived:
         cluster = _cluster(project, "S-COUNT002")
         issues = [_issue(project) for _ in range(3)]
 
-        with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _mock_ch()):
+        with patch("tracer.queries.scan_clustering.get_trajectdb_client", _mock_tdb()):
             for issue in issues:
                 assign_to_cluster(cluster.cluster_id, str(project.id), issue, _EMBED)
 
@@ -140,7 +139,7 @@ class TestErrorCountIsDerived:
         cluster = _cluster(project, "S-COUNT003")
         first, second = _issue(project), _issue(project)
 
-        with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _mock_ch()):
+        with patch("tracer.queries.scan_clustering.get_trajectdb_client", _mock_tdb()):
             assign_to_cluster(cluster.cluster_id, str(project.id), first, _EMBED)
             assign_to_cluster(cluster.cluster_id, str(project.id), first, _EMBED)
             assign_to_cluster(cluster.cluster_id, str(project.id), second, _EMBED)
@@ -160,7 +159,7 @@ class TestErrorCountIsDerived:
         cluster = _cluster(project, "S-COUNT004", error_count=99)
         issue = _issue(project)
 
-        with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _mock_ch()):
+        with patch("tracer.queries.scan_clustering.get_trajectdb_client", _mock_tdb()):
             assign_to_cluster(cluster.cluster_id, str(project.id), issue, _EMBED)
 
         cluster.refresh_from_db()

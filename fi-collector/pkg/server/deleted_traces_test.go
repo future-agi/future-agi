@@ -1,19 +1,21 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 type stubDeletedTraceLookup struct {
@@ -39,7 +41,7 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	var insertedSpans []string
 	var insertedTraces []string
 
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		q := r.URL.Query().Get("query")
 		mu.Lock()
@@ -52,28 +54,25 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
 				continue
 			}
+			tid, _ := row["trace_id"].(string)
 			if strings.Contains(q, "INTO spans") {
-				if tid, ok := row["trace_id"].(string); ok {
-					insertedSpans = append(insertedSpans, tid)
-				}
-			} else if strings.Contains(q, "INTO traces") {
-				if tid, ok := row["id"].(string); ok {
-					insertedTraces = append(insertedTraces, tid)
-				}
+				insertedSpans = append(insertedSpans, tid)
+			} else if strings.Contains(q, "INTO curated_traces") {
+				insertedTraces = append(insertedTraces, tid)
 			}
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ch.Close()
 
-	writer, err := chwriter.New(chwriter.Config{
+	writer, err := tdbwriter.New(tdbwriter.Config{
 		URL:            ch.URL,
 		Database:       "default",
 		Table:          "spans",
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	writer.SetClock(func() time.Time { return now })
@@ -112,11 +111,11 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 }
 
 func TestDrainAllDeletedRowsClearsQueueLag(t *testing.T) {
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ch.Close()
-	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: ch.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +134,55 @@ func TestDrainAllDeletedRowsClearsQueueLag(t *testing.T) {
 	}
 }
 
+// A failed lookup lets deleted traces back in, so it is logged once a minute
+// per reason and counted, and the drain still stores the spans. A missing
+// deleted_traces table never heals by itself: that is an ERROR.
+func TestDrainReportsFailedDeletedTraceLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		answer        func(w http.ResponseWriter)
+		level, reason string
+	}{
+		{"table missing", func(w http.ResponseWriter) {
+			http.Error(w, "Code: 60. Table default.deleted_traces does not exist", http.StatusNotFound)
+		}, "ERROR", "table_missing"},
+		{"server error", func(w http.ResponseWriter) {
+			w.Header().Set("X-TrajectDB-Error-Class", "io")
+			http.Error(w, "disk", http.StatusInternalServerError)
+		}, "WARN", "trajectdb_error"},
+		{"unreadable answer", func(w http.ResponseWriter) { _, _ = io.WriteString(w, "not rows") }, "WARN", "lookup_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !tdbtest.IsInsert(r) {
+					tc.answer(w)
+				}
+			}))
+			defer db.Close()
+			writer := newSpanTestWriter(t, db.URL, t.TempDir()+"/dl.jsonl")
+			defer writer.Close()
+			var logs bytes.Buffer
+			s := New(Config{}, writer, nil, nil, nil, WithDeletedTraceLookup(writer), WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+			for range 3 {
+				s.enqueue([]map[string]any{{"project_id": calProject, "trace_id": "trace", "id": "span"}}, nil)
+				s.drainNow(context.Background())
+			}
+			lines := logEvents(t, logs.String(), "deleted_trace_lookup_failed")
+			if len(lines) != 1 || lines[0]["level"] != tc.level || lines[0]["reason"] != tc.reason || lines[0]["project_id"] != calProject {
+				t.Fatalf("log lines %v, want one %s with reason %s", lines, tc.level, tc.reason)
+			}
+			if st := writer.Snapshot(); st.RowsInserted != 3 || st.DeletedTraceLookupFailures != 3 {
+				t.Fatalf("stats %+v, want 3 rows inserted and 3 failed lookups", st)
+			}
+		})
+	}
+}
+
 func TestDrainKeepsBatchWhenDeletedTraceLookupFails(t *testing.T) {
 	var mu sync.Mutex
 	var insertedSpans []string
 
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		defer mu.Unlock()
@@ -158,19 +201,19 @@ func TestDrainKeepsBatchWhenDeletedTraceLookupFails(t *testing.T) {
 	}))
 	defer ch.Close()
 
-	writer, err := chwriter.New(chwriter.Config{
+	writer, err := tdbwriter.New(tdbwriter.Config{
 		URL:            ch.URL,
 		Database:       "default",
 		Table:          "spans",
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 
 	const projID = "11111111-1111-1111-1111-111111111111"
 	s := New(Config{}, writer, nil, nil, nil, WithDeletedTraceLookup(&stubDeletedTraceLookup{
-		err: errors.New("clickhouse read timeout"),
+		err: errors.New("read timeout"),
 	}))
 
 	s.enqueue([]map[string]any{

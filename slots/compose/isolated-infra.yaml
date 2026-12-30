@@ -22,29 +22,19 @@ services:
       retries: 10
     restart: unless-stopped
 
-  isolated-clickhouse:
-    profiles: [isolated-clickhouse]
-    image: clickhouse/clickhouse-server:25.3-alpine
-    container_name: ${SLOT_ISOLATED_CLICKHOUSE_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-clickhouse}
-    environment:
-      CLICKHOUSE_SKIP_USER_SETUP: "1"
-      CLICKHOUSE_DB: ${SLOT_CH_DATABASE:?SLOT_CH_DATABASE is required}
-    ports:
-      - "127.0.0.1:${SLOT_CLICKHOUSE_HTTP_PORT:?SLOT_CLICKHOUSE_HTTP_PORT is required}:8123"
-      - "127.0.0.1:${SLOT_CLICKHOUSE_NATIVE_PORT:?SLOT_CLICKHOUSE_NATIVE_PORT is required}:9000"
-    volumes:
-      - slot-clickhouse-data:/var/lib/clickhouse
-      - ${SLOT_CLICKHOUSE_STORAGE_CONFIG:-./futureagi/.ci/clickhouse-storage-policy.xml}:/etc/clickhouse-server/config.d/storage-policy.xml:ro
-      - ${SLOTS_CLICKHOUSE_TEST_CONFIG:-./futureagi/.ci/clickhouse-test-config.xml}:/etc/clickhouse-server/config.d/test-overrides.xml:ro
-      - ../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
-    ulimits:
-      nofile: {soft: 262144, hard: 262144}
+  isolated-trajectdb:
+    profiles: [isolated-trajectdb]
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    container_name: ${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}
+    command: ["trajectdb", "serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    ports: ["127.0.0.1:${SLOT_TRAJECTDB_PORT:?SLOT_TRAJECTDB_PORT is required}:4318"]
+    volumes: ["slot-trajectdb-data:/data"]
     networks: [slots]
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4318/readyz >/dev/null"]
       interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 15
     restart: unless-stopped
 
   isolated-redis:
@@ -216,8 +206,6 @@ networks:
 volumes:
   slot-postgres-data:
     name: ${SLOT_POSTGRES_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_postgres_data}
-  slot-clickhouse-data:
-    name: ${SLOT_CLICKHOUSE_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_clickhouse_data}
   slot-redis-data:
     name: ${SLOT_REDIS_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_redis_data}
   slot-rabbitmq-data:

@@ -520,7 +520,7 @@ def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
     config = CustomEvalConfig.objects.get(id=asked)
     end = timeline.end
     since = end - LIVE_FOR
-    # The live answerer finds new rows by their ClickHouse ``_version``, the
+    # The live answerer finds new rows by their TrajectDB ``_version``, the
     # time they were written. The seed wrote every span of this project's copy
     # after ``end`` and before this runs, and this task has answered them. Its
     # cursor starts now, past those rows: at ``end`` it would read them all

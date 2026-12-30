@@ -1,9 +1,9 @@
 # Azure Kubernetes Service: Azure Database for PostgreSQL flexible server,
 # Azure Cache for Redis, S3-compatible object storage, Application Gateway for
-# Containers (Gateway API) and Premium SSD volumes. ClickHouse, Temporal and
+# Containers (Gateway API) and Premium SSD volumes. TrajectDB, Temporal and
 # a Redis for the LLM gateway run in the cluster from their own charts or
 # operators, installed separately:
-#   ClickHouse: the Altinity operator (or ClickHouse's own); the chart speaks
+#   TrajectDB: the Altinity operator (or TrajectDB's own); the chart speaks
 #     plain HTTP (8123) and native (9000) to it, so keep it in the cluster.
 #   Temporal: the temporalio/temporal chart, on the flexible server or its own.
 #   Redis 6 or newer without TLS for the gateway's rate limits and budgets
@@ -34,10 +34,10 @@ postgres:
   external:
     host: futureagi-example.postgres.database.azure.com
     sslMode: require
-clickhouse:
+trajectdb:
   mode: external
   external:
-    host: clickhouse-futureagi.clickhouse.svc.cluster.local
+    host: trajectdb-futureagi.trajectdb.svc.cluster.local
 redis:
   mode: external
   existingSecret: futureagi-redis

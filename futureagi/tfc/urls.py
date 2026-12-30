@@ -53,6 +53,7 @@ from tracer.views.span_attributes import (
     SpanAttributeKeysView,
     SpanAttributeValuesView,
 )
+from tracer.views.trajectdb_health import TrajectDbHealthView
 
 info_api = openapi.Info(
     title="Future AGI Management API",
@@ -184,7 +185,12 @@ urlpatterns = [
         ClickHouseHealthView.as_view(),
         name="health-clickhouse",
     ),
-    # Span attribute discovery APIs (ClickHouse)
+    path(
+        "api/health/trajectdb/",
+        TrajectDbHealthView.as_view(),
+        name="health-trajectdb",
+    ),
+    # Span attribute discovery APIs
     path(
         "api/traces/span-attribute-keys/",
         SpanAttributeKeysView.as_view(),

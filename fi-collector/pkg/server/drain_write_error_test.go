@@ -9,12 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // drainWriteRows are two span rows whose values must never reach a log line.
@@ -53,19 +53,21 @@ func TestDrainWriteErrorLogsOneRateLimitedWarn(t *testing.T) {
 		lost       uint64
 		dlFailures int // writer lines about failed dead-letter writes
 	}{
-		{"refused and dead-lettered", func(t *testing.T) string { return t.TempDir() + "/dl.jsonl" }, "clickhouse_error", 0, 0},
+		{"refused and dead-lettered", func(t *testing.T) string { return t.TempDir() + "/dl.jsonl" }, "trajectdb_error", 0, 0},
 		// A directory cannot be opened as the dead-letter file: each of the
-		// 3 drains' one write fails, within the writer's own line budget.
-		{"dead-letter write failed", func(t *testing.T) string { return t.TempDir() }, "dead_letter_write_failed", 6, 3},
+		// 3 drains' two writes fails (a refused insert is split down to the
+		// rows at fault), within the writer's own line budget.
+		{"dead-letter write failed", func(t *testing.T) string { return t.TempDir() }, "dead_letter_write_failed", 6, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				// ClickHouse quotes the input it cannot parse.
-				http.Error(w, "Code: 27. DB::Exception: Cannot parse input: "+string(body), http.StatusBadRequest)
+				w.Header().Set("X-TrajectDB-Error-Class", "deterministic_client")
+				// A refusal can quote the input that cannot be read.
+				http.Error(w, "Code: 27. Cannot parse input: "+string(body), http.StatusBadRequest)
 			}))
-			defer ch.Close()
-			writer := newSpanTestWriter(t, ch.URL, tc.deadLetter(t))
+			defer db.Close()
+			writer := newSpanTestWriter(t, db.URL, tc.deadLetter(t))
 			defer writer.Close()
 			var logs bytes.Buffer
 			log := slog.New(slog.NewJSONHandler(&logs, nil))
@@ -84,13 +86,13 @@ func TestDrainWriteErrorLogsOneRateLimitedWarn(t *testing.T) {
 			if got["level"] != "WARN" || got["table"] != "spans" || got["rows"] != 2.0 || got["reason"] != tc.reason {
 				t.Errorf("line %v, want WARN, table spans, 2 rows, reason %s", got, tc.reason)
 			}
-			if tc.reason == "clickhouse_error" && (got["status"] != 400.0 || got["code"] != 27.0) {
-				t.Errorf("line %v, want status 400 and code 27", got)
+			if tc.reason == "trajectdb_error" && (got["status"] != 400.0 || got["class"] != "deterministic_client" || got["code"] != 27.0) {
+				t.Errorf("line %v, want status 400, class deterministic_client and code 27", got)
 			}
 			if strings.Contains(logs.String(), "secret-") {
 				t.Fatalf("a row value was logged:\n%s", logs.String())
 			}
-			if n := len(logEvents(t, logs.String(), "chwriter_dead_letter_write_failed")); n != tc.dlFailures {
+			if n := len(logEvents(t, logs.String(), "tdbwriter_dead_letter_write_failed")); n != tc.dlFailures {
 				t.Errorf("%d dead-letter failure lines, want %d", n, tc.dlFailures)
 			}
 			if st := writer.Snapshot(); st.RowsAccepted != 6 || st.RowsLost != tc.lost {
@@ -100,21 +102,21 @@ func TestDrainWriteErrorLogsOneRateLimitedWarn(t *testing.T) {
 	}
 }
 
-// A writer error's reason: lost rows first, then a ClickHouse response, then
+// A writer error's reason: lost rows first, then a TrajectDB response, then
 // an ended context.
 func TestWriteErrorReason(t *testing.T) {
-	refused := &chwriter.StatusError{Status: 400, Code: 27, Message: "Cannot parse input: secret-payload"}
-	lost := fmt.Errorf("dead-letter: %w", chwriter.ErrDeadLetterWrite)
+	refused := &tdbwriter.StatusError{Status: 400, Class: "conflict", Code: 27, Message: "Cannot parse input: secret-payload"}
+	lost := fmt.Errorf("dead-letter: %w", tdbwriter.ErrDeadLetterWrite)
 	for _, tc := range []struct {
 		name   string
 		err    error
 		reason string
 		args   string
 	}{
-		{"lost rows win over a ClickHouse error", errors.Join(refused, lost), "dead_letter_write_failed", "[]"},
-		{"ClickHouse error", fmt.Errorf("insert: %w", refused), "clickhouse_error", "[status 400 code 27]"},
+		{"lost rows win over a TrajectDB error", errors.Join(refused, lost), "dead_letter_write_failed", "[]"},
+		{"TrajectDB error", fmt.Errorf("insert: %w", refused), "trajectdb_error", "[status 400 class conflict code 27]"},
 		// A retry budget that ends during a backoff keeps the last status.
-		{"ClickHouse error, then the budget ended", errors.Join(refused, context.DeadlineExceeded), "clickhouse_error", "[status 400 code 27]"},
+		{"TrajectDB error, then the budget ended", errors.Join(refused, context.DeadlineExceeded), "trajectdb_error", "[status 400 class conflict code 27]"},
 		{"context ended", context.DeadlineExceeded, "context_ended", "[]"},
 		{"other", errors.New("insert not confirmed"), "not_inserted", "[]"},
 	} {

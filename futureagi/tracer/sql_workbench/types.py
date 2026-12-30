@@ -2,8 +2,10 @@
 
 from datetime import datetime
 from typing import NotRequired, TypedDict
+from typing import Literal
 
 SQLCell = str | int | float | bool | None
+Dialect = Literal["sql", "atql"]
 
 
 class SQLColumn(TypedDict):
@@ -24,6 +26,9 @@ class SQLResult(TypedDict, total=False):
     page_row_count: int
     previewed: bool
     retrieval_note: str
+    text: str | None
+    detail: object
+    dialect: Dialect
 
 
 class ExecutionSnapshot(TypedDict):
@@ -37,4 +42,5 @@ class ExecutionSnapshot(TypedDict):
     error: str
     result: SQLResult
     expired: bool
+    dialect: Dialect
     reused: NotRequired[bool]

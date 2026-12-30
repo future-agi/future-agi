@@ -17,9 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,25 +111,25 @@ fi_collector_writer_rows_lost_total 9
 # HELP fi_collector_writer_rows_accepted_total Span rows acknowledged to clients and parked for the writer since the process started.
 # TYPE fi_collector_writer_rows_accepted_total counter
 fi_collector_writer_rows_accepted_total 15
-# HELP fi_collector_writer_rows_inserted_total Span rows whose insert ClickHouse answered with success since the process started.
+# HELP fi_collector_writer_rows_inserted_total Span rows whose insert TrajectDB answered with success since the process started.
 # TYPE fi_collector_writer_rows_inserted_total counter
 fi_collector_writer_rows_inserted_total 4
 # HELP fi_collector_writer_rows_dead_lettered_total Span rows written to the dead-letter file since the process started.
 # TYPE fi_collector_writer_rows_dead_lettered_total counter
 fi_collector_writer_rows_dead_lettered_total 2
-# HELP fi_collector_writer_batches_inserted_total Number of ClickHouse span batches whose insert completed successfully since the process started.
+# HELP fi_collector_writer_batches_inserted_total Number of TrajectDB span batches whose insert completed successfully since the process started.
 # TYPE fi_collector_writer_batches_inserted_total counter
 fi_collector_writer_batches_inserted_total 6
-# HELP fi_collector_writer_batches_retried_total Number of ClickHouse span batch retry attempts since the process started.
+# HELP fi_collector_writer_batches_retried_total Number of TrajectDB span batch retry attempts since the process started.
 # TYPE fi_collector_writer_batches_retried_total counter
 fi_collector_writer_batches_retried_total 2
-# HELP fi_collector_writer_batches_failed_total Number of ClickHouse span batches that ended without a confirmed insert since the process started.
+# HELP fi_collector_writer_batches_failed_total Number of TrajectDB span batches that ended without a confirmed insert since the process started.
 # TYPE fi_collector_writer_batches_failed_total counter
 fi_collector_writer_batches_failed_total 1
-# HELP fi_collector_writer_queue_depth Span rows accepted by the writer and waiting to begin a ClickHouse flush.
+# HELP fi_collector_writer_queue_depth Span rows accepted by the writer and waiting to begin a TrajectDB flush.
 # TYPE fi_collector_writer_queue_depth gauge
 fi_collector_writer_queue_depth 7
-# HELP fi_collector_writer_last_batch_flush_duration_seconds Duration in seconds of the most recent ClickHouse span batch flush.
+# HELP fi_collector_writer_last_batch_flush_duration_seconds Duration in seconds of the most recent TrajectDB span batch flush.
 # TYPE fi_collector_writer_last_batch_flush_duration_seconds gauge
 fi_collector_writer_last_batch_flush_duration_seconds 1.25
 # HELP fi_collector_writer_ingest_lag_seconds Age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty.
@@ -140,6 +141,9 @@ fi_collector_writer_curated_rows_dead_lettered_total 3
 # HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
 # TYPE fi_collector_writer_curated_rows_lost_total counter
 fi_collector_writer_curated_rows_lost_total 1
+# HELP fi_collector_deleted_trace_lookup_failures_total Lookups of the deleted traces that got no answer since the process started; late spans of a deleted trace are stored again meanwhile.
+# TYPE fi_collector_deleted_trace_lookup_failures_total counter
+fi_collector_deleted_trace_lookup_failures_total 8
 # HELP fi_collector_auth_enabled 1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.
 # TYPE fi_collector_auth_enabled gauge
 fi_collector_auth_enabled 1
@@ -182,13 +186,13 @@ func TestMetricsGolden(t *testing.T) {
 	var buf bytes.Buffer
 	// Once no row is parked or in flight, accepted rows reconcile: 4 inserted
 	// + 2 dead-lettered + 9 lost = 15.
-	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
+	stats := tdbwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
 		BatchesInserted: 6, BatchesRetried: 2, BatchesFailed: 1,
-		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
+		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1, DeletedTraceLookupFailures: 8}
 	authStats := auth.AuthSnapshot{Enabled: true,
 		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
 		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
-	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Kept: 9, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000), chwriter.WriterMetrics{QueueDepth: 7, LastBatchFlushDurationSeconds: 1.25, IngestLagSeconds: 2.5})
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Kept: 9, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000), tdbwriter.WriterMetrics{QueueDepth: 7, LastBatchFlushDurationSeconds: 1.25, IngestLagSeconds: 2.5})
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
@@ -211,6 +215,7 @@ func TestMetricsGolden(t *testing.T) {
 		"fi_collector_writer_ingest_lag_seconds":                   {kind: "gauge", value: 2.5},
 		"fi_collector_writer_curated_rows_dead_lettered_total":     {kind: "counter", value: 3},
 		"fi_collector_writer_curated_rows_lost_total":              {kind: "counter", value: 1},
+		"fi_collector_deleted_trace_lookup_failures_total":         {kind: "counter", value: 8},
 		"fi_collector_auth_enabled":                                {kind: "gauge", value: 1},
 		"fi_collector_auth_http_refused_invalid_key_total":         {kind: "counter", value: 21},
 		"fi_collector_auth_http_refused_expired_key_total":         {kind: "counter", value: 22},
@@ -245,11 +250,11 @@ func TestMetricsHelpIsEscaped(t *testing.T) {
 }
 
 func TestMetricsReportWriterBatchAndRuntimeMetrics(t *testing.T) {
-	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer clickhouse.Close()
-	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	defer db.Close()
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: db.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +294,7 @@ func TestMetricsReportWriterBatchAndRuntimeMetrics(t *testing.T) {
 }
 
 func TestMetricsHandlerConcurrentWriterState(t *testing.T) {
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +330,7 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	if ok {
 		t.Fatal("the disabled emitter reports usage counters")
 	}
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +349,8 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_batches_retried_total", "fi_collector_writer_batches_failed_total",
 		"fi_collector_writer_queue_depth", "fi_collector_writer_last_batch_flush_duration_seconds",
 		"fi_collector_writer_ingest_lag_seconds", "fi_collector_writer_curated_rows_dead_lettered_total",
-		"fi_collector_writer_curated_rows_lost_total", "fi_collector_auth_enabled",
+		"fi_collector_writer_curated_rows_lost_total", "fi_collector_deleted_trace_lookup_failures_total",
+		"fi_collector_auth_enabled",
 		"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
 		"fi_collector_auth_http_refused_missing_credentials_total",
 		"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
@@ -383,7 +389,7 @@ func (r authRouterStub) AuthSnapshot() auth.AuthSnapshot     { return r.snapshot
 // The auth refusal counters reach the real /metrics by transport and reason,
 // with usage events disabled too.
 func TestMetricsReportAuthRefusals(t *testing.T) {
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +419,7 @@ func TestMetricsReportAuthRefusals(t *testing.T) {
 // routingReporter: /metrics then reports auth disabled and every refusal
 // counter as 0, as it does with no reporter at all.
 func TestMetricsAuthDisabledWritesZeros(t *testing.T) {
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,12 +443,12 @@ func TestMetricsAuthDisabledWritesZeros(t *testing.T) {
 
 // /metrics answers 200 while /healthz answers 503 for an unhealthy writer.
 func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
-	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
-	defer clickhouse.Close()
-	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	defer db.Close()
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: db.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,13 +499,13 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 // When the dead-letter writes fail, /metrics and /healthz report the failed
 // writes and the rows lost.
 func TestMetricsAndHealthReportDeadLetterLoss(t *testing.T) {
-	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
-	defer clickhouse.Close()
+	defer db.Close()
 	// A directory cannot be opened as the dead-letter file.
-	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir()})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: db.URL, DeadLetterFile: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +521,8 @@ func TestMetricsAndHealthReportDeadLetterLoss(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics, _ := parseExposition(t, rec.Body.String())
 	for name, want := range map[string]float64{
-		"fi_collector_writer_dead_letter_write_failures_total": 3,
+		// A refused insert of two rows is split, so each row is one write.
+		"fi_collector_writer_dead_letter_write_failures_total": 6,
 		"fi_collector_writer_rows_lost_total":                  6,
 	} {
 		if got, ok := metrics[name]; !ok || got.kind != "counter" || got.value != want {
@@ -526,15 +533,15 @@ func TestMetricsAndHealthReportDeadLetterLoss(t *testing.T) {
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	var body struct {
-		Stats chwriter.Stats `json:"stats"`
+		Stats tdbwriter.Stats `json:"stats"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Stats.DeadLetterWriteFailures != 3 || body.Stats.RowsLost != 6 || body.Stats.RowsDeadLettered != 0 {
-		t.Fatalf("/healthz stats = %+v, want 3 failed dead-letter writes, 6 rows lost", body.Stats)
+	if body.Stats.DeadLetterWriteFailures != 6 || body.Stats.RowsLost != 6 || body.Stats.RowsDeadLettered != 0 {
+		t.Fatalf("/healthz stats = %+v, want 6 failed dead-letter writes, 6 rows lost", body.Stats)
 	}
-	for _, key := range []string{`"DeadLetterWriteFailures":3`, `"RowsLost":6`} {
+	for _, key := range []string{`"DeadLetterWriteFailures":6`, `"RowsLost":6`} {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
 		}
@@ -554,13 +561,13 @@ func TestMetricsAndHealthReportDeadLetterLoss(t *testing.T) {
 // One lost row is enough to mark the real /healthz degraded, and the status
 // code stays 200.
 func TestHealthDegradedOnOneLostRow(t *testing.T) {
-	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
-	defer clickhouse.Close()
+	defer db.Close()
 	// A directory cannot be opened as the dead-letter file.
-	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir()})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: db.URL, DeadLetterFile: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +695,7 @@ func TestPIIAlertRulesMatchMetrics(t *testing.T) {
 
 // The rows the server counts as accepted appear on the real /metrics.
 func TestMetricsReportAcceptedRows(t *testing.T) {
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,7 +714,7 @@ func TestMetricsReportAcceptedRows(t *testing.T) {
 // A real server 503 busy refusal increments both fi_collector_busy_refusals_total
 // and fi_collector_ingest_rejected_total on /metrics.
 func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +722,7 @@ func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
 
 	blockCh := make(chan struct{})
 	defer close(blockCh)
-	slowCH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slowDB := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		select {
 		case <-blockCh:
@@ -723,8 +730,8 @@ func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer slowCH.Close()
-	blockedWriter, err := chwriter.New(chwriter.Config{URL: slowCH.URL, DeadLetterFile: t.TempDir() + "/dl2.jsonl"})
+	defer slowDB.Close()
+	blockedWriter, err := tdbwriter.New(tdbwriter.Config{URL: slowDB.URL, DeadLetterFile: t.TempDir() + "/dl2.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}

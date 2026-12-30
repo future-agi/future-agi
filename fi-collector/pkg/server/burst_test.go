@@ -15,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -24,7 +25,7 @@ import (
 
 // Tests for burst handling (R1 finding F1 on #3598): a busy answer comes
 // within the maximum wait, both pools together, so exporters with a 10 s
-// export budget can retry; several ClickHouse inserts run at once, each
+// export budget can retry; several TrajectDB inserts run at once, each
 // releasing its rows' leases only after its own insert (and every earlier
 // one) has ended; shutdown drains them all. And (F2) HTTP refusals carry an
 // OTLP Status body in the request's media type.
@@ -133,7 +134,7 @@ func TestLeaseBudgetIsSharedByBothPools(t *testing.T) {
 // pool is answered 503 + Retry-After: 1 within one maximum wait, with an OTLP
 // Status body; the same request succeeds once the pools are back.
 func TestOTLPHTTPBusyWithinOneMaxWait(t *testing.T) {
-	ch, w := newCHBodies(t)
+	ch, w := newDBBodies(t)
 	_ = ch
 	s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour, IngestBudgetMiB: 96}, w, nil, nil, nil)
 	if s.limits.maxWait != defaultLeaseMaxWait {
@@ -271,9 +272,9 @@ func TestOTLPHTTPRefusalsCarryAnOTLPStatus(t *testing.T) {
 	}
 }
 
-// blockingCH is a stub ClickHouse whose span inserts each wait until the test
+// blockingDB is a stub TrajectDB whose span inserts each wait until the test
 // lets the batch they carry (marked "batch-<name>") through.
-type blockingCH struct {
+type blockingDB struct {
 	mu       sync.Mutex
 	gates    map[string]chan struct{}
 	inFlight atomic.Int32
@@ -282,10 +283,10 @@ type blockingCH struct {
 	rows     map[string]int
 }
 
-func newBlockingCH(t *testing.T) (*blockingCH, *chwriter.Writer) {
+func newBlockingDB(t *testing.T) (*blockingDB, *tdbwriter.Writer) {
 	t.Helper()
-	b := &blockingCH{gates: map[string]chan struct{}{}, started: make(chan string, 1024), rows: map[string]int{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	b := &blockingDB{gates: map[string]chan struct{}{}, started: make(chan string, 1024), rows: map[string]int{}}
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if insertTable(r) != "spans" {
 			w.WriteHeader(200)
@@ -313,7 +314,7 @@ func newBlockingCH(t *testing.T) (*blockingCH, *chwriter.Writer) {
 		w.WriteHeader(200)
 	}))
 	t.Cleanup(srv.Close)
-	w, err := chwriter.New(chwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
+	w, err := tdbwriter.New(tdbwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
 		MaxBackoff: time.Millisecond, RequestTimeout: 30 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +322,7 @@ func newBlockingCH(t *testing.T) (*blockingCH, *chwriter.Writer) {
 	return b, w
 }
 
-func (b *blockingCH) gate(name string) chan struct{} {
+func (b *blockingDB) gate(name string) chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, ok := b.gates[name]
@@ -332,9 +333,9 @@ func (b *blockingCH) gate(name string) chan struct{} {
 	return g
 }
 
-func (b *blockingCH) open(name string) { close(b.gate(name)) }
+func (b *blockingDB) open(name string) { close(b.gate(name)) }
 
-func (b *blockingCH) waitStarted(t *testing.T, name string) {
+func (b *blockingDB) waitStarted(t *testing.T, name string) {
 	t.Helper()
 	select {
 	case got := <-b.started:
@@ -346,7 +347,7 @@ func (b *blockingCH) waitStarted(t *testing.T, name string) {
 	}
 }
 
-func (b *blockingCH) stored(name string) int {
+func (b *blockingDB) stored(name string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.rows[name]
@@ -401,9 +402,9 @@ func startFlushers(t *testing.T, s *Server) {
 
 // Up to InsertConcurrency inserts run at once, and each drain's rows lease is
 // released only after its own insert, and every earlier drain's, has ended:
-// never while ClickHouse may still be reading its rows.
+// never while TrajectDB may still be reading its rows.
 func TestConcurrentInsertsReleaseLeasesOnlyAfterTheirInserts(t *testing.T) {
-	ch, w := newBlockingCH(t)
+	ch, w := newBlockingDB(t)
 	s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour, IngestBudgetMiB: 96, InsertConcurrency: 3}, w, nil, nil, nil)
 	if s.limits.inserts != 3 {
 		t.Fatalf("inserts %d, want 3", s.limits.inserts)
@@ -456,7 +457,7 @@ func TestConcurrentInsertsReleaseLeasesOnlyAfterTheirInserts(t *testing.T) {
 // next drain. When that drain's insert ends first, the lease must still wait
 // for the drain that holds its rows.
 func TestLateParkedLeaseWaitsForTheDrainHoldingItsRows(t *testing.T) {
-	ch, w := newBlockingCH(t)
+	ch, w := newBlockingDB(t)
 	s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour, IngestBudgetMiB: 96, InsertConcurrency: 2}, w, nil, nil, nil)
 	startFlushers(t, s)
 	late, err := s.work.acquire(context.Background(), 1<<20)
@@ -487,13 +488,13 @@ func TestShutdownDrainsEveryConcurrentInsert(t *testing.T) {
 	var mu sync.Mutex
 	stored := map[string]int{}
 	var inFlight, maxSeen atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if insertTable(r) == "spans" {
 			n := inFlight.Add(1)
 			for m := maxSeen.Load(); n > m && !maxSeen.CompareAndSwap(m, n); m = maxSeen.Load() {
 			}
-			time.Sleep(150 * time.Millisecond) // a slow ClickHouse
+			time.Sleep(150 * time.Millisecond) // a slow TrajectDB
 			mu.Lock()
 			for _, line := range bytes.Split(bytes.TrimSpace(body), []byte("\n")) {
 				var row map[string]any
@@ -507,7 +508,7 @@ func TestShutdownDrainsEveryConcurrentInsert(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
-	w, err := chwriter.New(chwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
+	w, err := tdbwriter.New(tdbwriter.Config{URL: srv.URL, MaxRetries: 1, InitialBackoff: time.Millisecond,
 		MaxBackoff: time.Millisecond, RequestTimeout: 30 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)

@@ -53,7 +53,7 @@
             },
             "noProxy": {
               "type": "string",
-              "description": "[NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`."
+              "description": "[NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, TrajectDB, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`."
             }
           }
         },
@@ -241,14 +241,6 @@
           "type": "boolean",
           "description": "[USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. Also points the gateway at the backend's Redis for usage pauses and free limits [AGENTCC_QUOTA_REDIS_URL]. A variable that an own REDIS_URL refers to reaches the gateway only from the extraEnv of config, backend or worker; give one from another source to agentccGateway as well, or the gateway stops at its start."
         },
-        "cdcMode": {
-          "type": "string",
-          "enum": [
-            "outbox",
-            "off"
-          ],
-          "description": "[FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data)."
-        },
         "hostedSandboxMaxConcurrent": {
           "type": "integer",
           "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
@@ -318,7 +310,7 @@
       "properties": {
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
+          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
         },
         "llm": {
           "type": "object",
@@ -578,7 +570,7 @@
               "microsoft",
               "admin",
               "postgres",
-              "clickhouse",
+              "trajectdb",
               "redis",
               "objectStorage"
             ]
@@ -604,7 +596,7 @@
               }
             }
           },
-          "description": "One ExternalSecret per entry, as `<group>: {data: {<SECRET_KEY>: {key, property}}, dataFrom: [...], secretStoreRef: {...}}`. Groups and the Secret each creates: `app` (secrets.existingSecret), `llm` (secrets.llm.existingSecret), `license` (license.existingSecret), `email` (config.email.existingSecret), `google`, `github`, `microsoft` (auth.*.existingSecret), `admin` (bootstrap.admin.existingSecret), `postgres`, `clickhouse`, `redis`, `objectStorage` (<store>.existingSecret). That existingSecret value must be set. See examples/external-secrets.yaml."
+          "description": "One ExternalSecret per entry, as `<group>: {data: {<SECRET_KEY>: {key, property}}, dataFrom: [...], secretStoreRef: {...}}`. Groups and the Secret each creates: `app` (secrets.existingSecret), `llm` (secrets.llm.existingSecret), `license` (license.existingSecret), `email` (config.email.existingSecret), `google`, `github`, `microsoft` (auth.*.existingSecret), `admin` (bootstrap.admin.existingSecret), `postgres`, `trajectdb`, `redis`, `objectStorage` (<store>.existingSecret). That existingSecret value must be set. See examples/external-secrets.yaml."
         }
       }
     },
@@ -691,7 +683,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`."
+              "description": "Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (pg-mirror and migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`."
             },
             "host": {
               "type": "string",
@@ -812,7 +804,7 @@
         }
       }
     },
-    "clickhouse": {
+    "trajectdb": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -822,31 +814,39 @@
             "external",
             "bundled"
           ],
-          "description": "`external` or `bundled`. ClickHouse 25.3 or newer."
+          "description": "`external` or `bundled`. TrajectDB is the only telemetry and analytics store."
         },
         "database": {
           "type": "string",
-          "description": "[CH_DATABASE, CH25_DATABASE] database of traces and analytics."
+          "description": "[TRAJECTDB_DATABASE] logical database for spans, traces, scores and custom tables."
         },
-        "user": {
+        "apiKey": {
           "type": "string",
-          "description": "[CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
+          "description": "Optional application API key. Prefer existingSecret for production."
         },
-        "password": {
+        "readerApiKey": {
           "type": "string",
-          "description": "[CH_PASSWORD]. External: may be empty. Bundled: empty generates one."
+          "description": "Optional reader API key for read-only clients."
+        },
+        "adminApiKey": {
+          "type": "string",
+          "description": "Optional administrator API key for schema and maintenance operations."
         },
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret holding the password."
+          "description": "Existing Secret holding TrajectDB API keys."
         },
-        "existingSecretPasswordKey": {
+        "existingSecretApiKeyKey": {
           "type": "string",
-          "description": "Key of the password in `existingSecret`."
+          "description": "Key of the application API key in existingSecret."
         },
-        "propertyCatalogDatabase": {
+        "existingSecretReaderApiKeyKey": {
           "type": "string",
-          "description": "[PROPERTY_CATALOG_DATABASE] database of the observed-attribute index; must differ from `database`."
+          "description": "Key of the reader API key in existingSecret."
+        },
+        "existingSecretAdminApiKeyKey": {
+          "type": "string",
+          "description": "Key of the administrator API key in existingSecret."
         },
         "external": {
           "type": "object",
@@ -854,19 +854,23 @@
           "properties": {
             "host": {
               "type": "string",
-              "description": "[CH_HOST] ClickHouse host. Plain HTTP and native protocol: the schema installer and fi-collector do not speak TLS to ClickHouse."
+              "description": "[TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318."
             },
-            "httpPort": {
+            "port": {
               "type": "integer",
               "minimum": 1,
               "maximum": 65535,
-              "description": "[CH_HTTP_PORT]"
+              "description": "External TrajectDB HTTP port."
             },
-            "nativePort": {
+            "healthPort": {
               "type": "integer",
               "minimum": 1,
               "maximum": 65535,
-              "description": "[CH_PORT] native protocol port."
+              "description": "External TrajectDB health listener port."
+            },
+            "tls": {
+              "type": "boolean",
+              "description": "Use HTTPS for the external TrajectDB endpoint."
             }
           }
         },
@@ -880,70 +884,163 @@
               "properties": {
                 "registry": {
                   "type": "string",
-                  "description": "Registry of the bundled ClickHouse image."
+                  "description": "Registry of the bundled TrajectDB image."
                 },
                 "repository": {
                   "type": "string",
-                  "description": "Repository of the bundled ClickHouse image."
+                  "description": "Repository of the bundled TrajectDB image."
                 },
                 "tag": {
                   "type": [
                     "string",
                     "number"
                   ],
-                  "description": "Tag of the bundled ClickHouse image. 25.3 is the floor for the v2 spans schema."
+                  "description": "Exact bundled TrajectDB image tag."
                 },
                 "digest": {
                   "type": "string",
                   "pattern": "^(sha256:[a-f0-9]{64})?$",
-                  "description": "Optional digest (`sha256:...`) pinned after the tag."
+                  "description": "Optional digest for the bundled TrajectDB image."
                 }
               }
             },
-            "lowMemory": {
-              "type": "boolean",
-              "description": "Small caches and merge pools and no system log tables (deploy/standalone/clickhouse), as in the Standalone install. Turn off on nodes with 8 GiB or more for ClickHouse."
-            },
             "persistence": {
+              "type": "object",
+              "description": "Persistent data volume mounted at /data."
+            },
+            "maxQueryMemoryMb": {
+              "type": "integer",
+              "description": "TrajectDB query memory ceiling in MiB."
+            },
+            "tls": {
+              "type": "object",
+              "description": "Optional TLS and API-key authentication for the bundled server."
+            },
+            "auth": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "size": {
-                  "type": "string",
-                  "description": "Size of the data volume. Install-time only (see \"Install-time settings\" in README.md)."
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable API-key authentication for the bundled server."
                 },
-                "storageClass": {
+                "existingSecret": {
                   "type": "string",
-                  "description": "StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only."
+                  "description": "Existing Secret containing the API-key file."
+                },
+                "apiKeysKey": {
+                  "type": "string",
+                  "description": "Key in the auth Secret containing the API-key file."
                 }
               }
             },
             "resources": {
               "type": "object",
-              "description": "Resources of the bundled ClickHouse."
+              "description": "Resources of the bundled TrajectDB server."
             },
             "nodeSelector": {
               "type": "object",
               "additionalProperties": {
                 "type": "string"
               },
-              "description": "Node selector of the bundled ClickHouse. Empty: the top-level `nodeSelector`."
+              "description": "Node selector of the bundled TrajectDB."
             },
             "tolerations": {
               "type": "array",
-              "description": "Tolerations of the bundled ClickHouse. Empty: the top-level `tolerations`."
+              "description": "Tolerations of the bundled TrajectDB."
             },
             "affinity": {
               "type": "object",
-              "description": "Affinity of the bundled ClickHouse. Empty: the top-level `affinity`."
+              "description": "Affinity of the bundled TrajectDB."
             },
             "podSecurityContext": {
               "type": "object",
-              "description": "Pod securityContext merged over the chart's (runAsNonRoot, the image's user and group, fsGroup, RuntimeDefault seccomp). `global.compatibility.openshift.adaptSecurityContext` drops the fixed IDs."
+              "description": "Pod securityContext of the bundled TrajectDB."
             },
             "containerSecurityContext": {
               "type": "object",
-              "description": "Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped)."
+              "description": "Container securityContext of the bundled TrajectDB."
+            }
+          }
+        },
+        "coordinator": {
+          "type": "object",
+          "description": "Dimension tables copied to every coordinator shard before initial load."
+        },
+        "pgMirror": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Run the single-replica PostgreSQL logical replication mirror."
+            },
+            "slot": {
+              "type": "string",
+              "description": "PostgreSQL logical replication slot."
+            },
+            "publication": {
+              "type": "string",
+              "description": "PostgreSQL publication consumed by pg-mirror."
+            },
+            "tables": {
+              "type": "array",
+              "description": "The 17 active PostgreSQL OLTP tables mirrored into TrajectDB."
+            },
+            "targetPrefix": {
+              "type": "string",
+              "description": "Prefix for mirrored table names to avoid built-in table collisions."
+            },
+            "autoCreatePublication": {
+              "type": "boolean",
+              "description": "Create the publication when it does not exist."
+            },
+            "metricsPort": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "description": "Prometheus and readiness listener port."
+            },
+            "checkpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "size": {
+                  "type": "string",
+                  "description": "Checkpoint PVC size."
+                },
+                "storageClass": {
+                  "type": "string",
+                  "description": "Checkpoint PVC StorageClass."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Resources of pg-mirror."
+            },
+            "nodeSelector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Node selector of pg-mirror."
+            },
+            "tolerations": {
+              "type": "array",
+              "description": "Tolerations of pg-mirror."
+            },
+            "affinity": {
+              "type": "object",
+              "description": "Affinity of pg-mirror."
+            },
+            "podSecurityContext": {
+              "type": "object",
+              "description": "Pod securityContext of pg-mirror."
+            },
+            "containerSecurityContext": {
+              "type": "object",
+              "description": "Container securityContext of pg-mirror."
             }
           }
         }
@@ -1428,38 +1525,6 @@
         "collectStatic": {
           "type": "boolean",
           "description": "Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs)."
-        },
-        "trajectoryStore": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "readMode": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "auto",
-                    "true",
-                    "false"
-                  ]
-                }
-              ],
-              "description": "[FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty)."
-            },
-            "probeCluster": {
-              "type": "string",
-              "description": "[FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only."
-            },
-            "canaryReportProjects": {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f, -]*$",
-              "description": "[FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
-            }
-          }
         },
         "service": {
           "type": "object",
@@ -2536,7 +2601,7 @@
         "terminationGracePeriodSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Seconds a stopping collector gets: the preStop sleep, then it flushes its batches to ClickHouse."
+          "description": "Seconds a stopping collector gets: the preStop sleep, then it flushes its batches to TrajectDB."
         },
         "service": {
           "type": "object",
@@ -2595,80 +2660,6 @@
         "maxConnections": {
           "type": "integer",
           "description": "[FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap."
-        },
-        "trajectory": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "dedupMode": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "canary",
-                    "on"
-                  ]
-                }
-              ],
-              "description": "[FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`."
-            },
-            "canaryProjects": {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f, -]*$",
-              "description": "[FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used)."
-            },
-            "billDedupedBytes": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "true",
-                    "false"
-                  ]
-                }
-              ],
-              "description": "[FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing)."
-            },
-            "maxReuseAge": {
-              "type": "string",
-              "pattern": "^([0-9]+([.][0-9]*)?(ns|us|\u00b5s|\u03bcs|ms|s|m|h))*$",
-              "description": "[FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h."
-            },
-            "acceptCollectorRedisMetering": {
-              "type": "boolean",
-              "description": "With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true."
-            },
-            "seenRedis": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "address": {
-                  "type": "string",
-                  "description": "[FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused."
-                },
-                "tls": {
-                  "type": "boolean",
-                  "description": "[FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does)."
-                },
-                "existingSecret": {
-                  "type": "string",
-                  "description": "Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`."
-                },
-                "passwordKey": {
-                  "type": "string",
-                  "description": "Key of the password in `existingSecret`."
-                }
-              }
-            }
-          }
         },
         "resources": {
           "type": "object",
@@ -3472,19 +3463,15 @@
           ],
           "description": "When the job runs on install. `auto`: pre-install when every datastore is external (the app starts on a ready schema), post-install when any is bundled (they must exist first). It always runs pre-upgrade. Argo CD runs a pre-install job in PreSync, a post-install one after the bundled datastores and before the rest of the release."
         },
-        "propertyCatalog": {
-          "type": "boolean",
-          "description": "Create the observed-attribute index database and its two ClickHouse users (needs CREATE USER and GRANT). `false`: create them yourself."
-        },
         "waitTimeoutSeconds": {
           "type": "integer",
           "minimum": 1,
           "description": "Seconds to wait for each datastore to accept connections."
         },
-        "clickhouseTimeoutSeconds": {
+        "trajectdbTimeoutSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Deadline of the ClickHouse schema step, in seconds."
+          "description": "Deadline of the TrajectDB schema step, in seconds."
         },
         "backoffLimit": {
           "type": "integer",

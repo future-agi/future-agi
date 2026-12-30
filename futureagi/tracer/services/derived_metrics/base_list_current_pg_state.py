@@ -1,7 +1,7 @@
 """A03: cooperative, same-transaction PostgreSQL response revisions.
 
 This is not a qualification provider. Tokens prove neither complete producer
-coverage nor CH visibility. Raw SQL/COPY, historical models, save_base and
+coverage nor TrajectDB visibility. Raw SQL/COPY, historical models, save_base and
 unintegrated Collector cascades remain unenrolled. No deployment can qualify
 from these tokens alone, even when hooks are enabled.
 
@@ -72,8 +72,8 @@ class PgResponseVector:
 
     @property
     def production_qualified(self) -> bool:
-        # Deliberate fail-closed boundary. A04/A07 and the independent CH/helper
-        # authorities must implement qualification; this adapter cannot do so.
+        # Deliberate fail-closed boundary. A04/A07 and the independent TrajectDB
+        # and helper authorities must implement qualification; this adapter cannot do so.
         return False
 
 

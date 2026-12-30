@@ -112,9 +112,9 @@ func (r *replicaLagResolver) counts() (writerCalls, creates int) {
 	return r.writerCalls, r.creates
 }
 
-// startReplicaLagServer is a server on a stub ClickHouse whose keys, project
+// startReplicaLagServer is a server on a stub TrajectDB whose keys, project
 // resolution and stamping go through the real Authenticator on r.
-func startReplicaLagServer(t *testing.T, r *replicaLagResolver) (*Server, *chBodies) {
+func startReplicaLagServer(t *testing.T, r *replicaLagResolver) (*Server, *dbBodies) {
 	t.Helper()
 	a, err := auth.NewWithResolver(auth.Config{CacheTTL: time.Hour, WarmTTL: time.Hour}, r, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil || a == nil {
@@ -162,7 +162,7 @@ func rejectedTotal(s *Server) int64 {
 
 // checkStoredUnderExperiment requires an accepted answer with no rejected
 // span, and both spans parked and then stored under the Experiment project.
-func checkStoredUnderExperiment(t *testing.T, ctx context.Context, s *Server, ch *chBodies, rec *httptest.ResponseRecorder) {
+func checkStoredUnderExperiment(t *testing.T, ctx context.Context, s *Server, ch *dbBodies, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())

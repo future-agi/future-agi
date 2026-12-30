@@ -4,7 +4,7 @@ Auto-instrumentation for Django, Celery, databases, HTTP clients, LLMs, and clou
 This module provides comprehensive OpenTelemetry instrumentation for:
 - Web frameworks: Django, ASGI
 - Task queues: Celery
-- Databases: PostgreSQL (psycopg), Redis, ClickHouse
+- Databases: PostgreSQL (psycopg), Redis, ClickHouse, TrajectDB
 - HTTP clients: requests, httpx, urllib3, aiohttp
 - LLM providers: OpenAI, Anthropic, Bedrock, Google AI, Vertex AI, LiteLLM (via traceAI)
 - Agent frameworks: CrewAI
@@ -653,6 +653,97 @@ def instrument_clickhouse_client(client: Any) -> Any:
     client._otel_instrumented = True
     logger.debug("instrumented", library="clickhouse")
 
+    return client
+
+
+# =============================================================================
+# TrajectDB Custom Instrumentation
+# =============================================================================
+
+# Methods of TrajectDbClient whose first argument is a statement, and the
+# writes, whose first argument is a table name, rows or a payload.
+_TRAJECTDB_STATEMENT_METHODS = ("query", "command", "atql")
+_TRAJECTDB_WRITE_METHODS = (
+    "insert_rows",
+    "ingest_spans",
+    "upsert_scores",
+    "ingest_otlp",
+)
+
+
+def _trajectdb_span_args(method: str, args: tuple, kwargs: dict) -> tuple[str, dict]:
+    """Span name and attributes of one client call, without SQL text or values."""
+    attributes: dict[str, Any] = {"db.system": "trajectdb"}
+    if method in _TRAJECTDB_STATEMENT_METHODS:
+        from tfc.utils.sql_fingerprint import sql_fingerprint
+
+        statement = args[0] if args else kwargs.get("sql", kwargs.get("statement"))
+        fingerprint = sql_fingerprint(statement)
+        attributes["db.operation"] = fingerprint.kind
+        attributes["db.query.fingerprint"] = fingerprint.digest
+        if fingerprint.tables:
+            attributes["db.sql.tables"] = list(fingerprint.tables)
+        return f"trajectdb.{fingerprint.kind.lower()}", attributes
+    attributes["db.operation"] = method
+    table = args[0] if args else kwargs.get("table")
+    if method == "insert_rows" and isinstance(table, str):
+        attributes["db.sql.tables"] = [table]
+    return f"trajectdb.{method}", attributes
+
+
+def trace_trajectdb_call(method: str, func: Callable) -> Callable:
+    """Trace one ``TrajectDbClient`` method.
+
+    The span has the statement's fingerprint and tables, the row count and the
+    error's type and code, never the statement or the server's error text.
+    """
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        from opentelemetry import trace
+        from opentelemetry.trace import SpanKind, Status, StatusCode
+
+        name, attributes = _trajectdb_span_args(method, args, kwargs)
+        with trace.get_tracer("tfc.trajectdb").start_as_current_span(
+            name,
+            kind=SpanKind.CLIENT,
+            attributes=attributes,
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span:
+            try:
+                result = func(*args, **kwargs)
+            except Exception as error:
+                error_type = type(error).__name__
+                span.set_status(Status(StatusCode.ERROR, error_type))
+                span.set_attribute("error.type", error_type)
+                for attribute, value in (
+                    ("error.code", getattr(error, "code", None)),
+                    ("trajectdb.error_class", getattr(error, "error_class", None)),
+                    ("trajectdb.query_id", getattr(error, "query_id", None)),
+                ):
+                    if value is not None:
+                        span.set_attribute(attribute, value)
+                raise
+            if isinstance(result, int):
+                span.set_attribute("db.rows_affected", result)
+            elif result is not None:
+                span.set_attribute("db.rows_returned", result.row_count)
+                span.set_attribute("trajectdb.query_id", result.query_id)
+            return result
+
+    return wrapper
+
+
+def instrument_trajectdb_client(client: Any) -> Any:
+    """Trace a ``TrajectDbClient``; unchanged when OTEL is disabled."""
+    from . import config
+
+    if not config.OTEL_ENABLED or getattr(client, "_otel_instrumented", False) is True:
+        return client
+    for name in _TRAJECTDB_STATEMENT_METHODS + _TRAJECTDB_WRITE_METHODS:
+        setattr(client, name, trace_trajectdb_call(name, getattr(client, name)))
+    client._otel_instrumented = True
     return client
 
 
@@ -1823,7 +1914,7 @@ def instrument_for_django() -> None:
 
     This enables comprehensive tracing for:
     - HTTP requests/responses (Django views, middleware)
-    - Database queries (PostgreSQL, ClickHouse)
+    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - gRPC calls
@@ -1882,7 +1973,7 @@ def instrument_for_celery() -> None:
 
     This enables comprehensive tracing for:
     - Task execution (start, success, failure, retry)
-    - Database queries (PostgreSQL, ClickHouse)
+    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - LLM providers (OpenAI, Anthropic, Bedrock, Cohere, Google AI, Vertex AI, HuggingFace)
@@ -1935,7 +2026,7 @@ def instrument_for_temporal() -> None:
     Apply all relevant instrumentation for Temporal workers.
 
     This enables comprehensive tracing for:
-    - Database queries (PostgreSQL, ClickHouse)
+    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - LLM providers (OpenAI, Anthropic, Bedrock, Cohere, Google AI, Vertex AI, HuggingFace)

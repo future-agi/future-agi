@@ -1,9 +1,9 @@
-"""Versioned MiniLM vectors and F6 LSH bucket entries in ClickHouse.
+"""Versioned MiniLM vectors and F6 LSH bucket entries in TrajectDB.
 
 DDL is deliberately separate from request handling. Provision these tables in
 the operator migration path before enabling feature claims; runtime fails
 closed if they are absent. PostgreSQL visibility receipts are written only
-after both ClickHouse inserts can be read back.
+after both TrajectDB inserts can be read back.
 """
 
 import math
@@ -11,17 +11,23 @@ import re
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
 
-from tracer.services.clickhouse.client import ClickHouseClient
-from tracer.services.clickhouse.read_budget import is_clickhouse_query_size_error
+from tracer.services.trajectdb.client import TrajectDbClient, get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import GROUPING_DDL
+from tracer.services.trajectdb.errors import TrajectDbError
 
 VECTOR_TABLE = "f6_grouping_features"
 BUCKET_TABLE = "f6_grouping_buckets"
 MAX_FEATURES_PER_REPORT = 200
 MAX_BUCKETS_PER_FEATURE = 8
-# Digest IN-lists are substituted into the SQL text (~68 bytes each), so one
-# statement per view needs room for every candidate of a large project.
-MAX_QUERY_BYTES = 16 * 1024 * 1024
+# Pending vectors compared per statement. It bounds the time and the memory of
+# one statement; the total cost stays pending x candidates.
+PENDING_PER_STATEMENT = 25
+# TrajectDB refuses a statement over 16 MiB with this ClickHouse code. Digest
+# lists are part of the statement (~67 bytes each).
+_STATEMENT_TOO_LARGE_CODE = 456
 SOURCE_DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 HEX_DIGEST = re.compile(r"^[a-f0-9]{64}$")
 
@@ -29,43 +35,41 @@ HEX_DIGEST = re.compile(r"^[a-f0-9]{64}$")
 def nearest_sql(pending_count: int) -> str:
     """Exact cosine top-``limit`` per pending vector in one candidate scan.
 
-    The pending vectors are a constant, so each candidate row is read once and
-    keeps one minimum distance per pending vector, and only a running top
-    ``limit`` per pending vector is sorted. Cost is linear in candidates; a
-    join would copy both vectors into every pair. The distance terms are
-    unrolled because a lambda over ``vector`` copies it once per pending.
-    No FINAL: a feature digest hashes its whole record, vector included, so a
-    replicated row has the same distances and the GROUP BY folds it. Self is
-    scored ``inf`` so it never takes a top-``limit`` slot. A pending digest
-    missing from ClickHouse fails the statement on an array size mismatch.
+    Binds the pending vectors as ``vector_1`` ... ``vector_N`` and their
+    occurrences, in that order, as ``pending_ids``. Each candidate row is read
+    once and keeps one minimum distance per pending vector, and only a running
+    top ``limit`` per pending vector is sorted. Reading the pending vectors in
+    a CTE instead and joining it to the candidates copies all of them into
+    every candidate row, which grows with the square of the pending count.
+
+    Several features of one occurrence keep the nearest one. Self is scored
+    1e308 so it never takes a top-``limit`` slot: ``inf`` is NULL in TrajectDB.
+    A pair without a distance is scored -1, which sorts first, so the caller
+    sees it and can refuse the result.
+
+    ``ARRAY JOIN a, b`` would be a cross product in TrajectDB, so the two
+    arrays are zipped and unfolded one after the other.
     """
     distances = ", ".join(
-        f"cosineDistance(vector, pending.2[{index}])"
+        f"ifNull(cosineDistance(vector, {{vector_{index}:Array(Float64)}}), -1)"
         for index in range(1, pending_count + 1)
     )
-    return f"""WITH (
-    SELECT (groupArray(pending_occurrence), groupArray(pending_vector)) FROM (
-        SELECT feature_digest, any(occurrence_id) AS pending_occurrence,
-            any(vector) AS pending_vector
-        FROM {VECTOR_TABLE}
-        WHERE organization_id = %(org)s AND project_id = %(project)s
-          AND view = %(view)s AND feature_digest IN %(pending)s
-        GROUP BY feature_digest ORDER BY feature_digest)
-) AS pending
-SELECT toString(pending.1[k]) AS pending_id, nearest.2 AS candidate_id,
-    nearest.1 AS distance
-FROM (
-    SELECT groupArraySortedForEach(%(limit)s)(arrayMap(
-        (d, p) -> (if(p = occurrence_id, inf, d), toString(occurrence_id)),
-        distances, pending.1)) AS ranked
-    FROM (
-        SELECT occurrence_id, minForEach([{distances}]) AS distances
-        FROM {VECTOR_TABLE}
-        WHERE organization_id = %(org)s AND project_id = %(project)s
-          AND view = %(view)s AND feature_digest IN %(candidates)s
-        GROUP BY occurrence_id))
-ARRAY JOIN ranked AS top, arrayEnumerate(ranked) AS k
-ARRAY JOIN top AS nearest
+    return f"""WITH candidate_distances AS (
+    SELECT occurrence_id, minForEach([{distances}]) AS distances
+    FROM {VECTOR_TABLE}
+    WHERE organization_id = {{org:String}} AND project_id = {{project:String}}
+      AND view = {{view:String}} AND feature_digest IN {{candidates:Array(String)}}
+    GROUP BY occurrence_id
+), ranked_by_pending AS (
+    SELECT groupArraySortedForEach({{limit:UInt32}})(arrayMap(
+        (d, p) -> (if(p = occurrence_id, 1e308, d), occurrence_id),
+        distances, {{pending_ids:Array(String)}})) AS ranked
+    FROM candidate_distances
+)
+SELECT pair.1 AS pending_id, nearest.2 AS candidate_id, nearest.1 AS distance
+FROM ranked_by_pending
+ARRAY JOIN arrayZip({{pending_ids:Array(String)}}, ranked) AS pair
+ARRAY JOIN pair.2 AS nearest
 WHERE candidate_id != pending_id
 ORDER BY pending_id, distance, candidate_id"""
 
@@ -82,26 +86,19 @@ def _bucket_key(view: str, item: dict) -> str:
     return f"{view}:{item['table']}:{item['signature']}"
 
 
+def _identity(row: dict) -> tuple[str, str, str, str]:
+    """What names one stored feature inside its project."""
+    return (
+        str(uuid.UUID(row["occurrence_id"])),
+        row["view"],
+        row["source_digest"],
+        row["feature_digest"],
+    )
+
+
 def grouping_feature_ddl() -> tuple[str, str]:
     """Operator-provisioned schema; no lazy request-time CREATE TABLE."""
-    return (
-        f"""CREATE TABLE IF NOT EXISTS {VECTOR_TABLE} (
-            organization_id UUID, project_id UUID, occurrence_id UUID,
-            view LowCardinality(String), source_digest String,
-            text_digest String, feature_digest String,
-            model LowCardinality(String), model_revision Nullable(String),
-            serving_release String, dimension UInt16, vector Array(Float64),
-            stored_at DateTime64(6) DEFAULT now64(6)
-        ) ENGINE = ReplacingMergeTree(stored_at)
-        ORDER BY (organization_id, project_id, occurrence_id, view, source_digest, feature_digest)""",
-        f"""CREATE TABLE IF NOT EXISTS {BUCKET_TABLE} (
-            organization_id UUID, project_id UUID, bucket_key String,
-            occurrence_id UUID, view LowCardinality(String),
-            source_digest String, feature_digest String,
-            stored_at DateTime64(6) DEFAULT now64(6)
-        ) ENGINE = ReplacingMergeTree(stored_at)
-        ORDER BY (organization_id, project_id, bucket_key, occurrence_id, view, source_digest, feature_digest)""",
-    )
+    return GROUPING_DDL[VECTOR_TABLE], GROUPING_DDL[BUCKET_TABLE]
 
 
 def validate_feature_rows(*, rows: Sequence[dict], occurrence_ids: set[str]) -> None:
@@ -177,17 +174,23 @@ def validate_feature_rows(*, rows: Sequence[dict], occurrence_ids: set[str]) -> 
 
 
 class GroupingFeatureStore:
-    def __init__(self, client: ClickHouseClient | None = None):
-        self.client = client or ClickHouseClient()
+    def __init__(self, client: TrajectDbClient | None = None):
+        self.client = client or get_trajectdb_client()
 
     def write_and_verify(
         self, *, organization_id: uuid.UUID, project_id: uuid.UUID, rows: Sequence[dict]
     ) -> None:
+        # Ids are text in TrajectDB, so they are stored in their one canonical
+        # form.
+        scope = {
+            "organization_id": str(organization_id),
+            "project_id": str(project_id),
+        }
+        stored_at = datetime.now(UTC)
         vectors = [
             {
-                "organization_id": organization_id,
-                "project_id": project_id,
-                "occurrence_id": uuid.UUID(row["occurrence_id"]),
+                **scope,
+                "occurrence_id": str(uuid.UUID(row["occurrence_id"])),
                 "view": row["view"],
                 "source_digest": row["source_digest"],
                 "text_digest": row["text_digest"],
@@ -197,49 +200,55 @@ class GroupingFeatureStore:
                 "serving_release": row["serving_release"],
                 "dimension": 384,
                 "vector": row["vector"],
+                "stored_at": stored_at,
             }
             for row in rows
         ]
         buckets = [
             {
-                "organization_id": organization_id,
-                "project_id": project_id,
+                **scope,
                 "bucket_key": _bucket_key(row["view"], bucket),
-                "occurrence_id": uuid.UUID(row["occurrence_id"]),
+                "occurrence_id": str(uuid.UUID(row["occurrence_id"])),
                 "view": row["view"],
                 "source_digest": row["source_digest"],
                 "feature_digest": row["feature_digest"],
+                "stored_at": stored_at,
             }
             for row in rows
             for bucket in row["index_buckets"]
         ]
-        self.client.insert(VECTOR_TABLE, vectors)
-        self.client.insert(BUCKET_TABLE, buckets)
+        self.client.insert_rows(VECTOR_TABLE, vectors)
+        self.client.insert_rows(BUCKET_TABLE, buckets)
         # Read-after-write is required; PG must not mark ready after only one
         # of the two writes. The exact source/feature version is part of WHERE.
-        for row in rows:
-            params = {
-                "org": organization_id,
-                "project": project_id,
-                "occurrence": uuid.UUID(row["occurrence_id"]),
-                "view": row["view"],
-                "source": row["source_digest"],
-                "feature": row["feature_digest"],
-            }
-            vector_count = self.client.execute_read(
-                f"SELECT count() FROM {VECTOR_TABLE} FINAL WHERE organization_id=%(org)s AND project_id=%(project)s "
-                "AND occurrence_id=%(occurrence)s AND view=%(view)s AND source_digest=%(source)s "
-                "AND feature_digest=%(feature)s",
-                params,
-            )[0][0][0]
-            bucket_count = self.client.execute_read(
-                f"SELECT count() FROM {BUCKET_TABLE} FINAL WHERE organization_id=%(org)s AND project_id=%(project)s "
-                "AND occurrence_id=%(occurrence)s AND view=%(view)s AND source_digest=%(source)s "
-                "AND feature_digest=%(feature)s",
-                params,
-            )[0][0][0]
-            if vector_count < 1 or bucket_count < MAX_BUCKETS_PER_FEATURE:
-                raise RuntimeError("grouping feature index is not yet readable")
+        identities = {_identity(row) for row in vectors}
+        stored_vectors = self._stored_counts(VECTOR_TABLE, scope, identities)
+        stored_buckets = self._stored_counts(BUCKET_TABLE, scope, identities)
+        if any(
+            stored_vectors.get(identity, 0) < 1
+            or stored_buckets.get(identity, 0) < MAX_BUCKETS_PER_FEATURE
+            for identity in identities
+        ):
+            raise RuntimeError("grouping feature index is not yet readable")
+
+    def _stored_counts(
+        self, table: str, scope: dict[str, str], identities: set[tuple[str, ...]]
+    ) -> dict[tuple[str, ...], int]:
+        """How many rows ``table`` returns per feature identity."""
+        rows = self.client.query(
+            f"""SELECT occurrence_id, view, source_digest, feature_digest,
+                count() AS stored
+            FROM {table}
+            WHERE organization_id = {{org:String}} AND project_id = {{project:String}}
+              AND (occurrence_id, view, source_digest, feature_digest) IN %(identities)s
+            GROUP BY occurrence_id, view, source_digest, feature_digest""",
+            {
+                "org": scope["organization_id"],
+                "project": scope["project_id"],
+                "identities": tuple(sorted(identities)),
+            },
+        ).rows
+        return {tuple(row[:4]): row[4] for row in rows}
 
     def read_vectors(
         self,
@@ -252,35 +261,28 @@ class GroupingFeatureStore:
             raise ValueError("feature read exceeds bound")
         if not receipts:
             return []
-        identities = [
-            (
-                uuid.UUID(receipt["occurrence_id"]),
-                receipt["view"],
-                receipt["source_digest"],
-                receipt["feature_digest"],
-            )
-            for receipt in receipts
-        ]
+        identities = [_identity(receipt) for receipt in receipts]
         if len(set(identities)) != len(identities):
             raise ValueError("feature read identities are duplicated")
-        rows = self.client.execute_read(
-            f"SELECT occurrence_id, view, source_digest, feature_digest, vector, dimension, "
-            f"model, model_revision, serving_release FROM {VECTOR_TABLE} FINAL "
-            "WHERE organization_id=%(org)s AND project_id=%(project)s "
-            "AND tuple(occurrence_id, view, source_digest, feature_digest) IN %(identities)s "
-            "LIMIT %(limit)s",
+        rows = self.client.query(
+            f"""SELECT occurrence_id, view, source_digest, feature_digest, vector,
+                dimension, model, model_revision, serving_release
+            FROM {VECTOR_TABLE}
+            WHERE organization_id = {{org:String}} AND project_id = {{project:String}}
+              AND (occurrence_id, view, source_digest, feature_digest) IN %(identities)s
+            LIMIT {{limit:UInt32}}""",
             {
                 "org": organization_id,
                 "project": project_id,
                 "identities": tuple(identities),
                 "limit": len(identities) + 1,
             },
-        )[0]
+        ).rows
         if len(rows) != len(identities):
             raise RuntimeError("grouping vector is missing or ambiguous")
         by_identity = {}
         for row in rows:
-            key = (uuid.UUID(str(row[0])), row[1], row[2], row[3])
+            key = (row[0], row[1], row[2], row[3])
             vector = row[4]
             if (
                 key not in identities
@@ -324,7 +326,8 @@ class GroupingFeatureStore:
         ``pending`` and ``candidates`` are ready feature receipts (``view`` and
         ``feature_digest``). The caller restricts candidates to eligible
         features, so the bound is the requested neighbours, not the index size.
-        Each list is nearest first, ties broken by id; one statement per view.
+        Each list is nearest first, ties broken by id. A pending feature that
+        is not stored fails the call instead of coming back without neighbours.
         """
         if limit < 1:
             raise ValueError("candidate limit must be positive")
@@ -340,27 +343,69 @@ class GroupingFeatureStore:
         for view, (pending_digests, candidate_digests) in sorted(digests.items()):
             if not pending_digests or not candidate_digests:
                 continue
-            try:
-                rows = self.client.execute_read(
-                    nearest_sql(len(set(pending_digests))),
-                    {
-                        "org": organization_id,
-                        "project": project_id,
-                        "view": view,
-                        "pending": tuple(pending_digests),
-                        "candidates": tuple(candidate_digests),
-                        "limit": limit,
-                    },
-                    settings={"max_query_size": MAX_QUERY_BYTES},
-                )[0]
-            except Exception as exc:
-                if is_clickhouse_query_size_error(exc):
-                    raise RuntimeError(
-                        "candidate digest list exceeds ClickHouse max_query_size"
-                    ) from exc
-                raise
-            for pending_id, candidate_id, distance in rows:
-                if not math.isfinite(distance):
-                    raise RuntimeError("grouping candidate distance is invalid")
+            scope = {"org": organization_id, "project": project_id, "view": view}
+            vectors = self._pending_vectors(scope, sorted(set(pending_digests)))
+            rows = []
+            for start in range(0, len(vectors), PENDING_PER_STATEMENT):
+                rows += self._nearest(
+                    scope,
+                    vectors[start : start + PENDING_PER_STATEMENT],
+                    candidate_digests,
+                    limit,
+                )
+            for pending_id, candidate_id, _ in sorted(
+                rows, key=lambda row: (row[0], row[2], row[1])
+            ):
                 nearest[(pending_id, view)].append(candidate_id)
         return dict(nearest)
+
+    def _pending_vectors(
+        self, scope: dict[str, Any], digests: list[str]
+    ) -> list[tuple[str, list[float]]]:
+        """``(occurrence_id, vector)`` of every digest, in the given order."""
+        rows = self.client.query(
+            f"""SELECT feature_digest, any(occurrence_id) AS pending_occurrence,
+                any(vector) AS pending_vector
+            FROM {VECTOR_TABLE}
+            WHERE organization_id = {{org:String}} AND project_id = {{project:String}}
+              AND view = {{view:String}} AND feature_digest IN {{pending:Array(String)}}
+            GROUP BY feature_digest""",
+            {**scope, "pending": digests},
+        ).rows
+        stored = {row[0]: (row[1], row[2]) for row in rows}
+        if any(digest not in stored for digest in digests):
+            raise RuntimeError("pending grouping vector is missing")
+        return [stored[digest] for digest in digests]
+
+    def _nearest(
+        self,
+        scope: dict[str, Any],
+        pending: list[tuple[str, list[float]]],
+        candidate_digests: list[str],
+        limit: int,
+    ) -> list[tuple[str, str, float]]:
+        """``(pending_id, candidate_id, distance)`` rows of one statement."""
+        try:
+            rows = self.client.query(
+                nearest_sql(len(pending)),
+                {
+                    **scope,
+                    "pending_ids": [occurrence_id for occurrence_id, _ in pending],
+                    "candidates": candidate_digests,
+                    "limit": limit,
+                    **{
+                        f"vector_{index}": vector
+                        for index, (_, vector) in enumerate(pending, start=1)
+                    },
+                },
+            ).rows
+        except TrajectDbError as exc:
+            if exc.code == _STATEMENT_TOO_LARGE_CODE:
+                raise RuntimeError(
+                    "candidate digest list exceeds TrajectDB's statement size limit"
+                ) from exc
+            raise
+        # A cosine distance is between 0 and 2, give or take rounding.
+        if any(row[2] is None or not -0.5 < row[2] < 2.5 for row in rows):
+            raise RuntimeError("grouping candidate distance is invalid")
+        return rows

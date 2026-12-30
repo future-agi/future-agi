@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-v2 = root / "futureagi/tracer/services/clickhouse/v2"
+v2 = root / "futureagi/tracer/services/trajectdb/v2"
 spec = importlib.util.spec_from_file_location(
     "schema_rewriter", v2 / "apply_schema_rewriter.py"
 )
@@ -19,7 +19,7 @@ print(
                 statement,
                 table_name=rewriter.extract_table_name(statement),
                 cluster="observed_test_cluster",
-                zk_prefix="/clickhouse/observed-test/{database}",
+                zk_prefix="/trajectdb/observed-test/{database}",
             )
             for statement in statements
         ]

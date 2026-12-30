@@ -1,15 +1,15 @@
-"""Explicit single-node feature-store provisioning; never run on API requests."""
+"""Explicit feature-store provisioning; never run on API requests."""
 
 from django.core.management.base import BaseCommand
 
-from tracer.services.clickhouse.client import ClickHouseClient
 from tracer.services.grouping.feature_store import grouping_feature_ddl
+from tracer.services.trajectdb.client import get_trajectdb_client
 
 
 class Command(BaseCommand):
     help = (
-        "Print F6 ClickHouse table DDL. --apply explicitly creates missing tables "
-        "in the configured database. Review cluster topology before production use."
+        "Print F6 TrajectDB table DDL. --apply explicitly creates missing tables "
+        "in the configured database, with the admin credential when there is one."
     )
 
     def add_arguments(self, parser):
@@ -25,9 +25,9 @@ class Command(BaseCommand):
             for statement in statements:
                 self.stdout.write(statement + ";")
             return
-        client = ClickHouseClient()
+        client = get_trajectdb_client("admin")
         for statement in statements:
-            client.execute(statement)
+            client.command(statement)
         self.stdout.write(
             self.style.SUCCESS(
                 "Grouping tables provisioned; rollout remains unchanged."

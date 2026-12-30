@@ -8,7 +8,7 @@ postgres:
   bundled:
     image:
       registry: registry.example.com/dockerhub
-clickhouse:
+trajectdb:
   bundled:
     image:
       registry: registry.example.com/dockerhub

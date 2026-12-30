@@ -20,12 +20,12 @@ import pytest
 
 
 def _patch_db():
-    """Patch ``ClickHouseVectorDB`` for the duration of a test.
+    """Patch ``TrajectDBVectorDB`` for the duration of a test.
 
     Returns ``(patcher, mock_class, mock_instance)``. Caller is
     responsible for ``patcher.stop()``.
     """
-    patcher = patch("agentic_eval.core.embeddings.embedding_manager.ClickHouseVectorDB")
+    patcher = patch("agentic_eval.core.embeddings.embedding_manager.TrajectDBVectorDB")
     cls = patcher.start()
     instance = MagicMock()
     instance.bulk_upsert_vectors.side_effect = lambda **kwargs: [

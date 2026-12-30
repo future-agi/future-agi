@@ -4,213 +4,299 @@ Parts are additive across disjoint unit batches and time buckets. Merge them by
 (requested group, scope, stratum) BEFORE closed-sample corrections or support
 checks. Overlapping reruns must first select the one committed row per unit (or
 one replacement per bucket); these functions never sum revision history.
+
+Everything here is a pure function of rows already read from TrajectDB. A *unit*
+is a mapping with ``unit_id``, ``session_id``, ``user_id``, ``cohort``, ``day``,
+``input_values``, ``probability``, ``invalid_probability``, ``sampling_scope``,
+``sampling_stratum``, ``sampling_design`` and ``population_size``; a *part* is a
+mapping with ``group_key``, ``scope_key``, ``stratum_key`` and the statistics of
+``storage.BUCKET_STAT_SCHEMA``.
 """
 
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any
+
 from tracer.services.derived_metrics.formula import Formula
-from tracer.services.derived_metrics.queries import (
-    UNCERTAINTY_COLUMNS,
-    rollup_group_sql,
+from tracer.services.derived_metrics.sketch_serialization import (
+    merge_quantile,
+    merge_unique,
+    sketch_columns,
 )
-from tracer.services.derived_metrics.storage import BUCKET_STAT_SCHEMA
+from tracer.services.derived_metrics.storage import BUCKET_STAT_SCHEMA, SKETCH_COLUMNS
 from tracer.services.derived_metrics.support import (
     SUPPORT_REDUCERS,
-    pooled_support_sql,
-    support_aggregates_sql,
-    support_failure_sql,
+    exact_sum,
+    support_failure,
+    support_statistics,
 )
-from tracer.services.derived_metrics.uncertainty import uncertainty_array_sql
+from tracer.services.derived_metrics.uncertainty import uncertainty
 
-# Scalar readers deliberately do not fetch sketch states (DCM4).
+Part = dict[str, Any]
+
+# Scalar readers deliberately do not carry sketch states (DCM4).
 SCALAR_PART_COLUMNS = tuple(
-    name
-    for name, _ in BUCKET_STAT_SCHEMA
-    if name not in {"uniq_state", "quantile_state"}
+    name for name, _ in BUCKET_STAT_SCHEMA if name not in SKETCH_COLUMNS
 )
-# Legacy snapshot sources already folded >1 window scope into invalid_probability
-# (snapshot_select's WINDOW_SCOPE_GUARD_SQL), and some carry no scope column.
+_KINDS = dict(BUCKET_STAT_SCHEMA)
+# Frozen runs already folded a second sampling scope into invalid_probability
+# (queries.reject_mixed_scopes), so their parts carry no scope key.
 LEGACY_SCOPE = None
 
+ROLLUP_GROUPS: dict[str, Callable[[Mapping[str, Any]], str]] = {
+    "overall": lambda unit: "",
+    "session": lambda unit: unit["session_id"],
+    "user": lambda unit: unit["user_id"],
+    "cohort": lambda unit: unit["cohort"],
+    "day": lambda unit: str(unit["day"]),
+}
 
-def field_rows_as_units(rows_sql: str) -> str:
-    """Committed metric_field_values rows in the unit shape stratum_parts_select reads.
 
-    ``rows_sql`` must already be ONE logical current row per unit from a pinned
-    manifest (unit_reads.committed_unit_values_select or the writer's staged
-    overlay). Only settled, live units count: open units are not "Doesn't count"
-    and tombstones contribute nothing. Unit evidence, not the stored value, feeds
-    the estimator, so custom formulas combine parts and never average values.
+def rollup_group(rollup: str) -> Callable[[Mapping[str, Any]], str]:
+    """The group key of a unit. Session and user rollups skip an empty one."""
+    return ROLLUP_GROUPS[rollup]
+
+
+def field_rows_as_units(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Committed metric_field_values rows in the unit shape stratum_parts reads.
+
+    ``rows`` must already be ONE logical current row per unit from a pinned
+    manifest or the writer's staged overlay. Only settled, live units count: open
+    units are not "Doesn't count" and tombstones contribute nothing. Unit
+    evidence, not the stored value, feeds the estimator, so custom formulas
+    combine parts and never average values.
     """
-    return f"""SELECT unit_id, session_id, user_id, group_key AS cohort,
-            toDate(unit_start, 'UTC') AS day, bucket_start, inputs AS input_values,
-            sample_probability AS probability, invalid_probability, sampling_scope,
-            sampling_stratum, sampling_design, population_size
-        FROM ({rows_sql}) WHERE is_deleted = 0 AND status != 'open'"""
+    return [
+        {
+            "unit_id": row["unit_id"],
+            "session_id": row["session_id"],
+            "user_id": row["user_id"],
+            "cohort": row["group_key"],
+            "day": row["unit_start"].date(),
+            "bucket_start": row["bucket_start"],
+            "input_values": row["inputs"],
+            "probability": row["sample_probability"],
+            "invalid_probability": row["invalid_probability"],
+            "sampling_scope": row["sampling_scope"],
+            "sampling_stratum": row["sampling_stratum"],
+            "sampling_design": row["sampling_design"],
+            "population_size": row["population_size"],
+            "status": row["status"],
+            "value_bool": row["value_bool"],
+            "value_number": row["value_number"],
+            "value_text": row["value_text"],
+        }
+        for row in rows
+        if not row["row_deleted"] and row["status"] != "open"
+    ]
 
 
-def stratum_parts_select(
-    source_sql: str,
+def _extrema(prefix: str, values: Sequence[Any], default: Any) -> dict[str, Any]:
+    return {
+        f"{prefix}_min": min(values, default=default),
+        f"{prefix}_max": max(values, default=default),
+    }
+
+
+def _statistics(
+    units: Sequence[Mapping[str, Any]], formula: Formula, scope: str
+) -> Part:
+    """The uncorrected moments of one (group, scope, stratum) cell."""
+    ratio_kind = formula.kind not in {"sum", "count_if"}
+    counted: list[tuple[float, float, float | None, float, Mapping[str, Any]]] = []
+    supporting: list[tuple[float, float]] = []
+    sampled_probabilities: list[float] = []
+    missing = invalid = disqualified = support_invalid = 0
+    for unit in units:
+        p = unit["probability"]
+        design = unit["sampling_design"]
+        bad = unit["invalid_probability"] != 0
+        n, d, complete = formula.parts(unit["input_values"])
+        missing += not complete
+        invalid += bad
+        usable = p is not None and math.isfinite(p) and 0 < p <= 1
+        disqualified += bad or p != 1 or design not in {"closed", "live"}
+        support_invalid += (
+            bad or not usable or design not in {"closed", "live", "unweighted"}
+        )
+        known_sampled = (
+            not bad and design in {"closed", "live"} and usable and p < 1
+        )
+        if known_sampled:
+            sampled_probabilities.append(p)
+        if not complete or bad:
+            continue
+        # A zero probability has no finite weight; support_invalid reports it.
+        weight = 0.0 if p is None else (1 / p if p else math.inf)
+        counted.append((n, d, p, weight, unit))
+        if known_sampled or design == "unweighted":
+            supporting.append((n, d))
+    part: Part = {
+        "unit_count": len(units),
+        "valid_count": len(counted),
+        "missing_count": missing,
+        "invalid_count": invalid,
+        "population_missing": sum(
+            1 for *_, unit in counted if unit["population_size"] is None
+        ),
+        "non_binary": sum(
+            1
+            for n, d, *_ in counted
+            if not (n in (0, 1) and d in (0, 1) and n <= d)
+        ),
+        "sampled": sum(1 for _, _, p, *_ in counted if p is not None and p < 1),
+        "known_sampled": len(sampled_probabilities),
+        "census_disqualifiers": disqualified,
+        "support_invalid": support_invalid,
+        "nonempty_scope_count": len(units) if scope else 0,
+        "weighted_n": exact_sum(n * w for n, _, p, w, _ in counted if p),
+        "weighted_d": exact_sum(d * w for _, d, p, w, _ in counted if p)
+        if ratio_kind
+        else 0.0,
+        "sum_w": exact_sum(w for *_, w, _ in counted),
+        "sum_w2": exact_sum(w * w for *_, w, _ in counted),
+        "scope_min": scope,
+        "scope_max": scope,
+        **_extrema("p", [p for _, _, p, *_ in counted if p is not None], 0.0),
+        **_extrema(
+            "population",
+            [
+                float(unit["population_size"])
+                for *_, unit in counted
+                if unit["population_size"] is not None
+            ],
+            0.0,
+        ),
+        **_extrema("support_p", sampled_probabilities, 0.0),
+        **_extrema("design", [unit["sampling_design"] for *_, unit in counted], ""),
+        **_extrema("raw_design", [unit["sampling_design"] for unit in units], ""),
+        **support_statistics(supporting),
+    }
+    for name, left, right in (("yy", 0, 0), ("xy", 0, 1), ("xx", 1, 1)):
+        products = [
+            (row[2], row[3] * row[3] * row[left] * row[right]) for row in counted
+        ]
+        part[f"b_{name}"] = exact_sum(value for _, value in products)
+        part[f"c_{name}"] = exact_sum(
+            (1 - (1 if p is None else p)) * value for p, value in products
+        )
+    return part
+
+
+def stratum_parts(
+    units: Iterable[Mapping[str, Any]],
     formula: Formula,
     *,
     rollup: str = "overall",
     scope_column: str | None = "sampling_scope",
-    bucket_column: str | None = None,
+    bucketed: bool = False,
     sketch_value: str | None = None,
     sketch_kind: str | None = None,
-) -> str:
+) -> list[Part]:
     """One uncorrected part per [bucket,] group, scope and stratum.
 
-    NULL extrema use count-gated bounds when merged. ``scope_column`` keys the
-    closed moments by sampling scope as well as stratum, so two independent
-    scopes that share a stratum label are never pooled and a later read window
-    can reject them (live buckets). ``LEGACY_SCOPE`` is only for sources whose
-    window guard already ran upstream (frozen snapshots and ad hoc units).
-    ``bucket_column`` adds a ``bucket_start`` key for per-15-minute parts.
+    ``scope_column`` keys the closed moments by sampling scope as well as
+    stratum, so two independent scopes that share a stratum label are never
+    pooled and a later read window can reject them (live buckets).
+    ``LEGACY_SCOPE`` is only for units whose window guard already ran upstream.
+    ``bucketed`` adds the ``bucket_start`` key for per-15-minute parts.
     """
     if scope_column not in {"sampling_scope", LEGACY_SCOPE}:
         raise ValueError("Unsupported sampling scope column.")
-    if bucket_column not in {"bucket_start", None}:
-        raise ValueError("Unsupported bucket column.")
     if sketch_value not in {None, "value_number", "value_text", "value_bool"}:
         raise ValueError("Unsupported sketch value column.")
     if sketch_kind not in {None, "unique_count", "percentile"}:
         raise ValueError("Unsupported sketch kind.")
-    # Bucket writers need scalar moments AND opaque sketches from the same
-    # winners. A second aggregation joined to this one duplicates every IN set
-    # in the revision-complete field compiler; CTEs do not materialize it in CH.
-    sketch_output = ""
-    sketch_aggregates = ""
-    if sketch_value is not None:
-        sketch_output = (
-            ", uniq_state_h AS uniq_state, quantile_state_h AS quantile_state"
-        )
-        # The other sketch is not an input to this metric. Leave its physical
-        # column empty rather than retaining unrelated values (and paying for an
-        # unused hash-set serialization in percentile publications).
-        unique_gate = "0" if sketch_kind == "percentile" else "status = 'ok'"
-        quantile_gate = (
-            "0"
-            if sketch_kind == "unique_count"
-            else "status = 'ok' AND isNotNull(value_number)"
-        )
-        sketch_aggregates = (
-            f", uniqCombined64StateIf(ifNull(toString({sketch_value}), ''), {unique_gate}) AS uniq_state_h"
-            f", quantileTDigestStateIf(ifNull(value_number, 0), {quantile_gate}) AS quantile_state_h"
-        )
-    group, _ = rollup_group_sql(rollup)
-    scope = scope_column or "''"
-    bucket_output = f"{bucket_column} AS bucket_start, " if bucket_column else ""
-    bucket_key = "bucket_start, " if bucket_column else ""
-    unpack = ", ".join(
-        f"input_values['{alias}'] AS v_{alias}" for alias in formula.required
-    )
-    valid = f"({formula.complete_sql}) AND isNotNull(n) AND isFinite(n) AND isNotNull(d) AND isFinite(d)"
-    ratio_kind = formula.kind not in {"sum", "count_if"}
-    denominator_aggregate = (
-        "sumIf(d / nullIf(probability, 0), ok)" if ratio_kind else "0.0"
-    )
-    moments = []
-    for prefix, factor in (
-        ("b", "w * w"),
-        ("c", "(1 - ifNull(probability, 1)) * w * w"),
-    ):
-        for name, product in (("yy", "y0 * y0"), ("xy", "y0 * x0"), ("xx", "x0 * x0")):
-            moments.append(f"sumKahan({factor} * {product}) AS {prefix}_{name}_h")
-    columns = ", ".join(
-        f"ifNull({name}_h, 0) AS {name}" if kind != "String" else f"{name}_h AS {name}"
-        for name, kind in BUCKET_STAT_SCHEMA
-        if name in SCALAR_PART_COLUMNS
-    )
-    return f"""SELECT {bucket_key}group_key, scope_key, stratum_key, {columns}{sketch_output} FROM (
-                        SELECT {bucket_output}{group} AS group_key, {scope} AS scope_key, sampling_stratum AS stratum_key,
-                            count() AS unit_count_h, countIf(ok) AS valid_count_h,
-                            countIf(NOT complete) AS missing_count_h,
-                            countIf(invalid_probability != 0) AS invalid_count_h,
-                            sumIf(n / nullIf(probability, 0), ok) AS weighted_n_h,
-                            {denominator_aggregate} AS weighted_d_h,
-                            {", ".join(moments)},
-                            sumKahan(w) AS sum_w_h, sumKahan(w * w) AS sum_w2_h,
-                            minIf(probability, ok) AS p_min_h, maxIf(probability, ok) AS p_max_h,
-                            minIf(population_size, ok) AS population_min_h,
-                            maxIf(population_size, ok) AS population_max_h,
-                            countIf(ok AND isNull(population_size)) AS population_missing_h,
-                            minIf(sampling_design, ok) AS design_min_h,
-                            maxIf(sampling_design, ok) AS design_max_h,
-                            countIf(ok AND NOT (y0 IN (0, 1) AND x0 IN (0, 1) AND y0 <= x0)) AS non_binary_h,
-                            countIf(ok AND probability < 1) AS sampled_h,
-                            countIf(known_sampled) AS known_sampled_h,
-                            minIf(probability, known_sampled) AS support_p_min_h,
-                            maxIf(probability, known_sampled) AS support_p_max_h,
-                            countIf(invalid_probability != 0 OR ifNull(probability != 1, 1)
-                                OR sampling_design NOT IN ('closed', 'live')) AS census_disqualifiers_h,
-                            countIf(invalid_probability != 0 OR ifNull(NOT isFinite(probability)
-                                OR probability <= 0 OR probability > 1, 1)
-                                OR sampling_design NOT IN ('closed', 'live', 'unweighted')) AS support_invalid_h,
-                            min(sampling_design) AS raw_design_min_h, max(sampling_design) AS raw_design_max_h,
-                            {support_aggregates_sql()},
-                            countIf(notEmpty(scope_key)) AS nonempty_scope_count_h,
-                            minIf(scope_key, notEmpty(scope_key)) AS scope_min_h,
-                            maxIf(scope_key, notEmpty(scope_key)) AS scope_max_h
-                            {sketch_aggregates}
-                        FROM (
-                            SELECT *, {formula.numerator} AS n, {formula.denominator} AS d,
-                                ifNull({valid}, 0) AS complete,
-                                complete AND invalid_probability = 0 AS ok,
-                                invalid_probability = 0 AND sampling_design IN ('closed', 'live')
-                                    AND ifNull(isFinite(probability) AND probability > 0 AND probability < 1, 0) AS known_sampled,
-                                ok AND (known_sampled OR sampling_design = 'unweighted') AS support_unit,
-                                if(ok, ifNull(1 / probability, 0), 0) AS w,
-                                if(ok, assumeNotNull(n), 0) AS y0, if(ok, assumeNotNull(d), 0) AS x0
-                            FROM (SELECT *, {unpack} FROM ({source_sql}))
-                        )
-                        GROUP BY {bucket_key}scope_key, stratum_key, group_key
-    )"""
+    group = rollup_group(rollup)
+    cells: dict[tuple, list[Mapping[str, Any]]] = {}
+    for unit in units:
+        scope = unit[scope_column] if scope_column else ""
+        key = (group(unit), scope, unit["sampling_stratum"])
+        cells.setdefault(
+            (unit["bucket_start"], *key) if bucketed else key, []
+        ).append(unit)
+    parts = []
+    for key in sorted(cells):
+        members = cells[key]
+        part: Part = {"bucket_start": key[0]} if bucketed else {}
+        part.update(zip(("group_key", "scope_key", "stratum_key"), key[-3:], strict=True))
+        part.update(_statistics(members, formula, part["scope_key"]))
+        if sketch_value is not None:
+            part.update(sketch_columns(sketch_kind, sketch_value, members))
+        parts.append(part)
+    return parts
 
 
-def _merge_parts_sql(
-    parts_sql: str, *, grouped: bool = False, per_period: bool = False
-) -> str:
-    """Merge requested domains, guard WINDOW scopes, then derive closed factors.
+# Which parts an extremum may read: a part without a counted unit holds a
+# placeholder, not an observation.
+_BOUNDS: dict[str, Callable[[Part], bool]] = {
+    **dict.fromkeys(
+        ("p_min", "p_max", "design_min", "design_max"),
+        lambda part: part["valid_count"] > 0,
+    ),
+    **dict.fromkeys(
+        ("population_min", "population_max"),
+        lambda part: part["valid_count"] > part["population_missing"],
+    ),
+    **dict.fromkeys(
+        ("support_p_min", "support_p_max"), lambda part: part["known_sampled"] > 0
+    ),
+    **dict.fromkeys(
+        ("scope_min", "scope_max"), lambda part: part["nonempty_scope_count"] > 0
+    ),
+    **dict.fromkeys(
+        (
+            f"support_{name}"
+            for name, reducer in SUPPORT_REDUCERS.items()
+            if reducer != "sum"
+        ),
+        lambda part: part["support_m"] > 0,
+    ),
+}
 
-    Missing and locally invalid rows carry scope evidence too. Reject scoped
-    rows before pooling their points/moments, just as snapshot_select does, even
-    if two closed scopes share a stratum label or occur in different batches.
-    Scope remains a merge key, so merging domains cannot hide a scope conflict.
 
-    The caller must collapse replacements by persisted cohort first. Thereafter
-    overall reads merge cohorts within each scope/stratum BEFORE squaring totals
-    or testing support: dimensions are not independent sampling strata. Grouped
-    reads retain their requested domain and its outside-domain zero padding.
-    Keeping the guarded factors here avoids another wide subquery.
-    """
-    bounds = {
-        "p_min": ("minIf", "valid_count > 0"),
-        "p_max": ("maxIf", "valid_count > 0"),
-        "population_min": ("minIf", "valid_count > population_missing"),
-        "population_max": ("maxIf", "valid_count > population_missing"),
-        "design_min": ("minIf", "valid_count > 0"),
-        "design_max": ("maxIf", "valid_count > 0"),
-        "support_p_min": ("minIf", "known_sampled > 0"),
-        "support_p_max": ("maxIf", "known_sampled > 0"),
-        "scope_min": ("minIf", "nonempty_scope_count > 0"),
-        "scope_max": ("maxIf", "nonempty_scope_count > 0"),
-    }
-    for name, reducer in SUPPORT_REDUCERS.items():
-        if reducer.endswith("If"):
-            bounds[f"support_{name}"] = (reducer, "support_m > 0")
-    fields = []
-    for name, kind in BUCKET_STAT_SCHEMA:
-        if name not in SCALAR_PART_COLUMNS:
-            continue
-        if name in bounds:
-            reducer, gate = bounds[name]
-            expression = f"{reducer}({name}, {gate})"
-        elif name in {"raw_design_min", "raw_design_max"}:
-            expression = f"{'min' if name.endswith('min') else 'max'}({name})"
+def _merged(parts: Sequence[Part], names: Iterable[str]) -> Part:
+    """Statistics of the union of disjoint parts."""
+    if len(parts) == 1:
+        return {name: parts[0][name] for name in names}
+    result: Part = {}
+    for name in names:
+        kind = _KINDS[name]
+        if name == "uniq_state":
+            result[name] = merge_unique(part[name] for part in parts)
+        elif name == "quantile_state":
+            result[name] = merge_quantile(part[name] for part in parts)
+        elif name.endswith(("_min", "_max")):
+            allowed = _BOUNDS.get(name, lambda part: True)
+            values = [part[name] for part in parts if allowed(part)]
+            reduce = min if name.endswith("_min") else max
+            result[name] = reduce(values, default="" if kind == "String" else 0.0)
+        elif kind == "Float64":
+            result[name] = exact_sum(part[name] for part in parts)
         else:
-            expression = f"{'sumKahan' if kind == 'Float64' else 'sum'}({name})"
-        fields.append(f"{expression} AS {name}_merged")
-    masked = []
-    preserved = {
+            result[name] = sum(part[name] for part in parts)
+    return result
+
+
+def merge_parts(
+    parts: Iterable[Part], keys: Sequence[str], *, sketches: bool = True
+) -> list[Part]:
+    """Merge disjoint parts by ``keys``, without scope rejection or corrections."""
+    names = tuple(_KINDS) if sketches else SCALAR_PART_COLUMNS
+    groups: dict[tuple, list[Part]] = {}
+    for part in parts:
+        groups.setdefault(tuple(part[key] for key in keys), []).append(part)
+    return [
+        {**dict(zip(keys, key, strict=True)), **_merged(groups[key], names)}
+        for key in sorted(groups)
+    ]
+
+
+# Kept when a mixed window rejects a scoped cell: they say what was rejected.
+_PRESERVED = frozenset(
+    {
         "unit_count",
         "missing_count",
         "nonempty_scope_count",
@@ -219,179 +305,210 @@ def _merge_parts_sql(
         "raw_design_min",
         "raw_design_max",
     }
-    for name, kind in BUCKET_STAT_SCHEMA:
-        if name not in SCALAR_PART_COLUMNS:
+)
+
+
+def _reject_scope(cell: Part) -> Part:
+    """A cell of a window that mixes sampling scopes: every unit is invalid."""
+    rejected = {}
+    for name in SCALAR_PART_COLUMNS:
+        if name in _PRESERVED:
             continue
-        expr = f"{name}_merged"
-        if name not in preserved:
-            rejected = (
-                "unit_count_merged"
-                if name in {"invalid_count", "census_disqualifiers", "support_invalid"}
-                else ("''" if kind == "String" else "0")
-            )
-            expr = f"if(rejected_scope, {rejected}, {expr})"
-        masked.append(f"{expr} AS {name}_h")
-    period_key = "period_key, " if per_period else ""
-    scope_partition = "PARTITION BY period_key" if per_period else ""
-    group_output = "group_key" if grouped else "'' AS group_key"
-    group_key = ", group_key" if grouped else ""
-    # Window functions run after GROUP BY. Evaluate the guard on the same merged
-    # extrema here, rather than adding another SELECT over every statistic. Its
-    # per-row verdict is one column: every mask that repeated the whole test made
-    # the analyzer resolve it again.
-    return f"""SELECT {period_key}group_key, scope_key, stratum_key, {", ".join(masked)},
-        ifNull(weighted_n_h, 0) AS a_y_h, ifNull(weighted_d_h, 0) AS a_x_h,
-        ifNull(p_min_h * toFloat64(population_min_h), 0) AS stratum_n_raw_h,
-        round(stratum_n_raw_h) AS stratum_n_h,
-        valid_count_h > 0 AND population_missing_h = 0 AND ifNull(
-            p_min_h != p_max_h OR population_min_h != population_max_h
-            OR valid_count_h > stratum_n_h
-            OR abs(stratum_n_raw_h - stratum_n_h) > 1e-6 * greatest(1, stratum_n_h), 1) AS inconsistent_h,
-        valid_count_h > 0 AND ifNull(p_max_h < 1, 0) AND stratum_n_h < 2 AS singleton_h,
-        if(valid_count_h = 0 OR inconsistent_h OR ifNull(p_min_h >= 1, 1) OR stratum_n_h < 2,
-            0, (1 - assumeNotNull(p_min_h)) * stratum_n_h / (stratum_n_h - 1)) AS fpc_h
-    FROM (
-        SELECT {period_key}{group_output}, scope_key, stratum_key, {", ".join(fields)},
-            (minIf(scope_min_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}) !=
-            maxIf(scope_max_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}))
-            AND notEmpty(scope_key) AS rejected_scope
-        FROM ({parts_sql}) GROUP BY {period_key}scope_key, stratum_key{group_key}
-    )"""
+        if name in {"invalid_count", "census_disqualifiers", "support_invalid"}:
+            rejected[name] = cell["unit_count"]
+        else:
+            rejected[name] = "" if _KINDS[name] == "String" else 0
+    return {**cell, **rejected}
 
 
-def combine_parts_select(
-    parts_sql: str,
-    formula: Formula,
-    *,
-    rollup: str = "overall",
-    per_period: bool = False,
-    packed_uncertainty: bool = False,
-) -> str:
-    """Ratios are ratios of weighted sums, never averages of subgroup ratios.
+def _closed_factors(cell: Part) -> Part:
+    """Closed-design facts of one stratum: its size and correction factor."""
+    valid = cell["valid_count"]
+    raw = cell["p_min"] * cell["population_min"]
+    size = float(round(raw)) if math.isfinite(raw) else raw
+    inconsistent = (
+        valid > 0
+        and cell["population_missing"] == 0
+        and (
+            cell["p_min"] != cell["p_max"]
+            or cell["population_min"] != cell["population_max"]
+            or valid > size
+            or not abs(raw - size) <= 1e-6 * max(1, size)
+        )
+    )
+    corrected = valid > 0 and not inconsistent and cell["p_min"] < 1 and size >= 2
+    return {
+        **cell,
+        "stratum_n": size,
+        "inconsistent": inconsistent,
+        "singleton": valid > 0 and cell["p_max"] < 1 and size < 2,
+        "fpc": (1 - cell["p_min"]) * size / (size - 1) if corrected else 0.0,
+    }
 
-    One pass over the units computes the point estimate and its design-based
-    uncertainty (see ``uncertainty.py``): units are summed per (group, sampling
-    stratum), then per group. The stratum sums carry the second moments of the
-    linearized variable in expanded form, so the variance needs neither a second
-    read of the source nor a window over every unit.
 
-    ``per_period`` batches independent overall windows labelled by ``period_key``.
-    Scope rejection and every merge are partitioned by that key. As in an ordinary
-    overall read, persisted cohorts are merged within each scope/stratum before
-    closed corrections; only requested grouped reads keep distinct domains. The
-    result's group_key labels the period, not the stored cohort. An absent period
-    has no result row. Ordinary overall/cohort/trend reads keep the window-wide guard.
+def _guarded_cells(parts: Iterable[Part], *, grouped: bool) -> list[Part]:
+    """Merge requested domains, guard WINDOW scopes, then derive closed factors.
 
-    ``packed_uncertainty`` returns the computed CI tuple as one ``ci`` column.
-    Readers can unpack its fields without asking ClickHouse to plan nine tuple
-    projections of the same interval expression; no inference moves to the client.
+    Missing and locally invalid rows carry scope evidence too. Reject scoped
+    rows before pooling their points/moments even if two closed scopes share a
+    stratum label or occur in different batches. Scope remains a merge key, so
+    merging domains cannot hide a scope conflict.
+
+    The caller must collapse replacements by persisted cohort first. Thereafter
+    overall reads merge cohorts within each scope/stratum BEFORE squaring totals
+    or testing support: dimensions are not independent sampling strata.
     """
-    rollup_group_sql(rollup)  # validates the rollup name
-    if per_period and rollup != "overall":
-        raise ValueError("Period partitioning requires the overall rollup.")
-    group_filter = "notEmpty(group_key)" if rollup in {"session", "user"} else "1"
-    # The overall rollup aggregates without GROUP BY group_key, so an empty
-    # window still yields its one 'no_data' row instead of no row at all.
-    if per_period:
-        group_output, group_clause = "period_key", "GROUP BY period_key"
-    elif rollup == "overall":
-        group_output, group_clause = "''", ""
+    keys = ("scope_key", "stratum_key", *(("group_key",) if grouped else ()))
+    cells = merge_parts(parts, keys, sketches=False)
+    scoped = [cell for cell in cells if cell["nonempty_scope_count"] > 0]
+    mixed = bool(scoped) and min(cell["scope_min"] for cell in scoped) != max(
+        cell["scope_max"] for cell in scoped
+    )
+    return [
+        _closed_factors(_reject_scope(cell) if mixed and cell["scope_key"] else cell)
+        for cell in cells
+    ]
+
+
+def _point(group: Part, *, ratio_kind: bool) -> Part:
+    n, d = group["weighted_n"], group["weighted_d"]
+    value = (n / d if d else None) if ratio_kind else n
+    if group["unit_count"] == 0:
+        status = "no_data"
+    elif group["invalid_probability_count"] > 0:
+        status = "invalid_probability"
+    elif group["valid_count"] == 0:
+        status = "missing_inputs"
+    elif ratio_kind and d == 0:
+        status = "zero_denominator"
+    elif not all(math.isfinite(item) for item in (n, d, value)):
+        status = "non_finite"
     else:
-        group_output, group_clause = "group_key", "GROUP BY group_key"
-    ratio_kind = formula.kind not in {"sum", "count_if"}
-    value = "weighted_n / nullIf(weighted_d, 0)" if ratio_kind else "weighted_n"
-    denominator = "weighted_d" if ratio_kind else "NULL"
-    zero = "weighted_d = 0" if ratio_kind else "0"
-    group_moments = [
-        f"sumKahan({prefix}_{name}_h) AS {prefix}_{name}"
-        for prefix in ("b", "c")
-        for name in ("yy", "xy", "xx")
-    ]
-    # Closed strata: c_h = (1 - p_h) n_h/(n_h - 1) scales the second moments (d_*),
-    # and c_h/n_h the squared stratum totals of w*u (e_*), so R factors out.
-    closed_terms = [
-        f"sumKahan(fpc_h * b_{name}_h) AS d_{name}" for name in ("yy", "xy", "xx")
-    ] + [
-        f"sumKahan(if(fpc_h = 0, 0, fpc_h / stratum_n_h * {left} * {right})) AS e_{name}"
-        for name, left, right in (
-            ("yy", "a_y_h", "a_y_h"),
-            ("xy", "a_y_h", "a_x_h"),
-            ("xx", "a_x_h", "a_x_h"),
+        status = "ok"
+    seen = group["valid_count"] > 0
+    return {
+        **group,
+        "value": value if status == "ok" else None,
+        "numerator": n if seen and math.isfinite(n) else None,
+        "denominator": d if ratio_kind and seen and math.isfinite(d) else None,
+        "status": status,
+    }
+
+
+def _totals(cells: Sequence[Part], formula: Formula) -> Part:
+    """Second level: one group's totals over its (scope, stratum) cells."""
+    valid = [cell for cell in cells if cell["valid_count"] > 0]
+    sampled = [cell for cell in cells if cell["known_sampled"] > 0]
+
+    def total(name: str) -> int:
+        return sum(cell[name] for cell in cells)
+
+    def moment(values: Iterable[float]) -> float:
+        return exact_sum(values)
+
+    mixed_design = bool(cells) and min(cell["raw_design_min"] for cell in cells) != max(
+        cell["raw_design_max"] for cell in cells
+    )
+    design_low = min((cell["design_min"] for cell in valid), default="")
+    pooled = _merged(cells, [f"support_{name}" for name in SUPPORT_REDUCERS]) if cells else {}
+    if design_low == "unweighted":
+        bad, tail = support_failure(formula, pooled)
+    else:
+        failures = [
+            (cell["support_p_min"] != cell["support_p_max"], support_failure(formula, cell))
+            for cell in sampled
+        ]
+        bad = any(uneven or failed for uneven, (failed, _) in failures)
+        tail = any(missing for _, (_, missing) in failures)
+    group: Part = {
+        "unit_count": total("unit_count"),
+        "valid_count": total("valid_count"),
+        "missing_count": total("missing_count"),
+        "invalid_probability_count": total("invalid_count"),
+        "weighted_n": moment(cell["weighted_n"] for cell in cells),
+        "weighted_d": moment(cell["weighted_d"] for cell in cells),
+        "sum_w": moment(cell["sum_w"] for cell in cells),
+        "sum_w2": moment(cell["sum_w2"] for cell in cells),
+        # For closed designs use the smallest observed non-certainty stratum's
+        # (m_h - 1), a conservative lower bound on the effective df. Pooling
+        # would let a large/census stratum manufacture precision for an
+        # unrelated small one. Domain-zero padding never manufactures df.
+        "sampled_stratum_df": min(
+            (cell["sampled"] - 1 for cell in cells if cell["sampled"] > 0), default=0
+        ),
+        "strata": len(valid),
+        "probability_low": min((cell["p_min"] for cell in valid), default=0.0),
+        "probability_high": max((cell["p_max"] for cell in valid), default=0.0),
+        "design_low": design_low,
+        "design_high": max((cell["design_max"] for cell in valid), default=""),
+        "population_missing": total("population_missing"),
+        "inconsistent_strata": total("inconsistent"),
+        "singleton_strata": total("singleton"),
+        "non_binary": total("non_binary"),
+        "sampled": total("sampled"),
+        "census_disqualifiers": total("census_disqualifiers") + int(mixed_design),
+        "support_bad": total("support_invalid") > 0 or mixed_design or bad,
+        "support_missing_tail": tail,
+    }
+    for name, left, right in (
+        ("yy", "weighted_n", "weighted_n"),
+        ("xy", "weighted_n", "weighted_d"),
+        ("xx", "weighted_d", "weighted_d"),
+    ):
+        group[f"b_{name}"] = moment(cell[f"b_{name}"] for cell in cells)
+        group[f"c_{name}"] = moment(cell[f"c_{name}"] for cell in cells)
+        # Closed strata: fpc = (1 - p) N/(N - 1) scales the second moments (d_*),
+        # and fpc/N the squared stratum totals of w*u (e_*), so R factors out.
+        group[f"d_{name}"] = moment(cell["fpc"] * cell[f"b_{name}"] for cell in cells)
+        group[f"e_{name}"] = moment(
+            cell["fpc"] / cell["stratum_n"] * cell[left] * cell[right]
+            for cell in cells
+            if cell["fpc"]
         )
-    ]
-    cell_bad, cell_tail = support_failure_sql(formula, suffix="_h")
-    iid_bad, iid_tail = support_failure_sql(formula)
-    # For closed designs use the smallest observed non-certainty stratum's
-    # (m_h - 1), a conservative lower bound on Welch-Satterthwaite effective df.
-    # Pooling m_h - 1 would let a large/census stratum manufacture precision for
-    # an unrelated small stratum. Domain-zero padding never manufactures df.
-    ci_columns = (
-        "ci"
-        if packed_uncertainty
-        else ", ".join(
-            f"tupleElement(ci, {i}) AS {name}"
-            for i, name in enumerate(UNCERTAINTY_COLUMNS, 1)
-        )
-    )
-    # WITH bindings propagate into subqueries. Never shadow a source field's
-    # status (e.g. live_parts_select's open-unit filter): the packed projection
-    # reserves distinct names for its point expressions. The CI binds them
-    # lexically with its other inputs.
-    value_column = "_metric_read_value" if packed_uncertainty else "computed_value"
-    status_column = "_metric_read_status" if packed_uncertainty else "status"
-    output_columns = f"""group_key,
-        if({status_column} = 'ok', {value_column}, NULL) AS value,
-        if(valid_count > 0 AND isFinite(weighted_n), weighted_n, NULL) AS numerator,
-        if(valid_count > 0 AND isFinite({denominator}), {denominator}, NULL) AS denominator,
-        {status_column} AS status, unit_count, valid_count, missing_count, invalid_probability_count"""
-    value_bindings = f"""{value} AS {value_column},
-        multiIf(unit_count = 0, 'no_data', invalid_probability_count > 0, 'invalid_probability',
-            valid_count = 0, 'missing_inputs', {zero}, 'zero_denominator',
-            NOT isFinite(weighted_n) OR NOT isFinite(weighted_d) OR NOT isFinite({value_column}), 'non_finite', 'ok') AS {status_column}"""
-    interval_array = uncertainty_array_sql(
-        ratio_kind,
-        rate_eligible=formula.rate_eligible,
-        value=value_column,
-        status=status_column,
-    )
-    interval = f"arrayJoin({interval_array}) AS ci"
-    merged_parts = _merge_parts_sql(
-        parts_sql, grouped=rollup != "overall", per_period=per_period
-    )
-    aggregates = f"""
-                SELECT {group_output} AS group_key, sum(unit_count_h) AS unit_count, sum(valid_count_h) AS valid_count,
-                    sum(missing_count_h) AS missing_count, sum(invalid_count_h) AS invalid_probability_count,
-                    sum(weighted_n_h) AS weighted_n, sum(weighted_d_h) AS weighted_d,
-                    {", ".join(group_moments)},
-                    {", ".join(closed_terms)},
-                    sum(sum_w_h) AS sum_w, sum(sum_w2_h) AS sum_w2,
-                    minIf(toInt64(sampled_h) - 1, sampled_h > 0) AS sampled_stratum_df,
-                    countIf(valid_count_h > 0) AS strata,
-                    minIf(p_min_h, valid_count_h > 0) AS probability_low,
-                    maxIf(p_max_h, valid_count_h > 0) AS probability_high,
-                    minIf(design_min_h, valid_count_h > 0) AS design_low,
-                    maxIf(design_max_h, valid_count_h > 0) AS design_high,
-                    sum(population_missing_h) AS population_missing,
-                    countIf(inconsistent_h) AS inconsistent_strata,
-                    countIf(singleton_h) AS singleton_strata,
-                    sum(non_binary_h) AS non_binary, sum(sampled_h) AS sampled,
-                    sum(census_disqualifiers_h) + toUInt64(min(raw_design_min_h) != max(raw_design_max_h)) AS census_disqualifiers,
-                    {pooled_support_sql()},
-                    sum(support_invalid_h) > 0 OR min(raw_design_min_h) != max(raw_design_max_h)
-                        OR if(design_low = 'unweighted', {iid_bad},
-                            countIf(known_sampled_h > 0 AND (support_p_min_h != support_p_max_h OR ({cell_bad}))) > 0)
-                        AS support_bad,
-                    if(design_low = 'unweighted', {iid_tail},
-                        countIf(known_sampled_h > 0 AND ({cell_tail})) > 0) AS support_missing_tail
-                FROM ({merged_parts})
-                WHERE {group_filter} {group_clause}
+    return group
+
+
+RESULT_COLUMNS = (
+    "group_key",
+    "value",
+    "numerator",
+    "denominator",
+    "status",
+    "unit_count",
+    "valid_count",
+    "missing_count",
+    "invalid_probability_count",
+)
+
+
+def combine_parts(
+    parts: Iterable[Part], formula: Formula, *, rollup: str = "overall"
+) -> list[Part]:
+    """Result rows: ratios of weighted sums, never averages of subgroup ratios.
+
+    One pass over the parts gives the point estimate and its design-based
+    uncertainty (see ``uncertainty.py``): units were summed per (group, sampling
+    stratum), and are summed here per group. The stratum sums carry the second
+    moments of the linearized variable in expanded form, so the variance needs
+    no second read of the source.
+
+    The overall rollup always has its one row, ``no_data`` for an empty window.
     """
-    if packed_uncertainty:
-        # One CI projection needs no separate SELECT to unpack the tuple. Keeping
-        # its bindings in this final SELECT avoids re-analyzing the entire wide
-        # source through another subquery. The estimator and all scope/stratum
-        # boundaries are unchanged; only the projection depth is reduced.
-        return f"WITH {value_bindings} SELECT {output_columns}, {interval} FROM ({aggregates})"
-    return f"""SELECT {output_columns}, {ci_columns} FROM (
-        SELECT *, {value_bindings}, {interval} FROM ({aggregates})
-    )"""
+    rollup_group(rollup)  # validates the rollup name
+    ratio_kind = formula.kind not in {"sum", "count_if"}
+    grouped = rollup != "overall"
+    groups: dict[str, list[Part]] = {} if grouped else {"": []}
+    for cell in _guarded_cells(parts, grouped=grouped):
+        key = cell["group_key"] if grouped else ""
+        if rollup in {"session", "user"} and not key:
+            continue
+        groups.setdefault(key, []).append(cell)
+    rows = []
+    for key in sorted(groups):
+        group = _point(_totals(groups[key], formula), ratio_kind=ratio_kind)
+        interval = uncertainty(
+            group, ratio_kind=ratio_kind, rate_eligible=formula.rate_eligible
+        )
+        group["group_key"] = key
+        rows.append({**{name: group[name] for name in RESULT_COLUMNS}, **interval})
+    return rows

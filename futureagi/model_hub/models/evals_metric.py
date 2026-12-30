@@ -520,20 +520,15 @@ def tombstone_feedback_vectors(feedback_id):
 
 def revoke_feedback_vectors(feedback_ids):
     """Tombstone the vectors of these Feedback records over one connection."""
-    from clickhouse_driver.errors import ErrorCodes, ServerException
+    from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
-    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-    db_client = ClickHouseVectorDB()
+    db_client = TrajectDBVectorDB()
     try:
         for feedback_id in feedback_ids:
-            db_client.mark_deleted_by_metadata(
-                "feedbacks",
-                {"feedback_id": str(feedback_id)},
-            )
-    except ServerException as exc:
-        # The first stored vector creates the table: without it there are none.
-        if exc.code != ErrorCodes.UNKNOWN_TABLE:
+            db_client.mark_deleted_by_metadata("feedbacks", {"feedback_id": str(feedback_id)})
+    except RuntimeError as exc:
+        # A missing table means no vectors have ever been written.
+        if "UNKNOWN_TABLE" not in str(exc).upper() and "does not exist" not in str(exc).lower():
             raise
     finally:
         db_client.close()

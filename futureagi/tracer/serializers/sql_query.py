@@ -7,6 +7,10 @@ class SQLProjectSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
 
 
+class SQLCatalogQuerySerializer(SQLProjectSerializer):
+    dialect = serializers.ChoiceField(choices=("sql", "atql"), default="sql")
+
+
 class SQLListSerializer(SQLProjectSerializer):
     offset = serializers.IntegerField(min_value=0, max_value=10000, default=0)
 
@@ -15,6 +19,7 @@ class SQLQueryInputSerializer(SQLProjectSerializer):
     sql = serializers.CharField(max_length=32768, trim_whitespace=False)
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
+    dialect = serializers.ChoiceField(choices=("sql", "atql"), default="sql")
 
 
 class SQLRunSerializer(SQLQueryInputSerializer):
@@ -50,6 +55,7 @@ class SQLChartSerializer(serializers.Serializer):
 class SQLSaveSerializer(SQLProjectSerializer):
     name = serializers.CharField(max_length=160)
     sql = serializers.CharField(max_length=32768, trim_whitespace=False)
+    dialect = serializers.ChoiceField(choices=("sql", "atql"), default="sql")
     visibility = serializers.ChoiceField(
         choices=("private", "project"), default="private"
     )
@@ -68,6 +74,7 @@ class SQLSavedSerializer(serializers.ModelSerializer):
             "project_id",
             "name",
             "sql",
+            "dialect",
             "visibility",
             "chart",
             "window_hours",
@@ -103,12 +110,15 @@ class SQLExampleSerializer(serializers.Serializer):
     description = serializers.CharField()
     sql = serializers.CharField()
     datasets = serializers.ListField(child=serializers.CharField())
+    dialect = serializers.ChoiceField(choices=("sql", "atql"), default="sql")
 
 
 class SQLCatalogSerializer(serializers.Serializer):
     identity_semantics = serializers.CharField()
     version = serializers.IntegerField()
     datasets = SQLDatasetSerializer(many=True)
+    dialects = serializers.ListField(child=serializers.ChoiceField(choices=("sql", "atql")))
+    atql = serializers.JSONField()
     examples = SQLExampleSerializer(many=True)
     max_rows = serializers.IntegerField()
     max_window_days = serializers.IntegerField()
@@ -132,6 +142,9 @@ class SQLResultSerializer(serializers.Serializer):
     page_row_count = serializers.IntegerField(required=False)
     previewed = serializers.BooleanField(required=False)
     retrieval_note = serializers.CharField(required=False, allow_blank=True)
+    text = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    detail = serializers.JSONField(required=False, allow_null=True)
+    dialect = serializers.ChoiceField(choices=("sql", "atql"), required=False)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -146,6 +159,7 @@ class SQLExecutionSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project_id = serializers.UUIDField()
     sql = serializers.CharField()
+    dialect = serializers.ChoiceField(choices=("sql", "atql"))
     state = serializers.ChoiceField(
         choices=("queued", "running", "succeeded", "failed", "cancelled")
     )

@@ -6,7 +6,7 @@ def tombstone_feedback_vectors_task(feedback_ids: list[str]):
     """Tombstone the few-shot vectors of deleted ``Feedback`` records.
 
     Queued after commit by ``model_hub.signals`` when a delete cascades to
-    several records: each tombstone waits for its ClickHouse mutation, which a
+    several records: each tombstone waits for its TrajectDB mutation, which a
     request should not do once per record. A failure raises, so the activity is
     retried; a retry is idempotent.
     """

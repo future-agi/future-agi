@@ -4,7 +4,7 @@
   "config": {
     "run_id": "0123456789abcdef",
     "endpoint": "http://127.0.0.1:56793/v1/traces",
-    "clickhouse_url": "http://127.0.0.1:56792",
+    "trajectdb_url": "http://127.0.0.1:56792",
     "database": "default",
     "table": "spans",
     "project_id": "11111111-1111-4111-8111-111111111111",
@@ -26,7 +26,7 @@
     "execute": true,
     "allow_hosts": null,
     "allow_unauthenticated_fixture": true,
-    "environment": "mock-ClickHouse-real-collector",
+    "environment": "mock-TrajectDB-real-collector",
     "topology": "single-node",
     "revision": "in-process-test-build",
     "encoding": "protobuf",
@@ -74,7 +74,7 @@
       "memory_bytes": 17179869184,
       "scope": "load-generator-host-not-collector"
     },
-    "clickhouse": {
+    "trajectdb": {
       "version": "mock",
       "timezone": "UTC",
       "uptime_seconds": 1,
@@ -84,7 +84,7 @@
       "clusters": [],
       "declared_topology": "single-node",
       "server_hardware": {
-        "scope": "the ClickHouse server answering the verification connection (one node of a cluster)",
+        "scope": "the TrajectDB server answering the verification connection (one node of a cluster)",
         "os_memory_total_bytes": 8589934592,
         "max_threads_setting": "auto(4)"
       },
@@ -128,7 +128,7 @@
       "revision": "in-process-test-build",
       "revision_source": "declared by operator (--revision); not reported by the collector",
       "declared_revision": "in-process-test-build",
-      "notes": "Operator fixture: in-process mock storage, not live ClickHouse or capacity evidence."
+      "notes": "Operator fixture: in-process mock storage, not live TrajectDB or capacity evidence."
     }
   },
   "started_at": "2026-10-25T01:45:57.077164Z",
@@ -579,7 +579,7 @@
     "lower_bound_series": [
       "lag.read_visible_lag_lower_bound_from_scheduled_send",
       "verification.durable_lag.insert_lag_from_scheduled_send",
-      "direct_clickhouse_reads[].censored_query_elapsed_lower_bound",
+      "direct_trajectdb_reads[].censored_query_elapsed_lower_bound",
       "application_reads[].censored_response_elapsed_lower_bound"
     ]
   },
@@ -721,11 +721,11 @@
       "response_bytes": 0
     }
   ],
-  "direct_clickhouse_reads": [
+  "direct_trajectdb_reads": [
     {
       "name": "trace-by-id",
       "phase": "during-load",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows, sum(length(input) + length(output)) AS payload_bytes FROM `default`.`spans` WHERE project_id = {project:UUID} AND trace_id = {trace:String}",
       "successes": 1,
@@ -779,7 +779,7 @@
     {
       "name": "session-by-id",
       "phase": "during-load",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows, sum(length(input) + length(output)) AS payload_bytes FROM `default`.`spans` WHERE project_id = {project:UUID} AND trace_session_id = {session:UUID}",
       "successes": 1,
@@ -833,7 +833,7 @@
     {
       "name": "attribute-filter",
       "phase": "during-load",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows FROM `default`.`spans` WHERE project_id = {project:UUID} AND start_time >= {from:DateTime64(6, 'UTC')} AND attrs_string['benchmark.cohort'] = 'variant' AND status = 'ERROR'",
       "successes": 1,
@@ -878,7 +878,7 @@
     {
       "name": "trace-by-id",
       "phase": "after-settle",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows, sum(length(input) + length(output)) AS payload_bytes FROM `default`.`spans` WHERE project_id = {project:UUID} AND trace_id = {trace:String}",
       "successes": 2,
@@ -932,7 +932,7 @@
     {
       "name": "session-by-id",
       "phase": "after-settle",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows, sum(length(input) + length(output)) AS payload_bytes FROM `default`.`spans` WHERE project_id = {project:UUID} AND trace_session_id = {session:UUID}",
       "successes": 2,
@@ -986,7 +986,7 @@
     {
       "name": "attribute-filter",
       "phase": "after-settle",
-      "kind": "direct_clickhouse_sql",
+      "kind": "direct_trajectdb_sql",
       "status": "measured",
       "query": "SELECT count() AS rows FROM `default`.`spans` WHERE project_id = {project:UUID} AND start_time >= {from:DateTime64(6, 'UTC')} AND attrs_string['benchmark.cohort'] = 'variant' AND status = 'ERROR'",
       "successes": 2,
@@ -1073,10 +1073,10 @@
     "Accepted/acknowledged means the collector's OTLP response claims acceptance; neither means durable storage.",
     "No client retries. Ambiguous exports may still be persisted; partial success does not identify rejected IDs, so loss inside partial-success requests is a lower bound.",
     "Read-visible lag is measured on sentinel spans of the load (the first span of every k-th acknowledged request) and bracketed by the polls around it; its upper bound includes polling/query delay. It is not storage commit latency.",
-    "Durable lag uses ClickHouse's created_at, evaluated when the server processes the INSERT and before the part is committed, corrected by a measured clock offset: a lower bound on commit latency.",
+    "Durable lag uses TrajectDB's created_at, evaluated when the server processes the INSERT and before the part is committed, corrected by a measured clock offset: a lower bound on commit latency.",
     "Duplicate counts cover rows visible during verification, not duplicates already removed by MergeTree merges.",
     "Verification is chunked by trace range and time window, not a transactional cross-shard snapshot; quiesce the run and record replica routing/consistency.",
-    "Direct ClickHouse reads measure database latency for fixed probe queries, not application API or browser latency.",
+    "Direct TrajectDB reads measure database latency for fixed probe queries, not application API or browser latency.",
     "A target profile is not evidence of reaching that rate; full-scale sustained and burst acceptance remain pending until measured."
   ]
 }

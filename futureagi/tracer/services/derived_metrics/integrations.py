@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.db import transaction
 from django.db.models import F, Q
@@ -16,16 +17,57 @@ from tracer.models.derived_metric import (
     DerivedMetricRun,
 )
 from tracer.serializers.derived_metric import DerivedMetricDashboardContextSerializer
-from tracer.services.clickhouse.query_builders.dashboard import DashboardQueryBuilder
 from tracer.services.derived_metrics.errors import MetricInputError
 from tracer.services.derived_metrics.queries import SCOPE_SQL, Scope
 from tracer.services.derived_metrics.service import read_results
+from tracer.services.derived_metrics.storage import SNAPSHOT_RESULTS
 from tracer.utils.workspace_scope import project_queryset_for_request
+
+# The dashboard's rolling presets. Anything else is its default, 30 days.
+_PRESET_SPANS = {
+    "30m": timedelta(minutes=30),
+    "6h": timedelta(hours=6),
+    "7D": timedelta(days=7),
+    "30D": timedelta(days=30),
+    "3M": timedelta(days=90),
+    "6M": timedelta(days=180),
+    "12M": timedelta(days=365),
+}
+
+
+def _instant(value) -> datetime:
+    parsed = (
+        value
+        if isinstance(value, datetime)
+        else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    )
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def dashboard_window(config: dict, now: datetime | None = None):
+    """The dashboard's ``(start, end)``, by the same rules as its own charts."""
+    asked = config.get("time_range") or config.get("timeRange") or {}
+    if asked.get("custom_start") and asked.get("custom_end"):
+        return _instant(asked["custom_start"]), _instant(asked["custom_end"])
+    now = now or datetime.now(UTC)
+    preset = asked.get("preset")
+    if preset not in {"today", "yesterday"}:
+        return now - _PRESET_SPANS.get(preset, timedelta(days=30)), now
+    # A local calendar day; wall-clock arithmetic keeps a DST day whole.
+    today = now.astimezone(ZoneInfo(asked.get("timezone") or "UTC")).replace(
+        hour=0, minute=0, second=0, microsecond=0, fold=0
+    )
+    if preset == "today":
+        return today.astimezone(UTC), now
+    return (
+        (today - timedelta(days=1)).astimezone(UTC),
+        today.astimezone(UTC) - timedelta(microseconds=1),
+    )
 
 
 def dashboard_result(config: dict, workspace) -> dict:
     """A saved run is one window-level observation, not an average of daily ratios."""
-    start, end = DashboardQueryBuilder(config).parse_time_range()
+    start, end = dashboard_window(config)
     scope_request = SimpleNamespace(
         organization=workspace.organization, workspace=workspace
     )
@@ -83,7 +125,7 @@ def dashboard_result(config: dict, workspace) -> dict:
                     }
                 ],
                 # Reuse the already selected immutable FK and the SAME committed
-                # row as the scalar. No additional CH/definition lookups.
+                # row as the scalar. No additional result/definition lookups.
                 "derived_context": DerivedMetricDashboardContextSerializer(
                     {
                         "run": run,
@@ -203,8 +245,8 @@ class DerivedMonitorQueryBuilder:
 
     def _source(self) -> str:
         # PostgreSQL supplies a bounded set of committed attempt identities, so
-        # even readonly profiles cannot turn this into a scan of every unit rollup.
-        return f"""FROM derived_metric_results WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s
+        # this can never turn into a scan of every unit rollup.
+        return f"""FROM {SNAPSHOT_RESULTS.name} WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s
             AND (run_id, result_id) IN %(attempts)s AND rollup = 'overall'"""
 
     def build_metric_value_query(self, metric_type, start_time, end_time):

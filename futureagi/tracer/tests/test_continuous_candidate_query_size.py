@@ -7,12 +7,20 @@ from types import SimpleNamespace
 
 import pytest
 from clickhouse_driver import Client
-from clickhouse_driver.errors import ServerException
 
 from tracer.selectors.eval_tasks import continuous_candidates as candidates
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
+from tracer.services.trajectdb.errors import TrajectDbQueryError
 
 pytestmark = pytest.mark.unit
+
+
+def _too_large():
+    return TrajectDbQueryError(
+        "Code: 456. DB::Exception: SQL query exceeds 16777216 byte limit",
+        status=400,
+        code=456,
+    )
 
 
 def _identities(count: int):
@@ -43,7 +51,7 @@ class _SizeLimitedAnalytics:
         assert timeout_ms > 0
         assert "max_query_size" not in settings
         if self.calls[-1][0] > self.max_query_bytes:
-            raise ServerException("Max query size exceeded", code=62)
+            raise _too_large()
         self.accepted.extend(params["changed_span_identities"])
         return SimpleNamespace(
             data=[
@@ -144,20 +152,21 @@ def test_all_batches_share_the_original_query_budget(monkeypatch):
 def test_single_oversized_identity_fails_without_infinite_retry():
     analytics = _SizeLimitedAnalytics(max_query_bytes=1)
 
-    with pytest.raises(ServerException, match="Max query size exceeded"):
+    with pytest.raises(TrajectDbQueryError, match="code=456"):
         _expand(analytics, _identities(1))
 
     assert len(analytics.calls) == 1
 
 
-def test_unrelated_syntax_error_is_not_split(monkeypatch):
+@pytest.mark.parametrize("code", [62, 456])
+def test_unrelated_refusal_is_not_split(monkeypatch, code):
     analytics = _SizeLimitedAnalytics()
 
-    def syntax_error(*args, **kwargs):
-        raise ServerException("Syntax error: unexpected token", code=62)
+    def refuse(*args, **kwargs):
+        raise TrajectDbQueryError("unknown query parameter", status=400, code=code)
 
-    monkeypatch.setattr(analytics, "execute_ch_query", syntax_error)
-    with pytest.raises(ServerException, match="unexpected token"):
+    monkeypatch.setattr(analytics, "execute_ch_query", refuse)
+    with pytest.raises(TrajectDbQueryError, match=f"code={code}"):
         _expand(analytics, _identities(2))
 
 
@@ -179,7 +188,7 @@ class _StageAnalytics(_SizeLimitedAnalytics):
         assert timeout_ms > 0
         assert "max_query_size" not in settings
         if self.calls[-1][0] > self.max_query_bytes:
-            raise ServerException("Max query size exceeded", code=62)
+            raise _too_large()
         if "relation_session_ids" in params:
             ids = params["relation_session_ids"]
             rows = self._relations(ids)

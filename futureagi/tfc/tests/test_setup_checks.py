@@ -2,7 +2,7 @@
 
 Probe results are injected by patching ``_run_probes`` rather than by patching
 the individual probe functions. ``CHECKS`` captures each probe as a function
-object at import time, so rebinding a module-level name like ``_clickhouse_up``
+object at import time, so rebinding a module-level name like ``_trajectdb_up``
 would not reach the reference the tuple already holds. Patching the one function
 that produces the id -> bool mapping controls every check by construction, and
 keeps these tests about reporting rather than about socket behaviour.
@@ -264,7 +264,7 @@ class TestVerdict:
 @pytest.mark.integration
 @pytest.mark.api
 class TestCoreServicesBlockInBothModes:
-    """The seven core services — Postgres, ClickHouse, AgentCC, Temporal,
+    """The seven core services — Postgres, TrajectDB, AgentCC, Temporal,
     fi-collector, backend, frontend — depend on each other, so neither mode can
     start without them.
 
@@ -273,7 +273,7 @@ class TestCoreServicesBlockInBothModes:
 
     CORE = [
         "database",
-        "clickhouse",
+        "trajectdb",
         "gateway",
         "temporal",
         "collector",

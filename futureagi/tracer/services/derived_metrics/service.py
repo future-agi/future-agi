@@ -1,12 +1,15 @@
-"""Version/manifest lifecycle. ClickHouse attempts publish only after completion."""
+"""Version/manifest lifecycle. Run attempts publish only after completion."""
 
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
-from contextlib import contextmanager, nullcontext
+import math
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import cast
+from functools import partial
 from uuid import UUID, uuid4
 
 import structlog
@@ -21,30 +24,50 @@ from tracer.models.derived_metric import (
     DerivedMetricVersion,
 )
 from tracer.models.eval_task import EvalTask
-from tracer.services.clickhouse.client import get_clickhouse_client
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.models.observation_span import EvalLogger
+from tracer.services.derived_metrics.bounded_reads import READ_PAGE_BYTES
+from tracer.services.derived_metrics.buckets import combine_definition, definition_parts
 from tracer.services.derived_metrics.cursor import (
     decode_result_cursor,
     encode_result_cursor,
 )
 from tracer.services.derived_metrics.errors import MetricBusyError, MetricInputError
+from tracer.services.derived_metrics.parts import merge_parts
+from tracer.services.derived_metrics.publication import (
+    MetricStore,
+    MetricVisibilityError,
+)
 from tracer.services.derived_metrics.queries import (
-    PREVIEW_QUERY_SETTINGS,
-    QUERY_SETTINGS,
     SCOPE_SQL,
     UNCERTAINTY_COLUMNS,
     Scope,
-    rollup_insert,
-    snapshot_select,
+    UnitCompiler,
 )
 from tracer.services.derived_metrics.spec import (
     SEMANTIC_KEYS,
     normalize_spec,
     require_computable,
 )
+from tracer.services.derived_metrics.storage import (
+    SNAPSHOT_INPUTS,
+    SNAPSHOT_RESULTS,
+    from_ns,
+    to_ns,
+)
 from tracer.services.derived_metrics.uncertainty import CONFIDENCE_LEVEL, NOT_COMPUTED
-from tracer.services.derived_metrics.unit_reads import field_recipe
+from tracer.services.derived_metrics.unit_reads import (
+    field_recipe,
+    unit_result,
+    window_units,
+)
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
+from tracer.services.trajectdb import get_trajectdb_client
+from tracer.services.trajectdb.errors import (
+    TrajectDbError,
+    TrajectDbPermissionError,
+    TrajectDbRateLimitError,
+    TrajectDbTimeoutError,
+)
 
 logger = structlog.get_logger(__name__)
 private_logger = PrivateBoundaryLogger(__name__)
@@ -484,9 +507,51 @@ def _input_capture_not_submitted(run):
         )
 
 
+def _capture_inputs(run, store) -> None:
+    """Freeze one evidence row per selection unit of the run's window.
+
+    A unit is made of its spans inside the window, each input reduced on its own
+    before they are combined, so a score is never counted once per span.
+    """
+    from tracer.services.derived_metrics.snapshot_sketches import namespace, scope_for
+    from tracer.services.derived_metrics.snapshots import _write
+
+    definition = run.definition
+    compiler = UnitCompiler(
+        definition,
+        scope_for(run),
+        start=run.window_start,
+        end=run.window_end,
+        as_of=run.as_of,
+        filters=definition.filters + run.filters,
+    )
+    for units in window_units(
+        store, compiler, whole_units=False, source_run_id=run.source_run_id or ""
+    ):
+        rows = [
+            {
+                **unit,
+                **namespace(run),
+                "status": "",
+                "value_bool": None,
+                "value_number": None,
+                "value_text": None,
+            }
+            for unit in units
+        ]
+        if rows:
+            _write(store, run, partial(store.insert_logical, SNAPSHOT_INPUTS, rows))
+
+
 def _compute_tracked(run, store):
     from tracer.services.derived_metrics.deletion_protocol import serialized_project
-    from tracer.services.derived_metrics.snapshots import SUBMISSION_PROTOCOL, _write
+    from tracer.services.derived_metrics.snapshot_sketches import FrozenRollups
+    from tracer.services.derived_metrics.snapshots import (
+        SUBMISSION_PROTOCOL,
+        _current,
+        write_commit,
+        write_rollups,
+    )
 
     _require_enrolled_run(run)
     definition = run.definition
@@ -496,54 +561,24 @@ def _compute_tracked(run, store):
             "Use the committed refresh writer for v2 metric definitions; raw frozen runs are not supported."
         )
     metric = definition.metric
-    scope = Scope(metric.organization_id, metric.workspace_id, metric.project_id)
-    client = store.client
     if run.snapshot_id is None or _input_capture_not_submitted(run):
         snapshot_id = uuid4()
         # This is an observation watermark, not a claim to reconstruct overwritten
         # historical source rows. Subsequent replay uses this immutable snapshot.
         run.as_of = timezone.now()
-        query, params = snapshot_select(
-            definition,
-            scope,
-            run.window_start,
-            run.window_end,
-            run.as_of,
-            definition.filters + run.filters,
-            run.source_run_id,
-        )
         # Persist the immutable input namespace BEFORE dispatch. Expiry can then
-        # address even a capture whose native acknowledgement is lost.
+        # address even a capture whose acknowledgement is lost.
         with serialized_project(metric.project_id):
-            from tracer.services.derived_metrics.snapshots import _current
-
             _current(run)
             DerivedMetricRun.objects.filter(pk=run.pk).update(snapshot_id=snapshot_id)
             run.snapshot_id = snapshot_id
-        params["snapshot_id"] = str(snapshot_id)
-        _write(
-            store,
-            run,
-            "INSERT INTO derived_metric_inputs "
-            "(org_id, workspace_id, project_id, snapshot_id, unit_id, session_id, user_id, "
-            "cohort, day, input_values, probability, invalid_probability, source_rows, "
-            "sampling_scope, sampling_stratum, sampling_design, population_size) "
-            f"SELECT %(org_id)s, %(workspace_id)s, %(project_id)s, %(snapshot_id)s, frozen.* FROM ({query}) frozen",
-            params,
-            private=True,
-        )
-        captured_scope = client.execute(
-            f"SELECT if(uniqExactIf(sampling_scope, notEmpty(sampling_scope)) = 1, anyIf(sampling_scope, notEmpty(sampling_scope)), '') FROM derived_metric_inputs WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s",
-            params,
-            settings=QUERY_SETTINGS,
-        )[0][0]
-        run.snapshot_id = snapshot_id
+        _capture_inputs(run, store)
         run.source_manifest = {
             "write_protocol": SUBMISSION_PROTOCOL,
             "schema_version": 1,
             "compiler_version": 1,
-            "sampling_scope": captured_scope,
-            "evaluator_table": eval_logger_source()[0],
+            "sampling_scope": FrozenRollups(store, run).scope,
+            "evaluator_table": EvalLogger._meta.db_table,
             "definition_hash": definition.definition_hash,
             "captured_at": run.as_of.isoformat(),
             "semantics": "Frozen persisted inputs observed at capture; not historical time travel. Evaluator hashes are pinned in the definition.",
@@ -566,9 +601,7 @@ def _compute_tracked(run, store):
             "Frozen snapshot format or definition differs from this compiler. Create a new run; existing committed results are retained."
         )
     result_id = run.attempt_id
-    for rollup in ("overall", "session", "user", "cohort", "day"):
-        query, params = rollup_insert(definition, run, result_id, rollup)
-        _write(store, run, query, params)
+    rows = write_rollups(store, run, result_id)
     # Recheck project ownership before publication, not only before computation.
     metric.refresh_from_db()
     metric.project.refresh_from_db()
@@ -578,35 +611,10 @@ def _compute_tracked(run, store):
         raise RuntimeError(
             "Metric scope or requester access changed during computation."
         )
-    now = timezone.now()
-    params = {
-        **scope.parameters(),
-        "metric_id": str(metric.id),
-        "run_id": str(run.id),
-        "result_id": str(result_id),
-        "committed_at": now,
-        "version": 0,
-    }
-    rows = client.execute(
-        f"SELECT count() FROM derived_metric_results WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s AND run_id = %(run_id)s AND result_id = %(result_id)s",
-        params,
-        settings=QUERY_SETTINGS,
-    )
     from tracer.services.derived_metrics.source_retention import require_run
 
     require_run(run)
-    previous = client.execute(
-        f"SELECT max(version) FROM derived_metric_commits WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s AND run_id = %(run_id)s",
-        params,
-        settings=QUERY_SETTINGS,
-    )
-    params["version"] = int(previous[0][0] or 0) + 1
-    _write(
-        store,
-        run,
-        "INSERT INTO derived_metric_commits VALUES (%(org_id)s, %(workspace_id)s, %(project_id)s, %(metric_id)s, %(run_id)s, %(result_id)s, %(committed_at)s, %(version)s)",
-        params,
-    )
+    committed_at = write_commit(store, run, result_id)
     require_run(run)
     with serialized_project(metric.project_id):
         current = DerivedMetricRun.objects.select_for_update().get(pk=run.id)
@@ -620,8 +628,8 @@ def _compute_tracked(run, store):
         DerivedMetricRun.objects.filter(pk=run.id, attempt_id=run.attempt_id).update(
             status=DerivedMetricRun.Status.COMPLETE,
             result_id=result_id,
-            row_count=rows[0][0],
-            completed_at=now,
+            row_count=rows,
+            completed_at=committed_at,
             error="",
         )
 
@@ -703,13 +711,15 @@ def shape_result(row: dict, *, include_uncertainty: bool) -> dict:
 
 
 def read_results(run, rollup="overall", after="", limit=50, include_uncertainty=False):
+    from tracer.services.derived_metrics.reads import read_store
     from tracer.services.derived_metrics.snapshots import snapshot_read
 
-    with snapshot_read(run) as current:
-        return _read_results(current, rollup, after, limit, include_uncertainty)
+    with snapshot_read(run) as current, read_store() as store:
+        return _read_results(store, current, rollup, after, limit, include_uncertainty)
 
 
 def _read_results(
+    store: MetricStore,
     run: DerivedMetricRun,
     rollup: str = "overall",
     after: str = "",
@@ -736,30 +746,25 @@ def _read_results(
         "run_id": str(run.id),
         "result_id": str(run.result_id),
         "rollup": rollup,
-        "has_cursor": has_cursor,
         "after_key": after_key,
         "limit": limit + 1,
     }
     selected = RESULT_COLUMNS + (UNCERTAINTY_COLUMNS if include_uncertainty else ())
-    query = f"""SELECT {", ".join(selected)}
-        FROM derived_metric_results WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s AND run_id = %(run_id)s AND result_id = %(result_id)s AND rollup = %(rollup)s
-        AND (NOT %(has_cursor)s OR group_key > %(after_key)s) ORDER BY group_key LIMIT %(limit)s"""
-    rows, columns = get_clickhouse_client().execute(
-        query, params, with_column_types=True, settings=QUERY_SETTINGS
-    )
-    names = [column[0] for column in columns]
+    query = f"""SELECT {", ".join(SNAPSHOT_RESULTS.physical_for(selected))}
+        FROM {SNAPSHOT_RESULTS.name} WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s
+        AND run_id = %(run_id)s AND result_id = %(result_id)s AND rollup = %(rollup)s
+        {"AND group_key > %(after_key)s" if has_cursor else ""}
+        ORDER BY group_key LIMIT %(limit)s"""
+    rows = store.rows(SNAPSHOT_RESULTS, query, params, columns=selected)
     return {
         "results": [
-            shape_result(
-                dict(zip(names, row, strict=True)),
-                include_uncertainty=include_uncertainty,
-            )
+            shape_result(row, include_uncertainty=include_uncertainty)
             for row in rows[:limit]
         ],
         # Use the same identity as the predicate even if the caller's run changes.
         "result_id": params["result_id"],
         "next_cursor": encode_result_cursor(
-            params["result_id"], rollup, rows[limit - 1][0]
+            params["result_id"], rollup, rows[limit - 1]["group_key"]
         )
         if len(rows) > limit
         else None,
@@ -769,9 +774,9 @@ def _read_results(
 # --- Interactive preview ---------------------------------------------------------
 PREVIEW_ACTOR_SLOTS = 1
 PREVIEW_ORG_SLOTS = 4
-PREVIEW_LEASE_SECONDS = cast(int, PREVIEW_QUERY_SETTINGS["max_execution_time"]) + 15
-PREVIEW_MAX_ROWS = 1
-BUDGET_ERROR_CODES = frozenset({158, 159, 160, 241, 307, 396})
+# Wall clock of a whole preview: every read of it and the work between them.
+PREVIEW_SECONDS = 15
+PREVIEW_LEASE_SECONDS = PREVIEW_SECONDS + 15
 
 
 class MetricUnavailableError(Exception):
@@ -831,13 +836,13 @@ def _actor_key(actor_id, organization_id):
 def _cancel_preview_query(query_id):
     if not query_id:
         return
-    # query_id is generated here, never supplied by a caller. KILL uses a
-    # separate pooled connection; cancelling must not wait on the busy driver.
-    get_clickhouse_client().execute(
-        "KILL QUERY WHERE query_id = %(preview_query_id)s SYNC",
-        {"preview_query_id": query_id},
-        settings={"max_execution_time": 2},
-    )
+    # query_id is generated here, never supplied by a caller.
+    try:
+        get_trajectdb_client().kill_query(query_id)
+    except TrajectDbPermissionError:
+        # KILL needs the admin role. Without it the running statement ends by
+        # its own deadline, and the preview starts no other one.
+        pass
 
 
 def _execution_key(state):
@@ -971,212 +976,102 @@ def cancel_preview(actor_id, organization_id, metric_id, request_id):
     return {"cancelled": True}
 
 
-def _preview_aggregate(query, recipe, params):
-    if recipe.kind not in {"unique_count", "percentile"}:
-        params.update(recipe.formula.parameters)
-        from tracer.services.derived_metrics.parts import (
-            combine_parts_select,
-            stratum_parts_select,
+class _PreviewStore(MetricStore):
+    """Reads of one preview: each may be stopped, and none starts once it is."""
+
+    def __init__(self, query_id, phase):
+        super().__init__(
+            get_trajectdb_client("reader"), statement_seconds=PREVIEW_SECONDS
         )
+        self.query_id, self.phase = query_id, phase
 
-        return combine_parts_select(
-            stratum_parts_select(query, recipe.formula, scope_column="sampling_scope"),
-            recipe.formula,
-        )
-    # The same typed reduced value feeds the refresh sketch. Preview computes
-    # one bounded sketch directly; no numeric coercion of text/yes-no values.
-    mapping = {
-        "number": "input_values",
-        "boolean": "inputs_bool",
-        "text": "inputs_text",
-    }[recipe.value_type]
-    value = f"{mapping}['{recipe.value_alias}']"
-    present = f"isNotNull({value})" + (
-        f" AND isFinite({value})" if recipe.value_type == "number" else ""
-    )
-    params["preview_percentile"] = recipe.source.field_spec.get("percentile", 0.95)
-    aggregate = (
-        "uniqExactIf(source_value, present)"
-        if recipe.kind == "unique_count"
-        else "quantileTDigestIf(%(preview_percentile)s)(source_value, present)"
-    )
-    # A weighted distinct/quantile estimate isn't implemented. Never substitute
-    # an unweighted estimate for a sampled population.
-    return f"""SELECT '' AS group_key, if(status = 'ok', toFloat64(raw_value), NULL) AS value,
-        value AS numerator, CAST(NULL, 'Nullable(Float64)') AS denominator, status,
-        unit_count, valid_count, missing_count, invalid_probability_count,
-        'not_estimable' AS ci_status, 'not_computed' AS ci_reason, '' AS ci_method, '' AS ci_interval,
-        CAST(NULL, 'Nullable(Float64)') AS std_error, CAST(NULL, 'Nullable(Float64)') AS ci_low,
-        CAST(NULL, 'Nullable(Float64)') AS ci_high, CAST(NULL, 'Nullable(Float64)') AS effective_n,
-        CAST(NULL, 'Nullable(UInt64)') AS ci_df
-        FROM (SELECT count() AS unit_count, countIf(present) AS valid_count,
-            countIf(NOT present) AS missing_count,
-            if(uniqExactIf(sampling_scope, notEmpty(sampling_scope)) > 1, countIf(notEmpty(sampling_scope)), countIf(invalid_probability != 0 OR ifNull(probability != 1, 1))) AS invalid_probability_count,
-            {aggregate} AS raw_value,
-            multiIf(unit_count = 0, 'no_data', invalid_probability_count > 0, 'invalid_probability', valid_count = 0, 'missing_inputs', NOT isFinite(toFloat64(raw_value)), 'non_finite', 'ok') AS status
-            FROM (SELECT *, {value} AS source_value, ifNull({present}, 0) AS present FROM ({query})))"""
+    def execute(self, sql, params=None, **_):
+        with self.phase():
+            return super().execute(
+                sql,
+                params,
+                max_response_bytes=READ_PAGE_BYTES,
+                query_id=self.query_id,
+            )
 
 
-def _preview_samples(query, recipe, params):
-    """Bounded typed evidence from the SAME settled source as the aggregate.
+def _preview_settled(unit, definition, as_of, settle_minutes) -> bool:
+    """A span settles when it ends, a conversation after its last arrival."""
+    if definition.level == "span":
+        return unit["span_ended"]
+    due = from_ns(unit["last_arrival_ns"]) + timedelta(minutes=settle_minutes)
+    return due <= as_of
 
-    One array result keeps the original ten-row server result cap unchanged.
-    Missing source values are represented as No value, not false/zero.
+
+def _finite_inputs(inputs: dict) -> dict:
+    """JSON has no infinity; the sample's reason already says ``non_finite``."""
+    return {
+        name: None if value is None or not math.isfinite(value) else value
+        for name, value in inputs.items()
+    }
+
+
+class _Preview:
+    """The running result of one preview, over settled units in any order.
+
+    It uses the same estimator and sketches as a refresh, but stores nothing.
     """
-    from tracer.services.derived_metrics.typed_fields import reduced_type
 
-    maps = {"number": "input_values", "boolean": "inputs_bool", "text": "inputs_text"}
-    if recipe.formula:
-        formula = recipe.formula
-        params.update(formula.parameters)
-        unpack = ", ".join(
-            f"input_values['{name}'] AS v_{name}" for name in formula.required
+    def __init__(self, definition, recipe, *, samples: int):
+        self.definition, self.recipe, self.samples = definition, recipe, samples
+        self.parts: list[dict] = []
+        self.newest: list[dict] = []
+
+    def add(self, units) -> None:
+        units = [
+            {**unit, **unit_result(self.recipe, unit), "session_id": unit["session_id"]}
+            for unit in units
+        ]
+        self.parts = merge_parts(
+            [*self.parts, *definition_parts(self.definition, units)],
+            ("group_key", "scope_key", "stratum_key"),
         )
-        ratio = formula.kind in {"mean", "ratio"}
-        raw = "part_n / nullIf(part_d, 0)" if ratio else "part_n"
-        if recipe.value_type == "boolean":
-            raw = "toUInt8(part_n != 0)"
-        zero = "part_d = 0" if ratio else "0"
-        missing = " OR ".join(f"isNull(v_{name})" for name in formula.required)
-        complete = f"({formula.complete_sql}) AND isNotNull(part_n) AND isFinite(part_n) AND isNotNull(part_d) AND isFinite(part_d)"
-        evidence = f"SELECT *, {unpack}, {formula.numerator} AS part_n, {formula.denominator} AS part_d FROM ({query})"
-    else:
-        raw = f"{maps[recipe.value_type]}['{recipe.value_alias}']"
-        zero, missing, complete, evidence = (
-            "0",
-            f"isNull({raw})",
-            f"isNotNull({raw})",
-            query,
-        )
-    missing_evals = (
-        " OR ".join(
-            f"isNull({maps[reduced_type(item)]}['{item['alias']}'])"
-            for item in recipe.required_inputs
-            if item["source"] == "eval"
-        )
-        or "0"
-    )
-    finite = "isFinite(computed_value)" if recipe.value_type == "number" else "1"
-    available = "if(reason = '', computed_value, NULL)"
-    values = [
-        f"CAST({available if kind == recipe.value_type else 'NULL'}, 'Nullable({cast})')"
-        for kind, cast in (
-            ("number", "Float64"),
-            ("boolean", "UInt8"),
-            ("text", "String"),
-        )
-    ]
-    return f"""SELECT groupArray(20)(tuple(unit_id, reason, {", ".join(values)}, input_values, inputs_bool, inputs_text)) AS sample_units
-        FROM (SELECT *, {raw} AS computed_value,
-            multiIf(invalid_probability != 0, 'invalid_probability', {missing},
-                if({missing_evals}, 'not_evaluated', 'attribute_absent'),
-                {zero}, 'zero_denominator', NOT ({complete}) OR NOT ({finite}), 'non_finite', '') AS reason
-            FROM ({evidence}) ORDER BY unit_start DESC, unit_id LIMIT 20)"""
+        if self.samples:
+            self.newest = heapq.nsmallest(
+                self.samples,
+                [*self.newest, *units],
+                key=lambda unit: (-to_ns(unit["unit_start"]), unit["unit_id"]),
+            )
 
+    def row(self) -> dict:
+        return combine_definition(self.definition, self.parts)[0]
 
-def _shape_preview_samples(rows, definition):
-    samples = []
-    for unit_id, reason, number, boolean, text, inputs, bools, texts in rows:
-        samples.append(
-            {
-                "unit_id": unit_id,
-                "status": "no_value" if reason else "value",
-                "no_value_reason": reason,
-                "value_number": number,
-                "value_bool": None if boolean is None else bool(boolean),
-                "value_text": text,
-                "value_label": (
-                    definition.value_labels["match" if boolean else "other"]
-                    if not reason and boolean is not None and definition.value_labels
-                    else ""
-                ),
-                "inputs": inputs,
-                "inputs_bool": {
-                    key: None if value is None else bool(value)
-                    for key, value in bools.items()
-                },
-                "inputs_text": texts,
-            }
-        )
-    return samples
+    def sample_units(self) -> list[dict]:
+        """Bounded typed evidence from the SAME settled units as the result.
 
-
-def _preview_evaluated(
-    connection,
-    query,
-    recipe,
-    params,
-    query_id,
-    check_current,
-    *,
-    phase=nullcontext,
-    include_samples=False,
-):
-    """Materialize reduced evidence on the leased connection, never in Python.
-
-    CH 25.3's analyzer expands the evaluation-lineage expressions repeatedly
-    beneath the variance estimator (the two-input fixture exceeded 15 seconds).
-    A connection-local Memory table is an optimizer boundary, not a saved run.
-    Materialization, aggregation and optional sample evidence share the original
-    15-second deadline and abort budgets.
-    """
-    import time
-
-    table = "metric_preview_" + uuid4().hex
-    deadline = time.monotonic() + cast(
-        int, PREVIEW_QUERY_SETTINGS["max_execution_time"]
-    )
-
-    def remaining_settings():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise MetricInputError(
+        A missing source value is No value, never false or zero.
+        """
+        labels = self.definition.value_labels
+        samples = []
+        for unit in self.newest:
+            boolean, reason = unit["value_bool"], unit["no_value_reason"]
+            samples.append(
                 {
-                    "window": "This preview exceeded its interactive read budget. Choose a shorter window or narrower filters, then retry."
+                    "unit_id": unit["unit_id"],
+                    "status": "no_value" if reason else "value",
+                    "no_value_reason": reason,
+                    "value_number": unit["value_number"],
+                    "value_bool": None if boolean is None else bool(boolean),
+                    "value_text": unit["value_text"],
+                    "value_label": (
+                        labels["match" if boolean else "other"]
+                        if not reason and boolean is not None and labels
+                        else ""
+                    ),
+                    "inputs": _finite_inputs(unit["input_values"]),
+                    "inputs_bool": {
+                        key: None if value is None else bool(value)
+                        for key, value in unit["inputs_bool"].items()
+                    },
+                    "inputs_text": unit["inputs_text"],
                 }
             )
-        return {**PREVIEW_QUERY_SETTINGS, "max_execution_time": remaining}
-
-    try:
-        with phase():
-            check_current()
-            connection.execute(
-                f"CREATE TEMPORARY TABLE {table} ENGINE=Memory AS {query}",
-                params,
-                query_id=query_id,
-                settings=PREVIEW_QUERY_SETTINGS,
-            )
-        check_current()
-        with phase():
-            result = connection.execute(
-                _preview_aggregate(f"SELECT * FROM {table}", recipe, params),
-                params,
-                query_id=query_id,
-                with_column_types=True,
-                settings=remaining_settings(),
-            )
-        samples = []
-        if include_samples:
-            check_current()
-            with phase():
-                samples = connection.execute(
-                    _preview_samples(f"SELECT * FROM {table}", recipe, params),
-                    params,
-                    query_id=query_id,
-                    settings=remaining_settings(),
-                )[0][0]
-        return (*result, samples)
-    finally:
-        try:
-            connection.execute(
-                f"DROP TEMPORARY TABLE IF EXISTS {table}",
-                settings={"max_execution_time": 2},
-            )
-        except Exception as exc:
-            # Never return a connection carrying somebody's preview evidence to
-            # the pool if cleanup failed. Disconnect destroys its temp tables.
-            connection.disconnect()
-            private_logger.exception("metric_preview_drop_failed", exc)
+        return samples
 
 
 def preview(
@@ -1227,39 +1122,6 @@ def preview(
         request_id=request_id,
         metric_id=definition.metric_id,
     ) as admitted:
-        # Full membership before start/settle predicates, just like refresh. An
-        # old first span must not disappear because only its later root is in range.
-        query, params = snapshot_select(
-            recipe.source,
-            scope,
-            start,
-            end,
-            timezone.now(),
-            definition.filters + filters,
-            source_run_id,
-            unit_predicate="1",
-            include_evidence=True,
-        )
-        params["preview_settle_minutes"] = settle
-        settled = "fromUnixTimestamp64Nano(toInt64(last_arrival_ns)) + toIntervalMinute(%(preview_settle_minutes)s) <= toDateTime64(%(as_of)s, 6, 'UTC')"
-        if definition.level == "span":
-            # Span lifecycle is end_time, not the conversation inactivity timer.
-            # Collapse before this mutable end/deletion predicate as in B03.
-            settled = """unit_id IN (SELECT toJSONString(tuple(toString(trace_id), toString(id))) FROM (
-                SELECT id, trace_id, end_time, is_deleted FROM spans
-                PREWHERE project_id = %(project_id)s
-                WHERE (org_id = %(org_id)s OR isNull(org_id)) AND created_at <= %(as_of)s AND updated_at <= %(as_of)s
-                ORDER BY _version DESC LIMIT 1 BY project_id, trace_id, id
-            ) WHERE is_deleted = 0 AND isNotNull(end_time) AND end_time <= %(as_of)s)"""
-        query = f"""SELECT * FROM ({query}) WHERE unit_start >= toDateTime64(%(start)s, 6, 'UTC')
-            AND unit_start < toDateTime64(%(end)s, 6, 'UTC') AND ({settled})"""
-        # B03's scoped parts reject mixed scopes at this settled read window,
-        # without a per-unit window expansion of every input expression.
-        client = get_clickhouse_client()
-        if client.server_enforced_readonly:
-            raise MetricUnavailableError(
-                message="Metric preview requires the bounded computation connection."
-            )
         query_id = "metric-preview-" + admitted["token"]
         with _admission_lock(scope.organization):
             _check_preview_current(actor_id, scope.organization, admitted)
@@ -1269,58 +1131,51 @@ def preview(
                 admitted,
                 timeout=PREVIEW_LEASE_SECONDS,
             )
+        compiler = UnitCompiler(
+            recipe.source,
+            scope,
+            start=start,
+            end=end,
+            as_of=timezone.now(),
+            filters=definition.filters + filters,
+        )
+        store = _PreviewStore(
+            query_id, lambda: _preview_phase(actor_id, scope.organization, admitted)
+        )
+        result = _Preview(definition, recipe, samples=20 if include_samples else 0)
         try:
-            _check_preview_current(actor_id, scope.organization, admitted)
-            # The pooled wrapper's execute has no query_id parameter. A leased
-            # native connection supplies one, so replace/cancel can abort it.
-            with client.connection() as connection:
-                _check_preview_current(actor_id, scope.organization, admitted)
-                samples = []
-                if include_samples or any(
-                    item["source"] == "eval" for item in recipe.source.inputs
+            with store.compaction_budget(time.monotonic() + PREVIEW_SECONDS):
+                # Full membership before start/settle predicates, just like
+                # refresh: a conversation belongs to the window its FIRST span
+                # starts in, and its later spans count wherever they are.
+                for units in window_units(
+                    store, compiler, whole_units=True, source_run_id=source_run_id
                 ):
-                    rows, columns, samples = _preview_evaluated(
-                        connection,
-                        query,
-                        recipe,
-                        params,
-                        query_id,
-                        lambda: _check_preview_current(
-                            actor_id, scope.organization, admitted
-                        ),
-                        phase=lambda: _preview_phase(
-                            actor_id, scope.organization, admitted
-                        ),
-                        include_samples=include_samples,
+                    result.add(
+                        unit
+                        for unit in units
+                        if compiler.start <= unit["unit_start"] < compiler.end
+                        and _preview_settled(unit, definition, compiler.as_of, settle)
                     )
-                else:
-                    aggregate = _preview_aggregate(query, recipe, params)
-                    with _preview_phase(actor_id, scope.organization, admitted):
-                        rows, columns = connection.execute(
-                            aggregate,
-                            params,
-                            query_id=query_id,
-                            with_column_types=True,
-                            settings=PREVIEW_QUERY_SETTINGS,
-                        )
             _check_preview_current(actor_id, scope.organization, admitted)
-        except Exception as exc:
+        except (
+            MetricVisibilityError,
+            TrajectDbTimeoutError,
+            TrajectDbRateLimitError,
+        ) as exc:
             _check_preview_current(actor_id, scope.organization, admitted)
-            if getattr(exc, "code", None) in BUDGET_ERROR_CODES:
-                raise MetricInputError(
-                    {
-                        "window": "This preview exceeded its interactive read budget. Choose a shorter window or narrower filters, then retry."
-                    }
-                ) from exc
+            raise MetricInputError(
+                {
+                    "window": "This preview exceeded its interactive read budget. Choose a shorter window or narrower filters, then retry."
+                }
+            ) from exc
+        except TrajectDbError:
+            _check_preview_current(actor_id, scope.organization, admitted)
             raise
     require_window(scope.organization, start)
-    names = [column[0] for column in columns]
-    results = [
-        shape_result(dict(zip(names, row, strict=True)), include_uncertainty=True)
-        for row in rows[:PREVIEW_MAX_ROWS]
-    ]
+    row = shape_result(result.row(), include_uncertainty=True)
     return {
-        "results": results,
+        "results": [row],
         "next_cursor": None,
         "unit_noun": "spans" if definition.level == "span" else "conversations",
         "value_mode": "materialized",
@@ -1328,13 +1183,9 @@ def preview(
         "weighted": definition.weighting == "inverse_probability",
         "unit": definition.unit,
         "value_format": definition.value_format,
-        "point_status": results[0]["status"] if results else "no_data",
+        "point_status": row["status"],
         "summary": "Preview of settled units; missing inputs are not zero.",
-        **(
-            {"sample_units": _shape_preview_samples(samples, definition)}
-            if include_samples
-            else {}
-        ),
+        **({"sample_units": result.sample_units()} if include_samples else {}),
     }
 
 

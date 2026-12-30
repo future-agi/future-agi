@@ -69,8 +69,6 @@ func NewBackend(cfg config.CacheConfig) (Backend, error) {
 // NewSemanticBackend creates a SemanticBackend from config.
 // Returns a MemorySemanticBackend wrapping a new SemanticStore if backend is "memory" or unset.
 func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error) {
-	dims := cfg.Dimensions
-
 	switch cfg.Backend {
 	case "", "memory":
 		maxBytes := storeLimit("cache.semantic.max_size_bytes", cfg.MaxSizeBytes)
@@ -78,34 +76,16 @@ func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error)
 		slog.Info("semantic cache backend: memory", "max_entries", cfg.MaxEntries, "max_size_bytes", maxBytes)
 		return NewMemorySemanticBackend(store), nil
 
-	case "qdrant":
-		q := cfg.Qdrant
-		backend, err := NewQdrantBackend(q.URL, q.Collection, q.APIKey, dims, q.Timeout)
+	case "trajectdb":
+		t := cfg.TrajectDB
+		backend, err := NewTrajectDBBackend(t.URL, t.Database, t.Table, t.APIKey, t.Timeout)
 		if err != nil {
-			return nil, fmt.Errorf("qdrant semantic cache: %w", err)
+			return nil, fmt.Errorf("TrajectDB semantic cache: %w", err)
 		}
-		slog.Info("semantic cache backend: qdrant", "url", q.URL, "collection", q.Collection)
-		return backend, nil
-
-	case "weaviate":
-		w := cfg.Weaviate
-		backend, err := NewWeaviateBackend(w.URL, w.Class, w.APIKey, dims, w.Timeout)
-		if err != nil {
-			return nil, fmt.Errorf("weaviate semantic cache: %w", err)
-		}
-		slog.Info("semantic cache backend: weaviate", "url", w.URL, "class", w.Class)
-		return backend, nil
-
-	case "pinecone":
-		p := cfg.Pinecone
-		backend, err := NewPineconeBackend(p.URL, p.APIKey, dims, p.Timeout)
-		if err != nil {
-			return nil, fmt.Errorf("pinecone semantic cache: %w", err)
-		}
-		slog.Info("semantic cache backend: pinecone", "url", p.URL)
+		slog.Info("semantic cache backend: TrajectDB", "url", t.URL, "database", t.Database, "table", t.Table)
 		return backend, nil
 
 	default:
-		return nil, fmt.Errorf("unknown semantic cache backend %q (supported: memory, qdrant, weaviate, pinecone)", cfg.Backend)
+		return nil, fmt.Errorf("unknown semantic cache backend %q (supported: memory, trajectdb)", cfg.Backend)
 	}
 }

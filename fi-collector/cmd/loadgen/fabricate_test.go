@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	tdbexp "github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/adapter"
 )
 
@@ -26,8 +26,8 @@ func TestFabricateDeterministic(t *testing.T) {
 	if a.SpanCount() != b.SpanCount() || a.SpanCount() != 50 {
 		t.Fatalf("span counts: %d vs %d", a.SpanCount(), b.SpanCount())
 	}
-	ra, _ := chexp.Convert(a)
-	rb, _ := chexp.Convert(b)
+	ra, _ := tdbexp.Convert(a)
+	rb, _ := tdbexp.Convert(b)
 	for i := range ra {
 		if ra[i]["id"] != rb[i]["id"] || ra[i]["trace_id"] != rb[i]["trace_id"] {
 			t.Fatalf("row %d differs across same-seed runs", i)
@@ -39,7 +39,7 @@ func TestFabricateDeterministic(t *testing.T) {
 // exactly one root per trace, curated trace identities collected.
 func TestFabricateConvertsCleanly(t *testing.T) {
 	traces := fabricateBatch(cfg(10, 5), rand.New(rand.NewSource(1)))
-	rows, ids, err := chexp.ConvertWithIdentities(context.Background(), traces, nil)
+	rows, ids, err := tdbexp.ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestFabricateConvertsCleanly(t *testing.T) {
 // resAttrProjectType is copied from the converter's unexported resAttrProjectTy;
 // a converted row must echo it under that key so the two stay aligned.
 func TestFabricateStampsProjectType(t *testing.T) {
-	rows, _ := chexp.Convert(fabricateBatch(cfg(1, 1), rand.New(rand.NewSource(7))))
+	rows, _ := tdbexp.Convert(fabricateBatch(cfg(1, 1), rand.New(rand.NewSource(7))))
 	ra, _ := rows[0]["resource_attrs"].(map[string]any)
 	if ra["project_type"] != "observe" {
 		t.Fatalf("project_type resource attr: %v", ra["project_type"])
@@ -78,7 +78,7 @@ func TestFabricateStampsProjectType(t *testing.T) {
 func TestVoiceShapeFatRoots(t *testing.T) {
 	c := cfg(5, 4)
 	c.Shape = shapeVoice
-	rows, _ := chexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(3))))
+	rows, _ := tdbexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(3))))
 	roots := 0
 	for _, row := range rows {
 		of, ok := row["attributes_extra"].(map[string]any)
@@ -106,7 +106,7 @@ func TestVoiceShapeFatRoots(t *testing.T) {
 func TestAgentDeepAdversarialOrdering(t *testing.T) {
 	c := cfg(20, 0) // SpansPerTrace ignored: agent-deep draws its own count
 	c.Shape = shapeAgentDeep
-	rows, _ := chexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(9))))
+	rows, _ := tdbexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(9))))
 
 	rootStart := map[string]string{}
 	childStarts := map[string][]string{}
@@ -154,7 +154,7 @@ func TestAgentDeepAdversarialOrdering(t *testing.T) {
 func TestFatAttrsCardinality(t *testing.T) {
 	c := cfg(3, 4)
 	c.Shape = shapeFatAttrs
-	rows, _ := chexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(5))))
+	rows, _ := tdbexp.Convert(fabricateBatch(c, rand.New(rand.NewSource(5))))
 	for _, row := range rows {
 		if n := countAttrKeys(row, "attr.k"); n < 80 {
 			t.Fatalf("span has %d attr.k* keys, want >= 80", n)

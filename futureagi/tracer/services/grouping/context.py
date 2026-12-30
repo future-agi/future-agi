@@ -565,7 +565,7 @@ def build_claim_context(
         for row in features
     ):
         raise GroupingConflict(
-            "ClickHouse vector model identity differs from ready receipt"
+            "stored vector model identity differs from ready receipt"
         )
     feature_by_id = {row["occurrence_id"]: row for row in features}
     for issue in issues:

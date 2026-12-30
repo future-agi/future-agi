@@ -12,7 +12,7 @@ import (
 )
 
 // The collector's backlog is sampled from its admin /healthz while the run goes
-// on: buffered rows (acknowledged rows not yet in ClickHouse, which the
+// on: buffered rows (acknowledged rows not yet in TrajectDB, which the
 // byte leases account for) and the writer's cumulative insert counters. The
 // summary separates backlog growth from throughput: a run whose backlog keeps
 // growing has not reached a steady state, whatever its acknowledged rate.

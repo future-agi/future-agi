@@ -1,6 +1,6 @@
 """
 Error clustering database operations using append-only approach.
-Handles cluster creation, matching, and centroid management in ClickHouse.
+Handles cluster creation, matching, and centroid management in TrajectDB.
 """
 
 import hashlib
@@ -15,8 +15,8 @@ try:
     from ee.agenthub.traceerroragent.error_cluster import ErrorEmbeddingClusterer
 except ImportError:
     ErrorEmbeddingClusterer = _ee_stub("ErrorEmbeddingClusterer")
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-from tracer.services.clickhouse import clustering_tables
+from tracer.services.trajectdb import clustering_tables
+from tracer.services.trajectdb.client import get_trajectdb_client
 
 logger = structlog.get_logger(__name__)
 from tracer.models.project import Project
@@ -35,20 +35,12 @@ class ErrorClusteringDB:
         self.table_name = clustering_tables.ERROR_EMBEDDINGS_TABLE
 
     def ensure_centroid_table(self):
-        """Ensure the cluster_centroids table exists in ClickHouse."""
-        db = ClickHouseVectorDB()
-        try:
-            clustering_tables.ensure_centroid_table(db)
-        finally:
-            db.close()
+        """Ensure the cluster_centroids table exists in TrajectDB."""
+        clustering_tables.ensure_centroid_table(get_trajectdb_client())
 
     def ensure_error_embeddings_table(self):
-        """Ensure the error_embeddings table exists in ClickHouse."""
-        db = ClickHouseVectorDB()
-        try:
-            clustering_tables.ensure_error_embeddings_table(db)
-        finally:
-            db.close()
+        """Ensure the error_embeddings table exists in TrajectDB."""
+        clustering_tables.ensure_error_embeddings_table(get_trajectdb_client())
 
     def cluster_unclustered_errors(
         self,
@@ -89,7 +81,7 @@ class ErrorClusteringDB:
 
             self.ensure_error_embeddings_table()
 
-            # 1. Get unclustered embeddings from ClickHouse
+            # 1. Get unclustered embeddings from TrajectDB
             unclustered = self.get_unclustered_embeddings(project_id)
             if not unclustered:
                 return result
@@ -160,92 +152,65 @@ class ErrorClusteringDB:
         return result
 
     def get_unclustered_embeddings(self, project_id: str) -> list[dict[str, Any]]:
-        """Fetch embeddings marked as unclustered from ClickHouse."""
+        """Fetch embeddings marked as unclustered from TrajectDB."""
 
         clusterer = ErrorEmbeddingClusterer()
 
-        db = ClickHouseVectorDB()
-        try:
-            query = f"""
-                SELECT
-                    id,
-                    vector,
-                    metadata.key as keys,
-                    metadata.value as values
-                FROM {self.table_name}
-                WHERE eval_id = %(project_id)s
-                AND deleted = 0
-                ORDER BY id DESC
-                LIMIT 1000
-            """
-
-            rows = db.execute_read(
-                query,
-                {"project_id": project_id},
-                max_result_rows=1_000,
-            )
-
-            embeddings = []
-            for row_id, vector, keys, values in rows:
-                metadata = (
-                    dict(zip(keys, values, strict=False)) if keys and values else {}
-                )
-
-                # Only include if clustered='false' or not set
-                if metadata.get("clustered", "false") == "false":
-                    family = clusterer._normalize_category_family(
-                        metadata.get("category", "Uncategorized")
-                    )
-                    embeddings.append(
-                        {
-                            "id": row_id,
-                            "vector": vector,
-                            "error_detail_pk": metadata.get("error_detail_pk"),
-                            "error_id": metadata.get("error_id"),
-                            "trace_id": metadata.get("trace_id"),
-                            "family": family,
-                            "category": metadata.get("category", "Uncategorized"),
-                        }
-                    )
-
-            return embeddings
-
-        finally:
-            db.close()
+        rows = clustering_tables.read_rows(
+            get_trajectdb_client(),
+            f"""
+            SELECT id, vector, error_detail_pk, error_id, trace_id, category
+            FROM {self.table_name}
+            WHERE project_id = {{project_id:String}}
+            AND clustered = 0
+            AND is_deleted = 0
+            AND vector IS NOT NULL
+            ORDER BY id DESC
+            LIMIT 1000
+            """,
+            {"project_id": project_id},
+        )
+        return [
+            {
+                "id": row_id,
+                "vector": vector,
+                "error_detail_pk": error_detail_pk,
+                "error_id": error_id,
+                "trace_id": trace_id,
+                "family": clusterer._normalize_category_family(category),
+                "category": category,
+            }
+            for row_id, vector, error_detail_pk, error_id, trace_id, category in rows
+        ]
 
     def get_existing_cluster_centroids(self, project_id: str) -> dict[str, list[dict]]:
-        """Get centroids of existing clusters from ClickHouse centroid table."""
+        """Get centroids of existing clusters from the TrajectDB centroid table."""
 
         clusters_by_family: dict[Any, Any] = {}
 
-        db = ClickHouseVectorDB()
-        try:
-            query = """
-                SELECT
-                    cluster_id,
-                    centroid,
-                    member_count,
-                    family
-                FROM cluster_centroids
-                WHERE project_id = %(project_id)s
-                ORDER BY last_updated DESC
-            """
+        rows = clustering_tables.read_rows(
+            get_trajectdb_client(),
+            f"""
+            SELECT cluster_id, centroid, member_count, family
+            FROM {clustering_tables.CENTROIDS_TABLE}
+            WHERE project_id = {{project_id:String}}
+            AND is_deleted = 0
+            AND centroid IS NOT NULL
+            ORDER BY last_updated DESC
+            """,
+            {"project_id": project_id},
+        )
+        for cluster_id, centroid, member_count, family in rows:
+            if family not in clusters_by_family:
+                clusters_by_family[family] = []
 
-            rows = db.execute_read(query, {"project_id": project_id})
-
-            for cluster_id, centroid, member_count, family in rows:
-                if family not in clusters_by_family:
-                    clusters_by_family[family] = []
-
-                clusters_by_family[family].append(
-                    {
-                        "cluster_id": cluster_id,
-                        "centroid": centroid,
-                        "count": member_count,
-                    }
-                )
-        finally:
-            db.close()
+            clusters_by_family[family].append(
+                {
+                    "cluster_id": cluster_id,
+                    "centroid": centroid,
+                    "count": member_count,
+                }
+            )
 
         return clusters_by_family
 
@@ -309,53 +274,39 @@ class ErrorClusteringDB:
 
             cluster.save()
 
-            # Update centroid in ClickHouse
-            db = ClickHouseVectorDB()
-            try:
-                # Fetch existing centroid
-                query = """
-                    SELECT centroid, member_count
-                    FROM cluster_centroids
-                    WHERE cluster_id = %(cluster_id)s
-                    LIMIT 1
-                """
-                rows = db.execute_read(
-                    query,
-                    {"cluster_id": cluster_id},
-                    max_result_rows=1,
+            # Update centroid in TrajectDB
+            client = get_trajectdb_client()
+            rows = clustering_tables.read_rows(
+                client,
+                f"""
+                SELECT centroid, member_count, _version
+                FROM {clustering_tables.CENTROIDS_TABLE}
+                WHERE project_id = {{project_id:String}}
+                AND cluster_id = {{cluster_id:String}}
+                AND is_deleted = 0
+                """,
+                {"project_id": str(cluster.project_id), "cluster_id": cluster_id},
+            )
+            if rows:
+                old_centroid, old_member_count, old_version = rows[0]
+                new_centroid = clusterer._update_centroid_incremental(
+                    old_centroid, vector, old_member_count
                 )
+            else:
+                # First member
+                new_centroid = vector
+                old_member_count = 0
+                old_version = 0
 
-                if rows:
-                    old_centroid, old_member_count = rows[0]
-                    new_centroid = clusterer._update_centroid_incremental(
-                        old_centroid, vector, old_member_count
-                    )
-                else:
-                    # First member
-                    new_centroid = vector
-                    old_member_count = 0
-
-                # Update/Insert centroid
-                family = clusterer._normalize_category_family(cluster.error_type)
-                upsert_query = """
-                    INSERT INTO cluster_centroids (
-                        cluster_id, project_id, centroid, member_count, family, last_updated
-                    ) VALUES (
-                        %(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now()
-                    )
-                """
-                db.client.execute(
-                    upsert_query,
-                    {
-                        "cluster_id": cluster_id,
-                        "project_id": str(cluster.project_id),
-                        "centroid": new_centroid,
-                        "member_count": old_member_count + 1,
-                        "family": family,
-                    },
-                )
-            finally:
-                db.close()
+            clustering_tables.write_centroid(
+                client,
+                project_id=cluster.project_id,
+                cluster_id=cluster_id,
+                family=clusterer._normalize_category_family(cluster.error_type),
+                centroid=new_centroid,
+                member_count=old_member_count + 1,
+                after_version=old_version,
+            )
 
         except Exception as e:
             logger.exception(f"Failed to add to cluster {cluster_id}: {str(e)}")
@@ -554,28 +505,14 @@ class ErrorClusteringDB:
             cluster.unique_traces = cluster.clusters.values("trace").distinct().count()
             cluster.save(update_fields=["unique_traces"])
 
-            # Store centroid in ClickHouse
-            db = ClickHouseVectorDB()
-            try:
-                insert_query = """
-                    INSERT INTO cluster_centroids (
-                        cluster_id, project_id, centroid, member_count, family, last_updated
-                    ) VALUES (
-                        %(cluster_id)s, %(project_id)s, %(centroid)s, %(member_count)s, %(family)s, now()
-                    )
-                """
-                db.client.execute(
-                    insert_query,
-                    {
-                        "cluster_id": cluster_id,
-                        "project_id": project_id,
-                        "centroid": centroid,
-                        "member_count": len(details),
-                        "family": family,
-                    },
-                )
-            finally:
-                db.close()
+            clustering_tables.write_centroid(
+                get_trajectdb_client(),
+                project_id=project_id,
+                cluster_id=cluster_id,
+                family=family,
+                centroid=centroid,
+                member_count=len(details),
+            )
 
             return cluster_id
 
@@ -632,105 +569,53 @@ class ErrorClusteringDB:
     def mark_embeddings_as_clustered(
         self, embedding_ids: list[str], project_id: str
     ) -> None:
-        """Mark embeddings as clustered in ClickHouse by updating their metadata.
+        """Mark embeddings as clustered in TrajectDB.
 
-        Uses the ClickHouse pattern of soft-delete and re-insert for updates.
+        Appends each row again with ``clustered = 1`` and a higher version,
+        which replaces the stored one.
         """
 
         if not embedding_ids:
             return
 
-        db = ClickHouseVectorDB()
         try:
-            # Fetch the existing embeddings data
-            ids_str = ", ".join([f"'{eid}'" for eid in embedding_ids])
-            fetch_query = f"""
-                SELECT
-                    id,
-                    eval_id,
-                    vector,
-                    metadata.key as keys,
-                    metadata.value as values
+            client = get_trajectdb_client()
+            result = client.query(
+                f"""
+                SELECT organization_id, project_id, error_detail_pk, id, error_id,
+                    trace_id, category, family, vector, embedded_at,
+                    metadata_json, _version
                 FROM {self.table_name}
-                WHERE
-                    id IN ({ids_str})
-                    AND eval_id = %(project_id)s
-                    AND deleted = 0
-            """
-
-            rows = db.execute_read(
-                fetch_query,
-                {"project_id": project_id},
-                max_result_rows=max(1, len(embedding_ids)),
+                WHERE project_id = {{project_id:String}}
+                AND id IN {{ids:Array(String)}}
+                AND is_deleted = 0
+                """,
+                {"project_id": project_id, "ids": embedding_ids},
+                timeout_seconds=clustering_tables.VECTOR_READ_TIMEOUT_SECONDS,
             )
-
+            rows = result.as_dicts()
             if not rows:
                 logger.warning(
                     f"No embeddings found to mark as clustered for IDs: {embedding_ids[:5]}..."
                 )
                 return
 
-            # Process fetched embeddings and update metadata
-            vectors_to_update = []
-            metadata_list_to_update = []
-            ids_to_update = []
-            eval_ids_to_update = []
-
-            for row_id, eval_id, vector, keys, values in rows:
-                metadata = (
-                    dict(zip(keys, values, strict=False)) if keys and values else {}
-                )
-
-                # Update or add 'clustered' flag
-                metadata["clustered"] = "true"
-
-                vectors_to_update.append(vector)
-                metadata_list_to_update.append(metadata)
-                ids_to_update.append(row_id)
-                eval_ids_to_update.append(eval_id)
-
-            # Mark old entries as deleted
-            delete_query = f"""
-                ALTER TABLE {self.table_name}
-                UPDATE deleted = 1
-                WHERE
-                    id IN ({ids_str})
-                    AND eval_id = %(project_id)s
-                    AND deleted = 0
-            """
-
-            db.client.execute(delete_query, {"project_id": project_id})
-
-            # Re-insert with updated metadata
-            if vectors_to_update:
-                insert_query = f"""
-                    INSERT INTO {self.table_name}
-                    (id, eval_id, vector, metadata.key, metadata.value, deleted)
-                    VALUES
-                """
-
-                insert_data = []
-                for row_id, eval_id, vector, metadata in zip(
-                    ids_to_update,
-                    eval_ids_to_update,
-                    vectors_to_update,
-                    metadata_list_to_update,
-                    strict=False,
-                ):
-                    metadata_keys = list(metadata.keys())
-                    metadata_values = list(metadata.values())
-                    insert_data.append(
-                        (row_id, eval_id, vector, metadata_keys, metadata_values, 0)
-                    )
-
-                db.client.execute(insert_query, insert_data, types_check=True)
-
-                logger.info(
-                    f"Successfully marked {len(ids_to_update)} embeddings as clustered in ClickHouse"
-                )
+            marked = client.insert_rows(
+                self.table_name,
+                [
+                    {
+                        **row,
+                        "clustered": 1,
+                        "_version": clustering_tables.next_version(row["_version"]),
+                        "is_deleted": 0,
+                    }
+                    for row in rows
+                ],
+            )
+            logger.info(
+                f"Successfully marked {marked} embeddings as clustered in TrajectDB"
+            )
 
         except Exception as e:
             logger.exception(f"Error marking embeddings as clustered: {str(e)}")
             # Don't fail the clustering process if marking fails
-        finally:
-            db.close()

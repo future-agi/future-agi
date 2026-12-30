@@ -113,6 +113,7 @@ def no_background_work(*trace_ids, stream=None, summary=None):
         "tracer.queries.error_analysis.TraceErrorAnalysisDB.ingest_trace_error_embeddings",
         "agentic_eval.core.database.ch_vector.ClickHouseVectorDB.bulk_upsert_vectors",
         "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager.bulk_insert_vectors",
+        "tracer.queries.error_analysis.write_error_embeddings",
         "tracer.tasks.error_analysis.cluster_project_errors.delay",
         "tracer.tasks.error_analysis.cluster_project_errors.apply_async",
         "tracer.queries.error_clustering.ErrorClusteringDB.cluster_unclustered_errors",

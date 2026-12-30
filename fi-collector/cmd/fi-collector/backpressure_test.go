@@ -34,8 +34,12 @@ func TestObsoleteYAMLRowBudgetIsRejected(t *testing.T) {
 	}
 }
 
-func TestTrajectoryEnvIsRefusedWhileDormant(t *testing.T) {
+// A collector still configured for what was removed must not start as if it
+// were not: its rows would go nowhere, or its bill would change.
+func TestSettingsOfRemovedFeaturesAreRefused(t *testing.T) {
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range []struct{ key, value string }{
+		{"FI_CH_URL", "http://trajectdb:8123"},
 		{"FI_TRAJECTORY_DEDUP_MODE", "on"},
 		{"FI_TRAJECTORY_DEDUP_MODE", "canary"},
 		{"FI_TRAJECTORY_DEDUP_PROJECTS", "11111111-1111-1111-1111-111111111111"},
@@ -44,24 +48,35 @@ func TestTrajectoryEnvIsRefusedWhileDormant(t *testing.T) {
 	} {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
 			t.Setenv(tc.key, tc.value)
-			err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &rootConfig{})
-			// Standalone compaction is refused in every release (Validate),
-			// before the dormant check; every other setting by the dormant check.
-			want := "disabled in this release"
-			if tc.key == "FI_COMPACT_SPAN_ATTRS" {
-				want = "no longer supported"
-			}
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("expected refusal %q for %s=%s, got %v", want, tc.key, tc.value, err)
+			if err := applyEnvOverrides(discard, &rootConfig{}); err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("%s=%s: err = %v, want a refusal naming it", tc.key, tc.value, err)
 			}
 		})
 	}
-	t.Run("defaults start", func(t *testing.T) {
+	for _, block := range []string{"dedup_mode: canary", "bill_deduped_bytes: true"} {
+		t.Run(block, func(t *testing.T) {
+			var cfg rootConfig
+			if err := yaml.Unmarshal([]byte("trajectory:\n  "+block+"\n"), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := applyEnvOverrides(discard, &cfg); err == nil {
+				t.Fatal("the YAML setting was accepted")
+			}
+		})
+	}
+	t.Run("off or replaced", func(t *testing.T) {
+		t.Setenv("FI_CH_URL", "http://trajectdb:8123")
+		t.Setenv("FI_TRAJECTDB_URL", "http://trajectdb:4318")
 		t.Setenv("FI_TRAJECTORY_DEDUP_MODE", "off")
 		t.Setenv("FI_COMPACT_SPAN_ATTRS", "false")
 		t.Setenv("FI_BILL_DEDUPED_BYTES", "false")
-		if err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &rootConfig{}); err != nil && strings.Contains(err.Error(), "disabled in this release") {
-			t.Fatalf("explicit off values must be accepted: %v", err)
+		var cfg rootConfig
+		// The block older config files carry.
+		if err := yaml.Unmarshal([]byte("trajectory:\n  dedup_mode: off\n  canary_projects: []\n  seen_redis: \"on\"\n"), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyEnvOverrides(discard, &cfg); err != nil {
+			t.Fatalf("harmless leftovers were refused: %v", err)
 		}
 	})
 }

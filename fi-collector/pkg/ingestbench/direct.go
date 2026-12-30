@@ -9,7 +9,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 )
 
-// DirectProbeConfig configures direct ClickHouse read probes. They measure the
+// DirectProbeConfig configures direct TrajectDB read probes. They measure the
 // database alone, with fixed read-only queries shaped like the product's trace,
 // session and filter reads, separately from application API probes.
 type DirectProbeConfig struct {
@@ -68,7 +68,7 @@ type directProbe struct {
 }
 
 // Each probe is one query against the logical spans table; the parameters are
-// bound by ClickHouse, never interpolated. Results are aggregated server-side so
+// bound by TrajectDB, never interpolated. Results are aggregated server-side so
 // the response stays small; the payload columns are still read.
 var directProbes = []directProbe{
 	{"trace-by-id", "SELECT count() AS rows, sum(length(input) + length(output)) AS payload_bytes FROM %s WHERE project_id = {project:UUID} AND trace_id = {trace:String}", true},
@@ -84,13 +84,13 @@ type directAccum struct {
 }
 
 type directRunner struct {
-	ch    clickHouse
+	ch    trajectDB
 	start time.Time
 	mu    sync.Mutex
 	accum map[string]*directAccum // key phase/name
 }
 
-func newDirectRunner(ch clickHouse, start time.Time) *directRunner {
+func newDirectRunner(ch trajectDB, start time.Time) *directRunner {
 	return &directRunner{ch: ch, start: start, accum: map[string]*directAccum{}}
 }
 
@@ -98,7 +98,7 @@ func (d *directRunner) acc(phase string, p directProbe) *directAccum {
 	key := phase + "/" + p.name
 	a := d.accum[key]
 	if a == nil {
-		a = &directAccum{result: DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_clickhouse_sql", Query: fmt.Sprintf(p.query, d.ch.table())},
+		a = &directAccum{result: DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_trajectdb_sql", Query: fmt.Sprintf(p.query, d.ch.table())},
 			good: &histogram{}, bad: &histogram{}, censored: &histogram{lowerBound: true}, rows: &valueHistogram{}, payload: &valueHistogram{}}
 		d.accum[key] = a
 	}
@@ -196,7 +196,7 @@ func (d *directRunner) results() []DirectReadResult {
 		for _, p := range directProbes {
 			a := d.accum[phase+"/"+p.name]
 			if a == nil {
-				out = append(out, DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_clickhouse_sql", Status: "not-executed", Query: fmt.Sprintf(p.query, d.ch.table())})
+				out = append(out, DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_trajectdb_sql", Status: "not-executed", Query: fmt.Sprintf(p.query, d.ch.table())})
 				continue
 			}
 			r := a.result
@@ -231,11 +231,11 @@ func (d *directRunner) results() []DirectReadResult {
 
 // idleDirectReads reports the probes as not run, with the reason as status
 // ("not-configured" when disabled, "not-executed" for a dry run).
-func idleDirectReads(ch clickHouse, status string) []DirectReadResult {
+func idleDirectReads(ch trajectDB, status string) []DirectReadResult {
 	var out []DirectReadResult
 	for _, phase := range []string{"during-load", "after-settle"} {
 		for _, p := range directProbes {
-			out = append(out, DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_clickhouse_sql", Status: status, Query: fmt.Sprintf(p.query, ch.table())})
+			out = append(out, DirectReadResult{Name: p.name, Phase: phase, Kind: "direct_trajectdb_sql", Status: status, Query: fmt.Sprintf(p.query, ch.table())})
 		}
 	}
 	return out

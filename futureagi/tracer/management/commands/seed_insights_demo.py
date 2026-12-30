@@ -19,15 +19,14 @@ write over the first unless ``--reset`` is given. ``--reset`` deletes what an
 earlier run wrote (the Topics rows of the seeded projects, and the seed's own
 release markers, explanation, report and prompt) and writes it all again.
 
-A project whose every unit an earlier run wrote to ClickHouse is not written
-to again, as the span rollups would count both runs: ``--reset`` retires it
+A project whose every unit an earlier run wrote to TrajectDB is not written
+to again, as erasing that many spans first would hold up the server:
+``--reset`` retires it
 as deleting it in the app does and writes a new copy with a new id
 (``replace_project``), printed with the old one. Links to the retired copy,
 and anything people saved in it (views, monitors, their own Ask runs), go with
-it. Its ClickHouse rows are never removed: they stay for good, and each reset
-adds another run's worth. That costs storage and, as the ClickHouse trace
-dictionary (``trace_dict``) loads every trace, about 1.3 KB of server memory a
-trace: at full scale some 1.6 million traces, so about 2 GB for each reset.
+it. Its TrajectDB rows are never removed: they stay for good, and each reset
+adds another run's worth of storage, at full scale some 1.6 million traces.
 Reset sparingly on a shared server, or use a smaller ``--scale``. Any other
 seeded project keeps its row and id, and nothing else in the organization is
 touched.
@@ -40,10 +39,10 @@ holds exactly its own week until the next UTC midnight, so run it again with
 so each ``--end`` names its own sessions and traces.
 
 The data is synthetic. Once the Topics rows are committed, every unit the
-Topics rows count gets its ClickHouse rows (``_insights_demo_spans``): each
+Topics rows count gets its TrajectDB rows (``_insights_demo_spans``): each
 support-agent session of both weeks and each coding-agent trace, so
 Observe, the hub filters, Split by, Ask, New report and Build dataset read
-the population Topics counts, in statements sized for the server's memory. At
+the population Topics counts, in inserts of a few MiB. At
 about ten spans a session, the full scale writes some 3.5 million spans.
 ``--span-units N`` writes only this week's newest N support-agent sessions
 of every topic instead, and a quarter as many coding-agent traces, with the
@@ -54,8 +53,8 @@ and tokens. Completed Ask runs are then seeded over those sessions and
 traces: three on support-agent, one on coding-agent
 (``_insights_demo_ask``). voice-concierge gets no spans: its call list
 needs call logs and recordings a seed cannot make. ``--span-units 0``
-writes the Topics rows only, and tombstones the ClickHouse rows of an
-earlier ``--span-units`` run. Rerun with ``--reset`` after a ClickHouse
+writes the Topics rows only, and removes the TrajectDB rows of an
+earlier ``--span-units`` run. Rerun with ``--reset`` after a TrajectDB
 failure: every unit is written again, to new copies of the projects; with
 ``--span-units`` and the same ``--end`` only the spans that are not already
 there are.
@@ -147,7 +146,7 @@ WEEK = 7
 DEFAULT_BATCH = 5000
 MIN_BATCH = 100
 MAX_SCALE = 2.0
-# Support-agent sessions written to ClickHouse, the newest of each topic this
+# Support-agent sessions written to TrajectDB, the newest of each topic this
 # week; coding-agent gets a quarter as many traces. --every-unit writes every
 # unit instead.
 DEFAULT_SPAN_UNITS = 2000
@@ -3839,7 +3838,7 @@ def read_explanation_live(
 def relane_saved(project: Project) -> list[str]:
     """Reads the lanes of the seeded snapshots again once the spans are
     written, with the explainer's own re-read (``explanations.relane``): the
-    snapshots were built before ClickHouse had the spans, so the model, tool
+    snapshots were built before TrajectDB had the spans, so the model, tool
     and other span lanes read as not connected until then. A line for each
     snapshot; one whose re-read fails keeps what it said."""
     from tracer.services.why import explanations
@@ -4500,7 +4499,7 @@ def _create_project(
 def replace_project(spec: ProjectSpec, project: Project, workspace, user) -> Project:
     """Retires a seeded project as the app's own project delete does (a soft
     delete, so its name is free and no view lists it) and creates its next
-    copy. The retired copy's ClickHouse rows stay where they are."""
+    copy. The retired copy's TrajectDB rows stay where they are."""
     from tracer.services.project_deletion import soft_delete_projects
 
     soft_delete_projects(
@@ -4619,7 +4618,7 @@ def _delete_project_rows(model, project_pk, batch: int) -> int:
 def reset(projects: list[Project], batch: int) -> int:
     """Deletes what an earlier run wrote: every Topics row of the seeded
     projects and the seed's own markers, explanation, report, prompt and Ask
-    runs. Returns how many rows went. No ClickHouse row is removed here or
+    runs. Returns how many rows went. No TrajectDB row is removed here or
     later: see ``replace_project`` and ``_insights_demo_spans``."""
     removed = 0
     # An Ask run's answers name their task by id only (no foreign key in the
@@ -4797,9 +4796,9 @@ class Command(BaseCommand):
         "Seed a live Topics demo (support-agent, coding-agent and "
         "voice-concierge) into one organization and workspace. Writes "
         "customer-visible data: run it only where that is approved. The "
-        "ClickHouse rows of earlier runs are never removed: each --reset of a "
+        "TrajectDB rows of earlier runs are never removed: each --reset of a "
         "full run leaves them there under a retired project, where they keep "
-        "costing storage and trace_dict memory."
+        "costing storage."
     )
 
     def add_arguments(self, parser):
@@ -4821,11 +4820,9 @@ class Command(BaseCommand):
             help=(
                 "Replace what an earlier run wrote. Its Topics rows are deleted "
                 "and written again. A project whose every unit was written to "
-                "ClickHouse is retired (soft-deleted, with anything saved in it) "
+                "TrajectDB is retired (soft-deleted, with anything saved in it) "
                 "and seeded again under a new id, so links to it change. Its "
-                "ClickHouse rows stay for good and keep costing storage and "
-                "trace_dict memory: about 1.3 KB a trace, so some 2 GB for each "
-                "reset at full scale."
+                "TrajectDB rows stay for good and keep costing storage."
             ),
         )
         parser.add_argument(
@@ -4845,7 +4842,7 @@ class Command(BaseCommand):
             default=None,
             help=(
                 "Instead of every unit, write only this many support-agent "
-                "sessions to ClickHouse, the newest of each topic this week; "
+                "sessions to TrajectDB, the newest of each topic this week; "
                 "coding-agent gets a quarter as many traces. The units the "
                 "root causes, the report and each topic's example cards show "
                 "come on top. 0 writes none (at most "
@@ -4858,7 +4855,7 @@ class Command(BaseCommand):
             dest="every_unit",
             action="store_true",
             help=(
-                "Write every unit Topics counts to ClickHouse (each "
+                "Write every unit Topics counts to TrajectDB (each "
                 "support-agent session and coding-agent trace of both weeks), "
                 "so every view reads the same population. The default unless "
                 "--span-units is given. About ten spans a session."
@@ -4888,7 +4885,7 @@ class Command(BaseCommand):
         batch = int(options.get("batch_size") or DEFAULT_BATCH)
         if batch < MIN_BATCH:
             raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
-        # Every unit's ClickHouse rows, kept with the Topics rows and written
+        # Every unit's TrajectDB rows, kept with the Topics rows and written
         # after the commit (``_insights_demo_spans.Every``), unless a number
         # of the newest units is asked for instead: then Topics counts more
         # units than Observe, the filters and Ask read.
@@ -4953,7 +4950,7 @@ class Command(BaseCommand):
                 explained.append(steady)
             run = seed_report(support)
             compared = seed_compare(support, run, prompt)
-            # Committed with the Topics rows, before ClickHouse is written: a
+            # Committed with the Topics rows, before TrajectDB is written: a
             # later --reset then finds whatever this run leaves there.
             demo_spans.note_run(seeds)
 
@@ -4962,8 +4959,8 @@ class Command(BaseCommand):
         for old, new in replaced:
             self.stdout.write(
                 f"{new.name}: seeded again as project {new.id}. The copy before "
-                f"it, {old.id}, is retired; its ClickHouse rows stay and keep "
-                "costing storage and trace_dict memory."
+                f"it, {old.id}, is retired; its TrajectDB rows stay and keep "
+                "costing storage."
             )
         for seed in seeds:
             counts = seed.counts
@@ -4990,13 +4987,13 @@ class Command(BaseCommand):
             f'Compare report: "{compared.config.question}" over '
             f"{compared.sample_size:,} units, {findings} findings."
         )
-        # The Topics rows are committed. ClickHouse comes after, so a refusal
+        # The Topics rows are committed. TrajectDB comes after, so a refusal
         # there leaves them in place. A project kept from an earlier
         # --span-units run gets only the spans that are missing, and one that
-        # gets no spans this run has that run's rows tombstoned.
+        # gets no spans this run has that run's rows removed.
         plans = demo_spans.plans(seeds, prompt)
         if not plans:
-            self.stdout.write("ClickHouse: nothing written (--span-units 0).")
+            self.stdout.write("TrajectDB: nothing written (--span-units 0).")
             self._stories(seeds)
             return
         if every:
@@ -5007,7 +5004,7 @@ class Command(BaseCommand):
             self.stdout.write(done.summary())
         if not every and not span_units:
             self.stdout.write(
-                "ClickHouse: nothing written (--span-units 0); the rows of an "
+                "TrajectDB: nothing written (--span-units 0); the rows of an "
                 "earlier run were taken out."
             )
             self._stories(seeds)

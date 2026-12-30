@@ -1,0 +1,66 @@
+# One TrajectDB server per development slot.  The private volume prevents
+# global custom-table names from colliding across worktrees.
+name: ${SLOT_PROJECT:?SLOT_PROJECT is required}
+
+services:
+  trajectdb:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    container_name: ${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}
+    command: ["trajectdb", "serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    ports:
+      - "127.0.0.1:${SLOT_TRAJECTDB_PORT:?SLOT_TRAJECTDB_PORT is required}:4318"
+    volumes:
+      - slot-trajectdb-data:/data
+    networks: [slots]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4318/readyz >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+  trajectdb-schema-init:
+    image: python:3.12-slim
+    profiles: [schema-init]
+    working_dir: /app
+    entrypoint: ["python", "futureagi/tracer/services/trajectdb/apply_schema.py"]
+    command: ["--url", "http://trajectdb:4318"]
+    environment:
+      TRAJECTDB_URL: http://trajectdb:4318
+      TRAJECTDB_DATABASE: default
+    volumes:
+      - ${SLOT_WORKTREE:?SLOT_WORKTREE is required}:/app:ro
+    networks: [slots]
+    depends_on:
+      trajectdb: {condition: service_healthy}
+    restart: "no"
+
+  trajectdb-pg-mirror:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    profiles: [pg-mirror]
+    container_name: ${SLOT_TRAJECTDB_PG_MIRROR_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb-pg-mirror}
+    command: ["trajectdb", "pg-mirror", "--bind", "0.0.0.0:8082", "--compat-columns", "peerdb", "--target-prefix", "pg_"]
+    environment:
+      PG_DSN: ${SLOT_PG_DSN:-postgres://${SLOTS_PG_USER:-futureagi}:${SLOTS_PG_PASSWORD:-futureagi}@${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}:5432/${SLOT_PG_DB:?SLOT_PG_DB is required}}
+      TRAJECTDB_URL: http://trajectdb:4318
+    ports:
+      - "127.0.0.1:${SLOT_TRAJECTDB_PG_MIRROR_PORT:-${SLOT_PORT_BASE:?SLOT_PORT_BASE is required}}:8082"
+    networks: [slots]
+    depends_on:
+      trajectdb: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/readyz >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+networks:
+  slots:
+    name: ${SLOTS_NETWORK:-futureagi-slots}
+    external: true
+
+volumes:
+  slot-trajectdb-data:
+    name: ${SLOT_TRAJECTDB_VOLUME:-futureagi-slot-${SLOT_ID:-00}-trajectdb-data}

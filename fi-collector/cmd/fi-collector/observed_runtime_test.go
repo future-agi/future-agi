@@ -69,34 +69,29 @@ func TestShippedObservedConfigParsesAndPreservesEnablement(t *testing.T) {
 		len(cfg.Observed.Kafka.Brokers) != 1 || cfg.Observed.Kafka.Brokers[0] != "property-catalog-kafka:9092" ||
 		cfg.Observed.Spool.Directory != "/var/lib/fi-collector/observed-catalog" ||
 		cfg.Observed.Spool.MaxFiles != 10000 || cfg.Observed.Spool.MaxBytes != 512<<20 ||
-		cfg.Observed.ReplayInterval != time.Second || cfg.Writer.AsyncInsert {
+		cfg.Observed.ReplayInterval != time.Second {
 		t.Fatal("root Compose enablement changed the observed/source defaults")
 	}
 	// Standalone (docker-compose.yml) and Helm: no Kafka, the collector
-	// writes the index with the bootstrap-created writer.
+	// writes the index itself, here with a key of its own.
 	t.Setenv("FI_OBSERVED_CATALOG_MODE", "direct")
 	t.Setenv("FI_OBSERVED_CATALOG_KAFKA_BROKERS", "")
-	t.Setenv("FI_OBSERVED_CATALOG_CH_URL", "http://clickhouse:8123")
-	t.Setenv("FI_OBSERVED_CATALOG_CH_DATABASE", "property_catalog")
-	t.Setenv("FI_OBSERVED_CATALOG_CH_USERNAME", "observed_catalog_writer")
-	t.Setenv("FI_OBSERVED_CATALOG_CH_PASSWORD", "writer-secret")
+	t.Setenv("FI_TRAJECTDB_URL", "http://trajectdb:4318")
+	t.Setenv("FI_TRAJECTDB_API_KEY", "collector-secret")
+	t.Setenv("FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY", "writer-secret")
 	t.Setenv("FI_OBSERVED_CATALOG_SPOOL_DIR", "/data/collector/observed-catalog")
 	cfg = loadConfig(log, path)
 	if err := applyEnvOverrides(log, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Observed.Mode != "direct" || cfg.Observed.ClickHouse.URL != "http://clickhouse:8123" ||
-		cfg.Observed.ClickHouse.Database != "property_catalog" || cfg.Observed.ClickHouse.Username != "observed_catalog_writer" ||
-		cfg.Observed.ClickHouse.Password != "writer-secret" || cfg.Observed.Spool.Directory != "/data/collector/observed-catalog" ||
+	if cfg.Observed.Mode != "direct" || cfg.Observed.TrajectDB.URL != "http://trajectdb:4318" ||
+		cfg.Observed.TrajectDB.Database != "default" || cfg.Observed.TrajectDB.APIKey != "writer-secret" ||
+		cfg.Observed.Spool.Directory != "/data/collector/observed-catalog" ||
 		cfg.Observed.ReplayInterval != time.Second || cfg.Observed.Limits != observedcatalog.DefaultLimits() {
 		t.Fatalf("direct enablement: %+v", cfg.Observed)
 	}
-	if _, err := observedcatalog.NewClickHouseSink(cfg.Observed.ClickHouse); err != nil {
+	if _, err := observedcatalog.NewTrajectDBSink(cfg.Observed.TrajectDB); err != nil {
 		t.Fatal(err)
-	}
-	cfg.Writer.AsyncInsert = true
-	if err := applyEnvOverrides(log, &cfg); err == nil {
-		t.Fatal("direct mode accepted unconfirmed async inserts")
 	}
 }
 
@@ -119,11 +114,6 @@ func TestObservedConfigurationIsSeparateAndUsesSharedLimits(t *testing.T) {
 	t.Setenv("FI_CATALOG_MODE", "kafka")
 	if err := applyEnvOverrides(slog.Default(), &rootConfig{}); err == nil {
 		t.Fatal("legacy mode accepted")
-	}
-	t.Setenv("FI_CATALOG_MODE", "disabled")
-	cfg.Writer.AsyncInsert = true
-	if err := applyEnvOverrides(slog.Default(), &cfg); err == nil {
-		t.Fatal("unconfirmed async insert mode accepted")
 	}
 }
 

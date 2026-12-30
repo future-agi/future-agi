@@ -27,6 +27,16 @@ export const warningText = (t) =>
     ? t.palette.warning.light
     : t.palette.warning.darker;
 
+// Production disables ripples; keep a focused tab distinct from the selected
+// one.
+export const TAB_FOCUS_SX = {
+  "&.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: "text.primary",
+    outlineOffset: "-3px",
+  },
+};
+
 export const META_TEXT_SX = {
   typography: "s3",
   color: "text.subtitle",

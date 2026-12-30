@@ -20,13 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Sum
 
-from tracer.models.derived_metric import (
-    MetricAttemptBatch,
-    MetricCompactionRange,
-    MetricProjectRefresh,
-    MetricRefreshAttempt,
-    MetricStateConflict,
-)
+from tracer.models.derived_metric import MetricAttemptBatch, MetricProjectRefresh
 
 TOO_LARGE = "too_large"
 # Provisional, from in-repo costs: one legacy retention rewrite (about 330 us a
@@ -53,42 +47,17 @@ def max_checkpoint_rows():
 def head_rows(head):
     """Rows the head's allowlist stores, across every metric table.
 
-    From PG receipts only; no ClickHouse read. A key rewritten by a delta
-    counts once per copy the head reads, which is what a rewrite costs. Range
-    output totals survive private-bound cleanup in the manifest envelope.
-    Older envelopes can use still-present ranges, but missing proof is never
-    a zero count: rebuild such a checkpoint before admitting fresh work.
+    From the batch receipts in Postgres only; the metric tables are not read. A
+    key rewritten by a delta counts once per copy the head reads, which is what
+    a rewrite costs.
     """
     if head is None:
         return 0
     attempts = {str(attempt) for _, attempt in head.allowed_attempts()}
-    batches = MetricAttemptBatch.objects.filter(attempt_id__in=attempts).aggregate(
+    rows = MetricAttemptBatch.objects.filter(attempt_id__in=attempts).aggregate(
         rows=Sum("row_count")
     )["rows"]
-    counted = {}
-    for receipt in (getattr(head, "visibility_receipts", None) or {}).get("ranges", []):
-        attempt, rows = receipt.get("attempt"), receipt.get("row_count")
-        if attempt not in attempts or rows is None:
-            continue
-        if type(rows) is not int or rows < 0 or attempt in counted:
-            raise MetricStateConflict("invalid checkpoint row-count receipt")
-        counted[attempt] = rows
-    remaining = attempts - counted.keys()
-    # Compatibility with checkpoints published before totals were retained.
-    # Do not count both the durable total and its still-present private ranges.
-    for row in (
-        MetricCompactionRange.objects.filter(attempt_id__in=remaining)
-        .values("attempt_id")
-        .annotate(rows=Sum("row_count"))
-    ):
-        counted[str(row["attempt_id"])] = row["rows"]
-    if MetricRefreshAttempt.objects.filter(
-        id__in=attempts - counted.keys(), source_ceilings__range_compaction=True
-    ).exists():
-        raise MetricStateConflict(
-            "checkpoint row-count receipt unavailable; rebuild checkpoint before fresh work"
-        )
-    return (batches or 0) + sum(counted.values())
+    return rows or 0
 
 
 def pause_if_too_large(project_id, rows, *, now):
@@ -101,7 +70,7 @@ def pause_if_too_large(project_id, rows, *, now):
     return True
 
 
-def pause_at_enrollment(lease, analytics, *, retention_days):
+def pause_at_enrollment(lease, store, *, retention_days):
     """Before a project's first publication: pause it if it is already too large.
 
     Spans in the history window bound its rows from below (every span keeps a
@@ -116,7 +85,7 @@ def pause_at_enrollment(lease, analytics, *, retention_days):
     if MetricProjectRefresh.for_project(lease.project_id).head_manifest_id is not None:
         return False
     spans = history_window_spans(
-        analytics,
+        store,
         lease.project_id,
         now=lease.clock(),
         retention_days=retention_days,

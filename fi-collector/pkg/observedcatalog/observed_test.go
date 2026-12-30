@@ -5,17 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
@@ -349,50 +346,6 @@ func TestConsumerSlowSuccessfulSinkGetsIndependentCommitBudget(t *testing.T) {
 	}
 }
 
-func TestClickHouseKeysThenValuesAndAmbiguousFailure(t *testing.T) {
-	var queries []string
-	failValues := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if strings.HasPrefix(q.Get("query"), "SELECT ") {
-			fmt.Fprintln(w, `{"engine":"ReplicatedAggregatingMergeTree","replicas":3}`)
-			return
-		}
-		queries = append(queries, q.Get("query"))
-		if q.Get("async_insert") != "0" || q.Get("wait_end_of_query") != "1" || q.Get("insert_quorum") != "auto" {
-			t.Error("unsafe acknowledgement settings")
-		}
-		quorumMillis, err := strconv.Atoi(q.Get("insert_quorum_timeout"))
-		if err != nil || quorumMillis <= 0 || quorumMillis >= 1000 {
-			t.Error("quorum timeout not inside client deadline")
-		}
-		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), "catalog_epoch") {
-			t.Error("legacy columns")
-		}
-		if strings.Contains(q.Get("query"), ValueTable) && failValues {
-			w.WriteHeader(200)
-			w.Write([]byte("Code: 1. late insert failure"))
-		}
-	}))
-	defer server.Close()
-	sink, err := NewClickHouseSink(ClickHouseConfig{URL: server.URL, Database: "catalog", Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := testBatch(t)
-	if err = sink.Insert(context.Background(), b); err == nil {
-		t.Fatal("late exception acknowledged")
-	}
-	failValues = false
-	if err = sink.Insert(context.Background(), b); err != nil {
-		t.Fatal(err)
-	}
-	if len(queries) != 4 || !strings.Contains(queries[0], KeyTable) || !strings.Contains(queries[1], ValueTable) {
-		t.Fatal(queries)
-	}
-}
-
 func TestCustomKafkaNamesAndConfigurationValidation(t *testing.T) {
 	c, err := (KafkaConfig{Brokers: []string{"localhost:9092"}, Topic: "tenant-custom-observed", Group: "custom-group"}).normalized()
 	if err != nil || c.Topic != "tenant-custom-observed" || c.Group != "custom-group" {
@@ -406,7 +359,7 @@ func TestCustomKafkaNamesAndConfigurationValidation(t *testing.T) {
 	getenv := func(key string) string {
 		return map[string]string{"FI_OBSERVED_CATALOG_MODE": "kafka", "FI_OBSERVED_CATALOG_KAFKA_BROKERS": "localhost:9092", "FI_OBSERVED_CATALOG_KAFKA_TOPIC": "mine", "FI_OBSERVED_CATALOG_KAFKA_GROUP": "my-group"}[key]
 	}
-	r, err := RuntimeFromEnv(RuntimeConfig{}, getenv)
+	r, err := RuntimeFromEnv(RuntimeConfig{}, tdbwriter.Config{}, getenv)
 	if err != nil || r.Kafka.Topic != "mine" {
 		t.Fatal(err)
 	}
@@ -422,7 +375,7 @@ func TestSharedEnvironmentLimitsAndScopeEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := RuntimeFromEnv(RuntimeConfig{}, getenv)
+	runtime, err := RuntimeFromEnv(RuntimeConfig{}, tdbwriter.Config{}, getenv)
 	if err != nil || runtime.Limits != limits || limits != (Limits{256, 512}) {
 		t.Fatal("runtime and backfill limits differ", err)
 	}

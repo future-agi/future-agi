@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings import embedding_manager as em
 from agentic_eval.core.embeddings.embedding_manager import (
     GROUND_TRUTH_TABLE_NAME,
@@ -32,7 +32,7 @@ _DIM = 384
 
 @pytest.fixture
 def gt_table(monkeypatch):
-    # ``ClickHouseVectorDB`` reads CH connection from raw env vars (not
+    # ``TrajectDBVectorDB`` reads CH connection from raw env vars (not
     # Django settings), so point them at the port the root conftest guard
     # resolves: never a default, never a forwarded port, and the opted-in
     # sidecar port only after the server proves it is the test sidecar.
@@ -49,7 +49,7 @@ def gt_table(monkeypatch):
     monkeypatch.setenv("CH_DATABASE", database)
 
     try:
-        db = ClickHouseVectorDB()
+        db = TrajectDBVectorDB()
         db.client.execute("SELECT 1")
     except Exception as exc:
         pytest.skip(f"test ClickHouse not reachable: {exc}")
@@ -89,7 +89,7 @@ def stub_text_model(monkeypatch):
 
 
 def _insert_gt_vector(
-    db: ClickHouseVectorDB,
+    db: TrajectDBVectorDB,
     *,
     eval_id: str,
     organization_id: str,

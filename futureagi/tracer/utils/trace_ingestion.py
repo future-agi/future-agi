@@ -27,17 +27,23 @@ from tfc.temporal import temporal_activity
 from tfc.utils.payload_storage import payload_storage
 from tracer.models.observation_span import ObservationSpan, Trace
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.curated_writer import (
+from tracer.services.trace_investigation import record_trace_notifications
+from tracer.services.trajectdb.deterministic_id import (
+    deterministic_end_user_id,
+    deterministic_trace_session_id,
+)
+from tracer.services.trajectdb.writers.dimensions import (
     CuratedEndUser,
     CuratedSession,
     end_user_carries_hash,
     end_user_carries_metadata,
+    store_dimensions_on_commit,
 )
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_end_user_id,
-    deterministic_trace_session_id,
+from tracer.services.trajectdb.writers.spans import (
+    store_spans_on_commit,
+    stored_spans,
 )
-from tracer.services.trace_investigation import record_trace_notifications
+from tracer.services.trajectdb.writers.traces import store_traces_on_commit
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
     admitted_otel_spans,
@@ -708,8 +714,8 @@ def _resolve_session_ids(
 
     Returns ``({(session_name, project_id): trace_session_id}, [CuratedSession])``:
     the id map drives the ``trace.session_id`` column stamp (``db_constraint=False``
-    so no PG row is needed), and the ``CuratedSession`` list is the CH
-    ``trace_sessions`` dual-write payload (keyed by the same deterministic id).
+    so no PG row is needed), and the ``CuratedSession`` list is what goes to
+    ``curated_trace_sessions`` (keyed by the same deterministic id).
     """
     session_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedSession] = []
@@ -746,7 +752,7 @@ def _resolve_end_user_ids(
     ``user_id_type``, which stays the normalized value / None). Returns
     ``({key: end_user_id}, [CuratedEndUser])``: the id map drives the span's
     ``end_user_id`` column stamp (``db_constraint=False``), the ``CuratedEndUser``
-    list is the CH ``end_users`` dual-write payload (keyed by the same id).
+    list is what goes to ``curated_end_users`` (keyed by the same id).
 
     ``user_id_type`` MUST be the SAME normalized value fed to
     ``deterministic_end_user_id`` (§11.1a: None → '' sentinel) so the curated row's
@@ -966,8 +972,8 @@ def _link_end_user(
 
     P3b flip: no PG ``EndUser`` object — ``all_end_user_ids`` maps the lookup key
     to the deterministic id (``_resolve_end_user_ids``). The column is
-    ``db_constraint=False``, so the bare id needs no PG row; it carries to the CH
-    span via the ``s.end_user_id`` materialization.
+    ``db_constraint=False``, so the bare id needs no PG row; the TrajectDB span
+    carries it.
     """
     if not (parsed_data.get("end_user") and parsed_data["end_user"].get("user_id")):
         return
@@ -1815,17 +1821,17 @@ def bulk_create_observation_span_task(
                     return
 
             # 2. Fetch or create all related objects in bulk. Traces still get a PG
-            # row (trace_writer re-reads it). EndUser / TraceSession do NOT — the
-            # P3b flip computes their DETERMINISTIC ids (no PG create) and the
-            # curated rows go to CH only.
+            # row (writers.traces reads it back). EndUser / TraceSession do NOT —
+            # their DETERMINISTIC ids are computed (no PG create) and the curated
+            # rows go to TrajectDB only.
             all_traces = _fetch_or_create_traces(parsed_data_list)
             parsed_data_list = _eligible_trace_spans(parsed_data_list, all_traces)
             if settings.ID_TOKEN_SECRET:
                 parsed_data_list = admitted_otel_spans(parsed_data_list)
 
             # Resolve deterministic end-user / session ids (id map drives the
-            # column stamp; the CuratedEndUser/CuratedSession lists are the CH
-            # dual-write payload).
+            # column stamp; the CuratedEndUser/CuratedSession lists are the rows
+            # to store).
             all_end_user_ids, ch_end_users = _resolve_end_user_ids(
                 parsed_data_list, organization_id
             )
@@ -1880,66 +1886,31 @@ def bulk_create_observation_span_task(
 
             # The traces this batch wrote a span to. A trace another project
             # owns, or a deleted one, had its spans skipped above and is left
-            # out of the mirror and the usage count.
+            # out of the TrajectDB write and the usage count.
             written_trace_ids = {
                 str(span.trace_id) for span in observation_spans_to_create
             }
 
-            # CH25: mirror this batch's traces into the CH `traces` table — the
-            # app-level replacement for the removed PeerDB CDC path that fed
-            # trace_dict (the source of every span's trace_name). One upsert
-            # batch per ingest batch (not per span); post-commit + best-effort
-            # so a CH hiccup never breaks PG ingestion.
-            if written_trace_ids:
-                from tracer.services.clickhouse.v2.trace_writer import (
-                    mirror_traces_to_clickhouse,
-                )
-
-                _ch_trace_ids = sorted(written_trace_ids)
-                transaction.on_commit(
-                    lambda ids=_ch_trace_ids: mirror_traces_to_clickhouse(ids)
-                )
-
-            # CH25: mirror the spans this batch inserted into CH `spans`, the
-            # app-level replacement for the removed PG span CDC chain. Rows are
-            # read back from PG, so the mirror carries what was stored: a row the
-            # insert refused is absent, and a resent id the insert skipped keeps
-            # its stored created_at, not this batch's stamp, so it is not sent
-            # again. An id sent twice in the batch is stored once, under one of
-            # its stamps. One insert per batch; post-commit + best-effort. A
-            # read-back that failed sends nothing (stored_span_rows logged it).
-            from tracer.services.clickhouse.v2 import span_writer
-
-            if observation_spans_to_create and span_writer.span_dual_write_enabled():
-                _stamps: dict[str, set] = {}
-                for created in observation_spans_to_create:
-                    _stamps.setdefault(str(created.pk), set()).add(created.created_at)
-                _ch_span_rows = [
-                    row
-                    for row in span_writer.stored_span_rows(_stamps) or ()
-                    if row["created_at"] in _stamps.get(str(row["id"]), ())
-                ]
-                if _ch_span_rows:
-                    transaction.on_commit(
-                        lambda: span_writer.mirror_spans_to_clickhouse(_ch_span_rows)
-                    )
-
-            # CH25 (P3b flip): mirror this batch's curated EndUser / TraceSession
-            # rows into CH `end_users` / `trace_sessions`, keyed by the DETERMINISTIC
-            # ids stamped above. The PG get_or_create is GONE — `ch_end_users` /
-            # `ch_sessions` are one-per-identity CuratedEndUser/CuratedSession lists
-            # (the curated fields off the span), so this is one batched insert each;
-            # post-commit + best-effort so a CH hiccup never breaks or slows ingestion.
-            if ch_end_users or ch_sessions:
-                from tracer.services.clickhouse.v2.curated_writer import (
-                    mirror_curated_dimensions_to_clickhouse,
-                )
-
-                transaction.on_commit(
-                    lambda eus=ch_end_users, ss=ch_sessions: (
-                        mirror_curated_dimensions_to_clickhouse(eus, ss)
-                    )
-                )
+            # What this batch stored goes to TrajectDB once it commits: the spans,
+            # then their traces' own fields, then the end users and sessions
+            # (one per identity). A write that fails is queued and retried
+            # (tracer.services.trajectdb.writers).
+            #
+            # The spans are read back, so what is sent is what was stored: a row
+            # the insert refused is absent, and a resent id the insert skipped
+            # keeps its stored created_at, not this batch's stamp, so it is not
+            # sent again. An id sent twice in the batch is stored once, under one
+            # of its stamps.
+            stamps: dict[str, set] = {}
+            for created in observation_spans_to_create:
+                stamps.setdefault(str(created.pk), set()).add(created.created_at)
+            store_spans_on_commit(
+                span
+                for span in stored_spans(stamps)
+                if span["created_at"] in stamps.get(str(span["id"]), ())
+            )
+            store_traces_on_commit(sorted(written_trace_ids))
+            store_dimensions_on_commit(ch_end_users, ch_sessions)
 
             # 5. Admit PG-ingested roots without starting the retired scanner.
             _record_inline_omega_roots(observation_spans_to_create, organization_id)

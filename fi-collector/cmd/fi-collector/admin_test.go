@@ -38,7 +38,7 @@ func TestConfiguredAdminListener(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestConfiguredAdminListener$")
 			cmd.Env = []string{
 				"TEST_COLLECTOR_ADMIN_CONFIG=" + path,
-				"FI_CH_URL=http://127.0.0.1:1", "FI_PG_WRITE=postgres://test@127.0.0.1:1/test",
+				"FI_TRAJECTDB_URL=http://127.0.0.1:1", "FI_PG_WRITE=postgres://test@127.0.0.1:1/test",
 				"FI_GRPC_ADDR=127.0.0.1:0", "FI_HTTP_ADDR=127.0.0.1:0", "FI_PRICING_CATALOGUE_URL=",
 				"FI_DEAD_LETTER_FILE=" + filepath.Join(dir, "dead-letter.jsonl"),
 			}

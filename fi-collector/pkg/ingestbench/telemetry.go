@@ -120,7 +120,7 @@ func (p progressSnapshot) event(kind string, scheduled *int64) telemetryEvent {
 	return telemetryEvent{Kind: kind, Counters: &p.counters, InFlightSpans: &p.inFlightSpans, InFlightRequests: &p.inFlightRequests, ScheduledSpans: scheduled, SentinelsSeen: &p.seen}
 }
 
-func startTelemetry(ctx context.Context, c Config, ch clickHouse, s *runState, sink *telemetrySink) (func(), func() error) {
+func startTelemetry(ctx context.Context, c Config, ch trajectDB, s *runState, sink *telemetrySink) (func(), func() error) {
 	if sink == nil || sink.w == nil {
 		return func() {}, func() error { return nil }
 	}

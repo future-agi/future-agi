@@ -177,10 +177,9 @@ func TestCallerReservedMetadataIsDroppedFromBothChannels(t *testing.T) {
 // audited. (API key metadata also holds org_id and access_groups, which are
 // reserved in request metadata anyway.)
 var rf14NotRequestMetadata = map[[3]string]string{
-	{"internal/server/handlers.go", "apiKey", "log_content"}:   "the API key's log_content setting, copied into key_log_content",
-	{"internal/server/hook_privacy.go", "key", "log_content"}:  "the API key's log_content setting",
-	{"cmd/agentcc/wiring_mcp_meter.go", "key", "log_content"}:  "the API key's log_content setting, read for the MCP tool-call record",
-	{"internal/cache/semantic_pinecone.go", "hit", "response"}: "a Pinecone match's stored response",
+	{"internal/server/handlers.go", "apiKey", "log_content"}:  "the API key's log_content setting, copied into key_log_content",
+	{"internal/server/hook_privacy.go", "key", "log_content"}: "the API key's log_content setting",
+	{"cmd/agentcc/wiring_mcp_meter.go", "key", "log_content"}: "the API key's log_content setting, read for the MCP tool-call record",
 	// The delegated principal is an ephemeral API key verified from the fe1
 	// envelope; peekDelegatedKey copies its metadata into key_* request names.
 	{"internal/server/delegated.go", "key", "user_id"}:                "the delegated principal key's user_id, copied into key_user_id",

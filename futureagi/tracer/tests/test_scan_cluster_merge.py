@@ -7,7 +7,7 @@ issue briefs replayed through the real assignment loop: 7 groups were split acro
 call log chain 12 times in redundant retries" and "Retried identical chain execution
 11 times producing empty outputs" shown to users as separate entries.
 
-These pin the behaviour that fixes it. ClickHouse is mocked so the tests assert on
+These pin the behaviour that fixes it. TrajectDB is mocked so the tests assert on
 the reconciliation (which is where the data-loss risk lives) rather than on vector
 search: what must hold is that issues and junction rows survive the move, counts add
 up, the unique-per-(cluster, trace) junction constraint is never violated, and the
@@ -46,15 +46,15 @@ def _cluster(
     )
 
 
-def _ch(rows):
-    """Mock ClickHouseVectorDB returning ``rows`` from the centroid SELECT.
+def _tdb(rows):
+    """Mock TrajectDB client returning ``rows`` from the centroid SELECT.
 
     Rows are ``(cluster_id, centroid, member_count, family)`` — ``family`` is the
     issue category, which the merge refuses to cross.
     """
-    db = MagicMock()
-    db.return_value.execute_read.return_value = rows
-    return db
+    client = MagicMock()
+    client.return_value.query.return_value.rows = rows
+    return client
 
 
 CAT = "Tool-related"
@@ -71,7 +71,7 @@ class TestMergeDuplicateClusters:
         small = _cluster(pid, "C2", members=2, traces=[])
         rows = [("C1", NEAR_A, 9, CAT), ("C2", NEAR_B, 2, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
@@ -96,7 +96,7 @@ class TestMergeDuplicateClusters:
         _cluster(pid, "C2", members=5, traces=[])
         rows = [("C1", NEAR_A, 5, CAT), ("C2", FAR, 5, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -113,7 +113,7 @@ class TestMergeDuplicateClusters:
         _cluster(pid, "C1", members=5, traces=[])
         rows = [("C1", NEAR_A, 5, CAT), ("GHOST", NEAR_B, 4, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -139,7 +139,7 @@ class TestMergeDuplicateClusters:
                 _cluster(pid, cid, members=size, traces=[])
                 rows.append((cid, vec, size, CAT))
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -154,7 +154,7 @@ class TestMergeDuplicateClusters:
         _cluster(pid, "C1", members=3, traces=[])
         rows = [("C1", NEAR_A, 3, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -184,7 +184,7 @@ class TestMergeNeverBecomesReclustering:
             ("C2", NEAR_B, 2, "Incorrect Memory Usage"),
         ]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -206,7 +206,7 @@ class TestMergeNeverBecomesReclustering:
             ("Y", [0.65, 0.0, 0.7599342], 3, CAT),  # 0.35 from H, 0.545 from X
         ]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -236,7 +236,7 @@ class TestJunctionReconciliation:
 
         rows = [("C1", NEAR_A, 4, CAT), ("C2", NEAR_B, 2, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),
@@ -266,7 +266,7 @@ class TestTriageIsNeverTrampled:
     def _run(self, pid):
         rows = [("C1", NEAR_A, 9, CAT), ("C2", NEAR_B, 2, CAT)]
         with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", _ch(rows)),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client", _tdb(rows)),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
             patch("tracer.queries.scan_clustering._absorb_centroid"),
             patch("tracer.queries.scan_clustering.delete_centroid"),

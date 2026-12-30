@@ -40,10 +40,7 @@ Deployments (worker.allQueues.excludeDedicatedQueues). */ -}}
         "TEMPORAL_ALL_QUEUES" "false"
         "TEMPORAL_TASK_QUEUE" "exact_aggregation"
         "TEMPORAL_MAX_CONCURRENT_ACTIVITIES" "1"
-        "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS" "1"
-        "CH25_DROP_LEGACY_CDC_CHAIN" "false"
-        "CH25_TRACE_DUAL_WRITE" "false"
-        "CH_DUAL_WRITE" "false")) -}}
+        "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS" "1")) -}}
 {{- end -}}
 {{- /* Interactive SQL never shares the hour-long exact-refresh activity slot. */ -}}
 {{- $workers = append $workers (dict
@@ -56,10 +53,7 @@ Deployments (worker.allQueues.excludeDedicatedQueues). */ -}}
         "TEMPORAL_ALL_QUEUES" "false"
         "TEMPORAL_TASK_QUEUE" "sql_workbench"
         "TEMPORAL_MAX_CONCURRENT_ACTIVITIES" "2"
-        "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS" "2"
-        "CH25_DROP_LEGACY_CDC_CHAIN" "false"
-        "CH25_TRACE_DUAL_WRITE" "false"
-        "CH_DUAL_WRITE" "false")) -}}
+        "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS" "2")) -}}
 {{- range $q := $w.queues -}}
 {{- $env := dict
       "TEMPORAL_ALL_QUEUES" "false"

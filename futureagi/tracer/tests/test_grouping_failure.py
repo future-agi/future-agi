@@ -20,6 +20,12 @@ from tracer.services.grouping.control import (
 from tracer.services.grouping.failure import reconcile_dead_attempts
 from tracer.services.grouping.publish import publish_grouping
 from tracer.services.grouping.recovery import requeue_failed_work
+from tracer.services.trajectdb.errors import (
+    TrajectDbCircuitOpenError,
+    TrajectDbConnectionError,
+    TrajectDbTimeoutError,
+    TrajectDbUnavailableError,
+)
 from tracer.tests.test_grouping_runtime import _prepare_runtime
 
 pytestmark = pytest.mark.django_db
@@ -83,23 +89,27 @@ def test_invalid_snapshot_parks_only_its_own_work(
     assert good_work.state == "running" and good_work.attempt_number == 1
 
 
-@pytest.mark.parametrize("socket_timeout", [False, True])
-def test_clickhouse_transport_failure_uses_bounded_backoff(
-    observe_project, monkeypatch, socket_timeout
+@pytest.mark.parametrize(
+    "error",
+    [
+        TrajectDbConnectionError,
+        TrajectDbTimeoutError,
+        TrajectDbUnavailableError,
+        TrajectDbCircuitOpenError,
+    ],
+)
+def test_trajectdb_transport_failure_uses_bounded_backoff(
+    observe_project, monkeypatch, error
 ):
-    from clickhouse_driver.errors import NetworkError, SocketTimeoutError
-
     from tracer.services.grouping import context
 
     report = _prepare_runtime(observe_project, monkeypatch, identity=uuid.uuid4())
 
     def reject(**kwargs):
-        raise (SocketTimeoutError if socket_timeout else NetworkError)(
-            "synthetic transport failure"
-        )
+        raise error("synthetic transport failure")
 
     monkeypatch.setattr(context, "build_claim_context", reject)
-    assert claim_grouping_work(worker_id="clickhouse-outage", limit=1)["claims"] == []
+    assert claim_grouping_work(worker_id="trajectdb-outage", limit=1)["claims"] == []
     work = TraceGroupingWork.no_workspace_objects.get(report=report)
     report.refresh_from_db()
     assert work.state == "pending" and work.failure_code == "control_server_error"

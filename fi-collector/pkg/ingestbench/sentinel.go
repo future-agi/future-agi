@@ -14,7 +14,7 @@ import (
 // Read-visible lag is measured with sentinels: the first span of every k-th
 // export request of the load itself (no extra traffic), k chosen so a run has at
 // most MaxSentinels of them. While the run goes on (and through the settle
-// window) the tool polls ClickHouse for every sentinel not seen yet, so each
+// window) the tool polls TrajectDB for every sentinel not seen yet, so each
 // sentinel's visibility instant is bracketed:
 //
 //	start of the last poll that did not see it  <  visible  <=  end of the first poll that saw it
@@ -117,8 +117,8 @@ func (s *runState) sentinelFinished(seq int64, acknowledged bool) {
 	s.sentinelsDropped++
 }
 
-// monitor polls ClickHouse for unseen sentinels until ctx ends.
-func (s *runState) monitor(ctx context.Context, ch clickHouse) {
+// monitor polls TrajectDB for unseen sentinels until ctx ends.
+func (s *runState) monitor(ctx context.Context, ch trajectDB) {
 	ticker := time.NewTicker(ch.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -136,7 +136,7 @@ type pollTarget struct {
 	built time.Time
 }
 
-func (s *runState) pollOnce(ctx context.Context, ch clickHouse) {
+func (s *runState) pollOnce(ctx context.Context, ch trajectDB) {
 	s.mu.Lock()
 	targets := make([]pollTarget, 0, len(s.pending))
 	for seq, st := range s.pending {
@@ -190,9 +190,9 @@ func (s *runState) pollOnce(ctx context.Context, ch clickHouse) {
 }
 
 // observe reports which sentinels are visible. The start_time window lets
-// ClickHouse prune by the toStartOfHour(start_time) primary key column instead
+// TrajectDB prune by the toStartOfHour(start_time) primary key column instead
 // of scanning the project for every poll.
-func (ch clickHouse) observe(ctx context.Context, targets []pollTarget) (map[int64]bool, error) {
+func (ch trajectDB) observe(ctx context.Context, targets []pollTarget) (map[int64]bool, error) {
 	params := ch.params()
 	ids := make([]string, 0, len(targets))
 	traces := make([]string, 0, len(targets))

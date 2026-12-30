@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,12 +51,7 @@ func TestExtractionPolicyAllowsOnlyKnownExclusions(t *testing.T) {
 	}
 }
 
-func policyRow() map[string]any {
-	row := exampleSpan(exampleScope()).Row
-	row["is_deleted"], row["_version"] = 0, "1"
-	row["observation_type"], row["service_name"], row["trace_id"], row["id"] = "span", "s", "t", "a"
-	return row
-}
+func policyRow() map[string]any { return exampleSpan(exampleScope()).Row }
 
 func TestSizeExclusionRetainsExactLiveBatchAndSource(t *testing.T) {
 	for _, c := range []struct {
@@ -116,7 +109,6 @@ func TestMalformedSourceRejectsTheWholePage(t *testing.T) {
 		{"missing-maps", func(r map[string]any) { delete(r, "attrs_bool") }, observedcatalog.DefaultLimits()},
 		{"overflow-json", func(r map[string]any) { r["attributes_extra"] = "{} trailing" }, observedcatalog.DefaultLimits()},
 		{"project", func(r map[string]any) { r["project_id"] = "00000000-0000-4000-8000-000000000099" }, observedcatalog.DefaultLimits()},
-		{"tombstone", func(r map[string]any) { r["is_deleted"] = 2 }, observedcatalog.DefaultLimits()},
 		{"timestamp", func(r map[string]any) { r["start_time"] = "invalid" }, observedcatalog.DefaultLimits()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -168,32 +160,12 @@ func TestKnownPolicyExclusionsRetainLiveBatch(t *testing.T) {
 	}
 }
 
-// The HTTP fake serves immutable canonical rows. All source reads retain the
-// real CLI's read-only, time, memory and byte settings.
 func policyOptions(t *testing.T) options {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("readonly") != "1" {
-			t.Error("source read is not read-only")
-		}
-		if r.URL.Query().Get("param_limit") != "" {
-			fmt.Fprint(w, `{"observation_type":"span","service_name":"s","trace_id":"t","id":"a"}`)
-			return
-		}
-		row := policyRow()
-		row["start_time"] = r.URL.Query().Get("param_start")
-		row["attrs_string"] = map[string]string{"oversize": strings.Repeat("x", 36724), "second": strings.Repeat("y", 16385), "kept": "eligible"}
-		if err := json.NewEncoder(w).Encode(row); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(server.Close)
-	reader, err := newSourceReader(server.URL, "source", "readonly", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	return options{project: exampleScope().ProjectID, source: reader, since: start, until: start.Add(2 * time.Hour), apply: true,
+	row := policyRow()
+	row["attrs_string"] = map[string]string{"oversize": strings.Repeat("x", 36724), "second": strings.Repeat("y", 16385), "kept": "eligible"}
+	reader := testReader(t, sourceServer(t, stored(t, row)).URL)
+	return options{project: exampleScope().ProjectID, source: reader, since: exampleHour, until: exampleHour.Add(2 * time.Hour), apply: true,
 		checkpointPath: filepath.Join(t.TempDir(), "progress.json"), maxPages: 1, pageSize: 2, limits: observedcatalog.DefaultLimits()}
 }
 

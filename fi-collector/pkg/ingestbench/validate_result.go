@@ -143,7 +143,7 @@ func ValidateResult(r Result) error {
 		{"config", r.Config}, {"provenance", r.Provenance}, {"resources", r.Resources},
 		{"load_elapsed_seconds", r.LoadSeconds}, {"schedule", r.Schedule}, {"verification", r.Verification}, {"response_statuses", r.Statuses},
 		{"retry_hints", r.RetryHints}, {"otlp_request_latency", r.RequestLatency}, {"otlp_request_latency_from_scheduled_send", r.RequestLatencyFromScheduled},
-		{"lag", r.Lag}, {"workload", r.Workload}, {"application_reads", r.Reads}, {"direct_clickhouse_reads", r.DirectReads}, {"collector_backlog", r.Backlog}, {"recovery", r.Recovery}, {"clock", r.Clock}, {"latency_histogram", r.LatencyHistogram},
+		{"lag", r.Lag}, {"workload", r.Workload}, {"application_reads", r.Reads}, {"direct_trajectdb_reads", r.DirectReads}, {"collector_backlog", r.Backlog}, {"recovery", r.Recovery}, {"clock", r.Clock}, {"latency_histogram", r.LatencyHistogram},
 	} {
 		if err := measurementNumbers(v.value, v.path); err != nil {
 			return err

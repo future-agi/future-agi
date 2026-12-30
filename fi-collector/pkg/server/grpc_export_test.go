@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -26,11 +26,11 @@ import (
 // checked and leased before its message is read, and its message is scanned
 // and priced before it is decoded.
 
-// startGRPCServer runs a gRPC-only server on a stub ClickHouse; prepare can
+// startGRPCServer runs a gRPC-only server on a stub TrajectDB; prepare can
 // change it before it serves.
-func startGRPCServer(t *testing.T, cfg Config, prepare func(*Server)) (*Server, *grpc.ClientConn, *chBodies) {
+func startGRPCServer(t *testing.T, cfg Config, prepare func(*Server)) (*Server, *grpc.ClientConn, *dbBodies) {
 	t.Helper()
-	ch, w := newCHBodies(t)
+	ch, w := newDBBodies(t)
 	addr := testTCPAddr(t)
 	cfg.GRPCAddr = addr
 	if cfg.BatchMaxRows == 0 {
@@ -115,7 +115,7 @@ func TestGRPCServerAuthenticatorRunsBeforeTheMessageIsRead(t *testing.T) {
 	if err != nil || authn == nil {
 		t.Fatalf("auth.New: %v", err)
 	}
-	ch, w := newCHBodies(t)
+	ch, w := newDBBodies(t)
 	addr := testTCPAddr(t)
 	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour}, w, authn, nil, nil)
 	s.cfg.HTTPAddr = ""
@@ -252,7 +252,7 @@ func TestGRPCMessageNotSentInTimeIsDeadlineExceeded(t *testing.T) {
 // At the shutdown deadline, a call still waiting for its message is cut: the
 // gRPC listener does not hold the final drain past ShutdownDrainTimeout.
 func TestShutdownDeadlineCutsWaitingGRPCCalls(t *testing.T) {
-	_, w := newCHBodies(t)
+	_, w := newDBBodies(t)
 	addr := testTCPAddr(t)
 	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour,
 		ShutdownDrainTimeout: 100 * time.Millisecond}, w, nil, nil, nil)
@@ -303,12 +303,12 @@ func TestShutdownDeadlineCutsWaitingGRPCCalls(t *testing.T) {
 }
 
 // A call still open when the listeners' half of the deadline ends is cut, but
-// the final drain keeps the rest of the window: against a healthy ClickHouse
+// the final drain keeps the rest of the window: against a healthy TrajectDB
 // the rows parked before shutdown are inserted, not dead-lettered.
 func TestShutdownCutCallLeavesTheFinalDrainItsTime(t *testing.T) {
 	var requests atomic.Int32
 	dlPath := filepath.Join(t.TempDir(), "dl.jsonl")
-	w, err := chwriter.New(chwriter.Config{URL: shutdownCH(t, false, &requests), MaxRetries: 1,
+	w, err := tdbwriter.New(tdbwriter.Config{URL: shutdownDB(t, false, &requests), MaxRetries: 1,
 		InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, RequestTimeout: 5 * time.Second,
 		DeadLetterFile: dlPath})
 	if err != nil {
@@ -369,7 +369,7 @@ func TestShutdownCutCallLeavesTheFinalDrainItsTime(t *testing.T) {
 		t.Errorf("%d shutdown_listener_deadline lines, want 1:\n%s", n, logs.String())
 	}
 	if strings.Contains(logs.String(), "shutdown_drain_deadline") {
-		t.Errorf("drain deadline logged against a healthy ClickHouse:\n%s", logs.String())
+		t.Errorf("drain deadline logged against a healthy TrajectDB:\n%s", logs.String())
 	}
 }
 

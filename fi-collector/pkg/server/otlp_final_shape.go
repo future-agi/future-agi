@@ -130,7 +130,7 @@ func (s *otlpShape) pdataKV(key string, v pcommon.Value) (kvInfo, error) {
 	}
 	plain, html := s.protoString([]byte(key))
 	value, err := s.pdataValue(v)
-	return kvInfo{keyJSON: plain, keyHTML: html, keyRaw: int64(len(key)), class: classifyKey([]byte(key)), promoted: promotedStringKey([]byte(key)), val: value}, err
+	return kvInfo{keyJSON: plain + renamedKeyJSON([]byte(key)), keyHTML: html, keyRaw: int64(len(key)), class: classifyKey([]byte(key)), promoted: promotedStringKey([]byte(key)), val: value}, err
 }
 func (s *otlpShape) pdataAttributes(attrs pcommon.Map, ctx kvContext, rs *rsAccum, sp *spanAccum) error {
 	var err error

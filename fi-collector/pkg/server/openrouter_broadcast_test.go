@@ -8,21 +8,21 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // The OpenRouter Broadcast fixture shared with the converter tests.
-const openRouterBroadcastFixture = "../../exporter/clickhouse25exporter/testdata/openrouter_broadcast_otlp.json"
+const openRouterBroadcastFixture = "../../exporter/trajectdbexporter/testdata/openrouter_broadcast_otlp.json"
 
 // TestOTLPHTTPJSONOpenRouterBroadcast posts OpenRouter Broadcast's OTLP/HTTP
-// JSON body unchanged and checks the `spans` rows ClickHouse receives: the
+// JSON body unchanged and checks the `spans` rows TrajectDB receives: the
 // generation span's input/output come from span.input / span.output, its cost
 // is OpenRouter's gen_ai.usage.total_cost even with the production pricer
 // wired in, and the root and attempt spans stay empty, cost nothing and are
@@ -35,7 +35,7 @@ func TestOTLPHTTPJSONOpenRouterBroadcast(t *testing.T) {
 
 	var mu sync.Mutex
 	rows := map[string]map[string]any{}
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if insertTable(r) == "spans" {
 			sc := bufio.NewScanner(bytes.NewReader(b))
@@ -53,10 +53,10 @@ func TestOTLPHTTPJSONOpenRouterBroadcast(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	writer, err := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	writer, err := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,

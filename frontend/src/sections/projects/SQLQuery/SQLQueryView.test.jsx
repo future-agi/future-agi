@@ -64,6 +64,8 @@ vi.mock("@monaco-editor/react", () => ({
       onMount(editorState.instance, {
         KeyMod: { CtrlCmd: 2048 },
         KeyCode: { Enter: 3 },
+        Uri: { parse: (path) => path },
+        editor: { getModel: () => null },
         languages: {
           CompletionItemKind: { Class: 1, Field: 2, Keyword: 3, Function: 4 },
           registerCompletionItemProvider: (_, provider) => {
@@ -1414,12 +1416,12 @@ describe("SQL workbench page", () => {
       ...schema,
       query_execution_available: false,
       query_unavailable_reason:
-        "Configure the dedicated read-only ClickHouse SQL user before running queries.",
+        "Configure the dedicated read-only TrajectDB user before running queries.",
     });
     renderPage();
     expect(
       await screen.findByText(
-        "Configure the dedicated read-only ClickHouse SQL user before running queries.",
+        "Configure the dedicated read-only TrajectDB user before running queries.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -1430,7 +1432,7 @@ describe("SQL workbench page", () => {
   it("renders the error alert in Results instead of Waiting for query results on 503", async () => {
     sqlApi.run.mockRejectedValue(
       new Error(
-        "SQL workbench read-only ClickHouse connection is not configured.",
+        "SQL workbench read-only TrajectDB connection is not configured.",
       ),
     );
     renderPage();
@@ -1441,7 +1443,7 @@ describe("SQL workbench page", () => {
     await waitFor(() =>
       expect(
         screen.getAllByText(
-          "SQL workbench read-only ClickHouse connection is not configured.",
+          "SQL workbench read-only TrajectDB connection is not configured.",
         ).length,
       ).toBeGreaterThanOrEqual(2),
     );

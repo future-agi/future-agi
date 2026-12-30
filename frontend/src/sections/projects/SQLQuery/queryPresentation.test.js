@@ -44,6 +44,7 @@ describe("SQL execution provenance", () => {
   it.each([
     ["sql", "SELECT count() FROM traces"],
     ["sql", "SELECT count() FROM spans "],
+    ["dialect", "atql"],
     ["projectId", "project-b"],
     ["hours", 1],
     ["hours", 168],
@@ -56,6 +57,11 @@ describe("SQL execution provenance", () => {
       expect(isPreviousQuery(submitted, { ...submitted })).toBe(false);
     },
   );
+  it("treats a run without a dialect as SQL", () => {
+    expect(isPreviousQuery(submitted, { ...submitted, dialect: "sql" })).toBe(
+      false,
+    );
+  });
   it("does not label idle controls as previous results", () => {
     expect(isPreviousQuery(null, submitted)).toBe(false);
   });

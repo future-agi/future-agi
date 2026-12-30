@@ -17,11 +17,12 @@ from uuid import UUID
 from django.utils import timezone
 
 from tracer.models.derived_metric import MetricProjectRefresh, MetricStateConflict
+from tracer.services.derived_metrics.changes import UnitKey
 from tracer.services.derived_metrics.publication import pinned_read
-from tracer.services.derived_metrics.retention import retention_cutoff
+from tracer.services.derived_metrics.retention import expired_cell, retention_cutoff
+from tracer.services.derived_metrics.settle import committed_unit_states
 from tracer.services.derived_metrics.spec import require_computable
-from tracer.services.derived_metrics.storage import UNIT_STATE
-from tracer.services.derived_metrics.unit_reads import committed_unit_values_select
+from tracer.services.derived_metrics.unit_reads import committed_unit_values
 
 MAX_PAGE_UNITS = 100
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -61,14 +62,8 @@ def _utc(value):
     return value.astimezone(UTC)
 
 
-def _rows(store, sql, params):
-    rows, columns = store.execute(sql, params, with_column_types=True)
-    names = [column[0] for column in columns]
-    return [dict(zip(names, row, strict=True)) for row in rows]
-
-
-def page_lifecycle_select(scope, unit_ids, manifest):
-    """DCM3 for the lifecycle too: exact attempts + page keys before collapse.
+def page_lifecycle(store, scope, unit_ids, manifest):
+    """The committed queue state of the page's conversations, by unit id.
 
     Queue tombstones mean settled, not deleted conversations. Do not filter them
     out, or a reopening can expose a stale field value. Queue due_at is not used
@@ -76,52 +71,32 @@ def page_lifecycle_select(scope, unit_ids, manifest):
     """
     if str(manifest.project_id) != str(scope.project):
         raise MetricStateConflict("manifest project mismatch")
-    params = {
-        **scope.parameters(),
-        "list_page_ids": tuple(unit_ids),
-        "list_attempts": tuple(
-            (generation, UUID(str(attempt)))
-            for generation, attempt in manifest.allowed_attempts()
-        ),
+    states = committed_unit_states(
+        store,
+        manifest,
+        org_id=scope.organization,
+        project_id=scope.project,
+        keys=[UnitKey("conversation", unit_id) for unit_id in unit_ids],
+    )
+    return {
+        key.unit_id: {"last_arrival_ns": state.last_arrival_ns}
+        for key, state in states.items()
     }
-    allowed = (
-        "(generation, attempt_id) IN %(list_attempts)s"
-        if params["list_attempts"]
-        else "0"
-    )
-    return (
-        "SELECT unit_id, last_arrival_ns FROM ("
-        f"SELECT unit_id, last_arrival_ns FROM {UNIT_STATE.name} "
-        "PREWHERE org_id = %(org_id)s AND project_id = %(project_id)s "
-        "AND level = 'conversation' AND unit_id IN %(list_page_ids)s "
-        f"WHERE {allowed} ORDER BY generation DESC, _version DESC "
-        "LIMIT 1 BY org_id, project_id, level, unit_id)",
-        params,
-    )
 
 
-def _field_cells_select(scope, definition, ids, manifest, cutoff):
-    sql, params = committed_unit_values_select(
-        scope, definition.metric_id, definition.version, ids, manifest
-    )
-    # Only small cell payloads leave CH; evidence maps are not list data. Expired
-    # payloads are masked AFTER collapse even when an old pin still reaches them.
-    expired = (
-        "0"
-        if cutoff is None
-        else "(unit_start > toDateTime64(0, 6, 'UTC') AND unit_start < %(list_retention_start)s)"
-    )
-    values = ", ".join(
-        f"if({expired}, NULL, {column}) AS {column}"
-        for column in ("value_bool", "value_number", "value_text")
-    )
-    return (
-        "SELECT unit_id, unit_start, last_arrival_ns, settled_at, is_deleted, "
-        f"if({expired}, 'no_value', status) AS status, "
-        f"if({expired}, 'retention_expired', no_value_reason) AS no_value_reason, {values} "
-        f"FROM ({sql})",
-        {**params, "list_retention_start": cutoff},
-    )
+def _field_cells(store, scope, definition, ids, manifest, cutoff):
+    """The page's stored cells; the value of an expired unit never leaves here.
+
+    The cell keeps its arrival, so an expired unit reads as expired, not unknown.
+    """
+    cells = {}
+    for row in committed_unit_values(
+        store, scope, definition.metric_id, definition.version, ids, manifest
+    ):
+        if cutoff is not None and _EPOCH < row["unit_start"] < cutoff:
+            row = {**expired_cell(row), "last_arrival_ns": row["last_arrival_ns"]}
+        cells[row["unit_id"]] = row
+    return cells
 
 
 def _cell(definition, manifest, page, field, lifecycle, *, now, cutoff, settle_minutes):
@@ -188,7 +163,7 @@ def _cell(definition, manifest, page, field, lifecycle, *, now, cutoff, settle_m
         return result("in_progress")
     if field is None or last > field["last_arrival_ns"] or field["status"] == "open":
         return result("not_calculated")
-    if field["is_deleted"]:
+    if field["row_deleted"]:
         return result("no_value", "deleted")
     if field["status"] == "no_value":
         return result("no_value", field["no_value_reason"] or "attribute_absent")
@@ -262,12 +237,10 @@ def hydrate_metric_list_values(
         clock = _utc(now or timezone.now())
         cutoff = retention_cutoff(retention_days(), now=clock)
         ids = tuple(page.unit_id for page in pages)
-        sql, params = _field_cells_select(scope, definition, ids, manifest, cutoff)
-        fields = {row["unit_id"]: row for row in _rows(store, sql, params)}
-        sql, params = page_lifecycle_select(scope, ids, manifest)
-        states = {row["unit_id"]: row for row in _rows(store, sql, params)}
+        fields = _field_cells(store, scope, definition, ids, manifest, cutoff)
+        states = page_lifecycle(store, scope, ids, manifest)
         # Policy can shorten, or a unit can age out, during the read before a
-        # purge publishes. Lengthening must not unmask CH-redacted data. A supplied
+        # purge publishes. Lengthening must not unmask redacted data. A supplied
         # test clock stays frozen; otherwise the final horizon uses completion time.
         final = retention_cutoff(retention_days(), now=now)
         cutoff = (

@@ -1,7 +1,7 @@
 """Embedding projector: a 2-D view of a project's trace input embeddings.
 
 The scanner/Insights clustering pipeline already embeds each trace's root
-input and stores it in ClickHouse (``trace_input_embeddings``, written by
+input and stores it in TrajectDB (``trace_input_embeddings``, written by
 ``scan_clustering.store_trace_input_embeddings``). This module reads a bounded,
 hash-ordered sample of those vectors for one project and window, projects
 them to two dimensions with PCA, and caches the coordinates per project and
@@ -23,8 +23,8 @@ from django.core.cache import cache
 from django.db.models import Avg
 from django.utils.dateparse import parse_datetime
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-from tracer.services.clickhouse.clustering_tables import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import (
     TRACE_INPUTS_TABLE,
     ensure_trace_inputs_table,
 )
@@ -94,37 +94,42 @@ def fetch_embedding_sample(
     order keeps the sample the same on every run), then only those vectors are
     read, so the embedding column is never scanned for the whole project."""
     limit = max(1, min(int(limit), MAX_SAMPLE))
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        rows = db.execute_read(
-            f"""
-            SELECT toString(trace_id), embedding, has_issues
-            FROM {TRACE_INPUTS_TABLE} FINAL
-            WHERE project_id = %(project_id)s
-            AND length(embedding) > 0
-            AND trace_id IN (
-                SELECT trace_id
-                FROM {TRACE_INPUTS_TABLE} FINAL
-                WHERE project_id = %(project_id)s
-                AND created_at >= %(start)s
-                AND created_at <= %(end)s
-                AND length(embedding) > 0
-                ORDER BY cityHash64(toString(trace_id), {SAMPLE_SEED})
-                LIMIT {limit}
-            )
-            ORDER BY cityHash64(toString(trace_id), {SAMPLE_SEED})
-            LIMIT {limit}
-            """,
-            {"project_id": project_id, "start": start, "end": end},
-            max_result_rows=limit,
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    # A background task runs this, so it has the client's own time limit.
+    rows = client.query(
+        f"""
+        SELECT trace_id, embedding, has_issues
+        FROM {TRACE_INPUTS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND is_deleted = 0
+        AND embedding IS NOT NULL
+        AND trace_id IN (
+            SELECT trace_id
+            FROM {TRACE_INPUTS_TABLE}
+            WHERE project_id = {{project_id:String}}
+            AND created_at >= {{start:DateTime64(6)}}
+            AND created_at <= {{end:DateTime64(6)}}
+            AND is_deleted = 0
+            AND embedding IS NOT NULL
+            ORDER BY sipHash64(concat(trace_id, {{seed:String}})), trace_id
+            LIMIT {{limit:UInt32}}
         )
-        return [
-            (str(tid), np.asarray(emb, dtype=np.float32), bool(issues))
-            for tid, emb, issues in rows
-        ]
-    finally:
-        db.close()
+        ORDER BY sipHash64(concat(trace_id, {{seed:String}})), trace_id
+        LIMIT {{limit:UInt32}}
+        """,
+        {
+            "project_id": project_id,
+            "start": start,
+            "end": end,
+            "seed": str(SAMPLE_SEED),
+            "limit": limit,
+        },
+    ).rows
+    return [
+        (str(tid), np.asarray(emb, dtype=np.float32), bool(issues))
+        for tid, emb, issues in rows
+    ]
 
 
 def _cluster_ids(project_id: str, trace_ids: list[str]) -> dict[str, str]:

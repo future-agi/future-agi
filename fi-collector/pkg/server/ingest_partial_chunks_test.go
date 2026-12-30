@@ -5,11 +5,11 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
@@ -24,7 +24,7 @@ func partialChunkRow(name, project string) map[string]any {
 // canonical positions relative to the scoped sidecar slices.
 func TestCorrectnessPartialChunksUsePositionsAcrossRouting(t *testing.T) {
 	const hiddenProject = "11111111-2222-4333-8444-555555555556"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if bytes.Contains(body, []byte(`"name":"bad"`)) {
 			w.WriteHeader(400)
@@ -67,7 +67,7 @@ func TestCorrectnessShutdownWaitsForConfirmedSidecars(t *testing.T) {
 	var once sync.Once
 	releaseOnce := func() { once.Do(func() { close(release) }) }
 	defer releaseOnce()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if bytes.Contains(body, []byte(`"name":"bad"`)) {
 			w.WriteHeader(400)

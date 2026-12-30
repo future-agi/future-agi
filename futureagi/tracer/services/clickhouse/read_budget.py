@@ -1,8 +1,8 @@
 """Classification helpers for bounded ClickHouse reads."""
 
 import re
-import time
-from dataclasses import dataclass
+import sys
+from types import ModuleType
 from typing import Any, Literal
 
 from clickhouse_connect.driver.exceptions import (
@@ -15,6 +15,28 @@ from clickhouse_driver.errors import Error as ClickHouseError
 from clickhouse_driver.errors import ErrorCodes
 from clickhouse_driver.errors import NetworkError as ClickHouseNetworkError
 from clickhouse_driver.errors import SocketTimeoutError as ClickHouseSocketTimeoutError
+
+from tracer.services.read_deadlines import (
+    ReadDeadline,
+    ReadDeadlineExceeded,
+    read_deadline,
+)
+
+
+class _ReadBudgetModule(ModuleType):
+    """``read_budget.time`` is still the clock of ``ReadDeadline``, which moved:
+    tests that swap it here reach the class."""
+
+    @property
+    def time(self) -> Any:
+        return read_deadline.time
+
+    @time.setter
+    def time(self, value: Any) -> None:
+        read_deadline.time = value
+
+
+sys.modules[__name__].__class__ = _ReadBudgetModule
 
 _READ_BUDGET_ERROR_CODES = {
     ErrorCodes.CANNOT_ALLOCATE_MEMORY,
@@ -96,10 +118,6 @@ def clickhouse_error_code(exc: BaseException) -> int | None:
 _clickhouse_error_code = clickhouse_error_code
 
 
-class ReadDeadlineExceeded(TimeoutError):
-    """A request-owned read pipeline exhausted its single wall deadline."""
-
-
 # TIMEOUT_EXCEEDED, TOO_SLOW and SOCKET_TIMEOUT: the statement ran out of time.
 _TIME_LIMIT_ERROR_CODES = frozenset(
     {
@@ -147,41 +165,6 @@ def clickhouse_read_failure_reason(exc: Exception) -> ClickHouseReadFailureReaso
     if code == ErrorCodes.NO_COMMON_TYPE:
         return "clickhouse_shape"
     return "clickhouse_unavailable"
-
-
-@dataclass(frozen=True)
-class ReadDeadline:
-    """One monotonic wall budget shared by every phase of an API read."""
-
-    total_ms: int
-    started: float
-    # Whether a statement under this deadline also asks the server to stop at
-    # it (``server_execution_cap_ms``). Off by default: application reads keep
-    # the no-abort policy and use the deadline for admission only.
-    enforce_on_server: bool = False
-
-    @classmethod
-    def start(cls, total_ms: int, *, enforce_on_server: bool = False) -> "ReadDeadline":
-        if total_ms <= 0:
-            raise ValueError("read deadline must be positive")
-        return cls(
-            total_ms=int(total_ms),
-            started=time.monotonic(),
-            enforce_on_server=enforce_on_server,
-        )
-
-    def elapsed_ms(self) -> float:
-        return (time.monotonic() - self.started) * 1000
-
-    def remaining_ms(self, cap_ms: int | None = None, *, floor_ms: int = 25) -> int:
-        remaining = int(self.total_ms - self.elapsed_ms())
-        if remaining < floor_ms:
-            raise ReadDeadlineExceeded("read deadline exceeded")
-        if cap_ms is None:
-            return remaining
-        if cap_ms <= 0:
-            raise ValueError("read timeout cap must be positive")
-        return min(int(cap_ms), remaining)
 
 
 class WallCappedAnalytics:

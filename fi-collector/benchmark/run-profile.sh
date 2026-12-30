@@ -53,8 +53,8 @@ case "$profile" in
     # Operator-run recovery case on an ISOLATED stack. This script never stops,
     # pauses or kills anything: YOU perform each disruption and declare it in
     # BENCH_DECLARED_FAULTS (space-separated name@offset+duration, offsets from
-    # load start), e.g. "clickhouse-stop@30m+60m" for a 60-minute ClickHouse stop.
-    : "${BENCH_DECLARED_FAULTS:?Set BENCH_DECLARED_FAULTS to the disruptions you will perform, e.g. clickhouse-stop@30m+60m}"
+    # load start), e.g. "trajectdb-stop@30m+60m" for a 60-minute TrajectDB stop.
+    : "${BENCH_DECLARED_FAULTS:?Set BENCH_DECLARED_FAULTS to the disruptions you will perform, e.g. trajectdb-stop@30m+60m}"
     # A fault counts as recovered only when the collector backlog was seen to
     # drain, which needs the collector's /healthz.
     : "${BENCH_COLLECTOR_HEALTH_URL:?A recovery run needs BENCH_COLLECTOR_HEALTH_URL: without the collector backlog no fault can count as recovered}"

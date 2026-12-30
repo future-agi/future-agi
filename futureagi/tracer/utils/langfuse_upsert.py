@@ -24,14 +24,22 @@ from integrations.transformers.langfuse_transformer import (
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.curated_writer import (
-    CuratedEndUser,
-    CuratedSession,
-)
-from tracer.services.clickhouse.v2.deterministic_id import (
+from tracer.services.trajectdb.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.services.trajectdb.writers.dimensions import (
+    CuratedEndUser,
+    CuratedSession,
+    store_dimensions_on_commit,
+)
+from tracer.services.trajectdb.writers.spans import (
+    changed_spans,
+    removed_spans,
+    store_spans_on_commit,
+    stored_spans,
+)
+from tracer.services.trajectdb.writers.traces import store_traces_on_commit
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
     drops_end_user,
@@ -562,13 +570,10 @@ def _migrate_legacy_observation_span(
     The row's columns go to *new_id* (``_carry_legacy_columns``), its children
     and every row that references it are moved (``_repoint_related_rows``),
     and only then is the pre-redaction row, which holds the raw id, deleted.
-    With span dual-write on (span_writer), one insert after commit carries
-    the changed rows of *new_id* and its children, and a deleted copy of the
-    pre-redaction row. Spans in ``mirrored_ids`` are left to the caller.
-    Returns whether a row was migrated.
+    After commit TrajectDB gets the changed rows of *new_id* and its children,
+    and the pre-redaction span is erased there. Spans in ``mirrored_ids`` are
+    left to the caller. Returns whether a row was migrated.
     """
-    from tracer.services.clickhouse.v2 import span_writer
-
     legacy = (
         ObservationSpan.no_workspace_objects.using("default")
         .filter(id=legacy_id, project_id=project_id, trace=trace)
@@ -581,45 +586,25 @@ def _migrate_legacy_observation_span(
         trace=trace,
         parent_span_id=legacy_id,
     )
-    mirror = span_writer.span_dual_write_enabled()
-    moved_ids: list[str] = []
-    previous: list = []
-    if mirror:
-        moved_ids = [
-            str(span_id)
-            for span_id in [new_id, *children.values_list("id", flat=True)]
-            if str(span_id) not in mirrored_ids
-        ]
-        # The rows before the move retire an old ClickHouse key.
-        previous = span_writer.stored_span_rows(moved_ids, project_id=project_id)
+    moved_ids = [
+        str(span_id)
+        for span_id in [new_id, *children.values_list("id", flat=True)]
+        if str(span_id) not in mirrored_ids
+    ]
+    previous = stored_spans(moved_ids, project_id=project_id)
     if not _carry_legacy_columns(legacy, new_id, project_id):
         return False
     children.update(parent_span_id=new_id, updated_at=timezone.now())
     _repoint_related_rows(legacy_id, new_id)
-    retired = (
-        span_writer.stored_span_rows([legacy_id], project_id=project_id)
-        if mirror
-        else []
-    )
+    retired = stored_spans([legacy_id], project_id=project_id)
     ObservationSpan.no_workspace_objects.using("default").filter(
         id=legacy_id, project_id=project_id
     ).delete()
-    if mirror:
-        moved = span_writer.stored_span_rows(moved_ids, project_id=project_id)
-        rows: list[dict] = []
-        # A read that failed sends nothing: half of the move would leave the
-        # span in ClickHouse twice, or not at all.
-        if previous is not None and retired is not None and moved is not None:
-            rows = [
-                *span_writer.deleted_span_rows(retired),
-                *span_writer.changed_span_rows(moved, previous),
-            ]
-        if rows:
-            transaction.on_commit(
-                lambda: span_writer.mirror_spans_to_clickhouse(
-                    rows, previous_spans=previous
-                )
-            )
+    moved = stored_spans(moved_ids, project_id=project_id)
+    store_spans_on_commit(
+        [*removed_spans(retired), *changed_spans(moved, previous)],
+        previous=previous,
+    )
     return True
 
 
@@ -808,6 +793,9 @@ def upsert_langfuse_trace(
             # create a trace without spans: the connector backfill would
             # fetch it again on every sync.
             return None, 0, 0
+        # Each span carries its trace's name and session, so a change of either
+        # changes the TrajectDB row of every span this upsert writes.
+        previous_name = trace.name if trace else None
         if trace:
             created = False
             columns = [
@@ -838,7 +826,7 @@ def upsert_langfuse_trace(
         # ``user_id_type="custom"`` (and ``user_id_hash=""``) — that EXACT hardcode
         # must feed the deterministic id so a net-new Langfuse user matches the
         # historical remap (§11.1). The id is stamped onto every span below; the
-        # curated row goes to CH only. A trace that keeps no end user
+        # curated row goes to TrajectDB only. A trace that keeps no end user
         # (``redact_langfuse_traces``) gets none, and its spans are unlinked.
         user_id_str = assembled_trace.get("userId")
         end_user_dropped = bool(user_id_str) and bool(
@@ -871,11 +859,9 @@ def upsert_langfuse_trace(
 
         # TraceSession — P3b flip: NO PG ``TraceSession.get_or_create``. STAMP the
         # DETERMINISTIC trace_session_id onto ``trace.session_id`` (db_constraint=
-        # False, no PG row needed); the curated row goes to CH only.
+        # False, no PG row needed); the curated row goes to TrajectDB only.
         session_id = assembled_trace.get("sessionId")
         ch_session = None
-        # Each span takes its session from the trace, so a new session changes
-        # the ClickHouse row of every span this upsert writes.
         previous_session_id = trace.session_id
         if session_id:
             session_uuid = deterministic_trace_session_id(project_id, session_id)
@@ -955,21 +941,13 @@ def upsert_langfuse_trace(
                 if not obs_data.get("parent_span_id"):
                     obs_data["parent_span_id"] = root_span_id
 
-        # CH25: the spans this upsert writes are mirrored to CH `spans` after
-        # commit (span_writer replaces the PG span CDC chain). Their stored rows
-        # before it retire an old ClickHouse key: the synthetic root's start
-        # hour moves as later batches arrive.
-        from tracer.services.clickhouse.v2 import span_writer
-
+        # The spans this upsert writes go to TrajectDB after commit. Their stored
+        # rows before it tell which of them it changed: an import that brings
+        # nothing new sends nothing.
         mirror_span_ids = [str(obs["id"]) for obs in obs_dicts]
         if write_root_span:
             mirror_span_ids.append(root_span_id)
-        mirror_spans = span_writer.span_dual_write_enabled()
-        previous_span_rows = (
-            span_writer.stored_span_rows(mirror_span_ids, project_id=project_id)
-            if mirror_spans
-            else []
-        )
+        previous_span_rows = stored_spans(mirror_span_ids, project_id=project_id)
 
         # Upsert observation spans first so timing query covers all of them.
         raw_observations = {
@@ -1094,17 +1072,8 @@ def upsert_langfuse_trace(
         # in multiple batches, so we must query the DB to get the full range.
         from django.db.models import Max, Min
 
-        # CH25-TODO(read-after-write-inside-atomic; revisit after OTel
-        # direct-to-CH cutover): this aggregate reads spans that were JUST
-        # update_or_create()'d at line 182 inside the same transaction.atomic()
-        # block. CH analytics today are populated via PeerDB CDC from PG
-        # to CH (see tracer/services/clickhouse/__init__.py:4) — there is
-        # an inherent replication lag, so a CHSpanReader.trace_aggregate(
-        # trace.id) call here would NOT see the spans we just wrote and
-        # would silently under-count earliest_start/latest_end (resulting
-        # in a 0-latency root span). After the OTel direct-to-CH cutover
-        # spans are written directly to CH at request time and the lag
-        # disappears; only then can this be safely migrated.
+        # Postgres, not TrajectDB: this transaction just wrote the spans, and
+        # they go to TrajectDB only once it commits.
         timing = (
             ObservationSpan.no_workspace_objects.using("default")
             .filter(trace=trace)
@@ -1155,24 +1124,12 @@ def upsert_langfuse_trace(
             if end_user_dropped:
                 log_end_user_dropped(project_id)
 
-        # The pre-images were read after the session stamp, so a new session
-        # sends every span written here. Spans of the trace that this payload
-        # does not carry keep their stored version and are not sent again.
-        written_span_rows = (
-            span_writer.stored_span_rows(mirror_span_ids, project_id=project_id)
-            if mirror_spans
-            else []
-        )
-        if written_span_rows is None or previous_span_rows is None:
-            # A read that failed sends nothing: without its pre-image a moved
-            # root would keep its old key (stored_span_rows logged it).
-            span_rows: list[dict] = []
-        elif trace.session_id != previous_session_id:
-            span_rows = written_span_rows
-        else:
-            span_rows = span_writer.changed_span_rows(
-                written_span_rows, previous_span_rows
-            )
+        # The pre-images were read after the name and session were set, so a new
+        # one of either sends every span written here. Spans of the trace that
+        # this payload does not carry are not sent again.
+        span_rows = stored_spans(mirror_span_ids, project_id=project_id)
+        if (trace.name, trace.session_id) == (previous_name, previous_session_id):
+            span_rows = changed_spans(span_rows, previous_span_rows)
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)
@@ -1183,15 +1140,10 @@ def upsert_langfuse_trace(
             observation_id = score_data.pop("observation_id", None)
 
             if observation_id:
-                # CH25-TODO(read-after-write-inside-atomic; revisit after OTel
-                # direct-to-CH cutover): same atomic block as the upserts at
-                # lines 182/246. ObservationSpan is also a Django ForeignKey
-                # on EvalLogger.observation_span (see EvalLogger.no_workspace_
-                # objects.update_or_create call below), so the lookup must
-                # return a Django model instance — CHSpan cannot stand in here.
-                # CH-side lag mechanism: PeerDB CDC replication from PG.
-                # Only spans of this project and trace resolve; an id from
-                # another project or trace is treated as not found.
+                # EvalLogger.observation_span is a foreign key, so the lookup
+                # returns the Postgres row, which this transaction may just
+                # have written. Only spans of this project and trace resolve;
+                # an id from another project or trace is treated as not found.
                 try:
                     obs_span = (
                         ObservationSpan.no_workspace_objects.using("default")
@@ -1223,11 +1175,7 @@ def upsert_langfuse_trace(
                         continue
                     obs_span = legacy_span
             else:
-                # CH25-TODO(read-after-write-inside-atomic; revisit after OTel
-                # direct-to-CH cutover): fallback pick of "earliest span on
-                # the trace" — same read-after-write hazard as the timing
-                # aggregate above, plus the EvalLogger FK requirement that
-                # keeps obs_span as a Django ObservationSpan instance.
+                # The trace's earliest span, from Postgres for the same reason.
                 obs_span = (
                     ObservationSpan.no_workspace_objects.using("default")
                     .filter(trace=trace, project_id=project_id)
@@ -1259,39 +1207,9 @@ def upsert_langfuse_trace(
             )
             scores_count += 1
 
-    # CH25: mirror this trace into the CH `traces` table — the app-level
-    # replacement for the removed PeerDB CDC path feeding trace_dict. The
-    # Langfuse path is where trace.name is promoted from the root span, so this
-    # keeps named traces correct in CH. One mirror per upsert; best-effort.
-    from tracer.services.clickhouse.v2.trace_writer import (
-        mirror_traces_to_clickhouse,
-    )
-
-    transaction.on_commit(lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid]))
-    if span_rows:
-        transaction.on_commit(
-            lambda: span_writer.mirror_spans_to_clickhouse(
-                span_rows, previous_spans=previous_span_rows
-            )
-        )
-
-    # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
-    # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC ids stamped above.
-    # The PG get_or_create is GONE — pass the CuratedEndUser/CuratedSession built
-    # from the curated fields. One mirror per upsert (Langfuse is one trace per
-    # call); post-commit + best-effort.
-    if ch_end_user is not None or ch_session is not None:
-        from tracer.services.clickhouse.v2.curated_writer import (
-            mirror_curated_dimensions_to_clickhouse,
-        )
-
-        transaction.on_commit(
-            lambda eu=ch_end_user, s=ch_session: (
-                mirror_curated_dimensions_to_clickhouse(
-                    [eu] if eu is not None else None,
-                    [s] if s is not None else None,
-                )
-            )
-        )
+    store_spans_on_commit(span_rows, previous=previous_span_rows)
+    # Also when no span changed: the name is promoted from a root span here.
+    store_traces_on_commit([trace.id])
+    store_dimensions_on_commit([ch_end_user], [ch_session])
 
     return created, spans_count, scores_count

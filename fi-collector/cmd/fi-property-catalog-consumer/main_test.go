@@ -25,7 +25,7 @@ func TestConsumerRequiresExplicitDestination(t *testing.T) {
 		}
 		return ""
 	})
-	if err == nil || !strings.Contains(err.Error(), "ClickHouse URL") {
+	if err == nil || !strings.Contains(err.Error(), "FI_TRAJECTDB_URL") {
 		t.Fatal(err)
 	}
 }

@@ -106,7 +106,7 @@ environment changes (Kubernetes does not restart them when a Secret changes).
 Bundled datastores hash only their own credentials. */}}
 {{- define "futureagi.secretsChecksum" -}}
 {{- $v := .Values -}}
-{{- $inputs := list $v.secrets $v.postgres.password $v.postgres.existingSecret $v.clickhouse.password $v.clickhouse.existingSecret $v.redis.password $v.redis.existingSecret $v.objectStorage.accessKey $v.objectStorage.secretKey $v.objectStorage.existingSecret -}}
+{{- $inputs := list $v.secrets $v.postgres.password $v.postgres.existingSecret $v.trajectdb.apiKey $v.trajectdb.existingSecret $v.redis.password $v.redis.existingSecret $v.objectStorage.accessKey $v.objectStorage.secretKey $v.objectStorage.existingSecret -}}
 {{- /* the license, SSO clients and email Secret, only once set (so the
 checksum of an install without them is unchanged) */ -}}
 {{- $extra := dict -}}

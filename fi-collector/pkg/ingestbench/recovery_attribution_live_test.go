@@ -8,10 +8,10 @@ import (
 
 // Real storage/query proof, with synthetic request acknowledgements: unequal
 // per-request missing counts cross both chunk and fault reporting boundaries.
-func TestLiveClickHouseFaultLossAttribution(t *testing.T) {
+func TestLiveTrajectDBFaultLossAttribution(t *testing.T) {
 	lt := requireLiveTarget(t)
 	c := lt.apply(testConfig())
-	c.RunID, c.ClickHouseURL = NewRunID(), lt.url
+	c.RunID, c.TrajectDBURL = NewRunID(), lt.url
 	c.Rate, c.BatchSize, c.SpansPerTrace, c.VerifyChunk = 4, 4, 1, 5
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -33,7 +33,7 @@ func TestLiveClickHouseFaultLossAttribution(t *testing.T) {
 	tl := newTimeline(start)
 	tl.add(start, 0, 16)
 	faults := []FaultResult{{Name: "first", EndS: 1.5}, {Name: "second", EndS: 3.5}}
-	ch := clickHouse{cfg: c, client: c.readClient(), headers: lt.headers}
+	ch := trajectDB{cfg: c, client: c.readClient(), headers: lt.headers}
 	defer ch.client.CloseIdleConnections()
 	v := verifyRun(ctx, ch, ledger, tl, 16, 0, nil, faults...)
 	if !v.Complete || v.MissingBy.AcknowledgedMissing != 10 || len(v.MissingRanges) != 1 {
@@ -46,5 +46,5 @@ func TestLiveClickHouseFaultLossAttribution(t *testing.T) {
 			t.Fatalf("fault %d missing=%v want=%d windows=%+v", i, got, want, v.FaultLoss)
 		}
 	}
-	t.Logf("real ClickHouse: 6 stored of 16 expected identities, missing attributed 4/6 across two windows; synthetic acknowledgements, run_id=%s", c.RunID)
+	t.Logf("real TrajectDB: 6 stored of 16 expected identities, missing attributed 4/6 across two windows; synthetic acknowledgements, run_id=%s", c.RunID)
 }

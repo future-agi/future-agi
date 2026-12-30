@@ -2,11 +2,11 @@ from django.db import migrations
 
 
 def _backfill(apps, schema_editor):
-    from model_hub.management.commands.backfill_score_tracer_project import (
-        backfill_tracer_project_ids,
-    )
-
-    backfill_tracer_project_ids()
+    # Deliberately no-op during migrate. Score identity resolution is an
+    # operator-run, resumable command and must never make a PG deploy depend on
+    # analytics storage availability. Run backfill_score_tracer_project after
+    # TrajectDB is healthy when denormalized values are needed.
+    return None
 
 
 def _noop(apps, schema_editor):

@@ -24,6 +24,7 @@ from typing import Any
 from uuid import UUID
 
 from tracer.services.derived_metrics import list_filter_capabilities
+from tracer.services.derived_metrics.storage import FIELD_CHECKPOINT, FIELD_VALUES
 from tracer.utils.filter_operators import (
     FILTER_TYPE_ALLOWED_OPS,
     METRIC_FIELD_COLUMN_TYPE,
@@ -484,67 +485,55 @@ def build_metric_membership(
             "metric_filter_planner_unavailable",
         )
     value_type = metric_filter_type(metadata, context)
+    # Ids are bound as the canonical text the rows store them as.
     common = " AND ".join(
         [
-            f"org_id = {bind(UUID(metadata.organization_id))}",
-            f"workspace_id = {bind(UUID(metadata.workspace_id))}",
-            f"project_id = {bind(UUID(metadata.project_id))}",
-            f"field_id = {bind(UUID(metadata.metric_id))}",
+            f"org_id = {bind(str(UUID(metadata.organization_id)))}",
+            f"workspace_id = {bind(str(UUID(metadata.workspace_id)))}",
+            f"project_id = {bind(str(UUID(metadata.project_id)))}",
+            f"field_id = {bind(str(UUID(metadata.metric_id)))}",
             f"field_version = {bind(metadata.version)}",
             "level = 'conversation'",
             candidates.condition("unit_id"),
         ]
     )
+    columns = (
+        "unit_id, row_deleted, status, unit_start, value_bool, value_number, "
+        "value_text, generation, _version"
+    )
     manifest = scope.pin.manifest
     # The manifest's own reader contract decides which attempts are visible.
-    pairs = [(int(g), UUID(str(a))) for g, a in manifest.allowed_attempts()]
+    # An attempt has one generation, so its id alone names its rows.
+    attempts = [str(UUID(str(attempt))) for _, attempt in manifest.allowed_attempts()]
     sources = []
     if manifest.checkpoint_attempt_id is not None:
-        checkpoint, pairs = pairs[0], pairs[1:]
+        checkpoint, attempts = attempts[0], attempts[1:]
         sources.append(
-            "SELECT * FROM metric_field_values_checkpoint WHERE "
+            f"SELECT {columns} FROM {FIELD_CHECKPOINT.name} WHERE "
             + common
-            + f" AND (generation, attempt_id) = {bind(checkpoint)}"
+            + f" AND attempt_id = {bind(checkpoint)}"
         )
-    if pairs:
+    if attempts:
         sources.append(
-            "SELECT * FROM metric_field_values WHERE "
+            f"SELECT {columns} FROM {FIELD_VALUES.name} WHERE "
             + common
-            + f" AND (generation, attempt_id) IN {bind(tuple(pairs))}"
+            + f" AND attempt_id IN {bind(tuple(attempts))}"
         )
     if not sources:
         raise MetricFilterError(
             "Metric filter has no committed state.", "metric_filter_unavailable"
         )
-    # One tuple preserves explicit NULLs (argMax(nullable_column) skips them).
-    columns = (
-        "is_deleted",
-        "status",
-        "unit_start",
-        "user_id",
-        "value_bool",
-        "value_number",
-        "value_text",
-        "part_n",
-        "part_d",
-        "settled_at",
-    )
+    # The newest whole row wins, so an explicit NULL is kept and never replaced
+    # by an older value.
     latest = (
-        "SELECT unit_id, "
-        + ", ".join(
-            f"tupleElement(payload, {i}) AS {c}" for i, c in enumerate(columns, 1)
-        )
-        + " FROM (SELECT unit_id, argMax(tuple("
-        + ", ".join(columns)
-        + "), tuple(generation, fencing_epoch, row_sequence)) AS payload FROM ("
-        + " UNION ALL ".join(sources)
-        + ") GROUP BY unit_id)"
+        f"SELECT * FROM ({' UNION ALL '.join(sources)}) "
+        "ORDER BY generation DESC, _version DESC LIMIT 1 BY unit_id"
     )
     # Field rows past the horizon never participate in value comparisons. An
     # expired cell is nevertheless No value: for is_null, use the native list's
     # canonical candidate starts so the result is stable before and after the
     # retention worker physically purges those field rows.
-    live = "is_deleted = 0"
+    live = "row_deleted = 0"
     expired_ids = None
     if scope.retention_start is not None:
         live += f" AND unit_start >= {bind(scope.retention_start)}"

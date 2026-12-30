@@ -66,6 +66,13 @@ _KINDS = frozenset(
         "KILL",
         "SET",
         "DELETE",
+        # TrajectDB maintenance and ATQL statements.
+        "ANALYZE",
+        "APPLY",
+        "CLUSTER",
+        "DIFF",
+        "PURGE",
+        "VACUUM",
     }
 )
 _MAX_TABLES = 10

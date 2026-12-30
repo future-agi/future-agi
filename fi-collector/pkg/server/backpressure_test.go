@@ -3,8 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -24,7 +25,7 @@ import (
 func TestBacklogAndByteLeaseIncludeBlockedInflightInsert(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		once.Do(func() { close(entered) })
 		<-release
@@ -33,7 +34,7 @@ func TestBacklogAndByteLeaseIncludeBlockedInflightInsert(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
-	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, MaxRetries: 1, RequestTimeout: 5 * time.Second, DeadLetterFile: t.TempDir() + "/dl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: ch.URL, MaxRetries: 1, RequestTimeout: 5 * time.Second, DeadLetterFile: t.TempDir() + "/dl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,9 +171,9 @@ func exportHTTP(s *Server, req ptraceotlp.ExportRequest, protocol string) *httpt
 // after the final drain: nothing would ever flush them. Once admission is
 // closed every request is refused as retryable and nothing is parked.
 func TestRequestsAfterTheFinalDrainAreRefusedAsRetryable(t *testing.T) {
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	stub := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
 	defer stub.Close()
-	writer, err := chwriter.New(chwriter.Config{URL: stub.URL, Database: "default", Table: "spans", MaxRetries: 1, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: stub.URL, Database: "default", Table: "spans", MaxRetries: 1, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,15 +16,13 @@ postgres:
     host: postgres.example.internal
     port: 5432
     sslMode: require
-clickhouse:
+trajectdb:
   mode: external
   database: default
-  user: default
-  password: ""
   external:
-    host: clickhouse.example.internal
-    httpPort: 8123
-    nativePort: 9000
+    host: trajectdb.example.internal
+    port: 4318
+    healthPort: 8081
 redis:
   mode: external
   external:

@@ -67,7 +67,7 @@ func normalizeLangfuse(attrs pcommon.Map) {
 
 // The keys the converter reads for each value, in its priority lists
 // (pkg/adapter/adapter.go modelNameKeys, providerKeys, the token keys, and
-// clickhouse25exporter/converter.go inputContentKeys / outputContentKeys).
+// trajectdbexporter/converter.go inputContentKeys / outputContentKeys).
 var langfuseModelReaders = []string{"llm.model_name", "gen_ai.request.model", "gen_ai.response.model", "llm.request.model"}
 
 var langfuseProviderReaders = []string{"gen_ai.provider.name", "llm.system", "gen_ai.system", "llm.vendor", "llm.provider"}

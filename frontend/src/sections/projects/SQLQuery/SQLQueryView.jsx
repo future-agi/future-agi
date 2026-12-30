@@ -30,22 +30,38 @@ import QueryProvenance from "./QueryProvenance";
 import QueryEstimate from "./QueryEstimate";
 import QueryExamples from "./QueryExamples";
 import QueryCatalog from "./QueryCatalog";
+import AtqlReference from "./AtqlReference";
 import { getSQLCompletions } from "./sqlCompletions";
+import { getATQLCompletions } from "./atqlCompletions";
+import {
+  ATQL_LANGUAGE_ID,
+  atqlThemeName,
+  registerAtqlLanguage,
+} from "./atqlLanguage";
+import { examplesFor, INITIAL_ATQL } from "./atqlTemplates";
+import {
+  dialectLabel,
+  DIALECTS,
+  isStandaloneAtql,
+  normalizeDialect,
+  showTreeQuery,
+} from "./queryDialect";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
-import { CustomTabs } from "src/components/tabs/tabs";
+import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import {
   ACTION_BUTTON_PROPS,
   ACTION_BUTTON_SX,
   CONTROL_HEIGHT,
   PRIMARY_BUTTON_PROPS,
   PRIMARY_BUTTON_SX,
+  TAB_FOCUS_SX,
   visibilityIcon,
   visibilityLabel,
   warningText,
 } from "./queryUiConfig";
-import { MetaLine, StatePill, TabLabel } from "./queryUi";
+import { DialectBadge, MetaLine, StatePill, TabLabel } from "./queryUi";
 import {
   describeQueryWindow,
   getEditorHeight,
@@ -57,14 +73,26 @@ import {
 
 const INITIAL_SQL =
   "SELECT model, count() AS spans, sum(total_tokens) AS tokens\nFROM spans\nGROUP BY model\nORDER BY spans DESC";
+const TABLE_CHART = { type: "table" };
+// The editor keeps one of each per dialect, so switching never replaces a
+// draft, the saved query it came from, or that query's chart.
+const INITIAL_DRAFTS = { sql: INITIAL_SQL, atql: INITIAL_ATQL };
+const NOTHING_OPEN = { sql: null, atql: null };
+const TABLE_CHARTS = { sql: TABLE_CHART, atql: TABLE_CHART };
+const DASHBOARD_NEEDS_SELECT =
+  "Diagnostic ATQL commands can’t go on a dashboard. Use a SELECT query instead.";
+// Each dialect has its own Monaco model, so undo never crosses the switch.
+const modelPath = (projectId, dialect) => `sql-bench/${projectId}/${dialect}`;
 
 export default function SQLQueryView() {
   const { observeId } = useParams();
   const [search] = useSearchParams();
   const theme = useTheme();
   const editor = useRef(null);
+  const monacoRef = useRef(null);
   const completion = useRef(null);
   const catalogRef = useRef(null);
+  const dialectRef = useRef("sql");
   const runAction = useRef(null);
   const runRef = useRef(null);
   const [catalog, setCatalog] = useState(null);
@@ -82,20 +110,27 @@ export default function SQLQueryView() {
     },
     [],
   );
-  const [sql, setSQL] = useState(INITIAL_SQL);
+  const [dialect, setDialect] = useState("sql");
+  const [draftByDialect, setDraftByDialect] = useState(INITIAL_DRAFTS);
+  const [selectedByDialect, setSelectedByDialect] = useState(NOTHING_OPEN);
+  const [chartByDialect, setChartByDialect] = useState(TABLE_CHARTS);
+  const sql = draftByDialect[dialect];
+  const selected = selectedByDialect[dialect];
+  const standalone = isStandaloneAtql(dialect, sql);
+  // A standalone command saves no chart, whatever ran before it in this draft.
+  const chart = standalone ? TABLE_CHART : chartByDialect[dialect];
+  dialectRef.current = dialect;
   const [hours, setHours] = useState(24);
   const [submitted, setSubmitted] = useState(null);
   const [saved, setSaved] = useState([]);
   const [offset, setOffset] = useState(0);
   const [more, setMore] = useState(false);
-  const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState("");
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState("private");
   const [dashboardId, setDashboardId] = useState("");
   const [saving, setSaving] = useState(false);
-  const [chart, setChart] = useState({ type: "table" });
   const [history, setHistory] = useState([]);
   const { data: dashboards = [] } = useDashboardList();
   const {
@@ -114,12 +149,47 @@ export default function SQLQueryView() {
     },
     [observeId],
   );
+  // Every explicit load (saved query, link, history, example, Inspect Tree)
+  // shows its own dialect and replaces only that dialect's draft.
+  const openQuery = useCallback(
+    (query, { selected: opened = null, chart = TABLE_CHART } = {}) => {
+      const target = normalizeDialect(query.dialect);
+      setDialect(target);
+      setDraftByDialect((value) => ({ ...value, [target]: query.sql }));
+      setSelectedByDialect((value) => ({ ...value, [target]: opened }));
+      setChartByDialect((value) => ({ ...value, [target]: chart }));
+    },
+    [],
+  );
+  const openSaved = useCallback(
+    (query) => {
+      openQuery(query, { selected: query, chart: query.chart });
+      setHours(query.window_hours);
+    },
+    [openQuery],
+  );
+  // The editor component disposes only the model on screen. A leftover one would
+  // bring its old text back the next time this project's page opens.
+  useEffect(
+    () => () => {
+      const monaco = monacoRef.current;
+      if (!monaco) return;
+      DIALECTS.forEach(({ value }) =>
+        monaco.editor
+          .getModel(monaco.Uri.parse(modelPath(observeId, value)))
+          ?.dispose(),
+      );
+    },
+    [observeId],
+  );
   useEffect(() => {
     let current = true;
     setSaved([]);
     setCatalog(null);
-    setSelected(null);
-    setSQL(INITIAL_SQL);
+    setDialect("sql");
+    setDraftByDialect(INITIAL_DRAFTS);
+    setSelectedByDialect(NOTHING_OPEN);
+    setChartByDialect(TABLE_CHARTS);
     setError("");
     setHistory([]);
     setLibrarySearch("");
@@ -138,60 +208,66 @@ export default function SQLQueryView() {
     if (id)
       sqlApi
         .getSaved(observeId, id)
-        .then((value) => {
-          if (current) {
-            setSelected(value);
-            setSQL(value.sql);
-            setHours(value.window_hours);
-            setChart(value.chart);
-          }
-        })
+        .then((value) => current && openSaved(value))
         .catch((e) => current && setError(errorMessage(e)));
     return () => {
       current = false;
     };
-  }, [observeId, search]);
+  }, [observeId, search, openSaved]);
   const executionUnavailable = catalog?.query_execution_available === false;
   const executionUnavailableReason =
     catalog?.query_unavailable_reason ||
-    "SQL query execution is not configured for this workspace. Configure the dedicated read-only ClickHouse SQL connection first.";
-  const execute = (reuse = true) => {
+    "Query execution is not configured for this workspace. Configure the dedicated read-only TrajectDB connection first.";
+  const submit = (query, { stored = null, reuse = true } = {}) => {
     if (executionUnavailable) return;
     // run clears the previous job synchronously and ignores superseded replies.
     // Capture the project/window here; the returned job supplies the SQL that ran.
-    setSubmitted({ sql, projectId: observeId, hours });
+    setSubmitted({ ...query, projectId: observeId });
     const end = new Date();
     const window = {
-      start: new Date(end.getTime() - hours * 3600000).toISOString(),
+      start: new Date(end.getTime() - query.hours * 3600000).toISOString(),
       end: end.toISOString(),
     };
-    if (selected && selected.sql === sql) {
+    if (stored && stored.sql === query.sql) {
       // Reauthorize the stored definition and bypass ad-hoc result reuse.
-      run({ saved_query_id: selected.id, ...window }, true);
+      run({ saved_query_id: stored.id, ...window }, true);
     } else {
       // Edits are an ad-hoc query, never silently execute the stored SQL.
-      run({ sql, ...window, reuse });
+      run({ sql: query.sql, dialect: query.dialect, ...window, reuse });
     }
   };
+  const execute = (reuse = true) =>
+    submit({ sql, dialect, hours }, { stored: selected, reuse });
+  // The displayed result may belong to the dialect that is not being edited.
+  const resultDialect = normalizeDialect(
+    job?.dialect ?? job?.result?.dialect ?? submitted?.dialect,
+  );
+  const updateChart = useCallback(
+    (value) =>
+      setChartByDialect((charts) => ({ ...charts, [resultDialect]: value })),
+    [resultDialect],
+  );
   runRef.current = () => {
     if (!busy && catalog && !executionUnavailable && sql.trim()) execute();
   };
-  // An example replaces the editor text and starts a new, unsaved query, so
-  // saving it never overwrites the saved query that was open. Undo restores.
-  const applyExample = (example) => {
-    const previous = { sql, selected, chart };
-    setSQL(example.sql);
-    setSelected(null);
-    setChart({ type: "table" });
-    enqueueSnackbar(`Inserted example: ${example.title}`, {
+  // Replaces a draft with a new, unsaved query, so saving it never overwrites
+  // the saved query that was open. Undo restores.
+  const replaceDraft = (query, message) => {
+    const target = normalizeDialect(query.dialect);
+    const previous = {
+      sql: draftByDialect[target],
+      selected: selectedByDialect[target],
+      chart: chartByDialect[target],
+    };
+    openQuery(query);
+    enqueueSnackbar(message, {
       action: (key) => (
         <Button
           size="small"
           color="inherit"
           onClick={() => {
-            setSQL(previous.sql);
-            setSelected(previous.selected);
-            setChart(previous.chart);
+            openQuery({ sql: previous.sql, dialect: target }, previous);
+            setDialect(dialect);
             closeSnackbar(key);
           }}
         >
@@ -199,6 +275,17 @@ export default function SQLQueryView() {
         </Button>
       ),
     });
+  };
+  const inspectTree = (traceId) => {
+    const query = {
+      sql: showTreeQuery(traceId),
+      dialect: "atql",
+      // The trace came from the submitted window, not from a later selection.
+      hours: submitted.hours,
+    };
+    replaceDraft(query, "Opened the trace tree in ATQL");
+    setHours(query.hours);
+    submit(query);
   };
   const insert = (text) => {
     if (!editor.current) return;
@@ -212,6 +299,7 @@ export default function SQLQueryView() {
   };
   const mountEditor = (instance, monaco) => {
     editor.current = instance;
+    monacoRef.current = monaco;
     completion.current?.dispose();
     runAction.current?.dispose();
     runAction.current = instance.addAction({
@@ -221,14 +309,18 @@ export default function SQLQueryView() {
       run: () => runRef.current?.(),
     });
     completion.current = monaco.languages.registerCompletionItemProvider(
-      "sql",
+      ["sql", ATQL_LANGUAGE_ID],
       {
         triggerCharacters: [".", "`"],
         provideCompletionItems: (model, position) => {
           // Language providers are global; do not leak this project's catalog
           // into another SQL editor mounted on the same page.
           if (model !== instance.getModel()) return { suggestions: [] };
-          const result = getSQLCompletions(
+          const complete =
+            dialectRef.current === "atql"
+              ? getATQLCompletions
+              : getSQLCompletions;
+          const result = complete(
             model.getValue(),
             model.getOffsetAt(position),
             catalogRef.current?.datasets,
@@ -236,8 +328,12 @@ export default function SQLQueryView() {
           const start = model.getPositionAt(result.from);
           const end = model.getPositionAt(result.to);
           return {
-            suggestions: result.suggestions.map((item) => ({
+            suggestions: result.suggestions.map(({ snippet, ...item }) => ({
               ...item,
+              ...(snippet && {
+                insertTextRules:
+                  monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              }),
               kind: monaco.languages.CompletionItemKind[item.kind],
               range: {
                 startLineNumber: start.lineNumber,
@@ -262,11 +358,12 @@ export default function SQLQueryView() {
         project_id: observeId,
         name,
         sql,
+        dialect,
         visibility,
         chart,
         window_hours: hours,
       });
-      setSelected(value);
+      setSelectedByDialect((opened) => ({ ...opened, [dialect]: value }));
       await loadSaved();
       setDialog("");
       // Land on the saved list so the new or updated query is in view.
@@ -304,9 +401,11 @@ export default function SQLQueryView() {
       setSaving(false);
     }
   };
+  const examples = examplesFor(dialect, catalog?.examples);
   // Saving an opened query you own replaces it, so the dialog says so.
   const updatingSaved = Boolean(selected?.is_owner);
   const addToDashboardDisabled =
+    standalone ||
     !catalog?.can_save ||
     selected?.visibility !== "project" ||
     selected?.sql !== sql;
@@ -329,7 +428,7 @@ export default function SQLQueryView() {
               Query
             </Typography>
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              Read-only ClickHouse SQL · Project scoped
+              Read-only TrajectDB {dialectLabel(dialect)} · Project scoped
             </Typography>
           </Box>
           <Stack direction="row" alignItems="center" spacing={1.5}>
@@ -417,7 +516,7 @@ export default function SQLQueryView() {
             >
               {[
                 ["catalog", "Catalog", catalog?.datasets?.length],
-                ["examples", "Examples", catalog?.examples?.length],
+                ["examples", "Examples", examples.length],
                 ["saved", "Saved", saved.length],
               ].map(([value, label, count]) => (
                 <Tab
@@ -520,6 +619,9 @@ export default function SQLQueryView() {
                       Catalog unavailable. Reload this page to try again.
                     </Typography>
                   )}
+                  {catalog && dialect === "atql" && (
+                    <AtqlReference search={librarySearch} onInsert={insert} />
+                  )}
                   {catalog && (
                     <QueryCatalog
                       datasets={catalog.datasets}
@@ -548,16 +650,20 @@ export default function SQLQueryView() {
                   hidden={libraryTab !== "examples"}
                 >
                   <QueryExamples
-                    examples={catalog?.examples}
+                    examples={examples}
+                    dialect={dialect}
                     datasets={catalog?.datasets}
                     onUse={(example) => {
-                      applyExample(example);
+                      replaceDraft(
+                        example,
+                        `Inserted example: ${example.title}`,
+                      );
                       editor.current?.focus();
                       setLibraryOpen(false);
                     }}
                     search={librarySearch}
                   />
-                  {!catalog?.examples?.length && (
+                  {!examples.length && (
                     <Typography
                       sx={{ p: 2, typography: "s2", color: "text.secondary" }}
                     >
@@ -595,10 +701,7 @@ export default function SQLQueryView() {
                           key={query.id}
                           selected={selected?.id === query.id}
                           onClick={() => {
-                            setSelected(query);
-                            setSQL(query.sql);
-                            setHours(query.window_hours);
-                            setChart(query.chart);
+                            openSaved(query);
                             editor.current?.focus();
                             setLibraryOpen(false);
                           }}
@@ -612,14 +715,21 @@ export default function SQLQueryView() {
                           <ListItemText
                             primary={query.name}
                             secondary={
-                              <MetaLine
-                                icon={visibilityIcon(query.visibility)}
-                                parts={[
-                                  visibilityLabel(query.visibility),
-                                  query.window_hours &&
-                                    describeQueryWindow(query.window_hours),
-                                ]}
-                              />
+                              <Stack
+                                direction="row"
+                                alignItems="center"
+                                gap={0.75}
+                              >
+                                <DialectBadge dialect={query.dialect} />
+                                <MetaLine
+                                  icon={visibilityIcon(query.visibility)}
+                                  parts={[
+                                    visibilityLabel(query.visibility),
+                                    query.window_hours &&
+                                      describeQueryWindow(query.window_hours),
+                                  ]}
+                                />
+                              </Stack>
                             }
                             primaryTypographyProps={{
                               sx: {
@@ -775,6 +885,25 @@ export default function SQLQueryView() {
                 borderColor: "divider",
               }}
             >
+              <SegmentedTabs
+                value={dialect}
+                onChange={(_, value) => value && setDialect(value)}
+                aria-label="Query language"
+              >
+                {DIALECTS.map(({ value, label }) => (
+                  <Tab
+                    key={value}
+                    value={value}
+                    label={label}
+                    title={
+                      value === "atql"
+                        ? "SQL plus trajectory patterns, text and similarity search, trace trees and clustering"
+                        : undefined
+                    }
+                    sx={TAB_FOCUS_SX}
+                  />
+                ))}
+              </SegmentedTabs>
               <TextField
                 select
                 size="small"
@@ -852,10 +981,23 @@ export default function SQLQueryView() {
             <Editor
               key={observeId}
               height={getEditorHeight(sql.split("\n").length)}
-              language="sql"
+              path={modelPath(observeId, dialect)}
+              language={dialect === "atql" ? ATQL_LANGUAGE_ID : "sql"}
               value={sql}
-              onChange={(value) => setSQL(value || "")}
-              theme={theme.palette.mode === "dark" ? "vs-dark" : "light"}
+              onChange={(value) =>
+                setDraftByDialect((drafts) => ({
+                  ...drafts,
+                  [dialect]: value || "",
+                }))
+              }
+              theme={
+                dialect === "atql"
+                  ? atqlThemeName(theme.palette.mode)
+                  : theme.palette.mode === "dark"
+                    ? "vs-dark"
+                    : "light"
+              }
+              beforeMount={registerAtqlLanguage}
               onMount={mountEditor}
               options={{
                 minimap: { enabled: false },
@@ -872,11 +1014,12 @@ export default function SQLQueryView() {
                 quickSuggestions: {
                   other: true,
                   comments: false,
-                  strings: false,
+                  // A TRAJECTORY pattern is a string; other strings get none.
+                  strings: dialect === "atql",
                 },
                 scrollBeyondLastLine: false,
                 wordWrap: "on",
-                ariaLabel: "SQL query editor",
+                ariaLabel: `${dialectLabel(dialect)} query editor`,
                 automaticLayout: true,
                 tabSize: 2,
               }}
@@ -913,6 +1056,7 @@ export default function SQLQueryView() {
               <QueryEstimate
                 projectId={observeId}
                 sql={sql}
+                dialect={dialect}
                 hours={hours}
                 enabled={Boolean(catalog)}
               />
@@ -966,8 +1110,9 @@ export default function SQLQueryView() {
                       ...submitted,
                       // Saved definitions may change after this editor opens.
                       sql: job.sql ?? submitted.sql,
+                      dialect: resultDialect,
                     },
-                    { sql, projectId: observeId, hours },
+                    { sql, dialect, projectId: observeId, hours },
                   ) && (
                     <Typography
                       aria-label={`Previous query results · ${describeQueryWindow(submitted.hours)} — Run to update`}
@@ -1067,18 +1212,24 @@ export default function SQLQueryView() {
                     </MenuItem>
                   ))}
                 </Menu>
-                <Button
-                  // Quiet while unavailable so the permanently disabled state
-                  // does not read as an outlined call to action.
-                  variant={addToDashboardDisabled ? "text" : "outlined"}
-                  size="small"
-                  sx={ACTION_BUTTON_SX}
-                  startIcon={<Iconify icon="solar:widget-add-linear" />}
-                  disabled={addToDashboardDisabled}
-                  onClick={() => setDialog("dashboard")}
+                {/* A disabled button shows no title, so its wrapper does. */}
+                <Box
+                  component="span"
+                  title={standalone ? DASHBOARD_NEEDS_SELECT : undefined}
                 >
-                  Add to dashboard
-                </Button>
+                  <Button
+                    // Quiet while unavailable so the permanently disabled state
+                    // does not read as an outlined call to action.
+                    variant={addToDashboardDisabled ? "text" : "outlined"}
+                    size="small"
+                    sx={ACTION_BUTTON_SX}
+                    startIcon={<Iconify icon="solar:widget-add-linear" />}
+                    disabled={addToDashboardDisabled}
+                    onClick={() => setDialog("dashboard")}
+                  >
+                    Add to dashboard
+                  </Button>
+                </Box>
                 <Button
                   size="small"
                   sx={{ ...ACTION_BUTTON_SX, color: "text.secondary" }}
@@ -1123,8 +1274,9 @@ export default function SQLQueryView() {
                     busy,
                   })}
                   showEditorGuidance={!job && !queryError}
-                  chart={chart}
-                  onChartChange={setChart}
+                  chart={chartByDialect[resultDialect]}
+                  onChartChange={updateChart}
+                  onInspectTree={inspectTree}
                 />
               )}
             </Box>
@@ -1148,6 +1300,7 @@ export default function SQLQueryView() {
                   {selected.visibility === "project"
                     ? "Project members only. Each person runs with their current access."
                     : "Only you can open this saved query."}
+                  {standalone && ` ${DASHBOARD_NEEDS_SELECT}`}
                 </Typography>
                 {selected.visibility === "project" && (
                   <Button
@@ -1199,6 +1352,7 @@ export default function SQLQueryView() {
         saving={saving}
         error={error}
         sql={sql}
+        dialect={dialect}
         hours={hours}
         chart={chart}
       />
@@ -1253,7 +1407,7 @@ export default function SQLQueryView() {
           setError("");
           try {
             await sqlApi.remove(observeId, selected.id);
-            setSelected(null);
+            setSelectedByDialect((opened) => ({ ...opened, [dialect]: null }));
             await loadSaved();
             setDialog("");
           } catch (e) {
@@ -1269,10 +1423,8 @@ export default function SQLQueryView() {
         open={dialog === "history"}
         onClose={() => setDialog("")}
         history={history}
-        onSelect={(historySQL) => {
-          setSQL(historySQL);
-          setSelected(null);
-          setChart({ type: "table" });
+        onSelect={(query) => {
+          openQuery(query);
           setDialog("");
         }}
       />

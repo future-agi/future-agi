@@ -1,12 +1,9 @@
 """OTel ingestion → ObservationSpan write path.
 
-CH25-TODO: KEEP-PG. Every ObservationSpan.objects.create() / Trace.objects.get/
-create here is the Postgres source-of-truth write (D-027). Where the legacy PG
-span CDC chain runs, PeerDB carries the committed row to ClickHouse. Where it
-is dropped (CH25_DROP_LEGACY_CDC_CHAIN, or CH25_SPAN_DUAL_WRITE set), the span
-is mirrored to ClickHouse ``spans`` after commit by
-``tracer.services.clickhouse.v2.span_writer``, as the trace is by
-``trace_writer``. CHSpanReader cannot be applied here.
+TrajectDB is where the span and its trace are read from. They are written there
+by ``tracer.services.trajectdb.writers`` once the Postgres rows commit; a write
+that fails is queued and retried. The Postgres rows settle whether an id is
+free, and are what evals, scores and annotations point at.
 """
 
 import json
@@ -32,14 +29,21 @@ from django.utils.crypto import salted_hmac
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import PROJECT_TYPES, Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.curated_writer import (
-    CuratedEndUser,
-    CuratedSession,
-)
-from tracer.services.clickhouse.v2.deterministic_id import (
+from tracer.services.trajectdb.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.services.trajectdb.writers.dimensions import (
+    CuratedEndUser,
+    CuratedSession,
+    store_dimensions_on_commit,
+)
+from tracer.services.trajectdb.writers.spans import (
+    span_fields,
+    store_spans,
+    store_spans_on_commit,
+)
+from tracer.services.trajectdb.writers.traces import store_traces_on_commit
 from tracer.utils import pii_scrubber
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
@@ -1542,28 +1546,19 @@ def _admit_single_span(parsed_data: dict) -> None:
 
 @contextmanager
 def mirrored_otel_spans() -> Iterator[list[dict[str, Any]]]:
-    """Mirror the spans ``store_otel_span`` stores in the block in one insert.
+    """Send the spans ``store_otel_span`` stores in the block in one insert.
 
-    Yields the list to pass to ``store_otel_span``. A stored span adds its
-    ClickHouse row once its write commits, so a write that rolls back adds
-    none. Leaving the block, by an exception too, schedules one mirror of the
-    rows after commit (span_writer), skipped while the legacy CDC chain feeds
-    ``spans``.
+    Yields the list to pass to ``store_otel_span``. A stored span is added once
+    its write commits, so a write that rolls back adds none. Leaving the block,
+    by an exception too, sends them to TrajectDB after commit.
     """
-    from tracer.services.clickhouse.v2 import span_writer
-
     span_rows: list[dict[str, Any]] = []
     try:
         yield span_rows
     finally:
-        # Outside a transaction each committed store has added its row by
-        # now; inside one, the rows are added at commit, before this mirror.
-        if span_writer.span_dual_write_enabled() and (
-            span_rows or transaction.get_connection().in_atomic_block
-        ):
-            transaction.on_commit(
-                lambda: span_writer.mirror_spans_to_clickhouse(span_rows)
-            )
+        # Outside a transaction each committed store has added its span by now;
+        # inside one, they are added at commit, before this runs.
+        transaction.on_commit(lambda: store_spans(span_rows))
 
 
 def hold_projects_to_seed(parsed_spans: Iterable[dict]) -> None:
@@ -1594,9 +1589,8 @@ def store_otel_span(
 ):
     """Roll back trace creation too if a changed primary key is refused.
 
-    With ``span_rows`` (``mirrored_otel_spans``), the span's ClickHouse row is
-    added to it once the write commits; without it, the span is mirrored on
-    its own after commit.
+    With ``span_rows`` (``mirrored_otel_spans``), the span is added to it once
+    the write commits; without it, the span is sent on its own after commit.
     """
     from tracer.utils.gateway_zdr import (
         is_gateway_log_storage_off,
@@ -1670,11 +1664,9 @@ def _store_otel_span(
     # round-trip is removed; DESIGN §8 drops the PG write last). Instead STAMP the
     # DETERMINISTIC end_user_id (DESIGN §3) into the span's FK COLUMN. The column is
     # ``db_constraint=False`` (migration 0080), so a bare id needs no PG ``EndUser``
-    # row; it carries to the CH span via the ``s.end_user_id`` materialization.
-    # ``user_id_type`` is the normalized value (``get_user_id_type``) — the SAME
-    # value fed to ``deterministic_end_user_id`` and to the CH ``end_users`` row, so
-    # the row's key matches its id and the §11.1a NULL→'' sentinel lines up with the
-    # committed read-side remap.
+    # row; the TrajectDB span carries it. ``user_id_type`` is the normalized value
+    # (``get_user_id_type``) — the SAME value fed to ``deterministic_end_user_id``
+    # and to the ``curated_end_users`` row, so the row's key matches its id.
     _ch_end_user = None
     if parsed_data.get("end_user"):
         end_user_data = parsed_data["end_user"]
@@ -1762,9 +1754,8 @@ def _store_otel_span(
     # CH-derived-dimensions P3b flip: NO PG ``TraceSession.get/create``. STAMP the
     # DETERMINISTIC trace_session_id (DESIGN §3) onto ``trace.session_id`` (the
     # COLUMN). ``Trace.session`` is ``db_constraint=False`` (migration 0082), so a
-    # bare id needs no PG ``trace_session`` row; it carries to the CH span via the
-    # ``t.session_id`` materialization join AND to CH ``traces.session_id`` via
-    # ``trace_writer``. The first-session-seeds-the-project's-session_config side
+    # bare id needs no PG ``trace_session`` row; the TrajectDB span and trace carry
+    # it. The first-session-seeds-the-project's-session_config side
     # effect is preserved, but now idempotently (no PG row to signal "created"):
     # seed only when the project still has no config — fires once per project, then
     # the truthy config skips it.
@@ -1787,59 +1778,25 @@ def _store_otel_span(
             project.session_config = get_default_project_session_config()
             project.save(update_fields=["session_config"])
 
-    # CH25: mirror the trace into the CH `traces` table (the app-level
-    # replacement for the removed PeerDB CDC path that fed trace_dict). Gate on
-    # the ROOT span — it carries the trace's identity + input/output, so this
-    # fires ~once per trace instead of once per span — or on a child span that
-    # changed the trace, which can arrive after the root was mirrored.
-    # Post-commit + best-effort so a CH hiccup never breaks PG ingestion.
+    # The span first: it is what every list and detail page reads. Taken after
+    # the session stamp above. A caller's ``span_rows`` gets it on commit
+    # instead, to send every span of its request at once.
+    stored = {
+        **span_fields(observation_span, trace.session_id),
+        "trace_name": trace.name,
+    }
+    if span_rows is None:
+        store_spans_on_commit([stored])
+    else:
+        transaction.on_commit(partial(span_rows.append, stored))
+
+    # The trace's own fields, for the ROOT span — it carries the trace's identity
+    # and input/output, so this runs about once per trace — or for a child span
+    # that changed the trace, which can arrive after the root.
     is_root = observation_span.parent_span_id is None
     if is_root or trace_changed:
-        from tracer.services.clickhouse.v2.trace_writer import (
-            mirror_traces_to_clickhouse,
-        )
-
-        transaction.on_commit(
-            lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid])
-        )
-
+        store_traces_on_commit([trace.id])
     if is_root:
-        # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
-        # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC id stamped
-        # above (_ch_end_user ~L80, _ch_session ~L165). The PG get_or_create is
-        # GONE, so we pass the curated fields directly — no PG object, no PG read.
-        # Gated on the ROOT span like the trace mirror so it fires ~once per trace,
-        # not per span; post-commit + best-effort so a CH hiccup never breaks
-        # ingestion.
-        if _ch_end_user is not None or _ch_session is not None:
-            from tracer.services.clickhouse.v2.curated_writer import (
-                mirror_curated_dimensions_to_clickhouse,
-            )
-
-            transaction.on_commit(
-                lambda eu=_ch_end_user, s=_ch_session: (
-                    mirror_curated_dimensions_to_clickhouse(
-                        [eu] if eu is not None else None,
-                        [s] if s is not None else None,
-                    )
-                )
-            )
-
-    # CH25: mirror the span itself into CH `spans`, every span and not only the
-    # root, as the app-level replacement for the removed PG span CDC chain.
-    # Captured after the session stamp above and registered after the trace
-    # mirror. Post-commit + best-effort; skipped while the legacy chain still
-    # feeds `spans`. A caller's ``span_rows`` takes the row on commit instead,
-    # to mirror every span of its request at once.
-    from tracer.services.clickhouse.v2 import span_writer
-
-    if span_writer.span_dual_write_enabled():
-        span_row = span_writer.span_to_pg_row(observation_span, trace.session_id)
-        if span_rows is None:
-            transaction.on_commit(
-                lambda: span_writer.mirror_spans_to_clickhouse([span_row])
-            )
-        else:
-            transaction.on_commit(partial(span_rows.append, span_row))
+        store_dimensions_on_commit([_ch_end_user], [_ch_session])
 
     return observation_span

@@ -17,7 +17,7 @@ from ee.agenthub.synthetic_data_agent.prompts import (
     query_distillation_prompt,
 )
 from ee.agenthub.synthetic_data_agent.taxonomy import TASK_CATEGORIES
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
@@ -104,21 +104,49 @@ class KBSeedInstructionAgent:
             self.llm = llm
         self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
         self.logger = logging.getLogger(__name__)
-        self.db_client = ClickHouseVectorDB()
+        self.db_client = TrajectDBVectorDB()
         self.rag = EmbeddingManager()
 
-    def fetch_random_seeds(self, percentage: float) -> list[dict[str, Any]]:
-        """Fetch random seeds from knowledge base."""
-        total_vectors = self.db_client.get_num_vectors(self.doc_ids, self.table_name)[
-            0
-        ][0]
-        fraction = min(percentage / 100, 1)
-        if total_vectors < 20:
-            limit = total_vectors
-        else:
-            limit = max(20, int(total_vectors * fraction))
+    def _seed_rows(self, limit: int | None = None) -> list[tuple[Any, ...]]:
+        """Read KB chunks with a stable per-call sample order.
 
-        return self.db_client.get_random_examples(self.doc_ids, self.table_name, limit)
+        TrajectDB v1.14.2 does not provide the old ClickHouse ``rand()``
+        ordering. ``sipHash64(concat(chunk_id, seed))`` gives a deterministic
+        permutation for a seed while still changing the sample between calls.
+        """
+        table = self.table_name.replace("`", "")
+        if not table.replace("_", "").isalnum():
+            raise ValueError("unsafe vector table name")
+        limit_sql = "" if limit is None else " LIMIT {limit:UInt32}"
+        sql = (
+            f"SELECT id, eval_id, embedding, metadata_json, chunk_text, chunk_id "
+            f"FROM {table} WHERE eval_id IN {{doc_ids:Array(String)}} AND is_deleted = 0 "
+            f"ORDER BY sipHash64(concat(chunk_id, {{seed:String}})){limit_sql}"
+        )
+        rows = self.db_client.execute_read(
+            sql,
+            {"doc_ids": [str(doc_id) for doc_id in self.doc_ids], "seed": str(os.getenv("KB_SAMPLE_SEED") or __import__("time").time_ns()), "limit": int(limit or 0)},
+        )
+        normalized = []
+        for row in rows:
+            row_id, eval_id, embedding, metadata_json, chunk_text, chunk_id = row
+            try:
+                metadata = json.loads(metadata_json or "{}")
+            except (TypeError, ValueError):
+                metadata = {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+            metadata.setdefault("chunk_text", chunk_text or "")
+            metadata.setdefault("chunk_id", chunk_id or row_id)
+            normalized.append((row_id, eval_id, embedding or [], list(metadata), list(metadata.values()), chunk_text or ""))
+        return normalized
+
+    def fetch_random_seeds(self, percentage: float) -> list[dict[str, Any]]:
+        """Fetch a deterministic sipHash64 sample from the knowledge base."""
+        total_vectors = len(self._seed_rows())
+        fraction = min(percentage / 100, 1)
+        limit = total_vectors if total_vectors < 20 else max(20, int(total_vectors * fraction))
+        return self._seed_rows(limit)
 
     def _classify_task(self, seed_data_point: dict[str, Any]) -> list[str]:
         """
@@ -355,9 +383,7 @@ class KBSeedInstructionAgent:
         seed_data_points = self._classify_seeds(seed_data_points)
         # Generate instructions using seeds and task type
         category_plans = self._generate_instructions(seed_data_points, num_plans)
-        total_chunks = self.db_client.get_num_vectors(self.doc_ids, self.table_name)[0][
-            0
-        ]
+        total_chunks = len(self._seed_rows())
         return {
             "seed_data_points": seed_data_points,
             "category_plans": category_plans,

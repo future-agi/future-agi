@@ -1,7 +1,7 @@
-"""Pinned captures in the 028–030/038 store; never recalculate raw telemetry.
+"""Pinned captures of committed values; never recalculate raw telemetry.
 
-Each native write has a parent-independent submission receipt before dispatch.
-Unknown outcomes require a terminal query record or a proven sealed-socket restart.
+Each write has a parent-independent submission receipt before dispatch. A lost
+answer leaves the receipt open until every request of that write must have ended.
 The project lock fences dispatch against erasure, publication and parent deletion.
 Completed captures follow source retention and explicit erasure.
 """
@@ -9,6 +9,8 @@ Completed captures follow source retention and explicit erasure.
 import hashlib
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import timedelta
+from functools import partial
+from time import monotonic
 from uuid import uuid4
 
 from django.conf import settings
@@ -31,67 +33,54 @@ from tracer.models.derived_metric import (
     MetricProjectRefresh,
     MetricStateConflict,
 )
+from tracer.services.derived_metrics.bounded_reads import read_committed
 from tracer.services.derived_metrics.deletion_protocol import (
     _intent,
     capture_pin,
     serialized_project,
 )
 from tracer.services.derived_metrics.errors import MetricBusyError, MetricInputError
-from tracer.services.derived_metrics.publication import committed_rows_select
-from tracer.services.derived_metrics.queries import (
-    QUERY_SETTINGS,
-    SCOPE_SQL,
-    Scope,
-    rollup_group_sql,
-    rollup_insert,
-)
+from tracer.services.derived_metrics.publication import MetricStore
+from tracer.services.derived_metrics.queries import SCOPE_SQL, result_rows
 from tracer.services.derived_metrics.retention import retention_cutoff
 from tracer.services.derived_metrics.snapshot_sketches import (
     BUCKET_TABLE,
-    INPUT_COLUMNS,
     UNIT_TABLE,
+    FrozenRollups,
     assert_complete_capture,
-    capture_buckets_select,
-    capture_units_select,
+    captured_buckets,
+    captured_units,
     is_sketch,
-    rollup_source,
+    scope_for,
 )
 from tracer.services.derived_metrics.spec import snapshot_support
-from tracer.services.derived_metrics.storage import FIELD_VALUES, RETIRED_PARTS
+from tracer.services.derived_metrics.storage import (
+    FIELD_VALUES,
+    RETIRED_PARTS,
+    SNAPSHOT_BUCKETS,
+    SNAPSHOT_COMMITS,
+    SNAPSHOT_INPUTS,
+    SNAPSHOT_RESULTS,
+    SNAPSHOT_TABLES,
+)
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
+from tracer.services.trajectdb.errors import TrajectDbQueryError
 
 private_logger = PrivateBoundaryLogger(__name__)
 
 PIN_TTL = timedelta(hours=1)
 SUBMISSION_PROTOCOL = "metric_snapshot_submission"
 ROLLUPS = ("overall", "session", "user", "cohort", "day")
+# One submission sends nothing after its budget, and a statement it did send has
+# ended well before the quiet period is over. See drain_submissions.
+SUBMISSION_SECONDS = 600
+SUBMISSION_QUIET_SECONDS = 900
 
 
 @contextmanager
 def snapshot_store():
-    from clickhouse_driver import Client
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-    from tracer.services.derived_metrics.publication import ClickHousePublicationStore
-
-    config = get_v2_config()
-    client = Client(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        connect_timeout=10,
-        send_receive_timeout=660,
-        disable_reconnect=True,
-        # Erasure predicates contain private subjects. Only the namespace-only
-        # writes in _write explicitly opt in to the query log for drainage proof.
-        settings={"log_queries": 0, "log_query_threads": 0},
-    )
-    try:
-        yield ClickHousePublicationStore(client)
-    finally:
-        client.disconnect()
+    # A physical DELETE rewrites the table's live rows, so it may take minutes.
+    yield MetricStore(statement_seconds=SUBMISSION_SECONDS)
 
 
 def _policy(organization_id):
@@ -228,10 +217,6 @@ def request_snapshot(metric, data, user):
         return DerivedMetricRunSerializer(run).data
 
 
-def scope_for(run):
-    metric = run.definition.metric
-    return Scope(metric.organization_id, metric.workspace_id, metric.project_id)
-
 
 def _current(run):
     current = (
@@ -295,42 +280,27 @@ def snapshot_read(run):
     require_run(final)
 
 
-def _submission_done(submission, proof):
+def _submission_done(submission, proof, receipt=None):
     MetricErasureRequest.objects.filter(pk=submission.id).update(
-        status="done", completed_at=timezone.now(), receipts={proof: {"drained": 1}}
+        status="done",
+        completed_at=timezone.now(),
+        receipts={proof: receipt or {"drained": 1}},
     )
 
 
-def _server_clock(store):
-    # A read-only connection probe BEFORE permitting native submission. Server
-    # time, not worker time, also supplies a conservative restart-recovery fence.
-    server, now, uptime = store.execute(
-        "SELECT toString(serverUUID()), toUnixTimestamp(now()), uptime()"
-    )[0]
-    return {"server": server, "time": int(now), "uptime": int(uptime)}
+def _server_ns(store) -> int:
+    """The server's clock, so sender and drainer need no common one."""
+    return int(store.execute("SELECT now()")[0][0])
 
 
-@contextmanager
-def _no_reconnect(store):
-    # The probe and write MUST use the same established native connection. A
-    # server restart is a fence only if a paused writer cannot reconnect after it.
-    native = store.client.connection
-    previous = native.disable_reconnect
-    native.disable_reconnect = True
-    try:
-        yield
-    finally:
-        native.disable_reconnect = previous
-
-
-def _write(store, run, sql, params, *, capturing=False, private=False):
+def _write(store, run, send, *, capturing=False):
     """prepared -> dispatching -> drained, each phase durable before the next.
 
-    Drains can retire prepared intents, even while the native clock probe is
-    blocked. A short transaction serializes that retirement with the committed
-    dispatching decision. No lifecycle lock spans native I/O. Once dispatching
-    commits, only a server error response to an INSERT proves drainage among
-    exceptions; transport errors, timeouts and an empty process list do not.
+    ``send`` makes one or more requests through ``store``. Drains can retire
+    prepared intents, even while the clock probe is blocked. A short transaction
+    serializes that retirement with the committed dispatching decision. No
+    lifecycle lock spans store I/O. Once dispatching commits, only an answer
+    proves drainage: a lost connection or a timeout does not.
     """
     if connection.in_atomic_block:
         raise RuntimeError("snapshot dispatch requires independent committed phases")
@@ -342,133 +312,77 @@ def _write(store, run, sql, params, *, capturing=False, private=False):
         metric_key=run.definition.metric_id,
         run_key=run.id,
         snapshot_key=run.snapshot_id,
-        store_payload={
-            "protocol": SUBMISSION_PROTOCOL,
-            "phase": "prepared",
-            "transport": "native_no_reconnect",
-            "query_id": "metric-snapshot-" + uuid4().hex,
-        },
+        store_payload={"protocol": SUBMISSION_PROTOCOL, "phase": "prepared"},
     )
-    with _no_reconnect(store):
-        try:
-            # Validate before opening the native connection, then revalidate at
-            # the dispatch CAS: deletion/revocation may finish during the probe.
-            _current(run)
-            if run.kind == "run":
-                from tracer.services.derived_metrics.source_retention import require_run
+    deadline = monotonic() + SUBMISSION_SECONDS
+    try:
+        # Validate before asking the store, then revalidate at the dispatch CAS:
+        # deletion/revocation may finish during the probe.
+        _current(run)
+        if run.kind == "run":
+            from tracer.services.derived_metrics.source_retention import require_run
 
-                require_run(run)
-            clock = _server_clock(store)
-            with serialized_project(scope.project):
-                submission.refresh_from_db()
-                if submission.status == "done":
-                    raise MetricStateConflict("snapshot submission was fenced")
-                current = _current(run)
-                if capturing:
-                    from tracer.services.derived_metrics.erasure import capture_blocked
-                    from tracer.services.derived_metrics.service import (
-                        _authorized_metric,
-                        _requester_can_run,
-                    )
-
-                    if (
-                        not current.pin
-                        or not current.pin.is_usable()
-                        or capture_blocked(current.definition.metric)
-                        or not _authorized_metric(current.definition.metric)
-                        or not _requester_can_run(current)
-                    ):
-                        raise MetricStateConflict("expired capture")
-                submission.store_payload.update(phase="dispatching", server_clock=clock)
-                MetricErasureRequest.objects.filter(pk=submission.id).update(
-                    store_payload=submission.store_payload
+            require_run(run)
+        dispatched, shard = _server_ns(store), store.identity()
+        with serialized_project(scope.project):
+            submission.refresh_from_db()
+            if submission.status == "done":
+                raise MetricStateConflict("snapshot submission was fenced")
+            current = _current(run)
+            if capturing:
+                from tracer.services.derived_metrics.erasure import capture_blocked
+                from tracer.services.derived_metrics.service import (
+                    _authorized_metric,
+                    _requester_can_run,
                 )
-        except Exception:
-            with serialized_project(scope.project):
-                submission.refresh_from_db()
+
                 if (
-                    submission.status != "done"
-                    and submission.store_payload.get("phase") == "prepared"
+                    not current.pin
+                    or not current.pin.is_usable()
+                    or capture_blocked(current.definition.metric)
+                    or not _authorized_metric(current.definition.metric)
+                    or not _requester_can_run(current)
                 ):
-                    _submission_done(submission, "not_submitted")
-            raise
-        # Private key ranges disable query logging and use restart recovery for
-        # ambiguous IO. Keep the marker even for failures before native submission.
-        try:
-            store.client.execute(
-                sql,
-                params,
-                query_id=submission.store_payload["query_id"],
-                settings={
-                    **QUERY_SETTINGS,
-                    "max_threads": 1,
-                    "enable_analyzer": 0,
-                    "log_queries": 0 if private else 1,
-                },
+                    raise MetricStateConflict("expired capture")
+            submission.store_payload.update(
+                phase="dispatching", dispatched_ns=dispatched, shard=shard
             )
-        except Exception as exc:
-            if _terminal_insert_error(sql, exc):
-                _submission_done(submission, "server_exception")
-            raise
-        _submission_done(submission, "synchronous_response")
+            MetricErasureRequest.objects.filter(pk=submission.id).update(
+                store_payload=submission.store_payload
+            )
+    except Exception:
+        with serialized_project(scope.project):
+            submission.refresh_from_db()
+            if (
+                submission.status != "done"
+                and submission.store_payload.get("phase") == "prepared"
+            ):
+                _submission_done(submission, "not_submitted")
+        raise
+    try:
+        # The budget ends every retry of the client too, not only new requests.
+        with store.compaction_budget(deadline):
+            result = send()
+    except TrajectDbQueryError:
+        # The statement itself was refused, which no earlier try can have passed.
+        _submission_done(submission, "server_exception")
+        raise
+    _submission_done(submission, "synchronous_response")
+    return result
 
 
-# QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING: another statement may still own the id.
-_DUPLICATE_QUERY_ID = 216
-
-
-def _terminal_insert_error(sql, exc):
-    """A server error response for an INSERT proves that statement has ended.
-
-    It carries the same proof as an exception record in system.query_log, which
-    private writes never have. Transport errors and client socket timeouts stay
-    ambiguous. An ALTER mutation can outlive its failed statement: never proof.
-    """
-    from clickhouse_driver.errors import ServerException
-
-    return (
-        isinstance(exc, ServerException)
-        and exc.code != _DUPLICATE_QUERY_ID
-        and sql.lstrip()[:6].upper() == "INSERT"
+def _deleting_frozen_rows(store) -> bool:
+    """Whether the server is still running a DELETE on a frozen table."""
+    return any(
+        "DELETE FROM" in text and any(table in text for table in SNAPSHOT_TABLES)
+        for (text,) in store.catalog("SELECT query FROM system.processes")
     )
-
-
-def arm_submission_recovery(submission_id, *, store):
-    """Re-arm restart observation for a sealed sender with a very short old uptime.
-
-    Operator procedure: arm, restart the selected native server, retry cleanup
-    before its uptime reaches this observation. Arming NEVER asserts completion.
-    Old unsealed senders cannot use this path: they could reconnect after restart.
-    """
-    if connection.in_atomic_block:
-        raise RuntimeError("recovery observation requires an independent commit")
-    job = MetricErasureRequest.objects.get(
-        pk=submission_id, store_payload__protocol=SUBMISSION_PROTOCOL
-    )
-    if job.status == "done":
-        return
-    before = job.store_payload.get("server_clock")
-    if not before or job.store_payload.get("transport") != "native_no_reconnect":
-        raise MetricStateConflict("legacy snapshot sender drainage is not proven")
-    after = _server_clock(store)
-    with serialized_project(job.project_key):
-        job.refresh_from_db()
-        if job.status == "done":
-            return
-        if job.store_payload.get("server_clock") != before:
-            raise MetricStateConflict("snapshot recovery observation changed")
-        if after["server"] != before["server"]:
-            raise MetricStateConflict("snapshot native server changed")
-        job.store_payload["server_clock"] = after
-        MetricErasureRequest.objects.filter(pk=job.id).update(
-            store_payload=job.store_payload
-        )
 
 
 def drain_submissions(
     store, *, organization_id, project_id=None, run_id=None, snapshot_ids=None
 ):
-    """Recover prepared work, or require terminal IO/restart proof for ambiguity.
+    """Retire prepared work, or require that dispatched work has ended.
 
     snapshot_ids (an iterable or a lazily evaluated queryset of snapshot keys)
     narrows a run's drain to those attempt namespaces. Retiring a prepared
@@ -477,16 +391,18 @@ def drain_submissions(
     attempt writes under its own unique snapshot_id, which _write stamps on
     each submission. Whole-run deletion, erasure and redaction drain run-wide.
 
-    Operational recovery: if a dispatching query never reached the server (or
-    its query log expired), restart the configured single native server, then
-    retry cleanup. The observed server boot must postdate its pre-dispatch clock.
-    This closes every old socket, and the sealed no-reconnect native transport
-    cannot dispatch on a new socket afterward. Observe recovery before the new
-    uptime exceeds the old uptime (a conservative additional monotonic proof).
-    Use arm_submission_recovery first if that observation window is too short.
-    Empty system.processes alone is NEVER sufficient. Legacy unsealed submissions
-    still require a terminal record: do not manufacture a restart receipt for an
-    old sender that might reconnect. This protocol must precede enabling captures.
+    A dispatched submission without an answer is ambiguous. Its sender stops at
+    SUBMISSION_SECONDS after the recorded server time, its client's retries
+    included, and an INSERT is applied within its own request. So once
+    SUBMISSION_QUIET_SECONDS have passed on that same clock, and no DELETE on
+    these tables is still running, nothing of it can land any more. Until then
+    the caller fails and retries: a missing row is never taken as proof. The one
+    gap is a sender whose whole host was suspended between its last deadline
+    check and the send.
+
+    A submission to another store (one from before the move to TrajectDB names
+    none) cannot land in this one. It is closed as such, with no claim that the
+    other store was erased.
     """
     jobs = MetricErasureRequest.objects.filter(
         organization_key=organization_id, store_payload__protocol=SUBMISSION_PROTOCOL
@@ -506,53 +422,38 @@ def drain_submissions(
                 _submission_done(job, "not_submitted")
                 continue
             observed_payload = job.store_payload
-        # Native observations may stall. The durable dispatching receipt, not
-        # lock ownership, prevents physical erasure from certifying completion.
-        query_id = observed_payload["query_id"]
-        active = store.execute(
-            "SELECT count() FROM system.processes WHERE query_id = %(query_id)s",
-            {"query_id": query_id},
-        )[0][0]
-        terminal = store.execute(
-            "SELECT count() FROM system.query_log WHERE query_id = %(query_id)s AND type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')",
-            {"query_id": query_id},
-        )[0][0]
-        proof = "terminal_query" if not active and terminal else None
-        before = observed_payload.get("server_clock")
-        if (
-            proof is None
-            and not active
-            and before
-            and observed_payload.get("transport") == "native_no_reconnect"
-        ):
-            after = _server_clock(store)
-            # Two seconds cover integer-clock rounding; false negatives wait
-            # for a later operator restart, never turn absence into proof.
-            if (
-                after["server"] == before["server"]
-                and after["uptime"] < before["uptime"]
-                and after["time"] - after["uptime"] > before["time"] + 2
-            ):
-                proof = "server_restart"
+        # The probes may stall. The durable dispatching receipt, not lock
+        # ownership, prevents physical erasure from certifying completion.
+        foreign = observed_payload.get("shard") != store.identity()
+        dispatched = observed_payload.get("dispatched_ns")
+        quiet = (
+            not foreign
+            and type(dispatched) is int
+            and _server_ns(store) - dispatched
+            > SUBMISSION_QUIET_SECONDS * 1_000_000_000
+            and not _deleting_frozen_rows(store)
+        )
         with serialized_project(job.project_key):
             job.refresh_from_db()
             if job.status == "done":
                 continue
-            if proof and job.store_payload == observed_payload:
-                _submission_done(job, proof)
+            if job.store_payload == observed_payload and (foreign or quiet):
+                if foreign:
+                    _submission_done(job, "retired_store", {"erasure_performed": False})
+                else:
+                    _submission_done(job, "quiet_period")
                 continue
             raise MetricStateConflict("snapshot write drainage is not yet proven")
 
 
 def delete_rows(store, table, predicate, params):
-    # ALTER with sync=2 also removes rows visible to raw SQL-workbench queries.
-    store.execute(
-        f"ALTER TABLE {table} DELETE WHERE {predicate} SETTINGS mutations_sync = 2",
-        params,
-    )
-    if store.execute(f"SELECT count() FROM {table} WHERE {predicate}", params) != [
-        (0,)
-    ]:
+    """Physically delete the matching rows and prove that none is left."""
+    bound = {name: params[name] for name in params if f"%({name})s" in predicate}
+    if not store.exists(table, predicate, bound):
+        # A DELETE rewrites the whole table, so an empty one is not sent.
+        return
+    store.delete(table, predicate, bound)
+    if store.exists(table, predicate, bound):
         raise MetricStateConflict("snapshot physical deletion is incomplete")
 
 
@@ -563,20 +464,10 @@ def fenced_delete_rows(store, run, table, predicate, params):
     can drop while this worker is paused. A namespace a successor REUSES (run
     results, a redaction's shared sketch states) is therefore deleted through
     the durable dispatch protocol of THIS run attempt: its committed dispatch
-    CAS rejects an attempt replaced during the pause before any native I/O,
-    and a takeover's drain must observe this DELETE's terminal record before it
-    writes. The SQL carries no subject identities, so it stays query-logged.
+    CAS rejects an attempt replaced during the pause before any store I/O, and a
+    takeover's drain must see this DELETE end before it writes.
     """
-    names = {name for name in params if f"%({name})s" in predicate}
-    bound = {name: params[name] for name in names}
-    _write(
-        store,
-        run,
-        f"ALTER TABLE {table} DELETE WHERE {predicate} SETTINGS mutations_sync = 2",
-        bound,
-    )
-    if store.execute(f"SELECT count() FROM {table} WHERE {predicate}", bound) != [(0,)]:
-        raise MetricStateConflict("snapshot physical deletion is incomplete")
+    _write(store, run, lambda: delete_rows(store, table, predicate, params))
 
 
 def purge_run(
@@ -601,7 +492,7 @@ def purge_run(
         "snapshot": str(snapshot_id),
         "result": str(result_id),
     }
-    base = "org_id = toUUID(%(org)s) AND project_id = toUUID(%(project)s)"
+    base = "org_id = %(org)s AND project_id = %(project)s"
     if result_id is not None and snapshot_id is None:
         # Never widen an attempt cleanup to the run: fail closed instead.
         raise MetricStateConflict("snapshot attempt namespace is unknown")
@@ -612,10 +503,10 @@ def purge_run(
         run_id=run_id,
         snapshot_ids=None if result_id is None else (snapshot_id,),
     )
-    result_predicate = " AND run_id = toUUID(%(run)s)"
+    result_predicate = " AND run_id = %(run)s"
     if result_id is not None:
-        result_predicate += " AND result_id = toUUID(%(result)s)"
-    for table in ("derived_metric_results", "derived_metric_commits"):
+        result_predicate += " AND result_id = %(result)s"
+    for table in (SNAPSHOT_RESULTS.name, SNAPSHOT_COMMITS.name):
         delete_rows(store, table, base + result_predicate, params)
     snapshots = {snapshot_id} if snapshot_id else set()
     if result_id is None:
@@ -631,49 +522,13 @@ def purge_run(
         )
     for key in snapshots:
         # Sketch states and typed units share the attempt's snapshot namespace.
-        for table in (BUCKET_TABLE, UNIT_TABLE, "derived_metric_inputs"):
+        for table in (BUCKET_TABLE, UNIT_TABLE, SNAPSHOT_INPUTS.name):
             delete_rows(
                 store,
                 table,
-                base + " AND snapshot_id = toUUID(%(snapshot)s)",
+                base + " AND snapshot_id = %(snapshot)s",
                 {**params, "snapshot": str(key)},
             )
-
-
-def capture_select(run, manifest, start, end):
-    scope = scope_for(run)
-    sql, params = committed_rows_select(
-        FIELD_VALUES,
-        manifest,
-        org_id=scope.organization,
-        project_id=scope.project,
-        key_in={
-            "field_id": (run.definition.metric_id,),
-            "field_version": (run.definition.version,),
-            "level": (run.supported_grain,),
-        },
-    )
-    params.update(
-        scope.parameters(),
-        snapshot_id=str(run.snapshot_id),
-        field_id=str(run.definition.metric_id),
-        field_version=run.definition.version,
-        start=start,
-        end=end,
-        level=run.supported_grain,
-    )
-    return (
-        f"""INSERT INTO derived_metric_inputs ({", ".join(INPUT_COLUMNS)})
-        SELECT %(org_id)s, %(workspace_id)s, %(project_id)s, %(snapshot_id)s,
-            unit_id, session_id, user_id, group_key, toDate(unit_start, 'UTC'), inputs,
-            sample_probability, invalid_probability, toUInt64(1), sampling_scope, sampling_stratum,
-            sampling_design, population_size, unit_start, bucket_start, status,
-            value_bool, value_number, value_text
-        FROM ({sql}) WHERE is_deleted = 0 AND status != 'open' AND workspace_id = toUUID(%(workspace_id)s)
-            AND field_id = toUUID(%(field_id)s) AND field_version = %(field_version)s AND level = %(level)s
-            AND unit_start >= %(start)s AND unit_start < %(end)s""",
-        params,
-    )
 
 
 def _assert_retained(store, run, manifest, policy):
@@ -695,7 +550,8 @@ def _assert_retained(store, run, manifest, policy):
     if cutoff and run.window_start < cutoff:
         raise MetricStateConflict("expired capture")
     # Anonymous retired buckets cannot be reconstructed as complete numeric rows.
-    retired, params = committed_rows_select(
+    if read_committed(
+        store,
         RETIRED_PARTS,
         manifest,
         org_id=run.definition.metric.organization_id,
@@ -704,125 +560,87 @@ def _assert_retained(store, run, manifest, policy):
             "metric_id": (run.definition.metric_id,),
             "metric_version": (run.definition.version,),
         },
-    )
-    params.update(
-        field_id=str(run.definition.metric_id),
-        field_version=run.definition.version,
-        start=run.window_start,
-        end=run.window_end,
-    )
-    if store.execute(
-        f"SELECT count() FROM ({retired}) WHERE is_deleted = 0 AND metric_id = toUUID(%(field_id)s) AND metric_version = %(field_version)s AND bucket_start >= %(start)s AND bucket_start < %(end)s",
-        params,
-    )[0][0]:
+        columns=("bucket_start",),
+        where="row_deleted = 0 AND bucket_start >= %(capture_start)s "
+        "AND bucket_start < %(capture_end)s",
+        params={"capture_start": run.window_start, "capture_end": run.window_end},
+        limit=1,
+    ):
         raise MetricStateConflict("expired capture")
 
 
-ROLLUP_PAGE_ROWS = 4096
-
-
-def _rollup_ranges(store, run, rollup, *, unit_range=False):
-    """Keyset pages without an unbounded DISTINCT/GROUP BY to discover keys.
-
-    LIMIT applies to sorted input rows before min/max. The closed key range then
-    includes ALL contributors for its last key, even when duplicates cross the
-    page boundary. Thus a group is never split or estimated from subgroup scalars.
-    Each aggregation has at most 4096 distinct output groups. Sorts may spill;
-    native memory/read/group-by safety limits remain unchanged.
-    """
-    if rollup == "overall":
-        yield None
-        return
-    group, keep = rollup_group_sql(rollup)
-    table = "derived_metric_inputs"
-    if is_sketch(run.definition):
-        table, group = rollup_source(rollup)
-    # Conversation sessions normally equal unit_id. A window-wide equality
-    # check authorizes the sparse-key pushdown, avoiding O(pages * rows) scans.
-    ordered = "unit_id" if unit_range else group
-    params = {**scope_for(run).parameters(), "snapshot_id": str(run.snapshot_id)}
-    after = None
-    while True:
-        predicate = "1" if after is None else f"{ordered} > %(after)s"
-        rows, first, last = store.client.execute(
-            f"SELECT count(), min(k), max(k) FROM (SELECT {group} AS k "
-            f"FROM {table} WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s "
-            f"AND {keep} AND {predicate} ORDER BY {ordered} LIMIT {ROLLUP_PAGE_ROWS})",
-            {**params, "after": after},
-            settings={
-                **QUERY_SETTINGS,
-                "max_bytes_before_external_sort": 67108864,
-                "log_queries": 0,
-            },
-        )[0]
-        if not rows:
-            return
-        yield (first, last)
-        after = last
-
-
-def commit_results(store, run, *, capturing=False):
+def write_rollups(store, run, result_id, *, capturing=False) -> int:
+    """Write every rollup of the run's frozen units; returns how many rows."""
     from tracer.services.derived_metrics.deletion_protocol import _lock_budget
-    from tracer.services.derived_metrics.source_retention import require_run
 
-    require_run(run)
-    # Allocated durably BEFORE native IO. Setup/failure cleanup can therefore
-    # target this attempt even if its result pointer was never published.
-    result_id = run.attempt_id
-    mixed_scope, unaligned_sessions = store.client.execute(
-        f"SELECT minIf(sampling_scope, notEmpty(sampling_scope)) != "
-        f"maxIf(sampling_scope, notEmpty(sampling_scope)), "
-        f"countIf(session_id != unit_id) FROM derived_metric_inputs "
-        f"WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s",
-        {**scope_for(run).parameters(), "snapshot_id": str(run.snapshot_id)},
-        settings=QUERY_SETTINGS,
-    )[0]
+    frozen, rows = FrozenRollups(store, run), 0
     for rollup in ROLLUPS:
-        unit_range = rollup == "session" and not unaligned_sessions
-        for group_range in _rollup_ranges(store, run, rollup, unit_range=unit_range):
+        for page in frozen.of(rollup):
             lease = _lock_budget.get()
             if lease is not None:
                 lease.keepalive()
-            sql, params = rollup_insert(
-                run.definition,
-                run,
-                result_id,
-                rollup,
-                group_range=group_range,
-                mixed_scope=bool(mixed_scope),
-                unit_range=unit_range,
-            )
-            _write(
+            rows += _write(
                 store,
                 run,
-                sql,
-                params,
+                partial(
+                    store.insert_logical,
+                    SNAPSHOT_RESULTS,
+                    result_rows(run.definition, run, result_id, rollup, page),
+                ),
                 capturing=capturing,
-                private=group_range is not None,
             )
-    params = {
-        **scope_for(run).parameters(),
-        "metric_id": str(run.definition.metric_id),
-        "run_id": str(run.id),
-        "result_id": str(result_id),
-        "committed_at": timezone.now(),
-    }
-    rows = store.execute(
-        f"SELECT count() FROM derived_metric_results WHERE {SCOPE_SQL} AND run_id = %(run_id)s AND result_id = %(result_id)s",
-        params,
-    )[0][0]
+    stored = sum(
+        counted
+        for ((counted,),) in store.sliced(
+            SNAPSHOT_RESULTS,
+            f"SELECT count() FROM {SNAPSHOT_RESULTS.name} WHERE {SCOPE_SQL} "
+            "AND run_id = %(run_id)s AND result_id = %(result_id)s",
+            {
+                **scope_for(run).parameters(),
+                "run_id": str(run.id),
+                "result_id": str(result_id),
+            },
+        )
+    )
+    if stored != rows:
+        raise MetricStateConflict("snapshot result rows are incomplete")
+    return rows
+
+
+def write_commit(store, run, result_id, *, capturing=False):
+    """Append the run's commit record; returns when it was committed."""
+    scope, committed_at = scope_for(run), timezone.now()
     previous = store.execute(
-        f"SELECT max(version) FROM derived_metric_commits WHERE {SCOPE_SQL} AND run_id = %(run_id)s",
-        params,
+        f"SELECT max(version) FROM {SNAPSHOT_COMMITS.name} "
+        f"WHERE {SCOPE_SQL} AND run_id = %(run_id)s",
+        {**scope.parameters(), "run_id": str(run.id)},
     )[0][0]
-    params["version"] = int(previous or 0) + 1
+    row = {
+        **scope.parameters(),
+        "metric_id": run.definition.metric_id,
+        "run_id": run.id,
+        "result_id": result_id,
+        "committed_at": committed_at,
+        "version": int(previous or 0) + 1,
+    }
     _write(
         store,
         run,
-        "INSERT INTO derived_metric_commits VALUES (%(org_id)s, %(workspace_id)s, %(project_id)s, %(metric_id)s, %(run_id)s, %(result_id)s, %(committed_at)s, %(version)s)",
-        params,
+        lambda: store.insert_logical(SNAPSHOT_COMMITS, [row]),
         capturing=capturing,
     )
+    return committed_at
+
+
+def commit_results(store, run, *, capturing=False):
+    from tracer.services.derived_metrics.source_retention import require_run
+
+    require_run(run)
+    # Allocated durably BEFORE store IO. Setup/failure cleanup can therefore
+    # target this attempt even if its result pointer was never published.
+    result_id = run.attempt_id
+    rows = write_rollups(store, run, result_id, capturing=capturing)
+    committed_at = write_commit(store, run, result_id, capturing=capturing)
     require_run(run)
     with serialized_project(run.definition.metric.project_id):
         current = _current(run)
@@ -832,7 +650,7 @@ def commit_results(store, run, *, capturing=False):
             status="complete",
             result_id=result_id,
             row_count=rows,
-            completed_at=params["committed_at"],
+            completed_at=committed_at,
             error="",
         )
 
@@ -1057,23 +875,24 @@ def _execute_snapshot(run_id, *, store=None, policy=None):
                 snapshot_id=run.snapshot_id,
                 result_id=run.attempt_id,
             )
-            start = run.window_start
-            while start < run.window_end:
-                end = min(start + timedelta(days=30), run.window_end)
-                sql, params = capture_select(run, run.pin.manifest, start, end)
-                _write(connection, run, sql, params, capturing=True)
-                if is_sketch(run.definition):
-                    sql, params = capture_units_select(run, start, end)
-                    _write(connection, run, sql, params, capturing=True)
-                    sql, params = capture_buckets_select(
-                        run, run.pin.manifest, start, end
-                    )
-                    _write(connection, run, sql, params, capturing=True)
-                start = end
-            _assert_retained(connection, run, run.pin.manifest, policy or _policy)
+            manifest = run.pin.manifest
+            sources = [(SNAPSHOT_INPUTS, captured_units(connection, run, manifest))]
             if is_sketch(run.definition):
-                # Native completeness probe, deliberately outside the lifecycle
-                # lock; commit_results revalidates the attempt before publishing.
+                sources.append(
+                    (SNAPSHOT_BUCKETS, captured_buckets(connection, run, manifest))
+                )
+            for table, pages in sources:
+                for page in pages:
+                    _write(
+                        connection,
+                        run,
+                        partial(connection.insert_logical, table, page),
+                        capturing=True,
+                    )
+            _assert_retained(connection, run, manifest, policy or _policy)
+            if is_sketch(run.definition):
+                # Completeness probe, deliberately outside the lifecycle lock;
+                # commit_results revalidates the attempt before publishing.
                 assert_complete_capture(connection, run)
             commit_results(connection, run, capturing=True)
         except Exception as exc:

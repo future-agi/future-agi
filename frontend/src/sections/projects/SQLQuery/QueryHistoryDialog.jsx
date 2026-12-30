@@ -10,7 +10,7 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { relativeTime } from "src/utils/format-time";
-import { MetaLine, StatePill } from "./queryUi";
+import { DialectBadge, MetaLine, StatePill } from "./queryUi";
 
 export default function QueryHistoryDialog({
   open,
@@ -53,7 +53,7 @@ export default function QueryHistoryDialog({
             {history.map((item, index) => (
               <ListItemButton
                 key={item.id}
-                onClick={() => onSelect(item.sql)}
+                onClick={() => onSelect(item)}
                 sx={{
                   display: "block",
                   px: 1.5,
@@ -70,6 +70,7 @@ export default function QueryHistoryDialog({
                   sx={{ mb: 0.75 }}
                 >
                   <StatePill state={item.state}>{item.state}</StatePill>
+                  <DialectBadge dialect={item.dialect} />
                   <MetaLine
                     parts={[
                       relativeTime(item.created_at),
@@ -142,6 +143,7 @@ QueryHistoryDialog.propTypes = {
     PropTypes.shape({
       id: PropTypes.string.isRequired,
       sql: PropTypes.string.isRequired,
+      dialect: PropTypes.string,
       state: PropTypes.string.isRequired,
       created_at: PropTypes.string.isRequired,
       expired: PropTypes.bool,

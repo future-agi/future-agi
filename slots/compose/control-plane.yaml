@@ -38,27 +38,6 @@ services:
       retries: 10
     restart: unless-stopped
 
-  clickhouse:
-    image: clickhouse/clickhouse-server:25.3-alpine
-    container_name: ${SLOTS_CLICKHOUSE_NAME:-futureagi-slots-clickhouse}
-    environment:
-      CLICKHOUSE_SKIP_USER_SETUP: "1"
-      CLICKHOUSE_DB: ${SLOTS_CH_CONTROL_DB:-default}
-    volumes:
-      - slots-clickhouse-data:/var/lib/clickhouse
-      - ${SLOTS_CLICKHOUSE_STORAGE_CONFIG:-./futureagi/.ci/clickhouse-storage-policy.xml}:/etc/clickhouse-server/config.d/storage-policy.xml:ro
-      - ${SLOTS_CLICKHOUSE_TEST_CONFIG:-./futureagi/.ci/clickhouse-test-config.xml}:/etc/clickhouse-server/config.d/test-overrides.xml:ro
-      - ../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
-    ulimits:
-      nofile: {soft: 262144, hard: 262144}
-    networks: [slots]
-    healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
   redis:
     image: redis:7-alpine
     container_name: ${SLOTS_REDIS_NAME:-futureagi-slots-redis}
@@ -148,8 +127,6 @@ networks:
 volumes:
   slots-postgres-data:
     name: ${SLOTS_POSTGRES_VOLUME:-futureagi-slots-postgres-data}
-  slots-clickhouse-data:
-    name: ${SLOTS_CLICKHOUSE_VOLUME:-futureagi-slots-clickhouse-data}
   slots-redis-data:
     name: ${SLOTS_REDIS_VOLUME:-futureagi-slots-redis-data}
   slots-rabbitmq-data:

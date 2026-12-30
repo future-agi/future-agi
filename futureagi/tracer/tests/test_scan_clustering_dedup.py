@@ -8,8 +8,8 @@ carrying byte-identical titles seconds apart (observed in production: 8 titles
 across 16 clusters, 6 pairs sharing one trace_id).
 
 The branch is reached whenever ``find_nearest_centroid`` misses a cluster it
-should have matched — ``cluster_centroids`` is a ReplacingMergeTree read without
-FINAL, so a just-written centroid is not reliably visible to the next lookup.
+should have matched — its centroid was never stored, or a concurrent run created
+the cluster after the lookup.
 
 These pin the corrected behaviour: join on a repeat, fork only on a genuine
 collision (same id, different failure).
@@ -84,7 +84,7 @@ class TestCreateClusterDeduplication:
                 "tracer.queries.scan_clustering._seed_severity", return_value="high"
             ) as seed_sev,
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB"),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client"),
             patch("tracer.queries.scan_clustering.ErrorClusterTraces"),
             patch("tracer.queries.scan_clustering.TraceScanIssue"),
             patch("tracer.services.feed_escalation_publication.bind_scan_occurrence"),
@@ -114,7 +114,7 @@ class TestCreateClusterDeduplication:
             patch("tracer.queries.scan_clustering.assign_to_cluster") as assign,
             patch("tracer.queries.scan_clustering._seed_severity", return_value="high"),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB"),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client"),
             patch("tracer.queries.scan_clustering.ErrorClusterTraces"),
             patch("tracer.queries.scan_clustering.TraceScanIssue"),
             patch("tracer.services.feed_escalation_publication.bind_scan_occurrence"),
@@ -139,7 +139,7 @@ class TestCreateClusterDeduplication:
             patch("tracer.queries.scan_clustering.assign_to_cluster") as assign,
             patch("tracer.queries.scan_clustering._seed_severity", return_value="high"),
             patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB"),
+            patch("tracer.queries.scan_clustering.get_trajectdb_client"),
             patch("tracer.queries.scan_clustering.ErrorClusterTraces"),
             patch("tracer.queries.scan_clustering.TraceScanIssue"),
             patch("tracer.services.feed_escalation_publication.bind_scan_occurrence"),

@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import {
   Alert,
   Box,
+  IconButton,
   MenuItem,
   Stack,
   Table,
@@ -14,6 +15,7 @@ import {
   TableRow,
   TextField,
   Tab,
+  Tooltip as HintTooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -26,9 +28,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
+import { showTreeQuery } from "./queryDialect";
+import QueryTextResult from "./QueryTextResult";
 import { MetaLine } from "./queryUi";
+import { TAB_FOCUS_SX } from "./queryUiConfig";
 
 // Result table styling follows the shared DataTable (Environments, Evals,
 // Datasets): 13px Inter, muted medium-weight headers, solid row dividers and a
@@ -65,12 +71,7 @@ const TABLE_CONTAINER_SX = {
 const RESULT_TAB_SX = {
   gap: 0.75,
   "& .MuiTab-iconWrapper": { m: 0 },
-  // Production disables ripples; keep focus distinct from the selected view.
-  "&.Mui-focusVisible": {
-    outline: "2px solid",
-    outlineColor: "text.primary",
-    outlineOffset: "-3px",
-  },
+  ...TAB_FOCUS_SX,
 };
 
 const TYPE_SX = {
@@ -98,21 +99,42 @@ export const numericColumns = (columns, rows) =>
       ),
   );
 
+// `text` is the readable answer of a standalone ATQL command and `detail` its
+// structured form. Any rows beside it only summarise it, so it opens on the
+// text and offers no chart. Derived on every render: a result arrives after
+// this component mounts, and a widget may refresh into a different shape.
+function resultView(picked, saved, { hasText, hasDetail, hasRows }) {
+  const offered = [
+    hasText && "text",
+    (hasRows || !hasText) && "table",
+    !hasText && "bar",
+    hasDetail && "detail",
+  ];
+  if (offered.includes(picked)) return picked;
+  return hasText ? "text" : saved;
+}
+
 export default function QueryResults({
   result,
   chart = {},
   onChartChange,
+  onInspectTree,
   presentation,
   showEditorGuidance = true,
 }) {
   const theme = useTheme();
   const patternId = useId().replace(/:/g, "");
   const [page, setPage] = useState(0);
-  const [mode, setMode] = useState(chart.type || "table");
+  const [savedView] = useState(chart.type || "table");
+  const [picked, setPicked] = useState(null);
   const [x, setX] = useState(chart.x || "");
   const [y, setY] = useState(chart.y || "");
   const columns = result?.columns || [];
   const rows = result?.rows || [];
+  const hasText = Boolean(result?.text);
+  const hasDetail = result?.detail != null;
+  const hasRows = rows.length > 0;
+  const mode = resultView(picked, savedView, { hasText, hasDetail, hasRows });
   const numeric = numericColumns(columns, rows);
   const numericIndexes = new Set(
     columns.flatMap((c, i) => (numeric.includes(c) ? [i] : [])),
@@ -138,7 +160,8 @@ export default function QueryResults({
         : { type: "table" },
     );
   }, [mode, xName, yName, rows.length, onChartChange]);
-  if (!result?.columns && (presentation || !showEditorGuidance))
+  const answered = Boolean(result?.columns) || hasText;
+  if (!answered && (presentation || !showEditorGuidance))
     return (
       <Box sx={{ px: 1, py: 2 }}>
         <Typography
@@ -152,7 +175,7 @@ export default function QueryResults({
         </Typography>
       </Box>
     );
-  if (!result?.columns)
+  if (!answered)
     return (
       <Box sx={{ px: 1, py: 2 }}>
         <Typography
@@ -191,32 +214,55 @@ export default function QueryResults({
             strip with a filled pill on the selected view. */}
         <SegmentedTabs
           value={mode}
-          onChange={(_, value) => value && setMode(value)}
+          onChange={(_, value) => value && setPicked(value)}
           aria-label="Result view"
         >
-          <Tab
-            value="table"
-            label="Table"
-            icon={<Iconify icon="solar:server-square-linear" width={14} />}
-            iconPosition="start"
-            sx={RESULT_TAB_SX}
-          />
-          <Tab
-            value="bar"
-            label="Chart"
-            disabled={!numeric.length}
-            icon={<Iconify icon="solar:chart-2-linear" width={14} />}
-            iconPosition="start"
-            sx={RESULT_TAB_SX}
-          />
+          {hasText && (
+            <Tab
+              value="text"
+              label="Tree / Text"
+              icon={<Iconify icon="solar:structure-linear" width={14} />}
+              iconPosition="start"
+              sx={RESULT_TAB_SX}
+            />
+          )}
+          {(hasRows || !hasText) && (
+            <Tab
+              value="table"
+              label="Table"
+              icon={<Iconify icon="solar:server-square-linear" width={14} />}
+              iconPosition="start"
+              sx={RESULT_TAB_SX}
+            />
+          )}
+          {!hasText && (
+            <Tab
+              value="bar"
+              label="Chart"
+              disabled={!numeric.length}
+              icon={<Iconify icon="solar:chart-2-linear" width={14} />}
+              iconPosition="start"
+              sx={RESULT_TAB_SX}
+            />
+          )}
+          {hasDetail && (
+            <Tab
+              value="detail"
+              label="JSON"
+              icon={<Iconify icon="solar:code-linear" width={14} />}
+              iconPosition="start"
+              sx={RESULT_TAB_SX}
+            />
+          )}
         </SegmentedTabs>
         <MetaLine
           role="group"
           aria-label="Result details"
           parts={[
-            `${rows.length.toLocaleString()} rows`,
-            `${columns.length.toLocaleString()} columns`,
-            `${result.elapsed_ms} ms`,
+            (hasRows || !hasText) && `${rows.length.toLocaleString()} rows`,
+            (hasRows || !hasText) &&
+              `${columns.length.toLocaleString()} columns`,
+            result.elapsed_ms != null && `${result.elapsed_ms} ms`,
           ]}
         />
         {mode === "bar" && (
@@ -260,7 +306,24 @@ export default function QueryResults({
           aggregate or narrow your query for a complete result.
         </Alert>
       )}
-      {rows.length === 0 ? (
+      {mode === "text" ? (
+        <QueryTextResult text={result.text} />
+      ) : mode === "detail" ? (
+        <Box
+          role="region"
+          aria-label="ATQL structured result"
+          sx={{
+            maxHeight: 440,
+            overflow: "auto",
+            p: 1.5,
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+          }}
+        >
+          <CustomJsonViewer object={result.detail} defaultInspectDepth={2} />
+        </Box>
+      ) : rows.length === 0 ? (
         <Alert severity="info">
           No rows in this window. Try a wider window or check your filters.
         </Alert>
@@ -390,6 +453,23 @@ export default function QueryResults({
                         ) : (
                           String(value)
                         )}
+                        {onInspectTree &&
+                          columns[j].name === "trace_id" &&
+                          showTreeQuery(value) && (
+                            <HintTooltip title="Inspect Tree in ATQL">
+                              <IconButton
+                                size="small"
+                                aria-label={`Inspect Tree in ATQL: ${value}`}
+                                onClick={() => onInspectTree(value)}
+                                sx={{ ml: 0.5, my: -0.5 }}
+                              >
+                                <Iconify
+                                  icon="solar:structure-linear"
+                                  width={14}
+                                />
+                              </IconButton>
+                            </HintTooltip>
+                          )}
                       </TableCell>
                     ))}
                   </TableRow>
@@ -422,6 +502,8 @@ QueryResults.propTypes = {
   result: PropTypes.object,
   chart: PropTypes.object,
   onChartChange: PropTypes.func,
+  // Offered on trace_id cells only when given; dashboard widgets have no editor.
+  onInspectTree: PropTypes.func,
   presentation: PropTypes.shape({
     title: PropTypes.string.isRequired,
     description: PropTypes.string.isRequired,

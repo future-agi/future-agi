@@ -1,6 +1,6 @@
 {{- /*
-`python manage.py bootstrap_install`: migrations, seeds, ClickHouse schema,
-observed-attribute index, change data capture and Temporal schedules. The
+`python manage.py bootstrap_install`: migrations, seeds, TrajectDB schema,
+PostgreSQL mirror setup and Temporal schedules. The
 same steps as the Standalone install's deploy/standalone/bin/bootstrap.py; all
 idempotent, so the job runs on every install and upgrade.
 
@@ -25,10 +25,7 @@ bundled datastores (wave -2) are ready and before the rest of the release
 {{- $admin := $bs.admin | default dict -}}
 {{- $extraVolumes := $bs.extraVolumes | default $b.extraVolumes -}}
 {{- $extraVolumeMounts := $bs.extraVolumeMounts | default $b.extraVolumeMounts -}}
-{{- $args := list "--wait-timeout" (toString $bs.waitTimeoutSeconds) "--clickhouse-timeout" (toString $bs.clickhouseTimeoutSeconds) -}}
-{{- if not $bs.propertyCatalog -}}
-{{- $args = append $args "--skip-property-catalog" -}}
-{{- end -}}
+{{- $args := list "--wait-timeout" (toString $bs.waitTimeoutSeconds) -}}
 {{- /* Database changes are authorized for this job only: the explicit local
 mode, plus the operator pair a hosted ENV_TYPE (production) requires. */ -}}
 {{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
@@ -89,7 +86,7 @@ spec:
           args:
             {{- toYaml $args | nindent 12 }}
           env:
-            {{- include "futureagi.env.python" (dict "root" . "component" $component "catalogWriter" true "direct" true) | trim | nindent 12 }}
+            {{- include "futureagi.env.python" (dict "root" . "component" $component "direct" true) | trim | nindent 12 }}
             {{- if $admin.existingSecret }}
             {{- range $name, $key := dict "FAGI_ADMIN_EMAIL" ($admin.emailKey | default "email") "FAGI_ADMIN_NAME" ($admin.nameKey | default "name") "FAGI_ADMIN_PASSWORD" ($admin.passwordKey | default "password") }}
             {{- include "futureagi.secretEnv" (dict "name" $name "secret" $admin.existingSecret "key" $key) | nindent 12 }}

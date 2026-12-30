@@ -13,7 +13,8 @@ class PinnedStoreCount:
     organization_id: str
     project_id: str
     table_name: str
-    shard: tuple[str, str]
+    # ``MetricStore.identity()``: engine, database and creation time.
+    shard: tuple[str, ...]
 
     def __call__(self, manifest, definition):
         from tracer.models.project import Project

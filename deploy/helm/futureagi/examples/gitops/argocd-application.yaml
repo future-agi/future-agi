@@ -36,10 +36,11 @@ spec:
           existingSecret: futureagi-postgres
           external:
             host: postgres.example.internal
-        clickhouse:
+        trajectdb:
           mode: external
           external:
-            host: clickhouse.example.internal
+            host: trajectdb.example.internal
+            port: 4318
         redis:
           mode: external
           external:

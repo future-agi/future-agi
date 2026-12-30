@@ -238,12 +238,12 @@ def redact_secret(text: str, secret: str) -> str:
     """Replace a known ``secret`` in ``text`` with ``[HIDDEN]``.
 
     Also covers the secret as it appears inside a quoted SQL string literal
-    (backslashes, then single quotes, backslash-escaped, as ClickHouse
-    writes it), since a server error can quote the statement it rejected.
+    (backslashes, then single quotes, backslash-escaped, or single quotes
+    doubled), since a server error can quote the statement it rejected.
     """
     if not secret:
         return text
     escaped = secret.replace("\\", "\\\\").replace("'", "\\'")
-    for form in (escaped, secret):
+    for form in (escaped, secret.replace("'", "''"), secret):
         text = text.replace(form, "[HIDDEN]")
     return text

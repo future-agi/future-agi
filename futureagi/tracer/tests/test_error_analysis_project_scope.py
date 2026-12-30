@@ -275,12 +275,12 @@ def test_cluster_trace_ids_stay_in_the_project(two_orgs, side):
 @pytest.fixture
 def embedding_stubs(monkeypatch):
     """Stand-ins for the lazy clusterer and embedding imports, so ingest reads
-    the real database without loading models or ClickHouse."""
+    the real database without loading models or TrajectDB."""
+    from tracer.queries import error_analysis
+
     embedded_texts = []
 
     class FakeClusterer:
-        table_name = "synthetic_error_embeddings"
-
         def _build_embedding_text_from_detail(self, detail):
             return " ".join([*detail.root_causes, detail.recommendation or ""])
 
@@ -296,17 +296,25 @@ def embedding_stubs(monkeypatch):
     cluster_module.ErrorEmbeddingClusterer = FakeClusterer
     manager_name = "agentic_eval.core.embeddings.embedding_manager"
     manager_module = ModuleType(manager_name)
-    manager = MagicMock()
-    manager_module.EmbeddingManager = MagicMock(return_value=manager)
     manager_module.model_manager = SimpleNamespace(text_model=text_model)
     monkeypatch.setitem(sys.modules, cluster_name, cluster_module)
     monkeypatch.setitem(sys.modules, manager_name, manager_module)
     monkeypatch.setattr(
         TraceErrorAnalysisDB,
         "_embedding_exists_for_detail",
-        lambda self, error_detail_id, table_name, *, project_id: False,
+        lambda self, error_detail_id, *, project_id: False,
     )
-    return SimpleNamespace(texts=embedded_texts, db_client=manager.db_client)
+    client = MagicMock()
+    monkeypatch.setattr(error_analysis, "get_trajectdb_client", lambda: client)
+    return SimpleNamespace(texts=embedded_texts, client=client)
+
+
+def _stored_embeddings(embedding_stubs):
+    """The rows of the one insert into ``error_embeddings``."""
+    embedding_stubs.client.insert_rows.assert_called_once()
+    table, rows = embedding_stubs.client.insert_rows.call_args.args
+    assert table == "error_embeddings"
+    return rows
 
 
 @pytest.mark.parametrize("side", ["a", "b"])
@@ -322,13 +330,13 @@ def test_ingest_embeddings_embed_only_the_projects_details(
     )
 
     assert count == 1
-    upsert = embedding_stubs.db_client.bulk_upsert_vectors
-    upsert.assert_called_once()
-    kwargs = upsert.call_args.kwargs
-    assert kwargs["eval_id"] == str(project_id)
-    metadata = kwargs["metadata_list"]
-    assert [m["error_detail_pk"] for m in metadata] == [str(own_detail.id)]
-    assert [m["project_id"] for m in metadata] == [str(project_id)]
+    rows = _stored_embeddings(embedding_stubs)
+    assert [row["error_detail_pk"] for row in rows] == [str(own_detail.id)]
+    assert [row["project_id"] for row in rows] == [str(project_id)]
+    assert [row["organization_id"] for row in rows] == [
+        str(two_orgs["projects"][side].organization_id)
+    ]
+    assert [row["clustered"] for row in rows] == [0]
     assert len(embedding_stubs.texts) == 1
     assert MARKERS[side]["root_cause"] in embedding_stubs.texts[0]
     for text in _marker_texts(_other(side)):
@@ -336,21 +344,21 @@ def test_ingest_embeddings_embed_only_the_projects_details(
 
 
 def test_embedding_check_reads_only_the_projects_embeddings(monkeypatch):
-    """The table is sorted by ``eval_id``, which holds the project id: the check
-    must name it, or it reads every project's embeddings."""
-    from agentic_eval.core.database import ch_vector
+    """The table is sorted by ``project_id`` first: the check must name it, or
+    it reads every project's embeddings."""
+    from tracer.queries import error_analysis
 
-    vector_db = MagicMock()
-    vector_db.return_value.execute_read.return_value = [(1,)]
-    monkeypatch.setattr(ch_vector, "ClickHouseVectorDB", vector_db)
+    client = MagicMock()
+    client.query.return_value.rows = [(1,)]
+    monkeypatch.setattr(error_analysis, "get_trajectdb_client", lambda: client)
     detail_id, project_id = uuid.uuid4(), uuid.uuid4()
 
     assert TraceErrorAnalysisDB()._embedding_exists_for_detail(
-        detail_id, "error_embeddings", project_id=project_id
+        detail_id, project_id=project_id
     )
 
-    sql, params = vector_db.return_value.execute_read.call_args.args
-    assert "eval_id = %(project_id)s" in sql
+    sql, params = client.query.call_args.args
+    assert "project_id = {project_id:String}" in sql
     assert params == {"project_id": str(project_id), "detail_id": str(detail_id)}
 
 
@@ -831,11 +839,9 @@ def test_ch_only_trace_ingest_embeds_its_details(ch_only, embedding_stubs):
     )
 
     assert count == 1
-    upsert = embedding_stubs.db_client.bulk_upsert_vectors
-    upsert.assert_called_once()
-    metadata = upsert.call_args.kwargs["metadata_list"]
-    assert [m["error_detail_pk"] for m in metadata] == [str(ch_only.detail.id)]
-    assert [m["trace_id"] for m in metadata] == [ch_only.trace_id]
+    rows = _stored_embeddings(embedding_stubs)
+    assert [row["error_detail_pk"] for row in rows] == [str(ch_only.detail.id)]
+    assert [row["trace_id"] for row in rows] == [ch_only.trace_id]
 
 
 def test_ch_only_trace_errors_join_error_clusters(ch_only, monkeypatch):
@@ -843,9 +849,9 @@ def test_ch_only_trace_errors_join_error_clusters(ch_only, monkeypatch):
     ``analysis.trace`` would raise for a trace with no PG row."""
     from tracer.queries import error_clustering
 
-    vector_db = MagicMock()
-    vector_db.return_value.execute_read.return_value = []
-    monkeypatch.setattr(error_clustering, "ClickHouseVectorDB", vector_db)
+    client = MagicMock()
+    client.query.return_value.rows = []
+    monkeypatch.setattr(error_clustering, "get_trajectdb_client", lambda: client)
     clusterer = MagicMock()
     clusterer._compute_centroid.return_value = [0.1, 0.2, 0.3]
     clusterer._normalize_category_family.return_value = "synthetic-family"

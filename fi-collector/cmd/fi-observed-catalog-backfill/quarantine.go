@@ -10,19 +10,16 @@ import (
 )
 
 type quarantinedSpan struct {
-	Project string      `json:"project_id"`
-	Seen    string      `json:"start_time"`
-	Key     physicalKey `json:"identity"`
-	Reason  string      `json:"reason"`
+	Project string  `json:"project_id"`
+	Seen    string  `json:"start_time"`
+	Key     spanKey `json:"identity"`
+	Reason  string  `json:"reason"`
 }
 
+// pageReport is what a page left out of its batch.
 type pageReport struct {
 	PolicyExclusions uint64
 	Quarantined      []quarantinedSpan
-	// ContentUnavailable are trajectory spans catalogued without their
-	// promoted input/output attribute because its items are gone. Unlike
-	// Quarantined spans, their other attributes are catalogued.
-	ContentUnavailable []quarantinedSpan
 }
 
 // Write ahead of publishing/checkpointing. Retries may repeat an identity, but

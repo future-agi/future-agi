@@ -28,13 +28,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"golang.org/x/sync/semaphore"
@@ -70,36 +69,17 @@ type Config struct {
 	// together, for its share of the ingest budget; then it is refused as
 	// busy (503 + Retry-After: 1, UNAVAILABLE). 0 = 2s.
 	IngestMaxWait time.Duration `yaml:"ingest_max_wait"`
-	// InsertConcurrency is how many ClickHouse inserts of pending rows run at
+	// InsertConcurrency is how many TrajectDB inserts of pending rows run at
 	// once. 0 = 3 from a 512 MiB Go memory limit up (and with none), 2 from
 	// 384 MiB, else 1.
 	InsertConcurrency int `yaml:"insert_concurrency"`
-	// UsageQueueDepth bounds the deduplicated-request usage jobs waiting for
-	// a usage worker (0 = 4096). A drain whose job finds the queue full
-	// emits it inline; jobs are never dropped.
-	UsageQueueDepth int `yaml:"usage_queue_depth"`
-	// UsageWorkers is how many goroutines emit usage jobs (0 = 2).
-	UsageWorkers int `yaml:"usage_workers"`
 	// ShutdownDrainTimeout bounds the listeners and drains at shutdown, from
-	// its start: then they stop waiting on calls and ClickHouse, and the
+	// its start: then they stop waiting on calls and TrajectDB, and the
 	// writer dead-letters the rows not stored yet. 0 = 5s, which leaves 5s of
-	// the 10s stop grace of Docker and supervisord for the shutdown tail. The
-	// usage workers' stop (stopUsageWorkers) runs after it and is not bounded
-	// by it: at worst usageShutdownWait + usageShutdownDrain +
-	// usageShutdownJoin (16s), then the usage emitter's Close (about 6s).
-	// With the trajectory store on, that fits neither a 10s stop nor the
-	// Helm chart's defaults: the chart sets this to 20s, so the stop takes
-	// about 42s against the 35s left of its 45s grace after the 10s preStop
-	// sleep. Operators running the store must raise
-	// fiCollector.terminationGracePeriodSeconds and set this through
-	// fiCollector.extraEnv, since the chart derives it from the grace.
+	// the 10s stop grace of Docker and supervisord for the shutdown tail (the
+	// usage emitter's Close and the Error Feed shutdown).
 	ShutdownDrainTimeout time.Duration `yaml:"shutdown_drain_timeout"`
 }
-
-const (
-	defaultUsageQueueDepth = 4096
-	defaultUsageWorkers    = 2
-)
 
 // Server owns the gRPC + HTTP OTLP listeners and the batch flusher goroutines.
 //
@@ -112,8 +92,8 @@ type Server struct {
 	traceNotifier    TraceNotifier
 	deletedTraces    DeletedTraceLookup
 	cfg              Config
-	writer           *chwriter.Writer
-	curated          *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
+	writer           *tdbwriter.Writer
+	curated          *curatedwriter.Writer // curated end users, sessions and traces
 	propertyCatalog  PropertyCatalogWriter // observed keys + values spool; default nil
 	auth             *auth.Authenticator
 	router           auth.SimulationRouter // nil: requests of sandbox keys are dropped
@@ -122,10 +102,7 @@ type Server struct {
 	usage            UsageEmitter
 	metering         Metering
 	log              *slog.Logger
-	pricer           chexp.Pricer
-	trajCfg          trajectory.Config
-	trajSeen         *trajectory.SeenStore
-	trajGate         trajectory.WriteGate // nil: closed, no span is extracted
+	pricer           trajectdbexporter.Pricer
 	grpc             *grpc.Server
 	httpd            *http.Server
 	pii              piiScrubber
@@ -159,27 +136,6 @@ type Server struct {
 	smallFrameConns                    atomic.Int64
 	tapRefusalConns                    atomic.Int64 // closed at grpcMaxTapRefusals
 	draining                           atomic.Int32 // drains under way (the work pool's busy)
-	// trajSentinelNameSpans counts dedup spans stored inline because a
-	// producer attribute carries a trajectory sentinel's name.
-	trajSentinelNameSpans atomic.Int64
-	// trajStats counts what dedup did with the spans it extracted, for the
-	// /healthz trajectory section (TrajectoryStats).
-	trajStats trajectoryCounters
-	// Usage dispatcher (usage_dispatch.go): drains hand deduplicated
-	// requests' usage jobs to usage workers. usageRunning is set while the
-	// workers run (Run); otherwise a drain emits its job inline.
-	usageCh      chan usageJob
-	usageStop    chan struct{}
-	usageWG      sync.WaitGroup
-	usageRunning atomic.Bool
-	usageInline  atomic.Int64
-	// usageFlight holds the jobs usage workers are writing (until their
-	// events are written or failed); usageAbandoned is set once shutdown
-	// stops starting jobs. Both under usageFlightMu.
-	usageFlightMu  sync.Mutex
-	usageFlight    map[*usageFlight]struct{}
-	usageAbandoned bool
-	usageCount     usageCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
@@ -192,20 +148,17 @@ type Server struct {
 	//
 	// `pendCurated` accumulates the CURATED dimension identities for ALL
 	// payloads received since the last flush into ONE drain-scoped batch (it
-	// dedups across merges). So each drain emits at most one end_users + one
-	// trace_sessions best-effort insert — bounding the curated latency and
-	// avoiding many tiny RMT parts. It rides the same lock + flush cycle as
-	// `pend` so the curated dual-write flushes with the span batch.
+	// dedups across merges). So each drain emits at most one best-effort
+	// insert per curated table — bounding the curated latency and avoiding
+	// many tiny segments. It rides the same lock + flush cycle as `pend` so
+	// the curated rows flush with the span batch.
 	bufferedRows    int  // pending and in-flight rows, through all synchronous sidecars
 	admissionClosed bool // guarded by pendMu
 	refusals        Refusals
 	pendMu          sync.Mutex
 	pend            []map[string]any
 	pendingSince    time.Time
-	pendRowOrgs     []string
 	pendCurated     *curatedwriter.Batch
-	pendTraj        *trajectory.Batch
-	pendUsage       []*pendingUsage
 	pendProperty    []observedcatalog.ScopedSpan
 	pendRoots       []traceavailable.Root
 	// Input positions, not span IDs: duplicate IDs can have different chunk
@@ -240,12 +193,9 @@ type Option struct {
 	traceNotifier   TraceNotifier
 	deletedTraces   DeletedTraceLookup
 	log             *slog.Logger
-	pricer          chexp.Pricer
+	pricer          trajectdbexporter.Pricer
 	propertyCatalog PropertyCatalogWriter
 	router          auth.SimulationRouter
-	trajCfg         *trajectory.Config
-	trajSeen        *trajectory.SeenStore
-	trajGate        trajectory.WriteGate
 	piiScrub        *PIIScrubConfig
 }
 
@@ -257,15 +207,15 @@ type TraceNotifier interface {
 func WithTraceNotifier(n TraceNotifier) Option { return Option{traceNotifier: n} }
 
 // WithDeletedTraceLookup installs the lookup that drops late/replayed spans
-// belonging to already-deleted traces before inserting into ClickHouse.
+// belonging to already-deleted traces before inserting into TrajectDB.
 func WithDeletedTraceLookup(l DeletedTraceLookup) Option { return Option{deletedTraces: l} }
 
 // WithLogger sets the server's logger.
 func WithLogger(l *slog.Logger) Option { return Option{log: l} }
 
 // WithPricer sets the server's token-cost pricer. Nil (the zero value)
-// disables token-based cost (see chexp.Pricer).
-func WithPricer(p chexp.Pricer) Option { return Option{pricer: p} }
+// disables token-based cost (see trajectdbexporter.Pricer).
+func WithPricer(p trajectdbexporter.Pricer) Option { return Option{pricer: p} }
 
 // WithPropertyCatalogWriter installs the default-off observed catalog spool.
 func WithPropertyCatalogWriter(w PropertyCatalogWriter) Option {
@@ -278,19 +228,6 @@ func WithPropertyCatalogWriter(w PropertyCatalogWriter) Option {
 // sandbox keys, so they are never stored under the project name they carry.
 func WithSimulationRouter(r auth.SimulationRouter) Option { return Option{router: r} }
 
-// WithTrajectory configures content-addressed trajectory deduplication and
-// dedup-aware storage billing. The config is normalized here, once, and then
-// shared read-only by every request. Spans are extracted only while the gate
-// given with WithTrajectoryGate is open.
-func WithTrajectory(cfg trajectory.Config, seen *trajectory.SeenStore) Option {
-	normalized := cfg.Normalize()
-	return Option{trajCfg: &normalized, trajSeen: seen}
-}
-
-// WithTrajectoryGate installs the gate that must be open for dedup to write
-// pointer rows (trajectory.Gate). Without one, dedup never runs.
-func WithTrajectoryGate(g trajectory.WriteGate) Option { return Option{trajGate: g} }
-
 // New wires up the server but does NOT start serving. Call Run().
 //
 // Defaults:
@@ -301,7 +238,7 @@ func WithTrajectoryGate(g trajectory.WriteGate) Option { return Option{trajGate:
 // At least one of GRPCAddr / HTTPAddr must be non-empty or Run returns an
 // error. We default both ON because every supported SDK picks one of them;
 // disabling either is an opt-in deployment choice.
-func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator, usage UsageEmitter, metering Metering, opts ...Option) *Server {
+func New(cfg Config, writer *tdbwriter.Writer, authenticator *auth.Authenticator, usage UsageEmitter, metering Metering, opts ...Option) *Server {
 	if cfg.GRPCAddr == "" {
 		cfg.GRPCAddr = ":4317"
 	}
@@ -314,12 +251,6 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	if cfg.BatchMaxAge <= 0 {
 		cfg.BatchMaxAge = 5 * time.Second
 	}
-	if cfg.UsageQueueDepth <= 0 {
-		cfg.UsageQueueDepth = defaultUsageQueueDepth
-	}
-	if cfg.UsageWorkers <= 0 {
-		cfg.UsageWorkers = defaultUsageWorkers
-	}
 	if cfg.ShutdownDrainTimeout <= 0 {
 		cfg.ShutdownDrainTimeout = 5 * time.Second
 	}
@@ -330,14 +261,11 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	limits := resolveIngestLimits(cfg, goMemoryLimit())
 
 	log := slog.Default()
-	var pricer chexp.Pricer
+	var pricer trajectdbexporter.Pricer
 	var propertyCatalogWriter PropertyCatalogWriter
 	var traceNotifier TraceNotifier
 	var deletedTraces DeletedTraceLookup
 	var router auth.SimulationRouter
-	var trajCfg trajectory.Config
-	var trajSeen *trajectory.SeenStore
-	var trajGate trajectory.WriteGate
 	var piiCfg PIIScrubConfig
 	if authenticator != nil {
 		router = authenticator
@@ -361,24 +289,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		if o.propertyCatalog != nil {
 			propertyCatalogWriter = o.propertyCatalog
 		}
-		if o.trajCfg != nil {
-			trajCfg = *o.trajCfg
-		}
-		if o.trajSeen != nil {
-			trajSeen = o.trajSeen
-		}
-		if o.trajGate != nil {
-			trajGate = o.trajGate
-		}
 		if o.piiScrub != nil {
 			piiCfg = *o.piiScrub
 		}
-	}
-
-	if !trajCfg.Normalized() {
-		// Without WithTrajectory: normalize the zero config once here, not
-		// on every request.
-		trajCfg = trajCfg.Normalize()
 	}
 
 	s := &Server{
@@ -392,19 +305,14 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		metering:        metering,
 		log:             log,
 		pricer:          pricer,
-		trajCfg:         trajCfg,
-		trajSeen:        trajSeen,
-		trajGate:        trajGate,
 		propertyCatalog: propertyCatalogWriter,
-		// Share the span writer's HTTP client (keep-alive) for the curated RMTs,
-		// but the curated path (chwriter.InsertBestEffort) retries within one
-		// request timeout and dead-letters to its own file, never the span one.
-		// Targets end_users / trace_sessions / traces, never the span table.
+		// Share the span writer's HTTP client (keep-alive) for the curated
+		// tables, but the curated path (tdbwriter.InsertBestEffort) retries
+		// within one request timeout and dead-letters to its own file, never
+		// the span one.
 		curated:       curatedwriter.New(writer),
 		pendCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
-		usageCh:       make(chan usageJob, cfg.UsageQueueDepth),
-		usageStop:     make(chan struct{}),
 		limits:        limits,
 		wire:          newMemPool("wire", limits.wire),
 		work:          newMemPool("work", limits.work),
@@ -466,7 +374,7 @@ func (s *Server) Limits() Limits {
 
 // Admission is an observational row backlog, not the byte admission budget.
 // BufferedRows includes pending and in-flight rows until synchronous sidecars end;
-// some rows may already be visible in ClickHouse. It is not a loss detector.
+// some rows may already be visible in TrajectDB. It is not a loss detector.
 type Admission struct {
 	BufferedRows   int      `json:"buffered_rows"`
 	PendingRows    int      `json:"pending_rows"`
@@ -500,11 +408,6 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		return fmt.Errorf("at least one of GRPCAddr / HTTPAddr must be set")
 	}
 	s.logLimits()
-	if s.trajSeen != nil {
-		// Startup Redis check and the traj:contract:v2 keeper. trajSeen is
-		// set only while the trajectory store is active (cmd/fi-collector).
-		go s.trajSeen.Run(ctx)
-	}
 
 	// One error channel sized for both listeners — first error wins, the
 	// other listener is shut down by the select-case below.
@@ -575,7 +478,6 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		go func() { serveErr <- s.httpd.Serve(lis) }()
 	}
 
-	s.startUsageWorkers()
 	s.wg.Add(1)
 	go s.flushLoop()
 	if ready != nil {
@@ -640,17 +542,12 @@ func (s *Server) shutdown() {
 	if !deadline.Stop() {
 		s.logShutdownDeadline(before)
 	}
-	// After the final drain no job can be sent any more. The usage jobs keep
-	// their own budgets (usageJobBudget, usageCommitBudget), not the drain
-	// deadline: their rows are stored or dead-lettered by now, and their
-	// usage is still owed.
-	s.stopUsageWorkers(usageShutdownWait, usageShutdownDrain, usageShutdownJoin)
 }
 
 // writerStats is the span writer's counters, zero without a writer.
-func (s *Server) writerStats() chwriter.Stats {
+func (s *Server) writerStats() tdbwriter.Stats {
 	if s.writer == nil {
-		return chwriter.Stats{}
+		return tdbwriter.Stats{}
 	}
 	return s.writer.Snapshot()
 }
@@ -663,7 +560,7 @@ func (s *Server) writerClock() time.Time {
 }
 
 // logShutdownDeadline logs the deadline WARN, its row counts since shutdown began.
-func (s *Server) logShutdownDeadline(before chwriter.Stats) {
+func (s *Server) logShutdownDeadline(before tdbwriter.Stats) {
 	after := s.writerStats()
 	s.log.Warn("shutdown drain deadline reached; counts are rows dead-lettered or lost since shutdown began",
 		"event", "shutdown_drain_deadline", "timeout", s.cfg.ShutdownDrainTimeout.String(),
@@ -777,23 +674,20 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if check, ok := h.s.checkIngestBytes(ctx, req.Traces()); !ok {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(usageRejection(check))
 	}
-	billingKey := h.s.billingKey(ctx, req.Traces())
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(billingKey))
+	rows, ids, err := trajectdbexporter.ConvertWithIdentities(ctx, req.Traces(), h.s.pricer)
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
 	}
-	h.s.noteSentinelNameSpans(res.SentinelNameSpans)
 	if ctx.Err() != nil {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectProjectUnavailable)
 	}
-	reqUsage := h.s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
-	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	if h.s.enqueueRouted(rows, ids, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectShutdown)
 	}
-	h.s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
+	h.s.emitUsage(ctx, req.Traces())
 
 	resp := h.s.acceptedExportResponse(&prepared)
-	return resp, len(res.Rows) > 0, nil
+	return resp, len(rows) > 0, nil
 }
 
 // handleHTTPTraces implements POST /v1/traces per the OTLP/HTTP wire spec
@@ -913,27 +807,24 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
-	billingKey := s.billingKey(ctx, req.Traces())
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(billingKey))
+	rows, ids, err := trajectdbexporter.ConvertWithIdentities(ctx, req.Traces(), s.pricer)
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
 		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "could not convert OTLP request"})
 		return
 	}
-	s.noteSentinelNameSpans(res.SentinelNameSpans)
 	if ctx.Err() != nil {
 		s.rejectHTTP(w, ct, rejectProjectUnavailable)
 		return
 	}
-	reqUsage := s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
-	if s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	if s.enqueueRouted(rows, ids, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		s.rejectHTTP(w, ct, rejectShutdown)
 		return
 	}
 	resp := s.acceptedExportResponse(&prepared)
-	enqueued = len(res.Rows) > 0
+	enqueued = len(rows) > 0
 
-	s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
+	s.emitUsage(ctx, req.Traces())
 
 	// ExportTraceServiceResponse — same wire shape, encoded to match the
 	// request's content-type. The spec requires the response media type to
@@ -1062,22 +953,8 @@ func (s *Server) enqueueRouted(
 	workspaceProjectIDs map[string]struct{},
 	hiddenProjectIDs map[string]struct{},
 ) enqueueOutcome {
-	return s.enqueueRoutedWithTrajectory(rows, ids, nil, nil, routed, organizationID, workspaceID, workspaceProjectIDs, hiddenProjectIDs)
-}
-
-func (s *Server) enqueueRoutedWithTrajectory(
-	rows []map[string]any,
-	ids *curatedwriter.Batch,
-	traj *trajectory.Batch,
-	usage *pendingUsage,
-	routed auth.RouteOutcome,
-	organizationID string,
-	workspaceID string,
-	workspaceProjectIDs map[string]struct{},
-	hiddenProjectIDs map[string]struct{},
-) enqueueOutcome {
 	if routed.Hidden != "" {
-		return s.enqueueParcels(parcel{rows: rows, ids: ids, traj: traj, usage: usage})
+		return s.enqueueParcels(parcel{rows: rows, ids: ids})
 	}
 	if len(hiddenProjectIDs) > 0 {
 		var visible, hidden []map[string]any
@@ -1091,22 +968,20 @@ func (s *Server) enqueueRoutedWithTrajectory(
 			visible = append(visible, row)
 		}
 		if len(hidden) > 0 {
-			// The payload's identities and trajectory batch go with the visible
-			// rows, or with the hidden ones when nothing else is left.
+			// The payload's identities go with the visible rows, or with the
+			// hidden ones when nothing else is left.
 			if len(visible) == 0 {
-				return s.enqueueParcels(parcel{rows: hidden, ids: ids, traj: traj, usage: usage})
+				return s.enqueueParcels(parcel{rows: hidden, ids: ids})
 			}
 			return s.enqueueParcels(
 				parcel{rows: hidden},
-				parcel{rows: visible, ids: ids, traj: traj, usage: usage, organizationID: organizationID, workspaceID: workspaceID, projectIDs: workspaceProjectIDs},
+				parcel{rows: visible, ids: ids, organizationID: organizationID, workspaceID: workspaceID, projectIDs: workspaceProjectIDs},
 			)
 		}
 	}
 	return s.enqueueParcels(parcel{
 		rows:           rows,
 		ids:            ids,
-		traj:           traj,
-		usage:          usage,
 		organizationID: organizationID,
 		workspaceID:    workspaceID,
 		projectIDs:     workspaceProjectIDs,
@@ -1151,8 +1026,6 @@ const (
 type parcel struct {
 	rows           []map[string]any
 	ids            *curatedwriter.Batch
-	traj           *trajectory.Batch
-	usage          *pendingUsage
 	organizationID string
 	workspaceID    string
 	projectIDs     map[string]struct{}
@@ -1238,13 +1111,6 @@ func (s *Server) appendLocked(p parcel) {
 	if s.pendingSince.IsZero() {
 		s.pendingSince = s.writerClock()
 	}
-	rowOrg := p.organizationID
-	if rowOrg == "" && p.usage != nil {
-		rowOrg = p.usage.orgID
-	}
-	for range rows {
-		s.pendRowOrgs = append(s.pendRowOrgs, rowOrg)
-	}
 	if s.traceNotifier != nil {
 		simTraces := traceavailable.SimulatedTraceIDs(rows)
 		skippedSimulated := 0
@@ -1275,18 +1141,11 @@ func (s *Server) appendLocked(p parcel) {
 			} else if _, allowed := p.projectIDs[projectID]; !allowed {
 				scopeError = "project_workspace_mismatch"
 			}
-			// A compacted row is catalogued through its dedup-off
-			// attributes view, so the catalog is the same with dedup on
-			// or off (no sentinel key, the promoted key present).
-			catalogRow := row
-			if p.traj != nil {
-				catalogRow = p.traj.CatalogRow(row)
-			}
 			s.pendProperty = append(s.pendProperty, observedcatalog.ScopedSpan{
 				OrganizationID: p.organizationID,
 				WorkspaceID:    p.workspaceID,
 				ScopeError:     scopeError,
-				Row:            catalogRow,
+				Row:            row,
 			})
 		}
 	}
@@ -1295,15 +1154,6 @@ func (s *Server) appendLocked(p parcel) {
 			s.pendCurated = curatedwriter.NewBatch()
 		}
 		s.pendCurated.Merge(p.ids)
-	}
-	if p.traj != nil && !p.traj.Empty() {
-		if s.pendTraj == nil {
-			s.pendTraj = trajectory.NewBatch()
-		}
-		s.pendTraj.Merge(p.traj)
-	}
-	if p.usage != nil {
-		s.pendUsage = append(s.pendUsage, p.usage)
 	}
 }
 
@@ -1348,20 +1198,14 @@ func (s *Server) drainNow(ctx context.Context) {
 	s.pendMu.Lock()
 	batch := s.pend
 	batchSince := s.pendingSince
-	rowOrgs := s.pendRowOrgs
 	curated := s.pendCurated
-	traj := s.pendTraj
-	usages := s.pendUsage
 	property := s.pendProperty
 	roots := s.pendRoots
 	rootRows, propertyRows := s.pendRootRows, s.pendPropertyRows
 	leases := s.pendLeases
 	s.pend = nil
 	s.pendingSince = time.Time{}
-	s.pendRowOrgs = nil
 	s.pendCurated = nil
-	s.pendTraj = nil
-	s.pendUsage = nil
 	s.pendProperty = nil
 	s.pendRoots = nil
 	s.pendRootRows, s.pendPropertyRows = nil, nil
@@ -1379,13 +1223,13 @@ func (s *Server) drainNow(ctx context.Context) {
 	if s.writer != nil {
 		s.writer.SetQueueMetricsAt(seq, uint64(len(s.pend)), s.pendingSince, ingestLag)
 	}
-	// The curated rows' RMT version (latest wins) is stamped at the swap, in
+	// The curated rows' version (latest wins) is stamped at the swap, in
 	// swap order, not when the write happens: drains that run at once may
 	// write in any order, and an earlier batch must not out-version a later
 	// one.
 	stamp := s.writerClock().UTC()
 	if !stamp.After(s.curatedStamp) {
-		stamp = s.curatedStamp.Add(time.Microsecond) // DateTime64(6)
+		stamp = s.curatedStamp.Add(time.Microsecond) // first_seen is a DateTime64(6)
 	}
 	s.curatedStamp = stamp
 	s.draining.Add(1) // under pendMu: busy before the swapped rows' leases can be missed
@@ -1415,8 +1259,8 @@ func (s *Server) drainNow(ctx context.Context) {
 	defer func() { s.pendMu.Lock(); s.bufferedRows -= origBatchLen; s.pendMu.Unlock() }()
 
 	if s.deletedTraces != nil {
-		batch, rowOrgs, roots, rootRows, property, propertyRows = s.filterDeletedTraces(
-			ctx, batch, rowOrgs, roots, rootRows, property, propertyRows, curated,
+		batch, roots, rootRows, property, propertyRows = s.filterDeletedTraces(
+			ctx, batch, roots, rootRows, property, propertyRows, curated,
 		)
 		if len(batch) == 0 {
 			if s.writer != nil {
@@ -1424,75 +1268,17 @@ func (s *Server) drainNow(ctx context.Context) {
 				s.writer.SetQueueMetricsAt(seq, uint64(len(s.pend)), s.pendingSince, 0)
 				s.pendMu.Unlock()
 			}
-			s.settleUsage(ctx, usages, false, nil, false, stamp)
 			return
 		}
 	}
 
-	// Trajectory Store invariant: durably commit unique trajectory_items
-	// BEFORE inserting spans that point to them. Items are recorded in the
-	// SeenStore only after that insert committed, and a storage-billed
-	// request's items only after its usage event was written (settleUsage).
-	// If the gate closed since conversion, or trajectory_items fails, restore
-	// every extracted span in this drain to inline encoding and bill raw
-	// bytes, so neither dangling pointers nor billing under-counts can occur.
-	trajFallback, pointerRows, itemsStored := s.commitTrajectory(ctx, traj, stamp)
-
-	insertOpts := chwriter.InsertOptions{StrictColumns: pointerRows, HoldSchemaRefusals: pointerRows}
-	var deadLetteredPointerRows atomic.Int64
-	if pointerRows {
-		// A pointer row that cannot be stored goes to the dead-letter file
-		// as its self-contained inline copy, so replaying the file never
-		// needs trajectory_items. Those spans end up stored inline, so the
-		// drain bills raw.
-		insertOpts.DeadLetterRow = func(row map[string]any) map[string]any {
-			inline, ok := traj.InlineCopy(row)
-			if ok {
-				deadLetteredPointerRows.Add(1)
-			}
-			return inline
-		}
-	}
-	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, insertOpts)
-	if n := deadLetteredPointerRows.Load(); n > 0 {
-		s.trajStats.inlineDeadLettered.Add(n)
-	}
-	if pointerRows && (anyHeld(held) || chwriter.IsSchemaMismatch(err)) {
-		s.trajStats.spansSchemaRefusals.Add(1)
-		s.trajStats.inlineSchemaRefused.Add(int64(countHeld(held)))
-		// ClickHouse refused a pointer column (strict columns), so nothing
-		// was stored as a preview. Close the gate so later requests are
-		// written inline, bill these requests raw, and send the refused rows
-		// once more inline on dev's URL instead of dead-lettering them.
-		s.trajGate.ReportSpansSchemaError(gateWriteError(err))
-		trajFallback = true
-		// The resend's error is joined first: it is why the held rows it did
-		// not store were dead-lettered or lost, so its ClickHouse status, if
-		// any, is the one logged below.
-		err = errors.Join(s.resendHeldInline(ctx, traj, batch, confirmed, held), err)
-	}
+	confirmed, err := s.writer.InsertConfirmed(ctx, batch)
 	// The writer dead-letters what it does not store, unless the dead-letter
 	// write fails too (rows lost); either way the rows were acknowledged, so
-	// the error is logged. Rows a held resend stored are not counted again.
+	// the error is logged.
 	if n := unconfirmedRows(confirmed); err != nil && n > 0 {
 		s.logWriteError(s.writer.Policy().Table, n, err)
 	}
-	// A span row the writer did not confirm was dead-lettered (a pointer row
-	// as its inline copy), or lost when the dead-letter write failed too; a
-	// dead-letter file that cannot be opened is never handed the rows, so
-	// DeadLetterRow above does not count them. Either way the row is not
-	// stored as a deduplicated pointer row, so its organisation bills raw
-	// (raw_fallback) without changing another organisation's billing in the
-	// same drain. If an unconfirmed row has no organisation id, or a pointer
-	// row was dead-lettered without an unconfirmed org attribution, fall back
-	// across the drain to stay fail-safe.
-	unconfirmedOrgs, unattributedUnconfirmed := unconfirmedRowOrgs(rowOrgs, confirmed)
-	if unattributedUnconfirmed || (deadLetteredPointerRows.Load() > 0 && len(unconfirmedOrgs) == 0) {
-		trajFallback = true
-	}
-	// Billing knows the final storage outcome here: after the items insert,
-	// the spans insert, any inline resend and any dead-lettering.
-	s.settleUsage(ctx, usages, trajFallback, unconfirmedOrgs, itemsStored, stamp)
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)
 	if s.traceNotifier != nil && len(roots) > 0 {
@@ -1509,11 +1295,11 @@ func (s *Server) drainNow(ctx context.Context) {
 		}
 	}
 
-	// CH-derived dimensions (P3b step2 HALF 2): BEST-EFFORT mirror the
-	// drain-scoped curated end_users / trace_sessions identities AFTER the span
-	// insert. curated.Write uses chwriter.InsertBestEffort (retries within one
-	// request timeout per table, then the curated dead-letter file — see its
-	// doc), so a CH outage adds a bounded delay. An error is logged
+	// BEST-EFFORT write of the drain-scoped curated end users, sessions and
+	// traces AFTER the span insert. curated.Write uses
+	// tdbwriter.InsertBestEffort (retries within one request timeout per table,
+	// then the curated dead-letter file — see its doc), so an outage of
+	// TrajectDB adds a bounded delay. An error is logged
 	// (rate-limited) and does not touch the span batch — the span insert above
 	// already completed. One `stamp` (taken at the swap, above) stamps
 	// version/first_seen for every curated row in this drain.
@@ -1525,13 +1311,13 @@ func (s *Server) drainNow(ctx context.Context) {
 }
 
 // filterDeletedTraces drops spans (and matching curated trace rows / sidecars)
-// whose (project_id, trace_id) already has a tombstoned span in ClickHouse so
-// OTLP retries or replays cannot resurrect a deleted trace. Lookup errors fail
-// open so a transient read outage never drops live traffic.
+// whose (project_id, trace_id) a user deleted, so OTLP retries or replays
+// cannot resurrect a deleted trace. Lookup errors fail open so a transient read
+// outage never drops live traffic: each is logged and counted in
+// Stats.DeletedTraceLookupFailures, since deleted traces can come back then.
 func (s *Server) filterDeletedTraces(
 	ctx context.Context,
 	batch []map[string]any,
-	rowOrgs []string,
 	roots []traceavailable.Root,
 	rootRows []int,
 	property []observedcatalog.ScopedSpan,
@@ -1539,7 +1325,6 @@ func (s *Server) filterDeletedTraces(
 	curated *curatedwriter.Batch,
 ) (
 	[]map[string]any,
-	[]string,
 	[]traceavailable.Root,
 	[]int,
 	[]observedcatalog.ScopedSpan,
@@ -1563,7 +1348,7 @@ func (s *Server) filterDeletedTraces(
 		byProject[pid] = append(byProject[pid], tid)
 	}
 	if len(byProject) == 0 {
-		return batch, rowOrgs, roots, rootRows, property, propertyRows
+		return batch, roots, rootRows, property, propertyRows
 	}
 
 	deleted := make(map[string]map[string]bool)
@@ -1572,7 +1357,7 @@ func (s *Server) filterDeletedTraces(
 	for pid, tids := range byProject {
 		hit, err := s.deletedTraces.DeletedTraces(lookupCtx, pid, tids)
 		if err != nil {
-			s.log.Warn("deleted-trace lookup failed; keeping batch", "project_id", pid, "error", err)
+			s.logLookupError(pid, err)
 			continue
 		}
 		if len(hit) > 0 {
@@ -1580,7 +1365,7 @@ func (s *Server) filterDeletedTraces(
 		}
 	}
 	if len(deleted) == 0 {
-		return batch, rowOrgs, roots, rootRows, property, propertyRows
+		return batch, roots, rootRows, property, propertyRows
 	}
 
 	if curated != nil {
@@ -1589,10 +1374,6 @@ func (s *Server) filterDeletedTraces(
 
 	remap := make([]int, len(batch))
 	keptBatch := make([]map[string]any, 0, len(batch))
-	var keptOrgs []string
-	if len(rowOrgs) == len(batch) {
-		keptOrgs = make([]string, 0, len(rowOrgs))
-	}
 	for i, row := range batch {
 		pid, _ := row["project_id"].(string)
 		tid, _ := row["trace_id"].(string)
@@ -1602,9 +1383,6 @@ func (s *Server) filterDeletedTraces(
 		}
 		remap[i] = len(keptBatch)
 		keptBatch = append(keptBatch, row)
-		if keptOrgs != nil {
-			keptOrgs = append(keptOrgs, rowOrgs[i])
-		}
 	}
 
 	var keptRoots []traceavailable.Root
@@ -1629,13 +1407,33 @@ func (s *Server) filterDeletedTraces(
 		}
 	}
 
-	return keptBatch, keptOrgs, keptRoots, keptRootRows, keptProperty, keptPropertyRows
+	return keptBatch, keptRoots, keptRootRows, keptProperty, keptPropertyRows
+}
+
+// logLookupError logs a failed deleted-trace lookup, at most one line a minute
+// per reason (writeLog). Without the table every lookup fails until it is
+// created, so that is an ERROR; anything else can pass.
+func (s *Server) logLookupError(projectID string, err error) {
+	reason, args := writeErrorReason(err)
+	level := slog.LevelWarn
+	switch {
+	case tdbwriter.TableMissing(err):
+		reason, level = "table_missing", slog.LevelError
+	case reason == "not_inserted":
+		reason = "lookup_failed"
+	}
+	if !s.writeLog.Allow(tdbwriter.DeletedTracesTable+"/"+reason, time.Now()) {
+		return
+	}
+	args = append([]any{"event", "deleted_trace_lookup_failed", "table", tdbwriter.DeletedTracesTable,
+		"project_id", projectID, "reason", reason}, args...)
+	s.log.Log(context.Background(), level, "deleted-trace lookup failed; spans kept, so spans of a deleted trace would be stored again", args...)
 }
 
 // logWriteError logs, at WARN, a writer error of a drain: the table, how
 // many of its rows were not confirmed stored, and why. At most one line a
 // minute per table and reason (writeLog). The error's text is not logged: a
-// ClickHouse message can quote the rows it refused.
+// TrajectDB message can quote the rows it refused.
 func (s *Server) logWriteError(table string, rows int, err error) {
 	reason, args := writeErrorReason(err)
 	if !s.writeLog.Allow(table+"/"+reason, time.Now()) {
@@ -1645,29 +1443,19 @@ func (s *Server) logWriteError(table string, rows int, err error) {
 	s.log.Warn("drain write failed; rows not confirmed stored", args...)
 }
 
-// writeErrorReason classifies a writer error into a bounded reason, with the
-// ClickHouse status and exception code when it carries them.
+// writeErrorReason classifies a writer error into a bounded reason, with
+// TrajectDB's status, error class and code when it carries them.
 func writeErrorReason(err error) (string, []any) {
-	var se *chwriter.StatusError
+	var se *tdbwriter.StatusError
 	switch {
-	case errors.Is(err, chwriter.ErrDeadLetterWrite):
+	case errors.Is(err, tdbwriter.ErrDeadLetterWrite):
 		return "dead_letter_write_failed", nil
 	case errors.As(err, &se):
-		return "clickhouse_error", []any{"status", se.Status, "code", se.Code}
+		return "trajectdb_error", []any{"status", se.Status, "class", se.Class, "code", se.Code}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "context_ended", nil
 	}
 	return "not_inserted", nil
-}
-
-// The gate logs the error it receives. Give it only the same fixed reason
-// and numeric diagnostics as the drain, not a wrapper around the insert error.
-func gateWriteError(err error) error {
-	reason, fields := writeErrorReason(err)
-	if len(fields) == 0 {
-		return errors.New(reason)
-	}
-	return fmt.Errorf("%s %v", reason, fields)
 }
 
 // unconfirmedRows counts the positions of a drain not confirmed stored.
@@ -1679,169 +1467,6 @@ func unconfirmedRows(confirmed []bool) int {
 		}
 	}
 	return n
-}
-
-// unconfirmedRowOrgs returns the set of organisation ids that had at least one
-// unconfirmed row in the drain, and reports whether any unconfirmed row lacked
-// an organisation id (which triggers drain-wide fallback).
-func unconfirmedRowOrgs(rowOrgs []string, confirmed []bool) (map[string]struct{}, bool) {
-	var orgs map[string]struct{}
-	unattributed := false
-	for i, ok := range confirmed {
-		if ok {
-			continue
-		}
-		if i >= len(rowOrgs) || rowOrgs[i] == "" {
-			unattributed = true
-			continue
-		}
-		if orgs == nil {
-			orgs = make(map[string]struct{})
-		}
-		orgs[rowOrgs[i]] = struct{}{}
-	}
-	return orgs, unattributed
-}
-
-// convertOptions is the converter's view of the trajectory configuration.
-// The gate is passed only when one is installed, so a nil gate stays a nil
-// interface (closed).
-func (s *Server) convertOptions(billingKey string) chexp.ConvertOptions {
-	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen, BillingKey: billingKey}
-	if s.trajGate != nil {
-		opts.Gate = s.trajGate
-	}
-	return opts
-}
-
-// billingKey is the org-scoped single-trace billing key while the trajectory
-// store is active, else "" (the dormant path computes nothing extra).
-func (s *Server) billingKey(ctx context.Context, traces ptrace.Traces) string {
-	if !s.trajCfg.Active() {
-		return ""
-	}
-	return billingKeyFor(ctx, traces, distinctTraceIDs(traces))
-}
-
-// commitTrajectory writes the drain's new trajectory_items before the spans
-// that point at them. It reports fallback when the drain's extracted spans
-// were restored inline (gate closed since conversion, or the items insert
-// failed), pointerRows when the span batch still carries pointer rows, and
-// itemsStored when the drain's items are durably in trajectory_items (stamped
-// persisted_at = stamp). It records nothing in the seen store: settleUsage
-// does, once each request is settled.
-func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, stamp time.Time) (fallback, pointerRows, itemsStored bool) {
-	if traj == nil || len(traj.Fallbacks()) == 0 {
-		return false, false, false
-	}
-	extracted := int64(len(traj.Fallbacks()))
-	s.trajStats.extractedSpans.Add(extracted)
-	if s.trajGate == nil || !s.trajGate.Open() {
-		s.trajStats.inlineGateClosed.Add(extracted)
-		s.log.Warn("trajectory dedup gate closed since conversion; writing this drain's spans inline",
-			"event", "trajectory_dedup_inline_due_to_gate", "spans", len(traj.Fallbacks()), "items", len(traj.Items()))
-		traj.RestoreInline()
-		return true, false, false
-	}
-	if len(traj.Items()) == 0 {
-		return false, true, false
-	}
-	opts := chwriter.TableInsertOptions{
-		Settings:       s.trajGate.ItemsInsertSettings(),
-		MaxAttempts:    s.trajCfg.ItemsMaxRetries + 1,
-		AttemptTimeout: s.trajCfg.ItemsInsertTimeout,
-	}
-	if err := s.writer.InsertTableWith(ctx, trajectory.ItemsTable, traj.ToRows(stamp), opts); err != nil {
-		diagnostic := gateWriteError(err)
-		s.log.Warn("trajectory_items insert failed; falling back to inline spans",
-			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", diagnostic)
-		s.trajGate.ReportItemsFailure(diagnostic)
-		s.trajStats.itemsInsertFailures.Add(1)
-		s.trajStats.inlineItemsFailed.Add(extracted)
-		traj.RestoreInline()
-		return true, false, false
-	}
-	return false, true, true
-}
-
-// resendHeldInline restores the held rows of a refused pointer batch to
-// inline and inserts them once on dev's URL; rows from projects without
-// dedup are sent as they are. The writer dead-letters what this insert does
-// not store, now as inline rows. confirmed is updated in place. It returns
-// the resend's error.
-//
-// A held row may still have been stored by an attempt whose answer was lost
-// before the schema refusal, so each restored pointer row is resent with
-// _version one higher (as InlineCopy does for the dead-letter file): the
-// inline copy then always supersedes that pointer twin instead of tying
-// with it.
-func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, batch []map[string]any, confirmed, held []bool) error {
-	var rows []map[string]any
-	var at []int
-	for i, h := range held {
-		if h && i < len(batch) {
-			rows = append(rows, batch[i])
-			at = append(at, i)
-		}
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	if traj != nil {
-		pointer := make([]bool, len(rows))
-		for j, r := range rows {
-			pointer[j] = r["payload_encoding"] == trajectory.EncodingItemsV1
-		}
-		traj.RestoreInlineRows(rows)
-		for j, r := range rows {
-			if !pointer[j] || r["payload_encoding"] == trajectory.EncodingItemsV1 {
-				// Not a pointer row, or one the batch could not restore.
-				continue
-			}
-			if v, ok := r["_version"].(uint64); ok && v < ^uint64(0) {
-				r["_version"] = v + 1
-			}
-		}
-	}
-	again, err := s.writer.InsertConfirmed(ctx, rows)
-	for j, ok := range again {
-		if ok && j < len(at) {
-			confirmed[at[j]] = true
-		}
-	}
-	if err != nil {
-		// The reason, not the error's text: a ClickHouse message can quote
-		// the rows it refused.
-		msg := "trajectory pointer batch refused; inline resend failed and was dead-lettered"
-		if errors.Is(err, chwriter.ErrDeadLetterWrite) {
-			msg = "trajectory pointer batch refused; inline resend failed and its dead-letter write failed; rows lost"
-		}
-		reason, args := writeErrorReason(err)
-		s.log.Warn(msg, append([]any{"event", "trajectory_spans_inline_resend_failed", "rows", len(rows), "reason", reason}, args...)...)
-		return err
-	}
-	s.log.Warn("trajectory pointer batch refused by the spans columns; resent inline",
-		"event", "trajectory_spans_inline_resend", "rows", len(rows))
-	return nil
-}
-
-func countHeld(held []bool) int {
-	n := 0
-	for _, h := range held {
-		if h {
-			n++
-		}
-	}
-	return n
-}
-
-func anyHeld(held []bool) bool {
-	for _, h := range held {
-		if h {
-			return true
-		}
-	}
-	return false
 }
 
 // confirmedSidecars filters in place, preserving enqueue order and exact row
@@ -1894,16 +1519,4 @@ func ingestionHoldResponse(count int64, reason string) ptraceotlp.ExportResponse
 	resp.PartialSuccess().SetRejectedSpans(count)
 	resp.PartialSuccess().SetErrorMessage(reason)
 	return resp
-}
-
-// noteSentinelNameSpans counts and logs dedup spans that were stored inline
-// because a producer attribute carries a trajectory sentinel's name. Only a
-// dedup project can produce one, so dev's behaviour is unchanged.
-func (s *Server) noteSentinelNameSpans(n int) {
-	if n <= 0 {
-		return
-	}
-	total := s.trajSentinelNameSpans.Add(int64(n))
-	s.log.Warn("trajectory dedup skipped spans whose attributes carry a sentinel name; stored inline",
-		"spans", n, "total", total)
 }

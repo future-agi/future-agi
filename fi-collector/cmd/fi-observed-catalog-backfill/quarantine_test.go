@@ -5,10 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,31 +42,11 @@ func TestForeignAndMissingOrganizationsAreQuarantinedNotPublished(t *testing.T) 
 
 func quarantineOptions(t *testing.T) options {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("readonly") != "1" {
-			t.Error("source access is not read-only")
-		}
-		if r.URL.Query().Get("param_limit") != "" {
-			fmt.Fprintln(w, `{"observation_type":"span","service_name":"s","trace_id":"t","id":"a"}`)
-			fmt.Fprintln(w, `{"observation_type":"span","service_name":"s","trace_id":"t","id":"b"}`)
-			return
-		}
-		good, rejected := policyRow(), policyRow()
-		rejected["org_id"], rejected["id"] = "", "b"
-		rejected["attrs_string"] = map[string]string{"private": "secret-value"}
-		for _, row := range []map[string]any{good, rejected} {
-			if err := json.NewEncoder(w).Encode(row); err != nil {
-				t.Error(err)
-			}
-		}
-	}))
-	t.Cleanup(server.Close)
-	reader, err := newSourceReader(server.URL, "source", "readonly", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	return options{project: exampleScope().ProjectID, source: reader, since: start, until: start.Add(time.Hour),
+	good, rejected := policyRow(), policyRow()
+	rejected["org_id"], rejected["id"] = "", "b"
+	rejected["attrs_string"] = map[string]string{"private": "secret-value"}
+	reader := testReader(t, sourceServer(t, stored(t, good), stored(t, rejected)).URL)
+	return options{project: exampleScope().ProjectID, source: reader, since: exampleHour, until: exampleHour.Add(time.Hour),
 		apply: true, checkpointPath: filepath.Join(t.TempDir(), "progress.json"), maxPages: 1, pageSize: 3, limits: observedcatalog.DefaultLimits()}
 }
 

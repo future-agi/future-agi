@@ -9,7 +9,7 @@ import "github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
 //     the handler returns;
 //   - rows: the converted rows and what is built from them (curated
 //     identities, stored-root and catalog sidecars), held until the drain
-//     that writes them to ClickHouse ends, plus the drain's share of encoding
+//     that writes them to TrajectDB ends, plus the drain's share of encoding
 //     them.
 //
 // The request body itself is priced separately, on the wire pool, from its
@@ -88,7 +88,7 @@ func (s otlpShape) price() ingestPrice {
 		sizeClassBound(s.stringBytes, s.strings) +
 		sizeClassBound(s.bytesValues, 0) + // the rows' copy of bytes values
 		s.hotCopyBytes +
-		// Encoding at the drain: chwriter encodes one row at a time into its
+		// Encoding at the drain: tdbwriter encodes one row at a time into its
 		// chunk buffer (the flusher's fixed share, see ingestLimits), so a
 		// request adds its largest row twice (the encoder's own buffer, and
 		// the chunk buffer growing past its size). The curated rows of a

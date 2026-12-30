@@ -86,6 +86,55 @@ describe("QueryEstimate", () => {
     expect(line).toHaveAttribute("aria-live", "polite");
   });
 
+  it.each([
+    [undefined, "SELECT 1 FROM spans", "sql"],
+    ["atql", "SELECT 1 FROM spans WHERE MATCHES 'timeout'", "atql"],
+  ])("sends the %s dialect with the query", async (dialect, sql, sent) => {
+    sqlApi.estimate.mockResolvedValue(within);
+    render(
+      <QueryEstimate projectId="p1" sql={sql} dialect={dialect} hours={24} />,
+    );
+    await settle();
+    expect(sqlApi.estimate).toHaveBeenCalledWith(
+      expect.objectContaining({ sql, dialect: sent }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("explains a standalone ATQL command instead of estimating it", async () => {
+    render(
+      <QueryEstimate
+        projectId="p1"
+        sql="SHOW TREE '4bf92f3577b34da6a3ce929d0e0e4736'"
+        dialect="atql"
+        hours={24}
+      />,
+    );
+    await settle(5 * ESTIMATE_DEBOUNCE_MS);
+    expect(sqlApi.estimate).not.toHaveBeenCalled();
+    const line = screen.getByTestId("sql-estimate");
+    expect(line).toHaveTextContent(
+      "Diagnostic ATQL command. Runs without a scan estimate.",
+    );
+    expect(line).toHaveAttribute("data-tone", "info");
+  });
+
+  it("shows the same line when the server says a query has no estimate", async () => {
+    sqlApi.estimate.mockResolvedValue({ supported: false });
+    render(
+      <QueryEstimate
+        projectId="p1"
+        sql="SELECT 1 FROM spans"
+        dialect="atql"
+        hours={24}
+      />,
+    );
+    await settle();
+    expect(screen.getByTestId("sql-estimate")).toHaveTextContent(
+      "Diagnostic ATQL command. Runs without a scan estimate.",
+    );
+  });
+
   it("aborts a superseded request and ignores its late answer", async () => {
     const first = deferred();
     const second = deferred();

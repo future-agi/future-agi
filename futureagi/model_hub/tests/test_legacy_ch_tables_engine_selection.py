@@ -255,7 +255,7 @@ def test_centroid_ddl_is_shared_across_all_three_clustering_modules():
     to the one shared helper so a schema edit can't drift between them.
     """
     from tracer.queries import error_clustering, eval_clustering, scan_clustering
-    from tracer.services.clickhouse import clustering_tables
+    from tracer.services.trajectdb import clustering_tables
 
     assert (
         scan_clustering.ensure_centroid_table

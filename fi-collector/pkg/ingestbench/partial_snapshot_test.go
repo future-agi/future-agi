@@ -28,7 +28,7 @@ func TestPartialRequestInterruptedReceiptAndResume(t *testing.T) {
 		_, _ = w.Write([]byte(`{"partialSuccess":{"rejectedSpans":"2"}}`))
 	}))
 	defer otlp.Close()
-	c.Encoding, c.ClickHouseURL, c.Endpoint = EncodingJSON, ch.URL, otlp.URL
+	c.Encoding, c.TrajectDBURL, c.Endpoint = EncodingJSON, ch.URL, otlp.URL
 	store.cfg = c
 	r, err := Run(context.Background(), c, Options{})
 	if err != nil {
@@ -96,7 +96,7 @@ func TestPartialRequestInterruptedReceiptAndResume(t *testing.T) {
 	timeline.add(r.Started, 0, 12)
 	client := c.readClient()
 	defer client.CloseIdleConnections()
-	control := verifyRun(context.Background(), clickHouse{cfg: controlConfig, client: client}, ledger, timeline, 12, 0, nil)
+	control := verifyRun(context.Background(), trajectDB{cfg: controlConfig, client: client}, ledger, timeline, 12, 0, nil)
 	if !control.Complete || control.MissingBy != resumed.MissingBy || control.Missing != resumed.Missing || control.PersistedBy != resumed.PersistedBy || !reflect.DeepEqual(control.MissingRanges, resumed.MissingRanges) {
 		t.Fatalf("resume differs from uninterrupted control: %+v vs %+v", resumed, control)
 	}

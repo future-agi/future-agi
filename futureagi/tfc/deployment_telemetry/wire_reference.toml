@@ -61,7 +61,7 @@ counts_intro = '''
 Every count covers only that window, across the whole install:
 '''
 after = '''
-A count is `null` when it could not be read (for example, ClickHouse was
+A count is `null` when it could not be read (for example, TrajectDB was
 unavailable), so a failure is never reported as zero.
 '''
 

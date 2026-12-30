@@ -1,4 +1,4 @@
-"""Restore only KBs that are absent from the replicated ``syn`` table.
+"""Restore only KBs that are absent from the TrajectDB ``syn`` table.
 
 Existing KB vectors are never read, changed, or rewritten. Missing KBs are
 indexed through the normal KBIndexer path using their retained source objects.
@@ -13,38 +13,14 @@ logger = structlog.get_logger(__name__)
 
 
 def _present_kb_ids() -> set[str]:
-    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+    from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
-    db = ClickHouseVectorDB()
+    db = TrajectDBVectorDB()
     try:
-        rows = db.client.execute("SELECT DISTINCT eval_id FROM syn WHERE deleted = 0")
+        rows = db.execute_read("SELECT DISTINCT eval_id FROM syn WHERE is_deleted = 0")
     finally:
         db.close()
     return {str(row[0]) for row in rows}
-
-
-def _assert_syn_is_replicated() -> None:
-    from agentic_eval.core.database.ch_vector import (
-        ClickHouseVectorDB,
-        get_clickhouse_cluster_name,
-    )
-
-    db = ClickHouseVectorDB()
-    try:
-        if not db._is_clustered():
-            return
-        rows = db.client.execute(
-            f"SELECT DISTINCT engine FROM clusterAllReplicas("
-            f"'{get_clickhouse_cluster_name()}', system.tables) "
-            "WHERE database = currentDatabase() AND name = 'syn'"
-        )
-    finally:
-        db.close()
-    engines = {row[0] for row in rows}
-    if engines and any("Replicated" not in engine for engine in engines):
-        raise CommandError(
-            "syn must be converted to a replicated engine before restoring missing KBs"
-        )
 
 
 def _retained_source_files(kb):
@@ -69,7 +45,7 @@ def _retained_source_files(kb):
 
 class Command(BaseCommand):
     help = (
-        "Restore KB embeddings only when the KB has no live vectors in replicated syn."
+        "Restore KB embeddings only when the KB has no live vectors in TrajectDB syn."
     )
 
     def add_arguments(self, parser):
@@ -91,7 +67,6 @@ class Command(BaseCommand):
 
         from model_hub.models.develop_dataset import KnowledgeBaseFile
 
-        _assert_syn_is_replicated()
         present = _present_kb_ids()
         if not dry_run:
             from model_hub.utils.kb_indexer import KBIndexer

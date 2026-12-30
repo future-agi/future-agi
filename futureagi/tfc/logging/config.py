@@ -18,6 +18,7 @@ from .processors import (
     drop_personal_fields,
     drop_user_email,
     redact_clickhouse_query_sql,
+    redact_trajectdb_query_sql,
     render_exc_info_without_messages,
     scrub_auth_flow_request_identity,
     scrub_saml_event,
@@ -80,6 +81,7 @@ def get_processors():
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
         drop_user_email,
         redact_clickhouse_query_sql,
+        redact_trajectdb_query_sql,
         drop_personal_fields,
     ]
     embedded_worker = os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower()
@@ -171,6 +173,7 @@ def get_logging_config(base_dir: str) -> dict:
         add_otel_context_from_record,  # Reads from LogRecord AND current span
         drop_user_email,
         redact_clickhouse_query_sql,
+        redact_trajectdb_query_sql,
         drop_personal_fields,
     ]
 

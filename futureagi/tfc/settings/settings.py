@@ -601,6 +601,44 @@ READ_REPLICA_OPT_IN: list[str] = [
 
 DATABASE_ROUTERS = ["tfc.routers.ReadReplicaRouter"]
 
+# TrajectDB, the store of traces, spans, scores and derived metrics. Always on:
+# it has no enable, shadow or fallback flag. Read it through
+# tracer.services.trajectdb.get_trajectdb_client().
+TRAJECTDB = {
+    # Compose and Helm set the in-network address. The default is the port the
+    # dev and test stacks publish on the host, where 4318 is fi-collector's.
+    "TRAJECTDB_URL": os.getenv("TRAJECTDB_URL") or "http://localhost:14318",
+    # spans, traces and scores exist only in "default". Another database holds
+    # custom tables only.
+    "TRAJECTDB_DATABASE": os.getenv("TRAJECTDB_DATABASE") or "default",
+    # One key per role; a *_FILE is read again on every request, so a mounted
+    # secret can rotate, and wins over the plain variable. Without a reader or
+    # admin key the application's key is used. All empty: a server without auth.
+    "TRAJECTDB_API_KEY": os.getenv("TRAJECTDB_API_KEY", ""),
+    "TRAJECTDB_API_KEY_FILE": os.getenv("TRAJECTDB_API_KEY_FILE", ""),
+    "TRAJECTDB_READER_API_KEY": os.getenv("TRAJECTDB_READER_API_KEY", ""),
+    "TRAJECTDB_READER_API_KEY_FILE": os.getenv("TRAJECTDB_READER_API_KEY_FILE", ""),
+    # Schema changes, maintenance, and cancelling queries that time out.
+    "TRAJECTDB_ADMIN_API_KEY": os.getenv("TRAJECTDB_ADMIN_API_KEY", ""),
+    "TRAJECTDB_ADMIN_API_KEY_FILE": os.getenv("TRAJECTDB_ADMIN_API_KEY_FILE", ""),
+    # Shared with the server's --oidc-hs256-secret; at least 32 bytes. Signs the
+    # one-project tokens of the SQL workbench.
+    "TRAJECTDB_OIDC_HS256_SECRET": os.getenv("TRAJECTDB_OIDC_HS256_SECRET", ""),
+    # CA bundle for an https:// URL with a private certificate.
+    "TRAJECTDB_CA_CERT": os.getenv("TRAJECTDB_CA_CERT", ""),
+    # Status listener of `trajectdb pg-mirror`. Empty: no mirror to check.
+    "TRAJECTDB_PG_MIRROR_STATUS_URL": os.getenv("TRAJECTDB_PG_MIRROR_STATUS_URL", ""),
+    **{
+        name: _runtime_numeric_settings[name]
+        for name in (
+            "TRAJECTDB_TIMEOUT_SECONDS",
+            "TRAJECTDB_CONNECT_TIMEOUT_SECONDS",
+            "TRAJECTDB_POOL_SIZE",
+            "TRAJECTDB_MAX_BATCH_BYTES",
+        )
+    },
+}
+
 CLICKHOUSE = {
     "CH_HOST": os.getenv("CH_HOST"),
     "CH_PORT": os.getenv("CH_PORT", "8123"),

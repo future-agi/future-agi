@@ -1,8 +1,8 @@
 # Google Kubernetes Engine: Cloud SQL for PostgreSQL, Memorystore for Redis,
 # Cloud Storage (through its S3-compatible XML API and HMAC keys), the GKE
-# Gateway controller, and SSD persistent disks. ClickHouse and Temporal run in
+# Gateway controller, and SSD persistent disks. TrajectDB and Temporal run in
 # the cluster from their own charts or operators, installed separately:
-#   ClickHouse: the Altinity operator (or ClickHouse's own); the chart speaks
+#   TrajectDB: the Altinity operator (or TrajectDB's own); the chart speaks
 #     plain HTTP (8123) and native (9000) to it, so keep it in the cluster.
 #   Temporal: the temporalio/temporal chart, on the same Cloud SQL instance or
 #     its own.
@@ -32,10 +32,10 @@ postgres:
     # Cloud SQL private IP.
     host: 10.10.0.3
     sslMode: require
-clickhouse:
+trajectdb:
   mode: external
   external:
-    host: clickhouse-futureagi.clickhouse.svc.cluster.local
+    host: trajectdb-futureagi.trajectdb.svc.cluster.local
 redis:
   mode: external
   external:

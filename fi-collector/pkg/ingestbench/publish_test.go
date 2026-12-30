@@ -20,7 +20,7 @@ func mockRunWithTelemetry(t *testing.T) (Result, []byte) {
 	store := &mockStorage{cfg: c}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	t.Cleanup(ch.Close)
-	c.ClickHouseURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
+	c.TrajectDBURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
 	store.cfg = c
 	var telemetry bytes.Buffer
 	r, err := Run(context.Background(), c, Options{ResourceWriter: &telemetry})
@@ -56,9 +56,9 @@ func TestPublicationOfAShortRunWithholdsTheHeadline(t *testing.T) {
 		}
 		byField[d.Field] = d
 	}
-	for field, want := range map[string]string{"ClickHouse version": "captured", "schema DDL hash": "captured", "storage bytes before and after": "captured",
+	for field, want := range map[string]string{"TrajectDB version": "captured", "schema DDL hash": "captured", "storage bytes before and after": "captured",
 		"clock offset": "captured", "telemetry stream hash": "captured", "network bandwidth and RTT": "not-captured", "warmup duration": "not-captured",
-		"payload distribution, spans per trace, traces per session, seed": "captured", "ClickHouse insert settings (async insert, quorum, fsync, dedup window)": "partial"} {
+		"payload distribution, spans per trace, traces per session, seed": "captured", "TrajectDB insert settings (async insert, quorum, fsync, dedup window)": "partial"} {
 		if byField[field].Status != want {
 			t.Fatalf("disclosure %q = %+v, want %s", field, byField[field], want)
 		}

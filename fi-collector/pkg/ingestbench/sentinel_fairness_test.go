@@ -32,8 +32,8 @@ func TestSentinelPollingRotatesAfterQueryErrors(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c.ClickHouseURL = srv.URL
-	ch := clickHouse{cfg: c, client: c.readClient()}
+	c.TrajectDBURL = srv.URL
+	ch := trajectDB{cfg: c, client: c.readClient()}
 	defer ch.client.CloseIdleConnections()
 	s.pollOnce(context.Background(), ch)
 	if s.lagErrors != maxPollIDsPerTick/pollChunk || len(s.pending) != maxPollIDsPerTick+1 {
@@ -77,8 +77,8 @@ func TestSentinelPollingDoesNotStarveLaterIdentities(t *testing.T) {
 		}
 	}))
 	defer chServer.Close()
-	c.ClickHouseURL = chServer.URL
-	ch := clickHouse{cfg: c, client: c.readClient()}
+	c.TrajectDBURL = chServer.URL
+	ch := trajectDB{cfg: c, client: c.readClient()}
 	defer ch.client.CloseIdleConnections()
 	for tick := 0; tick < 3; tick++ {
 		before := calls.Load()

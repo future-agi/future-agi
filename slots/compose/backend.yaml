@@ -26,12 +26,9 @@ x-slot-state: &slot-state
   PG_DB: ${SLOT_PG_DB:?SLOT_PG_DB is required}
   PGBOUNCER_HOST: ${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}
   PGBOUNCER_PORT: "5432"
-  CH_HOST: ${SLOT_CH_HOST:-${SLOTS_CLICKHOUSE_NAME:-futureagi-slots-clickhouse}}
-  # Native client port and HTTP port are deliberately distinct.
-  CH_PORT: "9000"
-  CH_HTTP_PORT: "8123"
-  CH_DATABASE: ${SLOT_CH_DATABASE:?SLOT_CH_DATABASE is required}
-  CH25_DATABASE: ${SLOT_CH_DATABASE:?SLOT_CH_DATABASE is required}
+  TRAJECTDB_URL: http://${SLOT_TRAJECTDB_HOST:-${SLOT_TRAJECTDB_NAME:-trajectdb}}:4318
+  TRAJECTDB_DATABASE: ${SLOT_TRAJECTDB_DATABASE:-default}
+  TRAJECTDB_API_KEY: ${SLOT_TRAJECTDB_API_KEY:-}
   REDIS_HOST: ${SLOT_REDIS_HOST:-${SLOTS_REDIS_NAME:-futureagi-slots-redis}}
   REDIS_PORT: "6379"
   REDIS_URL: redis://${SLOT_REDIS_HOST:-${SLOTS_REDIS_NAME:-futureagi-slots-redis}}:6379/${SLOT_REDIS_DB:?SLOT_REDIS_DB is required}

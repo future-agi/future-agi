@@ -12,30 +12,12 @@ type UsageEmitter interface {
 	EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string)
 }
 
-// StorageUsageEmitter is implemented by *auth.UsageEmitter. A server whose
-// emitter lacks it bills a deduplicated request with EmitIngestion (raw bytes)
-// in the drain. Kept optional so UsageEmitter test doubles compile unchanged.
-type StorageUsageEmitter interface {
-	UsageEmitter
-	// EmitStorageBatch writes storage-mode observe_add events; results are
-	// in record order.
-	EmitStorageBatch(ctx context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult
-}
-
-// ClaimingUsageEmitter is implemented by *auth.UsageEmitter: dev's
-// EmitIngestion event, with the event_id claimed for a storage-mode org
-// (auth.BilledClaim).
-type ClaimingUsageEmitter interface {
-	EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
-}
-
 // WorkspaceUsageEmitter is implemented by *auth.UsageEmitter: the events of
-// EmitIngestion and EmitIngestionClaimed, which also name the workspace of the
-// key that sent the traces. Kept optional so UsageEmitter test doubles compile
-// unchanged; the assertion below keeps the real emitter from losing it.
+// EmitIngestion, which also name the workspace of the key that sent the traces.
+// Kept optional so UsageEmitter test doubles compile unchanged; the assertion
+// below keeps the real emitter from losing it.
 type WorkspaceUsageEmitter interface {
 	EmitIngestionFor(owner auth.UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string)
-	EmitIngestionClaimedFor(owner auth.UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
 }
 
 var _ WorkspaceUsageEmitter = (*auth.UsageEmitter)(nil)
@@ -47,29 +29,14 @@ type BillingModeResolver interface {
 	ResolveTracingBillingMode(orgID string) (mode string, known bool)
 }
 
-// ShutdownUsageLoss is implemented by *auth.UsageEmitter: it counts claimed
-// storage records of usage jobs that shutdown gave up (still being written
-// when the wait ended, or still queued when the drain budget ended) as usage
-// losses with their reason, reported by the emitter's loss reporter.
-type ShutdownUsageLoss interface {
-	NoteClaimedShutdownInflight(n uint64)
-	NoteClaimedShutdownUndrained(n uint64)
-}
-
-// BillRawSwitch reports whether an operator forced raw storage billing
-// (auth.BillRawKey).
-type BillRawSwitch interface {
-	BillRawForced(ctx context.Context) bool
-}
-
 // Metering is the quota enforcement contract the server depends on.
 type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult
 }
 
-// DeletedTraceLookup reports which trace IDs of a project already have a
-// tombstoned span in ClickHouse so re-ingested spans for deleted traces stay
-// hidden. Implemented by *chwriter.Writer.
+// DeletedTraceLookup reports which trace IDs of a project a user deleted, so
+// re-ingested spans of deleted traces are not stored. Implemented by
+// *tdbwriter.Writer.
 type DeletedTraceLookup interface {
 	DeletedTraces(ctx context.Context, projectID string, traceIDs []string) (map[string]bool, error)
 }

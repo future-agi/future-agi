@@ -3,7 +3,7 @@
 Each example is ordinary user SQL: it goes through the same compiler, scope
 rewrite and locked runner as any typed query, so an example can never read
 more than its author could. Every example is compiled by ``test_compiler`` and
-executed on seeded ClickHouse by ``test_analytics_clickhouse``, which checks
+executed on seeded TrajectDB by ``test_analytics_trajectdb``, which checks
 its columns and values against results computed in Python.
 """
 
@@ -17,6 +17,7 @@ class Example:
     title: str
     description: str
     sql: str
+    dialect: str = "sql"
 
 
 EXAMPLES = (
@@ -120,6 +121,7 @@ ORDER BY e.config_id, s.locale""",
   WHERE target_type = 'span' AND passed IS NOT NULL
   GROUP BY config_id, trace_id, span_id
 )
+
 SELECT a.label_id AS label_id,
   e.config_id AS config_id,
   a.human_label AS human_label,
@@ -220,6 +222,66 @@ ORDER BY cohort_day, days_later""",
 )
 
 
+ATQL_EXAMPLES = (
+    Example(
+        "atql-tool-retry-loops",
+        "Tool retry loops",
+        "Traces where a tool call fails and tools then run at least twice more.",
+        "SELECT trace_id, count() AS span_count, countIf(status = 'ERROR') AS errors FROM spans WHERE TRAJECTORY 'TOOL(ERROR) >> TOOL{>=2}' GROUP BY trace_id ORDER BY errors DESC, trace_id LIMIT 50",
+        "atql",
+    ),
+    Example(
+        "atql-text-search",
+        "Full-text error search",
+        "Newest spans that mention any of these words.",
+        "SELECT trace_id, name, status, latency_ms, start_time FROM spans WHERE MATCHES 'timeout rate_limit' ORDER BY start_time DESC LIMIT 50",
+        "atql",
+    ),
+    Example(
+        "atql-similar-spans",
+        "Similar failures",
+        "Spans closest in meaning to a failure you describe.",
+        "SELECT trace_id, name, model, status, latency_ms FROM spans WHERE SIMILAR_TO 'agent repeats the same tool call' TOP 25",
+        "atql",
+    ),
+    Example(
+        "atql-attribute-search",
+        "Errors by attribute value",
+        "Failed spans per model where any attribute contains this text.",
+        "SELECT model, count() AS failed_spans FROM spans WHERE ANY_ATTR_CONTAINS('429') AND status = 'ERROR' GROUP BY model ORDER BY failed_spans DESC, model",
+        "atql",
+    ),
+    Example(
+        "atql-show-tree",
+        "Trace span tree",
+        "Every span of one trace as a tree. Replace <trace_id>.",
+        "SHOW TREE '<trace_id>'",
+        "atql",
+    ),
+    Example(
+        "atql-diff-trajectories",
+        "Compare two traces",
+        "Where two agent runs diverge. Replace <trace_a> and <trace_b>.",
+        "DIFF TRAJECTORIES '<trace_a>' VS '<trace_b>'",
+        "atql",
+    ),
+    Example(
+        "atql-cluster-failures",
+        "Cluster recent failures",
+        "Failed spans grouped into up to five likely root causes.",
+        "CLUSTER FAILURES K = 5",
+        "atql",
+    ),
+    Example(
+        "atql-analyze-voice",
+        "Voice session analysis",
+        "Turn latency and interruptions of one voice session. Replace <session_id>.",
+        "ANALYZE VOICE '<session_id>'",
+        "atql",
+    ),
+)
+
+
 @cache
 def examples():
     """The wire form; ``datasets`` comes from the compiler's own validation."""
@@ -231,7 +293,8 @@ def examples():
             "title": example.title,
             "description": example.description,
             "sql": example.sql,
-            "datasets": sorted({table.name for table in validate(example.sql)[1]}),
+            "datasets": sorted({table.name for table in validate(example.sql)[1]}) if example.dialect == "sql" else ["spans"],
+            "dialect": example.dialect,
         }
-        for example in EXAMPLES
+        for example in (*EXAMPLES, *ATQL_EXAMPLES)
     )

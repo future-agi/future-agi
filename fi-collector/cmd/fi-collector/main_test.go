@@ -109,14 +109,13 @@ func TestLoadPriceTable_SkippedEntriesWarns(t *testing.T) {
 	}
 }
 
-// TestLogStarting_MasksClickHousePassword: FI_CH_URL may carry credentials
-// (Go's HTTP client sends http://user:pass@host as basic auth), and the
-// startup line must not print them.
-func TestLogStarting_MasksClickHousePassword(t *testing.T) {
-	const password = "s3cretChPassw0rd"
+// TestLogStarting_MasksURLPassword: whatever FI_TRAJECTDB_URL carries, the
+// startup line must not print a password.
+func TestLogStarting_MasksURLPassword(t *testing.T) {
+	const password = "s3cretDbPassw0rd"
 	for _, raw := range []string{
-		"http://default:" + password + "@clickhouse:8123",
-		"http://default:" + password + "@clickhouse:8123/%zz", // unparseable
+		"http://default:" + password + "@trajectdb:4318",
+		"http://default:" + password + "@trajectdb:4318/%zz", // unparseable
 	} {
 		var buf bytes.Buffer
 		log := slog.New(slog.NewJSONHandler(&buf, nil))
@@ -126,18 +125,44 @@ func TestLogStarting_MasksClickHousePassword(t *testing.T) {
 		logStarting(log, cfg)
 
 		if strings.Contains(buf.String(), password) {
-			t.Fatalf("startup log leaks the ClickHouse password: %s", buf.String())
+			t.Fatalf("startup log leaks the password: %s", buf.String())
 		}
-		if !strings.Contains(buf.String(), `"ch_url"`) {
-			t.Fatalf("startup log lost the ch_url field: %s", buf.String())
+		if !strings.Contains(buf.String(), `"trajectdb_url"`) {
+			t.Fatalf("startup log lost the trajectdb_url field: %s", buf.String())
 		}
 	}
 
 	var buf bytes.Buffer
 	var cfg rootConfig
-	cfg.Writer.URL = "http://clickhouse:8123"
+	cfg.Writer.URL = "http://trajectdb:4318"
 	logStarting(slog.New(slog.NewJSONHandler(&buf, nil)), cfg)
-	if !strings.Contains(buf.String(), `"ch_url":"http://clickhouse:8123"`) {
+	if !strings.Contains(buf.String(), `"trajectdb_url":"http://trajectdb:4318"`) {
 		t.Fatalf("a URL without credentials must be logged as is: %s", buf.String())
+	}
+}
+
+// The writer's settings come from FI_TRAJECTDB_* over the YAML file, and the
+// observed catalog follows them. A mistyped value stops the start.
+func TestTrajectDBSettingsFromTheEnvironment(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	t.Setenv("FI_TRAJECTDB_URL", "https://db.example.test")
+	t.Setenv("FI_TRAJECTDB_API_KEY", "secret")
+	t.Setenv("FI_TRAJECTDB_DATABASE", "traces")
+	t.Setenv("FI_TRAJECTDB_BATCH_MAX_BYTES", "1048576")
+	t.Setenv("FI_OBSERVED_CATALOG_MODE", "direct")
+	cfg := rootConfig{}
+	cfg.Writer.URL, cfg.Writer.MaxRetries = "http://yaml:4318", 2
+	if err := applyEnvOverrides(log, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if w := cfg.Writer; w.URL != "https://db.example.test" || w.APIKey != "secret" || w.Database != "traces" || w.BatchMaxBytes != 1<<20 || w.MaxRetries != 2 {
+		t.Fatalf("writer = %+v", w)
+	}
+	if o := cfg.Observed.TrajectDB; o.URL != "https://db.example.test" || o.APIKey != "secret" || o.Database != "traces" {
+		t.Fatalf("observed catalog = %+v, want the writer's TrajectDB", o)
+	}
+	t.Setenv("FI_TRAJECTDB_BATCH_MAX_BYTES", "4MiB")
+	if err := applyEnvOverrides(log, &rootConfig{}); err == nil {
+		t.Fatal("FI_TRAJECTDB_BATCH_MAX_BYTES=4MiB was accepted")
 	}
 }

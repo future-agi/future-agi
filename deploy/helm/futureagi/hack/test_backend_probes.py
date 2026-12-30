@@ -38,12 +38,16 @@ class BackendProbeRenderTests(unittest.TestCase):
         settings = [
             "secrets.existingSecret=synthetic-probe-secret",
             "postgres.mode=bundled",
-            "clickhouse.mode=bundled",
+            "trajectdb.mode=bundled",
             "redis.mode=bundled",
             "temporal.mode=bundled",
             "objectStorage.mode=bundled",
         ]
-        templates = ["backend/deployment.yaml"]
+        templates = [
+            "backend/deployment.yaml",
+            "datastores/trajectdb.yaml",
+            "datastores/pg-mirror-deployment.yaml",
+        ]
         if gateway:
             settings.extend(
                 [
@@ -129,6 +133,43 @@ class BackendProbeRenderTests(unittest.TestCase):
         self.assertEqual(
             policy_checks().check_health_check_policies("backend-probes", documents), []
         )
+
+    def test_trajectdb_and_pg_mirror_contract(self):
+        documents = self.render()
+        trajectdb = next(
+            doc for doc in documents
+            if doc.get("kind") == "StatefulSet"
+            and doc["metadata"]["name"].endswith("-trajectdb")
+        )
+        tdb_container = trajectdb["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("ghcr.io/future-agi/trajectdb:v1.14.2", tdb_container["image"])
+        self.assertEqual(tdb_container["ports"][0]["containerPort"], 4318)
+        self.assertEqual(tdb_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+        self.assertEqual(tdb_container["livenessProbe"]["httpGet"]["path"], "/healthz")
+        self.assertIn("--max-query-memory-mb", tdb_container["args"])
+
+        mirror = next(
+            doc for doc in documents
+            if doc.get("kind") == "Deployment"
+            and doc["metadata"]["name"].endswith("-pg-mirror")
+        )
+        self.assertEqual(mirror["spec"]["replicas"], 1)
+        self.assertEqual(mirror["spec"]["strategy"]["type"], "Recreate")
+        mirror_container = mirror["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("ghcr.io/future-agi/trajectdb:v1.14.2", mirror_container["image"])
+        args = mirror_container["args"]
+        for expected in ("--compat-columns", "peer" + "db", "--target-prefix", "pg_", "--auto-create-publication", "--metrics-bind", "0.0.0.0:8082"):
+            self.assertIn(expected, args)
+        self.assertEqual(mirror_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+
+    def test_chart_source_contains_no_legacy_datastore_resources(self):
+        for path in (CHART / "templates", CHART / "files"):
+            for file_path in path.rglob("*"):
+                if not file_path.is_file() or file_path.name == "_provider_config.tpl":
+                    continue
+                text = file_path.read_text(encoding="utf-8").lower()
+                self.assertNotIn("click" + "house", text, str(file_path))
+                self.assertNotIn("peer" + "db", text, str(file_path))
 
 
 if __name__ == "__main__":

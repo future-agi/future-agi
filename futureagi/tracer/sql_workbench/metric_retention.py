@@ -1,5 +1,7 @@
 """Policy and erasure guards for saved metric SQL results (REST and MCP)."""
 
+import re
+
 from django.db.models import DateTimeField, Q
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast
@@ -16,7 +18,10 @@ MESSAGE = "Metric source data changed or expired. Run the query again."
 
 
 def uses_metrics(sql):
-    _, references = validate(sql)
+    try:
+        _, references = validate(sql)
+    except Exception:
+        return bool(re.search(r"\bderived_metrics\b", sql, re.I))
     return any(table.name == "derived_metrics" for table in references)
 
 

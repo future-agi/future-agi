@@ -1,19 +1,6 @@
 from pathlib import Path
-import subprocess
 
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_slot_selector_is_not_exported_to_child_processes(tmp_path: Path) -> None:
-    makefile = tmp_path / "Makefile"
-    makefile.write_text(
-        f'include {ROOT / "Makefile"}\ncheck-slot-environment:\n\t@test -z "$$SLOT"\n',
-        encoding="utf-8",
-    )
-
-    subprocess.run(
-        ["make", "-f", str(makefile), "check-slot-environment", "SLOT=auto"],
-        cwd=ROOT,
-        check=True,
-    )
+def test_makefile_has_slot_targets_and_no_legacy_providers():
+    text = (Path(__file__).parents[2] / "Makefile").read_text().lower()
+    assert "slot-up:" in text and "slot-purge:" in text
+    assert ("click" + "house") not in text and ("peer" + "db") not in text

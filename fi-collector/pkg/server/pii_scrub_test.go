@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
@@ -250,6 +251,15 @@ func piiRowJSON(t *testing.T, row map[string]any) string {
 	return b.String()
 }
 
+// piiColumnText is a text column of a parked row, or its events as JSON.
+func piiColumnText(row map[string]any, col string) string {
+	if events, ok := row[col].(json.RawMessage); ok {
+		return string(events)
+	}
+	text, _ := row[col].(string)
+	return text
+}
+
 // piiAssertScrubbedRow checks a redacting project's row: the content
 // attribute, the event attribute and the status message hold the token, and
 // the secret is nowhere in the row.
@@ -258,9 +268,8 @@ func piiAssertScrubbedRow(t *testing.T, row map[string]any) {
 	if all := piiRowJSON(t, row); strings.Contains(all, piiSecret) {
 		t.Fatal("redacting project's row contains the test value")
 	}
-	for _, col := range []string{"input", "status_message", "span_events"} {
-		v, _ := row[col].(string)
-		if !strings.Contains(v, "API_KEY") {
+	for _, col := range []string{"input", "status_message", "events"} {
+		if !strings.Contains(piiColumnText(row, col), "API_KEY") {
 			t.Errorf("row %s is missing the API_KEY token", col)
 		}
 	}
@@ -272,9 +281,8 @@ func piiAssertScrubbedRow(t *testing.T, row map[string]any) {
 // piiAssertRawRow checks a row stored as sent.
 func piiAssertRawRow(t *testing.T, row map[string]any) {
 	t.Helper()
-	for _, col := range []string{"input", "status_message", "span_events"} {
-		v, _ := row[col].(string)
-		if !strings.Contains(v, piiSecret) {
+	for _, col := range []string{"input", "status_message", "events"} {
+		if !strings.Contains(piiColumnText(row, col), piiSecret) {
 			t.Errorf("row %s was not stored as sent", col)
 		}
 	}
@@ -556,7 +564,7 @@ func TestPIIScrubPricesFromSavedName(t *testing.T) {
 // Dead letters of a redacting project carry the tokens and the cost priced
 // from the saved name, never the name itself.
 func TestPIIScrubDeadLetterCarriesNoSavedName(t *testing.T) {
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
@@ -1758,7 +1766,7 @@ func piiCheckBudgetExport(t *testing.T, s *Server, resp ptraceotlp.ExportRespons
 	if rows[0]["input"] != "<API_KEY>" || rows[1]["input"] != piiscrub.UnscannableValue || rows[1]["output"] != "completed" || rows[1]["status_message"] != "<API_KEY>" {
 		t.Fatal("budget mask or cached results did not reach the expected columns")
 	}
-	if event, _ := rows[1]["span_events"].(string); !strings.Contains(event, "new clean text") {
+	if !strings.Contains(piiColumnText(rows[1], "events"), "new clean text") {
 		t.Fatal("uncached clean event value was not retained after exhaustion")
 	}
 }
@@ -1918,7 +1926,7 @@ func TestPIIBudgetWarningGRPC(t *testing.T) {
 // The HTTP budget warning also exercises the storage failure path: both
 // canonical and curated dead letters must get the marker rather than input.
 func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Error(w, "refused", http.StatusBadRequest)
 	}))
@@ -1946,16 +1954,24 @@ func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
 		}
 		matches := 0
 		for _, line := range bytes.Split(bytes.TrimSpace(b), []byte{'\n'}) {
-			var row struct{ ID, Input string }
+			var row struct {
+				ID      string `json:"id"`
+				TraceID string `json:"trace_id"`
+				Input   string `json:"input"`
+			}
 			if err := json.Unmarshal(line, &row); err != nil {
 				t.Fatal("invalid dead-letter row")
 			}
-			if row.ID == tc.id && row.Input == piiscrub.UnscannableValue {
+			rowID := row.ID
+			if strings.HasPrefix(filepath.Base(tc.path), "curated_") {
+				rowID = row.TraceID
+			}
+			if rowID == tc.id && row.Input == piiscrub.UnscannableValue {
 				matches++
 			}
 		}
 		if tc.id == "" || matches != 1 {
-			t.Fatalf("expected the budget marker in the affected row's input in %s", filepath.Base(tc.path))
+			t.Fatalf("expected the budget marker in the affected row's input in %s (want id %q)", filepath.Base(tc.path), tc.id)
 		}
 	}
 }

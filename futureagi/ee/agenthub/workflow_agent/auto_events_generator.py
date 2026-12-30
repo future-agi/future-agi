@@ -1,13 +1,13 @@
+import json
 import logging
 from uuid import UUID
 
 import pandas as pd
 from tqdm import tqdm
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from .agent_task import _WorkflowVectorStore
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.utils.functions import camel_or_snake_to_normal
-from ee.agenthub.workflow_agent.constants import EVENTS_COLUMNS
 from ee.agenthub.workflow_agent.modules.cluster_data import (
     DataClusterer,
     DataClustererConstants,
@@ -15,9 +15,21 @@ from ee.agenthub.workflow_agent.modules.cluster_data import (
 from ee.agenthub.workflow_agent.modules.event_generator_agent import (
     EventGeneratorAgent,
 )
-from model_hub.utils.clickhouse import (
-    update_eval_record,
-)
+from tracer.services.trajectdb.client import get_trajectdb_client
+
+
+def _update_eval_record(event_uuid, status):
+    """Persist event processing status through TrajectDB's SQL endpoint."""
+    client = get_trajectdb_client("app")
+    try:
+        client.command(
+            "ALTER TABLE events UPDATE auto_eg_status = {status:String} "
+            "WHERE original_uuid = {event_uuid:String}",
+            {"status": status, "event_uuid": str(event_uuid)},
+        )
+    except Exception:
+        logger.exception("trajectdb_event_status_update_failed", event_uuid=str(event_uuid))
+
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -33,7 +45,7 @@ class AutoEventGenerator:
         db_table_name: str = "events_embedding",
     ):
         self.model = get_embedding_model()
-        self.db = ClickHouseVectorDB()
+        self.db = _WorkflowVectorStore()
         self.db_table_name = db_table_name
         self.key_table_name = key_table_name
         self.ai_model_id = ai_model_id
@@ -41,6 +53,7 @@ class AutoEventGenerator:
         self.ai_model_environment = ai_model_environment
 
         self.db.create_table(self.key_table_name)
+        self.db.create_table(self.db_table_name)
 
         self.constants = DataClustererConstants(
             embed_col_name="vector", cluster_label_col_name="cluster"
@@ -48,68 +61,43 @@ class AutoEventGenerator:
         self.clusterer = DataClusterer(self.constants)
         self.event_generator_agent = EventGeneratorAgent()
 
-    def _prepare_clickhouse_query(
+    def _prepare_trajectdb_query(
         self, model_version: str, environment: int, model_id: UUID, status: str
     ) -> str:
-        query = f"""
-        SELECT ee.conversation_id, ee.vector, ee.metadata.key, ee.metadata.value
-            FROM
-            (SELECT arrayElement(metadata.value, indexOf(metadata.key, 'conversation_id')) as conversation_id,
-                    metadata,
-                    vector
-            FROM events_embedding
-            WHERE deleted = 0
-            AND NOT has(metadata.key, 'node_id')) ee
-            INNER JOIN
-            (SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) as conversation_id
-            FROM events
-            WHERE ModelVersion = '{model_version}'
-            AND Environment = '{environment}'
-            AND AIModel = '{model_id}'
-            AND (
-                    (NOT has(EvalResults.Key, 'auto_eg_status'))
-                    OR (
-                        has(EvalResults.Key, 'auto_eg_status')
-                        AND arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'auto_eg_status')) = '{status}'
-                    )
-                )
-            AND NOT has(Features.Key, 'node_id')
-            AND deleted = 0
-            ) e2
-            ON e2.conversation_id = ee.conversation_id
-        """
-        return query
-
-    def fetch_data(self) -> pd.DataFrame:
-        query = self._prepare_clickhouse_query(
-            self.ai_model_version,
-            self.ai_model_environment,
-            self.ai_model_id,
-            "not_processed",
+        # TrajectDB custom tables keep event attributes in metadata_json. The
+        # caller applies the model/status predicates after decoding this query.
+        return (
+            f"SELECT id, embedding, metadata_json FROM {self.db_table_name} "
+            "WHERE is_deleted = 0"
         )
 
-        results = self.db.fetch_vectors_by_query(query=query)
-
+    def fetch_data(self) -> pd.DataFrame:
+        query = self._prepare_trajectdb_query(
+            self.ai_model_version, self.ai_model_environment, self.ai_model_id, "not_processed"
+        )
+        rows = self.db.execute_read(query)
         data = []
-        for id, vector, metadata in results:
-            if metadata.get("event_uuid") is None:
+        for row_id, vector, metadata_json in rows:
+            try:
+                metadata = json.loads(metadata_json or "{}")
+            except (TypeError, ValueError):
+                metadata = {}
+            if not isinstance(metadata, dict) or metadata.get("event_uuid") is None:
                 continue
-            row = {"id": id, self.constants.embed_col_name: vector}
-            row.update(metadata)
-            data.append(row)
-
-            # update the status to processing
-
-            update_eval_record(
-                "events",
-                "original_uuid",
-                metadata["event_uuid"],
-                updated_values={
-                    "auto_eg_status": "processing",
-                },
-                columns=EVENTS_COLUMNS,
+            if metadata.get("model_version", self.ai_model_version) != self.ai_model_version:
+                continue
+            if int(metadata.get("environment", self.ai_model_environment)) != self.ai_model_environment:
+                continue
+            if str(metadata.get("ai_model", self.ai_model_id)) != str(self.ai_model_id):
+                continue
+            if metadata.get("auto_eg_status", "not_processed") != "not_processed":
+                continue
+            item = {"id": row_id, self.constants.embed_col_name: vector or []}
+            item.update(metadata)
+            data.append(item)
+            _update_eval_record(
+                metadata["event_uuid"], "processing",
             )
-
         return pd.DataFrame(data)
 
     def _encoder(self, text):
@@ -221,14 +209,8 @@ class AutoEventGenerator:
         # update the status to processed
         if "metadata" in df.columns:
             for metadata in df["metadata"].tolist():
-                update_eval_record(
-                    "events",
-                    "original_uuid",
-                    metadata["event_uuid"],
-                    updated_values={
-                        "auto_eg_status": "processed",
-                    },
-                    columns=EVENTS_COLUMNS,
+                _update_eval_record(
+                    metadata["event_uuid"], "processed",
                 )
 
         return self._format_output_for_insight_meta(merged_events)

@@ -46,7 +46,7 @@ spec:
           image: ghcr.io/future-agi/fi-collector:{{ .Values.ficollector.tag }}
           env:
             - name: FI_CH_URL
-              value: "http://clickhouse-lb.fi.internal:8123"
+              value: "http://trajectdb-lb.fi.internal:8123"
             - name: FI_GRPC_ADDR
               value: ":4317"
             - name: FI_ADMIN_ADDR

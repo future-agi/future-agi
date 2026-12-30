@@ -45,7 +45,7 @@ func TestSafetyValidation(t *testing.T) {
 		{"wildcard", func(c *Config) { c.Endpoint = "https://example.invalid/v1/traces"; c.AllowHosts = []string{"*"} }},
 		{"userinfo", func(c *Config) { c.Endpoint = "http://user:secret@127.0.0.1:4318" }},
 		{"token-query", func(c *Config) { c.Endpoint += "?api_key=secret" }},
-		{"remote-ch", func(c *Config) { c.ClickHouseURL = "http://example.invalid:8123" }},
+		{"remote-ch", func(c *Config) { c.TrajectDBURL = "http://example.invalid:8123" }},
 		{"remote-health", func(c *Config) { c.CollectorHealthURL = "http://example.invalid:9464/healthz" }},
 		{"remote-node", func(c *Config) { c.Nodes = []Node{{Name: "n", URL: "http://example.invalid:8123"}} }},
 		{"identifier", func(c *Config) { c.Table = "spans; DROP TABLE spans" }},
@@ -103,7 +103,7 @@ func TestDryRunMakesNoNetworkRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
 	defer srv.Close()
 	c := testConfig()
-	c.Endpoint, c.ClickHouseURL, c.CollectorHealthURL = srv.URL, srv.URL, srv.URL
+	c.Endpoint, c.TrajectDBURL, c.CollectorHealthURL = srv.URL, srv.URL, srv.URL
 	r, err := Run(context.Background(), c, Options{CommandLine: []string{"otlpbench", "--rate", "100"}})
 	if err != nil || calls.Load() != 0 || r.Status != "dry-run" || r.PlannedSpans != 500 || r.Counters.Attempted != 0 {
 		t.Fatalf("dry run: %+v %v calls=%d", r.Counters, err, calls.Load())

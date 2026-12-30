@@ -1,4 +1,4 @@
-<clickhouse>
+<trajectdb>
   <logger><level>warning</level></logger>
   <zookeeper><node><host>keeper</host><port>9181</port></node></zookeeper>
   <macros><shard>01</shard><replica from_env="OBS_REPLICA" /></macros>
@@ -12,5 +12,5 @@
       </shard>
     </observed_test_cluster>
   </remote_servers>
-  <distributed_ddl><path>/clickhouse/observed-test/task_queue/ddl</path></distributed_ddl>
-</clickhouse>
+  <distributed_ddl><path>/trajectdb/observed-test/task_queue/ddl</path></distributed_ddl>
+</trajectdb>

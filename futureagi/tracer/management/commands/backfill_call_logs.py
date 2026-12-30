@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand
 
 from tracer.models.observation_span import ObservationSpan
 from tracer.selectors import get_agent_api_key
-from tracer.services.clickhouse.v2 import span_writer
+from tracer.services.trajectdb.writers.spans import store_stored_spans_on_commit
 from tracer.utils.create_otel_span import scrub_pii_in_span_rows
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.vapi import _extract_call_logs
@@ -61,11 +61,9 @@ class Command(BaseCommand):
                 )
             )
 
-        # CH25-TODO: KEEP-PG. Backfill management command — both reads
-        # and writes operate on PG by design (PG is the dual-write
-        # source of truth). CH receives the updated span_attributes via
-        # PeerDB CDC where the legacy span chain runs, and from
-        # span_writer after each save where it is dropped.
+        # Only spans with a Postgres row: those of a provider pulled through the
+        # collector were stored with their call logs. Each edit goes to
+        # TrajectDB after its save.
         qs = ObservationSpan.objects.filter(observation_type="conversation")
 
         if project_id:
@@ -145,9 +143,9 @@ class Command(BaseCommand):
                     continue
                 attrs["call_logs"] = row["span_attributes"]["call_logs"]
                 span.span_attributes = attrs
-                # updated_at versions the ClickHouse copy of the edit.
+                # updated_at is the version of the edit in TrajectDB.
                 span.save(update_fields=["span_attributes", "updated_at"])
-                span_writer.mirror_stored_spans_on_commit([span.id])
+                store_stored_spans_on_commit([span.id])
                 log_count = len(attrs["call_logs"])
                 self.stdout.write(
                     self.style.SUCCESS(f"  -> Stored {log_count} log entries")

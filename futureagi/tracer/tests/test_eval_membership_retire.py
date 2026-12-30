@@ -104,10 +104,10 @@ def issue_with_three(project, project_version, custom_eval_config, eval_task):
 @pytest.fixture
 def no_clickhouse():
     """Stub the centroid store and the LLM metadata call; PG is under test."""
-    ch = MagicMock()
-    ch.return_value.execute_read.return_value = []
+    client = MagicMock()
+    client.return_value.query.return_value.rows = []
     with (
-        patch("tracer.queries.eval_clustering.ClickHouseVectorDB", ch),
+        patch("tracer.queries.eval_clustering.get_trajectdb_client", client),
         patch("tracer.queries.eval_clustering.ensure_centroid_table", MagicMock()),
         patch("tracer.ee_boundary.generate_eval_cluster_meta", return_value=None),
     ):

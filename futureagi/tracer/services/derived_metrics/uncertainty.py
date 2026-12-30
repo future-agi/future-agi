@@ -89,7 +89,9 @@ The interval covers sampling error only: evaluator (judge) error is not modelled
 
 from __future__ import annotations
 
-import re
+import math
+from collections.abc import Mapping
+from typing import Any
 
 CONFIDENCE_LEVEL = 0.95
 Z_975 = 1.959963984540054
@@ -169,6 +171,11 @@ _G = (
 )
 
 CI_METHODS = ("stratified_wor_fpc", "poisson", "iid_units")
+_METHODS = {
+    "closed": "stratified_wor_fpc",
+    "live": "poisson",
+    "unweighted": "iid_units",
+}
 CI_INTERVALS = ("wilson", "wald_t")
 CI_STATUSES = ("ok", "not_estimable")
 # Why an interval is absent, in the order they are checked.
@@ -201,141 +208,142 @@ def t_quantile_975(df: int) -> float:
     return value
 
 
-def t_quantile_975_sql(df: str) -> str:
-    """ClickHouse expression for :func:`t_quantile_975` of a UInt64 ``df`` >= 1."""
-    table = "[" + ", ".join(repr(value) for value in T_975) + "]"
-    expansion = " + ".join(
-        [repr(_Z)]
-        + [
-            f"{term!r} / pow(toFloat64({df}), {power + 1})"
-            for power, term in enumerate(_G)
-        ]
-    )
-    return (
-        f"if({df} <= {len(T_975)}, arrayElement({table}, toUInt32({df})), {expansion})"
-    )
+def _divide(numerator: float, denominator: float) -> float:
+    """IEEE division: a zero denominator gives NaN or an infinity."""
+    if denominator:
+        return numerator / denominator
+    if numerator == 0 or math.isnan(numerator):
+        return math.nan
+    return math.copysign(math.inf, numerator)
 
 
-# The group columns the stages read, beside the caller's point value and status.
-_GROUP_COLUMNS = (
-    "valid_count",
-    "weighted_n",
-    "weighted_d",
-    "non_binary",
-    "sum_w",
-    "sum_w2",
-    *(f"{prefix}_{name}" for prefix in "bcde" for name in ("yy", "xy", "xx")),
-    "design_low",
-    "design_high",
-    "sampled_stratum_df",
-    "sampled",
-    "census_disqualifiers",
-    "strata",
-    "probability_low",
-    "probability_high",
-    "population_missing",
-    "inconsistent_strata",
-    "singleton_strata",
-    "support_bad",
-    "support_missing_tail",
-)
+def _root(value: float) -> float:
+    return math.sqrt(value) if value > 0 or math.isnan(value) else 0.0
 
 
-def uncertainty_array_sql(
-    ratio_kind: bool,
-    *,
-    rate_eligible: bool = False,
-    value: str,
-    status: str,
-) -> str:
-    """One tuple per group, using lambda bindings rather than expanded SQL aliases.
+def _variance(group: Mapping[str, Any], design: str, r: float) -> tuple[float, float]:
+    """``(variance, scale)`` of the linearized total, before the 1/X^2 divisor.
 
-    ClickHouse substitutes SELECT aliases recursively. Reusing intermediate CI
-    expressions that way creates an exponential expression tree before execution.
-    Lambda arguments are actual bindings: every stage below occurs only once.
-
-    The stages are chained, not nested. Each lambda unpacks the previous stage's
-    tuple and returns the names a later stage reads plus its own bindings. The
-    group columns enter once, in the seed tuple; ``value`` and ``status`` name
-    the caller's point columns there. The new analyzer hashes every expression
-    it resolves, once per enclosing lambda scope, and the hash follows each
-    column into its source: the whole subquery for a captured group column, the
-    whole lambda for one of its arguments. Nested stages that captured group
-    columns cost (expressions x scopes x query size) to plan. A chained stage
-    hashes little more than itself.
-    ARRAY JOIN of the one-element result exposes the nine persisted columns.
+    ``scale`` is the sum of the absolute terms: a variance far below it is
+    rounding noise, not evidence.
     """
-    stages = [
-        {
-            "design": "if(design_low = design_high, design_low, 'mixed')",
-            "r": "weighted_n / weighted_d" if ratio_kind else "0.0",
-            "x": "weighted_d" if ratio_kind else "1.0",
-            "v": "computed_value",
-            "rate": f"{int(ratio_kind and rate_eligible)} AND non_binary = 0",
-            "kish": "sum_w * sum_w / nullIf(sum_w2, 0)",
-        },
-        {
-            "variance": """multiIf(
-                design = 'unweighted', valid_count / (toInt64(valid_count) - 1)
-                    * (b_yy - 2*r*b_xy + r*r*b_xx - pow(weighted_n-r*weighted_d, 2)/valid_count),
-                design = 'closed', (d_yy - 2*r*d_xy + r*r*d_xx) - (e_yy - 2*r*e_xy + r*r*e_xx),
-                design = 'live', c_yy - 2*r*c_xy + r*r*c_xx, NULL)""",
-            "scale": """multiIf(design = 'unweighted', abs(b_yy)+abs(2*r*b_xy)+abs(r*r*b_xx),
-                design = 'closed', abs(d_yy)+abs(2*r*d_xy)+abs(r*r*d_xx)+abs(e_yy)+abs(2*r*e_xy)+abs(r*r*e_xx),
-                abs(c_yy)+abs(2*r*c_xy)+abs(r*r*c_xx))""",
-            "df": "multiIf(design = 'closed', sampled_stratum_df, design = 'live', greatest(toInt64(sampled)-1, 0), toInt64(valid_count)-1)",
-            "census": "design IN ('closed', 'live') AND census_disqualifiers = 0",
-            # A pooled Kish size is not evidence about unobserved outcomes in
-            # another stratum. Even equal fractions do not prove a common rate.
-            "homogeneous_boundary": "v IN (0, 1) AND (design = 'unweighted' OR (strata = 1 AND probability_low = probability_high))",
-        },
-        {
-            "se": "sqrt(greatest(variance, 0)) / abs(x)",
-            "t": t_quantile_975_sql("greatest(df, 1)"),
-            "wilson": "rate AND NOT census",
-        },
-        {
-            "wn": "if(se > 0, v*(1-v)/(se*se), weighted_d*weighted_d/nullIf(b_xx, 0))",
-        },
-        {"k": "t*t/wn"},
-        {
-            "center": "(v+k/2)/(1+k)",
-            "half": "t/(1+k)*sqrt(greatest(v*(1-v)/wn+k/(4*wn), 0))",
-        },
-        {
-            "lo": "if(wilson, center-half, v-t*se)",
-            "hi": "if(wilson, center+half, v+t*se)",
-        },
-        {
-            "reason": f"""multiIf(
-                status != 'ok', 'no_value',
-                design = '', 'design_not_captured',
-                design NOT IN ('unweighted', 'closed', 'live'), 'mixed_design',
-                design = 'unweighted' AND {int(not ratio_kind)}, 'unweighted_total',
-                NOT census AND valid_count < 2, 'fewer_than_two_units',
-                design = 'closed' AND population_missing > 0, 'population_size_missing',
-                design = 'closed' AND inconsistent_strata > 0, 'inconsistent_stratum_design',
-                design = 'closed' AND singleton_strata > 0, 'single_unit_stratum',
-                NOT census AND df < 1, 'no_degrees_of_freedom',
-                ifNull(NOT isFinite(se) OR NOT isFinite(lo) OR NOT isFinite(hi), 1), 'non_finite',
-                NOT census AND ifNull(support_bad OR (support_missing_tail AND NOT homogeneous_boundary), 1), 'unstable_variance',
-                NOT census AND variance <= 1e-12*scale AND NOT (rate AND homogeneous_boundary), 'unstable_variance',
-                '')""",
-        },
-    ]
-    result = """tuple(if(reason = '', se, NULL), if(reason = '', lo, NULL), if(reason = '', hi, NULL),
-        if(valid_count > 0 AND isFinite(kish), kish, NULL), if(reason = '' AND NOT census, toUInt64(greatest(df, 0)), NULL),
-        multiIf(design = 'unweighted', 'iid_units', design = 'closed', 'stratified_wor_fpc', design = 'live', 'poisson', ''),
-        if(reason = '', 'ok', 'not_estimable'), reason, if(reason = '', if(wilson, 'wilson', 'wald_t'), ''))"""
-    # Parity harness: attached to TH-14137. A new stage input must join _GROUP_COLUMNS, or planning goes slow (results stay correct).
-    names = ["computed_value", "status", *_GROUP_COLUMNS]
-    chain = f"[tuple({value}, {status}, {', '.join(_GROUP_COLUMNS)})]"
-    for index, bindings in enumerate(stages):
-        # Pass on only what a later stage reads: the legacy planner, which the
-        # production reads keep, pays for every tuple element it carries.
-        later = [sql for stage in stages[index + 1 :] for sql in stage.values()]
-        used = " ".join([*later, result])
-        kept = [name for name in names if re.search(rf"\b{name}\b", used)]
-        chain = f"arrayMap(({', '.join(names)}) -> tuple({', '.join([*kept, *bindings.values()])}), {chain})"
-        names = [*kept, *bindings]
-    return f"arrayMap(({', '.join(names)}) -> {result}, {chain})"
+
+    def form(prefix: str) -> tuple[float, float]:
+        yy, xy, xx = (group[f"{prefix}_{name}"] for name in ("yy", "xy", "xx"))
+        return (
+            yy - 2 * r * xy + r * r * xx,
+            abs(yy) + abs(2 * r * xy) + abs(r * r * xx),
+        )
+
+    if design == "unweighted":
+        m = group["valid_count"]
+        squares, scale = form("b")
+        total = group["weighted_n"] - r * group["weighted_d"]
+        return _divide(m, m - 1) * (squares - _divide(total * total, m)), scale
+    if design == "closed":
+        within, scale = form("d")
+        between, more = form("e")
+        return within - between, scale + more
+    return form("c")
+
+
+def uncertainty(
+    group: Mapping[str, Any], *, ratio_kind: bool, rate_eligible: bool = False
+) -> dict[str, Any]:
+    """The nine persisted columns of one group.
+
+    ``group`` is ``parts.combine_parts``'s per-group total with its point
+    ``value`` and ``status``. The reasons are checked in ``CI_REASONS`` order.
+    """
+    low, high = group["design_low"], group["design_high"]
+    design = low if low == high else "mixed"
+    valid = group["valid_count"]
+    kish = _divide(group["sum_w"] * group["sum_w"], group["sum_w2"])
+    result: dict[str, Any] = {
+        "std_error": None,
+        "ci_low": None,
+        "ci_high": None,
+        "effective_n": kish if valid > 0 and math.isfinite(kish) else None,
+        "ci_df": None,
+        "ci_method": _METHODS.get(design, ""),
+        "ci_status": "not_estimable",
+        "ci_reason": "",
+        "ci_interval": "",
+    }
+    census = design in {"closed", "live"} and group["census_disqualifiers"] == 0
+    df = {
+        "closed": group["sampled_stratum_df"],
+        "live": max(group["sampled"] - 1, 0),
+    }.get(design, valid - 1)
+
+    def before_estimate() -> str:
+        if group["status"] != "ok":
+            return "no_value"
+        if not design:
+            return "design_not_captured"
+        if design not in _METHODS:
+            return "mixed_design"
+        if design == "unweighted" and not ratio_kind:
+            return "unweighted_total"
+        if not census and valid < 2:
+            return "fewer_than_two_units"
+        if design == "closed":
+            if group["population_missing"] > 0:
+                return "population_size_missing"
+            if group["inconsistent_strata"] > 0:
+                return "inconsistent_stratum_design"
+            if group["singleton_strata"] > 0:
+                return "single_unit_stratum"
+        if not census and df < 1:
+            return "no_degrees_of_freedom"
+        return ""
+
+    if reason := before_estimate():
+        return {**result, "ci_reason": reason}
+    v = group["value"]
+    r = _divide(group["weighted_n"], group["weighted_d"]) if ratio_kind else 0.0
+    x = group["weighted_d"] if ratio_kind else 1.0
+    rate = ratio_kind and rate_eligible and group["non_binary"] == 0
+    # A pooled Kish size is not evidence about unobserved outcomes in another
+    # stratum. Even equal fractions do not prove a common rate.
+    homogeneous = v in (0, 1) and (
+        design == "unweighted"
+        or (
+            group["strata"] == 1
+            and group["probability_low"] == group["probability_high"]
+        )
+    )
+    variance, scale = _variance(group, design, r)
+    se = _divide(_root(variance), abs(x))
+    t = t_quantile_975(max(df, 1))
+    wilson = rate and not census
+    if wilson:
+        wn = (
+            _divide(v * (1 - v), se * se)
+            if se > 0
+            else _divide(group["weighted_d"] * group["weighted_d"], group["b_xx"])
+        )
+        k = _divide(t * t, wn)
+        center = (v + k / 2) / (1 + k)
+        half = t / (1 + k) * _root(_divide(v * (1 - v), wn) + _divide(k, 4 * wn))
+        lo, hi = center - half, center + half
+    else:
+        lo, hi = v - t * se, v + t * se
+    if not all(math.isfinite(value) for value in (se, lo, hi)):
+        return {**result, "ci_reason": "non_finite"}
+    if not census:
+        unsupported = group["support_bad"] or (
+            group["support_missing_tail"] and not homogeneous
+        )
+        degenerate = variance <= 1e-12 * scale and not (rate and homogeneous)
+        if unsupported or degenerate:
+            return {**result, "ci_reason": "unstable_variance"}
+    return {
+        **result,
+        "std_error": se,
+        "ci_low": lo,
+        "ci_high": hi,
+        "ci_df": None if census else df,
+        "ci_status": "ok",
+        "ci_interval": "wilson" if wilson else "wald_t",
+    }

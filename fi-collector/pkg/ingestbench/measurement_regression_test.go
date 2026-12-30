@@ -57,7 +57,7 @@ func requireCandidateIDProbes(t *testing.T, c Config, start time.Time, cand cand
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"rows":1,"payload_bytes":32}`))}, nil
 	})}
-	d := newDirectRunner(clickHouse{cfg: c, client: client}, start)
+	d := newDirectRunner(trajectDB{cfg: c, client: client}, start)
 	d.round(context.Background(), "during-load", cand)
 	for _, result := range d.results() {
 		if result.Phase == "during-load" && result.Name != "attribute-filter" {

@@ -158,7 +158,7 @@ func TestScheduledTelemetryUsesBatchSchedule(t *testing.T) {
 	s.inFlightSpans, s.inFlightRequests = 500, 1
 	var out bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
-	stop, wait := startTelemetry(ctx, c, clickHouse{}, s, newTelemetrySink(&out, c.RunID, start))
+	stop, wait := startTelemetry(ctx, c, trajectDB{}, s, newTelemetrySink(&out, c.RunID, start))
 	stop()
 	cancel()
 	if err := wait(); err != nil {

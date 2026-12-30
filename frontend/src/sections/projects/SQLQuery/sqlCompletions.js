@@ -54,7 +54,7 @@ const isIdentifier = (token) =>
 
 // Token offsets remain in the original text (including newlines). Comments and
 // string literals are opaque, so their contents cannot introduce relations.
-function tokenize(sql) {
+export function tokenize(sql) {
   const tokens = [];
   let i = 0;
   let depth = 0;
@@ -195,10 +195,9 @@ function relationsIn(tokens, datasets) {
   return relations;
 }
 
-export function getSQLCompletions(sql, offset, datasets = []) {
-  const cursor = Math.max(0, Math.min(offset, sql.length));
-  const tokens = tokenize(sql);
-  const opaque = tokens.find(
+// The comment or string literal the cursor is inside, if any.
+export const findOpaque = (tokens, sql, cursor) =>
+  tokens.find(
     (token) =>
       ["comment", "string"].includes(token.kind) &&
       cursor > token.start &&
@@ -208,7 +207,19 @@ export function getSQLCompletions(sql, offset, datasets = []) {
           sql[token.start] === "#") &&
           cursor === token.end)),
   );
-  if (opaque) return { from: cursor, to: cursor, suggestions: [] };
+
+// `expressions` lets a dialect lead the list wherever an unqualified expression
+// or keyword fits. It receives the clause the cursor is in, such as "WHERE".
+export function getSQLCompletions(
+  sql,
+  offset,
+  datasets = [],
+  expressions = () => [],
+) {
+  const cursor = Math.max(0, Math.min(offset, sql.length));
+  const tokens = tokenize(sql);
+  if (findOpaque(tokens, sql, cursor))
+    return { from: cursor, to: cursor, suggestions: [] };
   const live = tokens.filter(
     (token) => !["comment", "string"].includes(token.kind),
   );
@@ -306,6 +317,9 @@ export function getSQLCompletions(sql, offset, datasets = []) {
       })),
     );
     if (!qualified) {
+      suggestions.unshift(
+        ...expressions(lastClause?.value.toUpperCase() ?? ""),
+      );
       suggestions.push(
         ...KEYWORDS.map((keyword) => ({
           label: keyword,

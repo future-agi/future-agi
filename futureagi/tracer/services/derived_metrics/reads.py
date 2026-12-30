@@ -1,10 +1,11 @@
 """Committed metric reads. Never read a draft, raw source, or frozen run as a KPI.
 
 A request owns one definition/manifest pin across current, previous and evidence
-queries. Scalar reads project only moments/support from the bucket checkpoint
-and bounded delta chain. Replacement collapse precedes deletion predicates.
+queries. Replacement collapse precedes deletion predicates. TrajectDB returns the
+committed rows and the estimators run here (parts.py, buckets.py).
 """
 
+import heapq
 import json
 import math
 from collections.abc import Sequence
@@ -26,27 +27,22 @@ from tracer.models.derived_metric import (
     MetricRefreshAttempt,
 )
 from tracer.services.derived_metrics.bounded_reads import (
-    KeyRange,
-    committed_branches,
-    windowed_rows_select,
+    READ_PAGE_BYTES,
+    committed_pages,
+    read_committed,
+)
+from tracer.services.derived_metrics.buckets import (
+    OTHER_GROUP,
+    SKETCH_KINDS,
+    combine_definition,
 )
 from tracer.services.derived_metrics.errors import MetricInputError
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
-from tracer.services.derived_metrics.parts import (
-    SCALAR_PART_COLUMNS,
-    combine_parts_select,
-)
-from tracer.services.derived_metrics.publication import (
-    ClickHousePublicationStore,
-    committed_rows_select,
-    pinned_read,
-)
-from tracer.services.derived_metrics.queries import (
-    QUERY_SETTINGS,
-    UNCERTAINTY_COLUMNS,
-    utc_timestamp,
-)
-from tracer.services.derived_metrics.retention import retention_cutoff
+from tracer.services.derived_metrics.parts import merge_parts
+from tracer.services.derived_metrics.publication import MetricStore, pinned_read
+from tracer.services.derived_metrics.queries import MIXED
+from tracer.services.derived_metrics.retention import expired_cell, retention_cutoff
+from tracer.services.derived_metrics.sampling import usable_probability
 from tracer.services.derived_metrics.service import MetricUnavailableError, shape_result
 from tracer.services.derived_metrics.spec import require_computable
 from tracer.services.derived_metrics.storage import BUCKET_TOTALS, FIELD_VALUES
@@ -54,6 +50,10 @@ from tracer.services.derived_metrics.unit_reads import field_recipe
 
 QUARTER = timedelta(minutes=15)
 MAX_OPEN_BUCKETS = 4096
+# Wall clock of one statement of an interactive read.
+READ_SECONDS = 30
+# A bucket row carries its statistics (and a sketch) as text.
+BUCKET_PAGE_ROWS = 2_000
 NOUNS = {
     "conversation": "conversations",
     "span": "spans",
@@ -97,65 +97,27 @@ def require_materialized(definition):
         )
 
 
-class MetricReadStore(ClickHousePublicationStore):
-    """Bound result bytes/rows as well as work; overflow is never partial data."""
+class MetricReadStore(MetricStore):
+    """Bound the time and the reply of each statement of an interactive read."""
 
-    def execute(self, sql, params=None, **kwargs):
-        return self.client.execute(
-            sql,
-            params or {},
-            settings={
-                **QUERY_SETTINGS,
-                # Match frozen sketch finalization: parallel TDigest partial
-                # merges can change the value even with identically ordered cells.
-                "max_threads": 1
-                if "read_percentile" in (params or {})
-                else QUERY_SETTINGS["max_threads"],
-                "max_result_rows": 4590,
-                "max_result_bytes": 16 * 1024 * 1024,
-                "use_query_cache": 0,
-                # Compacted cells do too little work to amortize JIT-compiling the
-                # wide CI expression. The fourth-read compilation alone can use
-                # the entire interactive budget; keep these reads interpreted.
-                "compile_expressions": 0,
-                # Aggregate/sort compilation is independent of scalar JIT and
-                # still consumed 100 ms in a bounded read with scalar JIT off.
-                "compile_aggregate_expressions": 0,
-                "compile_sort_description": 0,
-                # The scalar compiler uses legacy-compatible SQL. The new analyzer
-                # still plans its layered subqueries several times slower.
-                "enable_analyzer": 0,
-                # All source pruning is explicit on immutable keys; recursively
-                # pushing predicates through the statistical expression tree adds
-                # planning work without reducing its already compacted input.
-                "enable_optimize_predicate_expression": 0,
-                "optimize_move_to_prewhere": 0,
-            },
-            **kwargs,
+    def __init__(self, client=None, **kwargs):
+        kwargs.setdefault("statement_seconds", READ_SECONDS)
+        super().__init__(client, **kwargs)
+
+    def execute(
+        self, sql, params=None, *, max_response_bytes=READ_PAGE_BYTES, query_id=None
+    ):
+        return super().execute(
+            sql, params, max_response_bytes=max_response_bytes, query_id=query_id
         )
 
 
 @contextmanager
 def read_store():
-    """Dedicated local connection, using the same shard as publication."""
-    from clickhouse_driver import Client
+    """This process's read-only client; it refuses writes before sending them."""
+    from tracer.services.trajectdb import get_trajectdb_client
 
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    config = get_v2_config()
-    client = Client(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        connect_timeout=10,
-        send_receive_timeout=60,
-    )
-    try:
-        yield MetricReadStore(client)
-    finally:
-        client.disconnect()
+    yield MetricReadStore(get_trajectdb_client("reader"))
 
 
 def _check_metric(metric):
@@ -328,80 +290,34 @@ def open_buckets(store, metric, definition, manifest, start, end):
 
     Refresh keeps a unit open, and out of every total, until settle_minutes
     after its LAST arrival, however long ago it started. Only the committed
-    units say which: a bucket holding one is not final. Nominate only raw open
-    rows in the range, then collapse their COMPLETE keys and reapply the predicate.
-    A closed/deleted/moved winner must still suppress an older open revision.
+    units say which: a bucket holding one is not final. A closed, deleted or
+    moved winner suppresses an older open revision.
     """
-    predicate = (
-        "bucket_start >= %(open_start)s AND bucket_start < %(open_end)s "
-        "AND status = 'open' AND is_deleted = 0"
-    )
-    window_params = {"open_start": start, "open_end": end}
-    keys = {
-        "field_id": (definition.metric_id,),
-        "field_version": (definition.version,),
-    }
-    # No raw nominee means no winning open unit. Prove that common case with
-    # a narrow scan, avoiding the complete-key semi-join's planning cost. This
-    # uses the same pinned attempts, scope and predicate as the full proof;
-    # neither policy nor finality is cached between requests. LIMIT 1 proves
-    # existence only: a positive result MUST still collapse complete histories
-    # below, including closed, moved and deleted revisions outside the window.
-    branches, params = committed_branches(
+    opened: dict[datetime, int] = {}
+    for page in committed_pages(
+        store,
         FIELD_VALUES,
         manifest,
         org_id=metric.organization_id,
         project_id=metric.project_id,
-        key_in=keys,
-        columns=("bucket_start", "status", "is_deleted"),
-        param_prefix="open_probe",
-    )
-    if not branches or not _rows(
-        store,
-        "SELECT 1 AS candidate FROM ("
-        + " UNION ALL ".join(branches)
-        + f") WHERE {predicate} LIMIT 1",
-        {**params, **window_params},
+        where="bucket_start >= %(open_start)s AND bucket_start < %(open_end)s "
+        "AND status = 'open' AND row_deleted = 0",
+        params={"open_start": start, "open_end": end},
+        key_in={
+            "field_id": (definition.metric_id,),
+            "field_version": (definition.version,),
+            "level": (definition.level,),
+        },
+        columns=("bucket_start",),
     ):
-        return {}
-    fields, params = windowed_rows_select(
-        FIELD_VALUES,
-        manifest,
-        org_id=metric.organization_id,
-        project_id=metric.project_id,
-        predicate=predicate,
-        params=window_params,
-        key_in=keys,
-        columns=(
-            *FIELD_VALUES.logical_key,
-            "generation",
-            FIELD_VALUES.version_column,
-            "bucket_start",
-            "status",
-            "is_deleted",
-        ),
-        param_prefix="open_fields",
-    )
-    rows = _rows(
-        store,
-        f"SELECT bucket_start, count() AS units FROM ({fields}) "
-        "WHERE is_deleted = 0 AND status = 'open' "
-        f"GROUP BY bucket_start ORDER BY bucket_start LIMIT {MAX_OPEN_BUCKETS + 1}",
-        params,
-    )
-    if len(rows) > MAX_OPEN_BUCKETS:
-        raise MetricUnavailableError(
-            "metric_finality_unavailable",
-            "Too many unsettled buckets for this read. Choose a shorter window.",
-        )
-    return {
-        (
-            row["bucket_start"]
-            if row["bucket_start"].tzinfo
-            else row["bucket_start"].replace(tzinfo=UTC)
-        ): row["units"]
-        for row in rows
-    }
+        for row in page:
+            opened[row["bucket_start"]] = opened.get(row["bucket_start"], 0) + 1
+        if len(opened) > MAX_OPEN_BUCKETS:
+            raise MetricUnavailableError(
+                "metric_finality_unavailable",
+                "Too many unsettled buckets for this read. Choose a shorter window.",
+            )
+    return opened
 
 
 class Finality:
@@ -510,176 +426,86 @@ def provenance(manifest, definition, through=None):
     }
 
 
-def _rows(store, sql, params):
-    # Injection of a writer-owned connection never relaxes the read budgets.
-    reader = (
-        store if isinstance(store, MetricReadStore) else MetricReadStore(store.client)
-    )
-    rows, columns = reader.execute(sql, params, with_column_types=True)
-    result = []
-    for values in rows:
-        row = dict(zip((c[0] for c in columns), values, strict=True))
-        if "ci" in row:
-            row.update(zip(UNCERTAINTY_COLUMNS, row.pop("ci"), strict=True))
-        result.append(row)
-    return result
-
-
-def bucket_select(
-    metric, definition, manifest, window, *, projection_sql="*", exclude=()
-):
-    """Collapse before filtering or projecting a compiler-owned read grouping.
-
-    Only immutable keys prune branches; tombstones win before being removed.
-    Keeping the period/trend projection in this outer SELECT avoids an extra
-    subquery over the wide sufficient-statistic rows. It must never change the
-    persisted cohort key used by the replacement collapse below it.
-    """
-    sketches = definition.kind in {"unique_count", "percentile"}
-    columns = (
-        *BUCKET_TOTALS.logical_key,
-        "generation",
-        "version",
-        "is_deleted",
-        "workspace_id",
-        *SCALAR_PART_COLUMNS,
-    )
-    if sketches:
-        columns += ("uniq_state", "quantile_state")
-    branches, params = committed_branches(
+def bucket_pages(store, metric, definition, manifest, window):
+    """The window's committed bucket parts, in key order."""
+    return committed_pages(
+        store,
         BUCKET_TOTALS,
         manifest,
         org_id=metric.organization_id,
         project_id=metric.project_id,
         key_in={"metric_id": (metric.id,), "metric_version": (definition.version,)},
-        key_relation=KeyRange(
-            ("bucket_start",),
-            (window["window_start"] - QUARTER,),
-            (window["window_end"] - QUARTER,),
-            prefix="read_range",
-        ),
-        columns=tuple(dict.fromkeys(columns)),
-        param_prefix="read_bucket",
-    )
-    if not branches:
-        raise MetricUnavailableError(
-            message="No committed bucket checkpoint is available."
-        )
-    params["read_workspace"] = str(metric.workspace_id)
-    # Non-final buckets (Finality) never enter a final value.
-    skip = ""
-    if exclude:
-        skip = " AND bucket_start NOT IN %(read_nonfinal)s"
-        params["read_nonfinal"] = tuple(exclude)
-    return (
-        f"SELECT {projection_sql} FROM (SELECT * FROM ("
-        + " UNION ALL ".join(branches)
-        + ") ORDER BY generation DESC, version DESC LIMIT 1 BY "
-        + ", ".join(BUCKET_TOTALS.logical_key)
-        + ") WHERE is_deleted = 0 AND workspace_id = toUUID(%(read_workspace)s)"
-        + skip,
-        params,
+        key_range=(window["window_start"] - QUARTER, window["window_end"] - QUARTER),
+        where="row_deleted = 0 AND workspace_id = %(read_workspace)s",
+        params={"read_workspace": str(metric.workspace_id)},
+        page_rows=BUCKET_PAGE_ROWS,
     )
 
 
-def _aggregate_select(sql, definition, params, *, grouped=False, per_period=False):
-    recipe = field_recipe(definition)
-    if definition.kind not in {"unique_count", "percentile"}:
-        # field_recipe compiles a formula for every kind except unique_count.
-        formula = recipe.formula
-        assert formula is not None
-        params.update(formula.parameters)
-        return combine_parts_select(
-            sql,
-            formula,
-            rollup="cohort" if grouped else "overall",
-            per_period=per_period,
-            packed_uncertainty=True,
+def window_parts(
+    store,
+    metric,
+    definition,
+    manifest,
+    window,
+    *,
+    exclude=(),
+    label=lambda part: "",
+):
+    """The window's committed bucket parts, merged per (label, scope, stratum).
+
+    Tombstones win their key before they are dropped. ``label`` groups the read
+    and becomes the ``group_key``; it never changes which rows collapse. Pages
+    are merged as they arrive, so memory follows the groups, not the buckets.
+    ``exclude`` are the non-final buckets, which never enter a final value.
+    """
+    skip = frozenset(exclude)
+    merged: list[dict[str, Any]] = []
+    for page in bucket_pages(store, metric, definition, manifest, window):
+        merged = merge_parts(
+            [
+                *merged,
+                *(
+                    {**part, "group_key": label(part)}
+                    for part in page
+                    if part["bucket_start"] not in skip
+                ),
+            ],
+            ("group_key", "scope_key", "stratum_key"),
+            sketches=definition.kind in SKETCH_KINDS,
         )
-    # Sketches are only meaningful for census inputs; never infer an IPW sketch.
-    # Merge in physical bucket-key order AFTER the window guard. TDigest merges
-    # are order-sensitive: live reads and frozen copies must use the same order,
-    # independent of checkpoint/delta layout or snapshot insert slicing.
-    # CH 25.8 otherwise lets a winner-selection ORDER BY ... LIMIT 1 BY
-    # override this downstream sort. A full-range LIMIT is an optimizer barrier,
-    # not a row cap: the native 20M-row read budget is unchanged and far smaller.
-    # Keep streaming states; collecting/sorting all digests in an array would
-    # add a window-sized memory working set just to enforce merge order.
-    params["read_percentile"] = recipe.source.field_spec.get("percentile", 0.95)
-    aggregate = (
-        "uniqCombined64Merge(uniq_state)"
-        if definition.kind == "unique_count"
-        else "quantileTDigestMerge(%(read_percentile)s)(quantile_state)"
-    )
-    group = "period_key" if per_period else ("group_key" if grouped else "''")
-    group_clause = f"GROUP BY {group}" if grouped or per_period else ""
-    scope_partition = "PARTITION BY period_key" if per_period else ""
-    # The scope guard stays inline: it is used once here (nothing to hoist), and reads run
-    # the legacy planner, so rewriting it would need a new parity run for no planning gain.
-    return f"""SELECT group_key, if(status = 'ok', raw_value, NULL) AS value,
-        value AS numerator, CAST(NULL, 'Nullable(Float64)') AS denominator,
-        status, unit_count, valid_count, missing_count, invalid_probability_count,
-        'not_estimable' AS ci_status, 'not_computed' AS ci_reason, '' AS ci_method, '' AS ci_interval,
-        CAST(NULL, 'Nullable(Float64)') AS std_error, CAST(NULL, 'Nullable(Float64)') AS ci_low,
-        CAST(NULL, 'Nullable(Float64)') AS ci_high, CAST(NULL, 'Nullable(Float64)') AS effective_n,
-        CAST(NULL, 'Nullable(UInt64)') AS ci_df
-        FROM (SELECT {group} AS group_key, sum(src.unit_count) AS unit_count,
-            sum(src.valid_count) AS valid_count, sum(src.missing_count) AS missing_count,
-            sum(if(mixed_scope AND notEmpty(scope_key), src.unit_count, invalid_count)) AS invalid_probability_count,
-            sum(known_sampled) AS sampled_count, toFloat64({aggregate}) AS raw_value,
-            multiIf(unit_count = 0, 'no_data', invalid_probability_count > 0, 'invalid_probability',
-                sampled_count > 0, 'sampled_inputs_not_supported', valid_count = 0, 'missing_inputs',
-                NOT isFinite(raw_value), 'non_finite', 'ok') AS status
-            FROM (SELECT *, minIf(scope_min, nonempty_scope_count > 0) OVER ({scope_partition}) !=
-                maxIf(scope_max, nonempty_scope_count > 0) OVER ({scope_partition}) AS mixed_scope FROM ({sql}) AS ordered_parts
-                ORDER BY ordered_parts.bucket_start, ordered_parts.group_key, ordered_parts.scope_key, ordered_parts.stratum_key
-                LIMIT 18446744073709551615) AS src
-            {group_clause})"""
+    return merged
 
 
 def _aggregate(store, metric, definition, manifest, window, *, exclude=()):
-    sql, params = bucket_select(metric, definition, manifest, window, exclude=exclude)
-    return _rows(store, _aggregate_select(sql, definition, params), params)[0]
+    parts = window_parts(store, metric, definition, manifest, window, exclude=exclude)
+    return combine_definition(definition, parts)[0]
 
 
 def _aggregate_periods(
     store, metric, definition, manifest, current, previous, *, exclude=()
 ):
-    """Compute independent periods without replacing stored cohort/scope keys.
+    """(current, previous) as two independent overall reads of one scan.
 
-    The shared compiler partitions its scope guard and stratum merge by period,
-    applying exactly the same estimator as an independent overall read.
+    Each period has its own scope guard and stratum merge, exactly as if it had
+    been read alone; an empty one has the ordinary no-data result.
     """
-    sql, params = bucket_select(
+    start = current["window_start"]
+    parts = window_parts(
+        store,
         metric,
         definition,
         manifest,
         {**current, "window_start": previous["window_start"]},
-        projection_sql="*, if(bucket_start >= %(read_current_start)s, 'current', 'previous') AS period_key",
         exclude=exclude,
+        label=lambda part: part["bucket_start"] >= start,
     )
-    params["read_current_start"] = current["window_start"]
-    rows = _rows(
-        store, _aggregate_select(sql, definition, params, per_period=True), params
+    return tuple(
+        combine_definition(
+            definition, [part for part in parts if part["group_key"] is period]
+        )[0]
+        for period in (True, False)
     )
-    by_period = {row["group_key"]: {**row, "group_key": ""} for row in rows}
-    # GROUP BY returns no row for an empty period. Match the overall compiler's
-    # explicit no-data result, including its unavailable-CI reason, not zero.
-    empty = {
-        **empty_row(),
-        "ci_status": "not_estimable",
-        "ci_reason": "not_computed"
-        if definition.kind in {"unique_count", "percentile"}
-        else "no_value",
-        "ci_method": "",
-        "ci_interval": "",
-        "std_error": None,
-        "ci_low": None,
-        "ci_high": None,
-        "effective_n": None,
-        "ci_df": None,
-    }
-    return tuple(by_period.get(period, empty) for period in ("current", "previous"))
 
 
 def point(row, definition):
@@ -920,35 +746,29 @@ def read_trend(metric, data, *, store=None):
             raise MetricInputError(
                 {"group_by": "Choose a dimension stored by this definition."}
             )
-        # The full window reaches combine_parts_select before its scope guard.
-        # Point/group boundaries therefore cannot hide mixed sampling scopes.
-        group = "group_key" if group_by else "''"
-        if group_by in dimensions:
+        position = dimensions.index(group_by) if group_by in dimensions else None
+
+        def label(part):
+            """(trend point, displayed group) of a stored bucket part."""
+            index = (part["bucket_start"] - window["window_start"]) // (width * QUARTER)
+            key = part["group_key"] if group_by else ""
             # Dimensions are an array of tagged JSON strings. Preserve structural
             # missing/mixed/Other markers instead of turning them into empty values.
-            group = "if(group_key IN ('[\"other\"]', '[\"mixed\"]'), group_key, JSONExtractString(group_key, %(read_dimension)s))"
-        sql, params = bucket_select(
-            metric,
+            if position is not None and key not in (OTHER_GROUP, MIXED):
+                key = json.loads(key)[position]
+            return index, key
+
+        # The whole window reaches the combiner before its scope guard: a point
+        # or group boundary cannot hide mixed sampling scopes.
+        rows = combine_definition(
             definition,
-            manifest,
-            window,
-            projection_sql=f"""* REPLACE(toJSONString(tuple(
-                intDiv(dateDiff('second', toDateTime(%(read_start)s, 'UTC'), bucket_start), %(read_step)s), {group}
-                )) AS group_key)""",
-        )
-        params.update(read_start=window["window_start"], read_step=width * 900)
-        if group_by in dimensions:
-            params["read_dimension"] = dimensions.index(group_by) + 1
-        rows = _rows(
-            store, _aggregate_select(sql, definition, params, grouped=True), params
+            window_parts(store, metric, definition, manifest, window, label=label),
+            rollup="cohort",
         )
         result = []
         seen = set()
         for row in rows:
-            index, key = json.loads(row["group_key"])
-            index = int(
-                index
-            )  # CH may JSON-quote Int64 values without losing precision.
+            index, key = row["group_key"]
             seen.add(index)
             start = window["window_start"] + index * width * QUARTER
             result.append(
@@ -1038,73 +858,146 @@ def _retention_policy(metric):
     return lambda: policy(metric.organization_id)
 
 
-def _fields_select(metric, definition, manifest, window, *, ids=None, cutoff=None):
-    keys = {
-        "field_id": (metric.id,),
-        "field_version": (definition.version,),
-        "level": (definition.level,),
+_EVIDENCE_WINDOW = (
+    "row_deleted = 0 AND workspace_id = %(evidence_workspace)s "
+    "AND unit_start >= %(evidence_start)s AND unit_start < %(evidence_end)s"
+)
+
+
+def _evidence_scope(metric, definition, window):
+    """Arguments shared by the reads of a definition's own units in a window."""
+    return {
+        "org_id": metric.organization_id,
+        "project_id": metric.project_id,
+        "key_in": {
+            "field_id": (metric.id,),
+            "field_version": (definition.version,),
+            "level": (definition.level,),
+        },
+        "params": {
+            "evidence_workspace": str(metric.workspace_id),
+            "evidence_start": window["window_start"],
+            "evidence_end": window["window_end"],
+        },
     }
-    if ids is not None:
-        keys["unit_id"] = tuple(ids)
-    sql, params = committed_rows_select(
+
+
+def _unit_rows(store, metric, definition, manifest, window, ids, cutoff):
+    """Committed rows of explicit units; an expired one keeps only its id."""
+    scope = _evidence_scope(metric, definition, window)
+    scope["key_in"]["unit_id"] = tuple(ids)
+    rows = read_committed(
+        store, FIELD_VALUES, manifest, where=_EVIDENCE_WINDOW, **scope
+    )
+    return [
+        expired_cell(row) if cutoff is not None and row["unit_start"] < cutoff else row
+        for row in rows
+    ]
+
+
+def _with_influence(row, formula, total):
+    """The change of the total if this unit were left out, and its rank.
+
+    Uses the estimator's complete cases, not the displayed per-unit value: a
+    complete ratio with d=0 has no per-unit value but still contributes to the
+    pooled numerator. A unit the total did not count ranks last.
+    """
+    n, d, complete = formula.parts(row["inputs"])
+    p = row["sample_probability"]
+    influence = None
+    if (
+        complete
+        and not row["invalid_probability"]
+        and usable_probability(p)
+        and total["value"] is not None
+    ):
+        if formula.kind in {"sum", "count_if"}:
+            influence = n / p
+        elif rest := total["denominator"] - d / p:
+            influence = total["value"] - (total["numerator"] - n / p) / rest
+        if influence is not None and not math.isfinite(influence):
+            influence = None
+    return {
+        **row,
+        "influence": influence,
+        "rank_score": -1.0 if influence is None else abs(influence),
+    }
+
+
+def _failing(row, definition):
+    # No-value/open rows are not Boolean failures. Count failures have a truthful
+    # zero effect, so filtering only by negative influence would lose them all.
+    if row["status"] != "ok":
+        return False
+    if definition.kind in {"share", "count"}:
+        return row["value_bool"] == 0
+    # Among valued units, select those pulling the value down, not merely the
+    # largest absolute contributors (which can instead be pulling it up).
+    return row["influence"] is not None and row["influence"] < 0
+
+
+def _driver_rows(
+    store, metric, definition, manifest, window, total, *, exclude, after, count
+):
+    """The ``count`` failing units with the largest effect, after a cursor."""
+    formula = field_recipe(definition).formula
+    skip = frozenset(exclude)
+    best: list[dict[str, Any]] = []
+    units = 0
+
+    def order(row):
+        return -row["rank_score"], row["unit_id"]
+
+    for page in committed_pages(
+        store,
         FIELD_VALUES,
         manifest,
-        org_id=metric.organization_id,
-        project_id=metric.project_id,
-        key_in=keys,
-        param_prefix="evidence",
-    )
-    params.update(
-        evidence_start=window["window_start"],
-        evidence_end=window["window_end"],
-        evidence_workspace=str(metric.workspace_id),
-    )
-    where = """is_deleted = 0 AND workspace_id = toUUID(%(evidence_workspace)s)
-        AND unit_start >= %(evidence_start)s AND unit_start < %(evidence_end)s"""
-    projection = "*"
-    if cutoff is not None:
-        # A canonical DateTime64 string: a datetime parameter binds to whole
-        # seconds, which kept a unit up to a second past the cutoff.
-        params["evidence_cutoff"] = utc_timestamp(cutoff)
-        bound = "toDateTime64(%(evidence_cutoff)s, 6, 'UTC')"
-        if ids is None:
-            where += f" AND unit_start >= {bound}"
-        else:
-            expired = f"unit_start < {bound}"
-            replacements = [
-                f"if({expired}, NULL, {name}) AS {name}"
-                for name in (
-                    "value_number",
-                    "value_bool",
-                    "value_text",
-                    "part_n",
-                    "part_d",
-                    "sample_probability",
-                    "population_size",
-                    "settled_at",
-                )
-            ]
-            replacements += [
-                f"if({expired}, map(), {name}) AS {name}"
-                for name in ("inputs", "inputs_bool", "inputs_text")
-            ]
-            replacements += [
-                f"if({expired}, '', {name}) AS {name}"
-                for name in (
-                    "session_id",
-                    "user_id",
-                    "group_key",
-                    "sampling_scope",
-                    "sampling_stratum",
-                    "sampling_design",
-                )
-            ]
-            replacements += [
-                f"if({expired}, 'no_value', status) AS status",
-                f"if({expired}, 'retention_expired', no_value_reason) AS no_value_reason",
-            ]
-            projection = "* REPLACE(" + ", ".join(replacements) + ")"
-    return f"SELECT {projection} FROM ({sql}) WHERE {where}", params
+        where=_EVIDENCE_WINDOW,
+        **_evidence_scope(metric, definition, window),
+    ):
+        settled = [
+            row
+            for row in page
+            if row["status"] != "open" and row["bucket_start"] not in skip
+        ]
+        units += len(settled)
+        ranked = (_with_influence(row, formula, total) for row in settled)
+        best = heapq.nsmallest(
+            count,
+            [
+                *best,
+                *(
+                    row
+                    for row in ranked
+                    if _failing(row, definition)
+                    and (after is None or order(row) > after)
+                ),
+            ],
+            key=order,
+        )
+    if units != total["unit_count"]:
+        # Totals and evidence are published together. A difference must not
+        # masquerade as a complete driver list.
+        raise MetricUnavailableError(
+            "span_evidence_unavailable",
+            "Committed evidence is incomplete; refresh this window before reading drivers.",
+        )
+    return best
+
+
+def _driver_cursor(after, context):
+    """The ``(-score, unit)`` position of a signed cursor, or None."""
+    if not after:
+        return None
+    try:
+        cursor = signing.loads(after, salt=CURSOR_SALT)
+        if cursor["context"] != context or not math.isfinite(cursor["score"]):
+            raise ValueError
+        return -cursor["score"], str(cursor["unit"])
+    except (signing.BadSignature, KeyError, TypeError, ValueError) as exc:
+        raise MetricInputError(
+            {"after": "Cursor changed or expired. Start from the first page."}
+        ) from exc
 
 
 def _unit_value(row, unit_id=None):
@@ -1183,48 +1076,6 @@ def _cursor_context(metric, definition, manifest, window):
     ).hexdigest()
 
 
-def _driver_influence_select(sql, recipe, total, params):
-    """Use the estimator's complete cases, not the displayed per-unit value.
-
-    A Boolean OR can have finite parts despite a missing required input. Conversely,
-    a complete ratio with d=0 has no per-unit value but still contributes to the
-    pooled numerator. Neither status='ok' nor status!='open' proves eligibility.
-    """
-    formula = recipe.formula
-    unpack = ", ".join(f"inputs['{name}'] AS v_{name}" for name in formula.required)
-    complete = (
-        f"({formula.complete_sql}) AND isNotNull(part_n) AND isFinite(part_n) "
-        "AND isNotNull(part_d) AND isFinite(part_d)"
-    )
-    params.update(
-        driver_value=total["value"],
-        driver_n=total["numerator"],
-        driver_d=total["denominator"],
-    )
-    contribution = "part_n / nullIf(sample_probability, 0)"
-    influence = contribution
-    if formula.kind not in {"sum", "count_if"}:
-        influence = f"%(driver_value)s - (%(driver_n)s - {contribution}) / nullIf(%(driver_d)s - part_d / nullIf(sample_probability, 0), 0)"
-    return f"""SELECT *, if(ifNull({complete}, 0) AND invalid_probability = 0
-        AND isFinite(sample_probability) AND sample_probability > 0 AND sample_probability <= 1
-        AND isNotNull(%(driver_value)s) AND isFinite(raw_influence), raw_influence, NULL) AS influence,
-        ifNull(abs(influence), -1.) AS rank_score FROM
-        (SELECT *, {influence} AS raw_influence FROM
-            (SELECT *, {unpack} FROM ({sql}) WHERE status != 'open'))"""
-
-
-def _failing_unit_predicate(definition):
-    # No-value/open rows are not Boolean failures. Count failures have a truthful
-    # zero effect, so filtering only by negative influence would lose them all.
-    if definition.kind in {"share", "count"}:
-        return "status = 'ok' AND value_bool = 0"
-    # Complete zero-denominator rows still contribute to pooled estimates and
-    # effects, but have no per-unit value and must not consume failing-row slots.
-    # Among valued units, select those pulling the value down, not merely the
-    # largest absolute contributors (which can instead be pulling it up).
-    return "status = 'ok' AND influence < 0"
-
-
 def read_units(metric, data, *, drivers=False, store=None, retention_days=None):
     window = effective_window(data["window_start"], data["window_end"])
     ids = None if drivers else tuple(dict.fromkeys(data["unit_ids"]))
@@ -1268,59 +1119,23 @@ def read_units(metric, data, *, drivers=False, store=None, retention_days=None):
                 "retention_expired",
                 "This window includes expired source data. Choose a later start.",
             )
-        sql, params = _fields_select(
-            metric, definition, manifest, window, ids=ids, cutoff=cutoff
-        )
-        if exclude:
-            sql = (
-                f"SELECT * FROM ({sql}) WHERE bucket_start NOT IN %(drivers_nonfinal)s"
-            )
-            params["drivers_nonfinal"] = tuple(exclude)
         context = _cursor_context(metric, definition, manifest, window)
-        after = data.get("after", "")
-        if drivers:
-            total = _aggregate(
-                store, metric, definition, manifest, window, exclude=exclude
+        if ids is None:
+            rows = _driver_rows(
+                store,
+                metric,
+                definition,
+                manifest,
+                window,
+                _aggregate(
+                    store, metric, definition, manifest, window, exclude=exclude
+                ),
+                exclude=exclude,
+                after=_driver_cursor(data.get("after", ""), context),
+                count=limit + 1,
             )
-            if definition.level == "span":
-                # Older manifests may contain span totals without evidence. A
-                # partial backfill must not masquerade as a complete driver list.
-                evidence_count = _rows(
-                    store,
-                    f"SELECT count() AS count FROM ({sql}) WHERE status != 'open'",
-                    params,
-                )[0]["count"]
-                if evidence_count != total["unit_count"]:
-                    raise MetricUnavailableError(
-                        "span_evidence_unavailable",
-                        "Committed span evidence is incomplete; refresh this window before reading drivers.",
-                    )
-            recipe = field_recipe(definition)
-            sql = _driver_influence_select(sql, recipe, total, params)
-            sql = f"SELECT * FROM ({sql}) WHERE {_failing_unit_predicate(definition)}"
-            condition = "1"
-            if after:
-                try:
-                    cursor = signing.loads(after, salt=CURSOR_SALT)
-                    if cursor["context"] != context or not math.isfinite(
-                        cursor["score"]
-                    ):
-                        raise ValueError
-                    params.update(
-                        after_score=cursor["score"], after_unit=cursor["unit"]
-                    )
-                except (signing.BadSignature, KeyError, TypeError, ValueError) as exc:
-                    raise MetricInputError(
-                        {
-                            "after": "Cursor changed or expired. Start from the first page."
-                        }
-                    ) from exc
-                condition = "rank_score < %(after_score)s OR (rank_score = %(after_score)s AND unit_id > %(after_unit)s)"
-            sql = f"SELECT * FROM ({sql}) WHERE {condition} ORDER BY rank_score DESC, unit_id LIMIT %(read_limit)s"
         else:
-            sql += " ORDER BY unit_id LIMIT %(read_limit)s"
-        params["read_limit"] = limit + 1
-        rows = _rows(store, sql, params)
+            rows = _unit_rows(store, metric, definition, manifest, window, ids, cutoff)
         final_cutoff = retention_cutoff(policy())
         if final_cutoff and any(
             row["unit_start"] < final_cutoff

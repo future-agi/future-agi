@@ -233,7 +233,7 @@ func TestStrictReceiptOptionalFields(t *testing.T) {
 			if err := json.Unmarshal(raw, &doc); err != nil {
 				t.Fatal(err)
 			}
-			for _, field := range []string{"recovery", "workload", "provenance", "resources", "warnings", "application_reads", "direct_clickhouse_reads"} {
+			for _, field := range []string{"recovery", "workload", "provenance", "resources", "warnings", "application_reads", "direct_trajectdb_reads"} {
 				if mode == "missing" {
 					delete(doc, field)
 				} else if mode == "null" {

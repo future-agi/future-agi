@@ -10,8 +10,9 @@ services:
     env_file:
       - ${SLOT_ENV_FILE:?SLOT_ENV_FILE is required}
     environment:
-      FI_CH_URL: http://${SLOT_CH_HOST:-${SLOTS_CLICKHOUSE_NAME:-futureagi-slots-clickhouse}}:8123
-      FI_CH_DATABASE: ${SLOT_CH_DATABASE:?SLOT_CH_DATABASE is required}
+      FI_TRAJECTDB_URL: http://${SLOT_TRAJECTDB_HOST:-${SLOT_TRAJECTDB_NAME:-trajectdb}}:4318
+      FI_TRAJECTDB_DATABASE: ${SLOT_TRAJECTDB_DATABASE:-default}
+      FI_TRAJECTDB_ALLOW_INSECURE_HTTP: "true"
       FI_PG_WRITE: postgres://${SLOTS_PG_USER:-futureagi}:${SLOTS_PG_PASSWORD:-futureagi}@${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}:5432/${SLOT_PG_DB:?SLOT_PG_DB is required}?sslmode=disable
       FI_PG_READ: postgres://${SLOTS_PG_USER:-futureagi}:${SLOTS_PG_PASSWORD:-futureagi}@${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}:5432/${SLOT_PG_DB:?SLOT_PG_DB is required}?sslmode=disable
       FI_AUTH_REDIS_ADDR: ${SLOT_REDIS_HOST:-${SLOTS_REDIS_NAME:-futureagi-slots-redis}}:6379

@@ -20,7 +20,7 @@ eight categories with none above 45%, filing "gives investment advice despite
 policy prohibiting it" alongside "responds with irrelevant disclaimer". The
 partition is back on: it costs the strays and prevents that entry.
 
-These assert on the emitted SQL rather than standing up ClickHouse: what is
+These assert on the emitted SQL rather than standing up TrajectDB: what is
 being pinned is which rows are *eligible* to be sorted, which is a property of
 the statement. The toggle is exercised in both positions so flipping it stays a
 one-line change rather than a code change.
@@ -38,14 +38,16 @@ def _norm(sql: str) -> str:
 
 
 def _run(embedding=(0.1, 0.2), category="Context Handling Failures"):
-    db = MagicMock()
-    db.execute_read.return_value = []
+    client = MagicMock()
+    client.query.return_value.rows = []
     with (
-        patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db),
+        patch(
+            "tracer.queries.scan_clustering.get_trajectdb_client", return_value=client
+        ),
         patch("tracer.queries.scan_clustering.ensure_centroid_table"),
     ):
         find_nearest_centroid(list(embedding), "proj-1", category)
-    return db.execute_read.call_args_list[-1]
+    return client.query.call_args_list[-1]
 
 
 class TestCategoryPartitionEnabled:
@@ -56,7 +58,7 @@ class TestCategoryPartitionEnabled:
         )
         call = _run(category="Poor Information Retrieval")
         sql = _norm(call.args[0])
-        assert "family = %(family)s" in sql
+        assert "family = {family:String}" in sql
         assert call.args[1]["family"] == "Poor Information Retrieval"
 
     def test_project_scoping_survives(self):
@@ -65,7 +67,7 @@ class TestCategoryPartitionEnabled:
         another's feed."""
         call = _run()
         sql = _norm(call.args[0])
-        assert "project_id = %(project_id)s" in sql
+        assert "project_id = {project_id:String}" in sql
         assert call.args[1]["project_id"] == "proj-1"
 
     def test_two_categories_query_different_candidate_sets(self):
@@ -93,4 +95,4 @@ class TestCategoryPartitionDisabled:
         with patch.object(scan_clustering, "PARTITION_BY_CATEGORY", False):
             off = _norm(_run().args[0])
 
-        assert on.replace("AND family = %(family)s ", "") == off
+        assert on.replace("AND family = {family:String} ", "") == off

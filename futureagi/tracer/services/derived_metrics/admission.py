@@ -9,10 +9,12 @@ Python thread, so counting unexpired leases alone is not sufficient.
 
 METRICS_RETENTION_DAYS_PROVIDER is the dotted path of the deployment's current
 organization-policy callable, taking an organization UUID. There is deliberately
-no guessed retention fallback. The native writer requires a single local CH
-shard (its existing publication receipts enforce that contract).
+no guessed retention fallback. The writer requires one TrajectDB store: its
+publication receipts name it, and a project moved to another starts over
+(refresh.adopt_store).
 """
 
+import heapq
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -64,7 +66,7 @@ from tracer.services.derived_metrics.lease import (
     MetricPassDeadline,
     ProjectLease,
 )
-from tracer.services.derived_metrics.refresh import RefreshWriter
+from tracer.services.derived_metrics.refresh import RefreshWriter, adopt_store
 from tracer.services.derived_metrics.retention import expiry_interval
 from tracer.services.derived_metrics.schema_install import (
     MetricSchemaNotInstalled,
@@ -754,81 +756,18 @@ def run_project_cleanup(lease: ProjectLease, expiry_id: UUID) -> None:
     immutable intent already fixes the namespace. Existing scrub/barrier proof,
     not a successful task return, is the only authority to mark it complete.
     """
-    from clickhouse_driver import Client
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-    from tracer.services.derived_metrics.publication import ClickHousePublicationStore
+    from tracer.services.derived_metrics.publication import MetricStore
     from tracer.services.derived_metrics.retention import finish_pending_expiry
 
+    store = MetricStore(lease=lease)
+    if adopt_store(lease, store):
+        # The debt was owed to a store this deployment no longer uses.
+        return
     state = MetricProjectRefresh.objects.select_related("project").get(
         project_id=lease.project_id
     )
-    config = get_v2_config()
-    client = Client(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        connect_timeout=10,
-        send_receive_timeout=60,
-    )
-    try:
-        writer = RefreshWriter(
-            lease,
-            ClickHousePublicationStore(client, lease=lease),
-            org_id=state.project.organization_id,
-        )
-        finish_pending_expiry(writer, expiry_id=expiry_id)
-    finally:
-        client.disconnect()
-
-
-class NativeMetricAnalytics:
-    """Keep B04's per-statement caps; interactive analytics strips these caps."""
-
-    supports_per_query_read_settings = True
-
-    def __init__(self, client, *, lease=None):
-        self.client = client
-        self.lease = lease
-
-    def execute_ch_query(
-        self, query, params, *, timeout_ms, settings, server_execution_cap_ms=None
-    ):
-        from tracer.services.clickhouse.query_service import QueryResult
-        from tracer.services.derived_metrics.publication import cooperative_timeout
-
-        if self.lease is not None:
-            self.lease.keepalive()
-            timeout_ms = min(timeout_ms, self.lease.remaining_seconds() * 1000)
-        started = monotonic()
-        cap = max(0.001, min(timeout_ms, server_execution_cap_ms or timeout_ms) / 1000)
-        try:
-            rows, columns = self.client.execute(
-                query,
-                params,
-                with_column_types=True,
-                settings={**settings, "max_execution_time": cap},
-            )
-        except Exception as exc:
-            # A server timeout of a statement whose cap was reduced to the
-            # reservation's remaining pass budget is a cooperative yield.
-            cancelled = cooperative_timeout(self.lease, started + cap, exc)
-            if cancelled is not None:
-                raise cancelled from exc
-            raise
-        names = [name for name, _ in columns]
-        progress = self.client.last_query.progress
-        return QueryResult(
-            data=[dict(zip(names, row, strict=True)) for row in rows],
-            row_count=len(rows),
-            backend_used="clickhouse",
-            query_time_ms=(monotonic() - started) * 1000,
-            columns=names,
-            read_rows=progress.rows,
-            read_bytes=progress.bytes,
-        )
+    writer = RefreshWriter(lease, store, org_id=state.project.organization_id)
+    finish_pending_expiry(writer, expiry_id=expiry_id)
 
 
 class _ScheduledRefreshWriter(RefreshWriter):
@@ -878,11 +817,8 @@ def publication_workspace_id(project) -> UUID:
 
 def run_project_pass(lease: ProjectLease, purpose: str) -> None:
     """One bounded history page or one incremental/due-settle publication."""
-    from clickhouse_driver import Client
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-    from tracer.services.derived_metrics import backfill
-    from tracer.services.derived_metrics.publication import ClickHousePublicationStore
+    from tracer.services.derived_metrics import backfill, size_cap
+    from tracer.services.derived_metrics.publication import MetricStore
     from tracer.services.derived_metrics.queries import Scope
 
     provider = getattr(settings, "METRICS_RETENTION_DAYS_PROVIDER", "")
@@ -891,6 +827,11 @@ def run_project_pass(lease: ProjectLease, purpose: str) -> None:
             "metrics requires a current organization retention provider"
         )
     policy = import_string(provider)
+    store = MetricStore(lease=lease)
+    # Before the due hint or any attempt: without the Metrics schema a refresh
+    # would prepare an attempt it can never publish.
+    ensure_installed(store.client)
+    adopt_store(lease, store)
     state = MetricProjectRefresh.objects.select_related("project").get(
         project_id=lease.project_id
     )
@@ -901,101 +842,76 @@ def run_project_pass(lease: ProjectLease, purpose: str) -> None:
         publication_workspace_id(state.project),
         lease.project_id,
     )
-    config = get_v2_config()
-    client = Client(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        connect_timeout=10,
-        send_receive_timeout=60,
+    writer = _ScheduledRefreshWriter(
+        lease,
+        store,
+        settle_minutes=state.settle_minutes,
+        org_id=scope.organization,
+        workspace_id=scope.workspace,
+        retention_days=lambda: policy(scope.organization),
     )
-    try:
-        # Before the due hint or any attempt: without the Metrics schema a
-        # refresh would prepare an attempt it can never publish.
-        ensure_installed(client.execute)
-        store = ClickHousePublicationStore(client, lease=lease)
-        writer = _ScheduledRefreshWriter(
-            lease,
-            store,
-            settle_minutes=state.settle_minutes,
-            org_id=scope.organization,
-            workspace_id=scope.workspace,
-            retention_days=lambda: policy(scope.organization),
+    # Mark a conservative due hint BEFORE writing. A crash after publication
+    # but before the next-due read must not hide newly opened queue rows.
+    with transaction.atomic():
+        locked = MetricProjectRefresh._locked(lease.project_id, **lease.check())
+        MetricProjectRefresh.objects.filter(pk=locked.pk).update(
+            next_due_at=lease.clock()
         )
-        # Mark a conservative due hint BEFORE writing. A crash after publication
-        # but before the next-due read must not hide newly opened queue rows.
-        with transaction.atomic():
-            locked = MetricProjectRefresh._locked(lease.project_id, **lease.check())
-            MetricProjectRefresh.objects.filter(pk=locked.pk).update(
-                next_due_at=lease.clock()
-            )
-        analytics = NativeMetricAnalytics(client, lease=lease)
-        from tracer.services.derived_metrics import size_cap
-
-        if purpose == "expiry" or state.paused_reason:
-            # Paused as too large: privacy work only, never new calculation.
-            run_expiry_pass(writer)
-            if MetricProjectRefresh.for_project(lease.project_id).head_manifest_id:
-                writer.collect_garbage()
-            return
-        if state.head_manifest_id is not None and run_due_expiry(
-            writer, state.head_manifest
-        ):
-            # Physical expiry is due (about once an expiry interval): this pass
-            # rewrites the head and does nothing else, so a capture budget and
-            # a head-sized rewrite never share one pass's deadline.
+    if purpose == "expiry" or state.paused_reason:
+        # Paused as too large: privacy work only, never new calculation.
+        run_expiry_pass(writer)
+        if MetricProjectRefresh.for_project(lease.project_id).head_manifest_id:
             writer.collect_garbage()
-            return
-        # A pre-upgrade range checkpoint may have lost its private receipts
-        # before durable counts existed. Refuse fresh growth on unknown size;
-        # explicit maintenance can rebuild the count from verified native rows.
-        # Privacy work above remains independent of this capacity guard.
-        if state.head_manifest_id is not None and size_cap.pause_if_too_large(
-            lease.project_id, size_cap.head_rows(state.head_manifest), now=lease.clock()
-        ):
-            return
-        if state.head_manifest_id is None and size_cap.pause_at_enrollment(
-            lease, analytics, retention_days=policy(scope.organization)
-        ):
-            return
-        # Every version decides history vs "start with no history" before it
-        # can enter backfill; forward-only versions activate here, so a large
-        # project never starts a history sweep for them.
-        backfill.enter_backfill(
-            lease, analytics, retention_days=lambda: policy(scope.organization)
-        )
-        runner = backfill.BackfillRunner(
-            writer, analytics, scope, exhaustive_initial=True
-        )
-        if backfill.pending_versions(lease.project_id).exists() and (
-            purpose == "backfill"
-            or not DerivedMetricVersion.objects.filter(
-                metric__project_id=lease.project_id,
-                metric__deleted=False,
-                id=F("metric__active_version_id"),
-                pins_revoked_at__isnull=True,
-            ).exists()
-        ):
-            # Initial history has no serving version to keep fresh. Give every
-            # lane durable history progress instead of an uncheckpointed initial
-            # incremental sweep. Each chunk still includes incremental discovery.
-            runner.run_pass(max_chunks=backfill.MAX_CHUNKS_PER_PASS)
-        elif purpose == "repair" and state.pending_repair:
-            runner.run_repair_pages()
-        else:
-            run_incremental(writer, analytics, scope, state)
+        return
+    if state.head_manifest_id is not None and run_due_expiry(
+        writer, state.head_manifest
+    ):
+        # Physical expiry is due (about once an expiry interval): this pass
+        # rewrites the head and does nothing else, so a capture budget and a
+        # head-sized rewrite never share one pass's deadline.
         writer.collect_garbage()
-        size_cap.pause_if_too_large(
-            lease.project_id,
-            size_cap.head_rows(
-                MetricProjectRefresh.for_project(lease.project_id).head_manifest
-            ),
-            now=lease.clock(),
-        )
-    finally:
-        client.disconnect()
+        return
+    # Privacy work above stays independent of this capacity guard.
+    if state.head_manifest_id is not None and size_cap.pause_if_too_large(
+        lease.project_id, size_cap.head_rows(state.head_manifest), now=lease.clock()
+    ):
+        return
+    if state.head_manifest_id is None and size_cap.pause_at_enrollment(
+        lease, store, retention_days=policy(scope.organization)
+    ):
+        return
+    # Every version decides history vs "start with no history" before it can
+    # enter backfill; forward-only versions activate here, so a large project
+    # never starts a history sweep for them.
+    backfill.enter_backfill(
+        lease, store, retention_days=lambda: policy(scope.organization)
+    )
+    runner = backfill.BackfillRunner(writer, store, scope, exhaustive_initial=True)
+    if backfill.pending_versions(lease.project_id).exists() and (
+        purpose == "backfill"
+        or not DerivedMetricVersion.objects.filter(
+            metric__project_id=lease.project_id,
+            metric__deleted=False,
+            id=F("metric__active_version_id"),
+            pins_revoked_at__isnull=True,
+        ).exists()
+    ):
+        # Initial history has no serving version to keep fresh. Give every lane
+        # durable history progress instead of an uncheckpointed initial
+        # incremental sweep. Each chunk still includes incremental discovery.
+        runner.run_pass(max_chunks=backfill.MAX_CHUNKS_PER_PASS)
+    elif purpose == "repair" and state.pending_repair:
+        runner.run_repair_pages()
+    else:
+        run_incremental(writer, store, scope, state)
+    writer.collect_garbage()
+    size_cap.pause_if_too_large(
+        lease.project_id,
+        size_cap.head_rows(
+            MetricProjectRefresh.for_project(lease.project_id).head_manifest
+        ),
+        now=lease.clock(),
+    )
 
 
 def run_due_expiry(writer, head) -> bool:
@@ -1027,28 +943,54 @@ def run_expiry_pass(writer) -> None:
     )
 
 
-def run_incremental(writer, analytics, scope, state) -> None:
-    from tracer.services.derived_metrics import backfill, changes
-    from tracer.services.derived_metrics.publication import committed_rows_select
+def _queued_units(store, manifest, scope, *, limit, due_by=None):
+    """Committed open units as ``(due_at, level, unit_id)`` rows, oldest due first."""
+    from tracer.services.derived_metrics.bounded_reads import committed_pages
     from tracer.services.derived_metrics.storage import UNIT_STATE
+
+    def order(row):
+        return row["due_at"], row["level"], row["unit_id"]
+
+    first: list[dict] = []
+    for page in committed_pages(
+        store,
+        UNIT_STATE,
+        manifest,
+        org_id=scope.organization,
+        project_id=scope.project,
+        columns=("due_at", "level", "unit_id"),
+        where="row_deleted = 0"
+        + ("" if due_by is None else " AND due_at <= %(due_by)s"),
+        params={} if due_by is None else {"due_by": due_by},
+    ):
+        first = heapq.nsmallest(limit, [*first, *page], key=order)
+    return first
+
+
+def run_incremental(writer, store, scope, state) -> None:
+    from tracer.services.derived_metrics import backfill, changes
 
     now = writer.lease.clock()
     definitions = backfill.working_definitions(scope.project)
-    try:
-        batch = backfill.incremental_changes(
-            analytics, writer, state.head_manifest, definitions, now=now
-        )
-    except changes.arrivals.ContinuousCandidateOverflow:
+
+    def sweep_overflow():
         # The same unconsumed interval overflows again on incremental turns.
         # Do not invalidate a sweep already covering it: only a complete repair
         # may consume that sweep's start ceiling. A forward-only project sweeps
         # only the burst (queue_overflow_sweep), never its whole enrollment.
         backfill.queue_overflow_sweep(
-            analytics, writer, state.head_manifest, definitions, now=now
+            store, writer, state.head_manifest, definitions, now=now
         )
-        backfill.BackfillRunner(writer, analytics, scope).run_repair_pages(
+        backfill.BackfillRunner(writer, store, scope).run_repair_pages(
             skip_incremental=True
         )
+
+    try:
+        batch = backfill.incremental_changes(
+            store, writer, state.head_manifest, definitions, now=now
+        )
+    except changes.MetricChangeOverflow:
+        sweep_overflow()
         return
     # A window more than one pass can capture is paged through the durable
     # burst sweep instead (bug 6: one BIG pass planned 107 captures, ran past
@@ -1056,33 +998,26 @@ def run_incremental(writer, analytics, scope, state) -> None:
     allowance = backfill.pass_unit_allowance(definitions, state)
     discovered = sum(1 for unit in batch.units if unit.level == "conversation")
     if allowance is not None and discovered > allowance:
-        backfill.queue_overflow_sweep(
-            analytics, writer, state.head_manifest, definitions, now=now
-        )
-        backfill.BackfillRunner(writer, analytics, scope).run_repair_pages(
-            skip_incremental=True
-        )
+        sweep_overflow()
         return
     # Read the committed queue, not physical stale nominations. The existing
     # writer recomputes source arrival and uses the committed arrival as a floor.
     # No lower time bound: a long scheduler outage never drops overdue units.
-    sql, params = committed_rows_select(
-        UNIT_STATE,
-        state.head_manifest,
-        org_id=scope.organization,
-        project_id=scope.project,
-    )
-    due = writer.store.execute(
-        f"SELECT level, unit_id FROM ({sql}) WHERE is_deleted = 0 AND due_at <= %(due_now)s ORDER BY due_at, level, unit_id LIMIT 1000",
-        {**params, "due_now": now},
-    )
+    due = _queued_units(store, state.head_manifest, scope, limit=1000, due_by=now)
     if allowance is not None:
         # Oldest due first, inside what is left of the pass's capture budget;
         # the rest stay due for the next pass.
         due = due[: max(0, allowance - discovered)]
     batch = replace(
         batch,
-        units=tuple(sorted(set(batch.units) | {changes.UnitKey(*row) for row in due})),
+        units=tuple(
+            sorted(
+                {
+                    *batch.units,
+                    *(changes.UnitKey(row["level"], row["unit_id"]) for row in due),
+                }
+            )
+        ),
         cursor_updates={**batch.cursor_updates, "incremental_last_success_at": now},
     )
     head = writer.refresh(
@@ -1094,13 +1029,10 @@ def run_incremental(writer, analytics, scope, state) -> None:
         as_of=now,
         settle_minutes=state.settle_minutes,
     )
-    sql, params = committed_rows_select(
-        UNIT_STATE, head, org_id=scope.organization, project_id=scope.project
-    )
-    remaining = writer.store.execute(
-        f"SELECT minOrNull(due_at) FROM ({sql}) WHERE is_deleted = 0", params
-    )[0][0]
+    remaining = _queued_units(store, head, scope, limit=1)
     # If this query fails, the old due hint stays and the retry is durable.
     with transaction.atomic():
         locked = MetricProjectRefresh._locked(scope.project, **writer.lease.check())
-        MetricProjectRefresh.objects.filter(pk=locked.pk).update(next_due_at=remaining)
+        MetricProjectRefresh.objects.filter(pk=locked.pk).update(
+            next_due_at=remaining[0]["due_at"] if remaining else None
+        )

@@ -152049,6 +152049,17 @@
                         "required": true,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "dialect",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "sql",
+                            "atql"
+                        ],
+                        "default": "sql"
                     }
                 ],
                 "responses": {
@@ -392654,6 +392665,14 @@
                     "default": 24,
                     "maximum": 744,
                     "minimum": 1
+                },
+                "dialect": {
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
                 }
             }
         },
@@ -396343,7 +396362,21 @@
                 "retrieval_note": {
                     "title": "Retrieval note",
                     "type": "string"
-                }
+                },
+                "dialect": {
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ]
+                },
+                "text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "detail": {}
             }
         },
         "SQLExecution": {
@@ -396417,6 +396450,14 @@
                 "expired": {
                     "title": "Expired",
                     "type": "boolean"
+                },
+                "dialect": {
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
                 }
             }
         },
@@ -396601,6 +396642,14 @@
                     "title": "End",
                     "type": "string",
                     "format": "date-time"
+                },
+                "dialect": {
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
                 }
             }
         },
@@ -396752,6 +396801,14 @@
                     "title": "Reuse",
                     "type": "boolean",
                     "default": true
+                },
+                "dialect": {
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
                 }
             }
         },

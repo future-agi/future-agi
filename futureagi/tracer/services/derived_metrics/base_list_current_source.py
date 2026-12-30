@@ -4,7 +4,7 @@ Lock order: owned PG transaction -> existing project lifecycle advisory lock ->
 source scope -> intent -> delivery. No refresh/lease/attempt locks are acquired.
 All mutating calls own a durable outer transaction: nested calls (including
 source transactions/Collector/lease callers) are deliberately UNAVAILABLE until
-those owners integrate a reviewed order. Direct CH dispatch is allowed only
+those owners integrate a reviewed order. Direct store dispatch is allowed only
 AFTER begin AND claim_dispatch have returned/committed. Never wrap them and the
 network call in an outer atomic block. All reads/writes explicitly use primary
 'default'; a non-Postgres or non-READ-COMMITTED connection is unavailable.

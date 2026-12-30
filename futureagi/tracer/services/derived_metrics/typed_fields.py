@@ -1,7 +1,8 @@
-"""Typed source/reducer SQL, separate from the numeric custom-formula language.
+"""Typed sources and reducers, separate from the numeric custom-formula language.
 
-B05 validates the wire spec into these descriptors. Values never become SQL
-identifiers or literals: source keys and comparison constants are parameters.
+B05 validates the wire spec into these descriptors. Values are typed Python
+values (``float``, ``bool`` or ``str``) and ``None`` is a missing one, with SQL's
+three-valued rules: a missing value never compares equal to false or zero.
 Legacy descriptors (without value_type) retain their numeric extraction and
 updated_at ordering. Sentence descriptors explicitly declare value_type.
 """
@@ -9,7 +10,10 @@ updated_at ordering. Sentence descriptors explicitly declare value_type.
 from __future__ import annotations
 
 import math
+import operator
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from tracer.services.derived_metrics.formula import ALIAS, FormulaError
 
@@ -19,7 +23,15 @@ REDUCERS = {
     "boolean": frozenset({"first", "latest", "any", "all", "count"}),
     "text": frozenset({"first", "latest", "count"}),
 }
-COMPARISONS = {"eq": "=", "ne": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
+COMPARISONS: dict[str, Callable[[Any, Any], bool]] = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "lt": operator.lt,
+    "lte": operator.le,
+    "gt": operator.gt,
+    "gte": operator.ge,
+}
+Value = float | bool | str | None
 VALUE_COLUMNS = {
     "boolean": "value_bool",
     "number": "value_number",
@@ -76,153 +88,187 @@ def validate_descriptor(item: dict) -> None:
         raise FormulaError("Unsupported field source.")
 
 
-def order_sql(item: dict, *, source: str) -> str:
-    validate_descriptor(item)
-    sentence = (
+def _sentence(item: dict) -> bool:
+    return (
         item.get("ordering", "sentence" if "value_type" in item else "legacy")
         == "sentence"
     )
-    if source == "span":
-        return (
-            "tuple(m.start_time, m.raw_trace_id, m.raw_span_id)"
-            if sentence
-            else "tuple(m.updated_at, m.span_id)"
-        )
-    if source == "eval":
-        return "tuple(created_at, toString(id))"
-    raise FormulaError("Unsupported ordering source.")
 
 
-def comparison_sql(
-    left: str,
-    kind: str,
-    condition: dict,
-    params: dict,
-    *,
-    prefix: str,
-    right: str | None = None,
-    right_type: str | None = None,
-) -> str:
-    """A nullable UInt8 predicate; missing never compares equal to false/zero."""
-    operator = condition.get("operator", "eq")
-    if operator not in COMPARISONS or (
-        kind != "number" and operator not in {"eq", "ne"}
-    ):
+def span_order(item: dict, span: Any) -> tuple:
+    """Where a span stands for ``first``/``latest``; ids make it total."""
+    if _sentence(item):
+        return (span.start_ns, span.trace_id, span.span_id)
+    return (span.version_ns, span.identity)
+
+
+def comparison(
+    kind: str, condition: dict, *, right_type: str | None = None
+) -> Callable[[Value, Value], bool | None]:
+    """``compare(left, right)`` of a validated condition.
+
+    ``right`` is the other input's value when ``right_type`` is given; otherwise
+    it is ignored for the condition's own constant.
+    """
+    name = condition.get("operator", "eq")
+    if name not in COMPARISONS or (kind != "number" and name not in {"eq", "ne"}):
         raise FormulaError("Unsupported typed comparison.")
-    if right is not None:
+    apply = COMPARISONS[name]
+    if right_type is not None:
         if right_type != kind:
             raise FormulaError("Comparison inputs must have the same type.")
-    else:
-        value = condition.get("value")
-        valid = (
-            (kind == "text" and isinstance(value, str) and len(value) <= 2048)
-            or (kind == "boolean" and type(value) is bool)
-            or (
-                kind == "number"
-                and type(value) in (int, float)
-                # type(value) in (int, float) excludes None; mypy cannot see it.
-                and abs(value) <= 1e15  # type: ignore[arg-type]
-                and math.isfinite(value)  # type: ignore[arg-type]
-            )
+        return lambda left, right: (
+            None if left is None or right is None else apply(left, right)
         )
-        if not valid:
-            raise FormulaError("Comparison constant does not match its source type.")
-        params[prefix] = value
-        right = f"%({prefix})s"
-    return f"({left} {COMPARISONS[operator]} {right})"
-
-
-def reduce_sql(
-    value: str, item: dict, params: dict, *, order: str, where: str = "1"
-) -> str:
-    """Reduce independently, preserving selected NULLs and three-valued booleans."""
-    validate_descriptor(item)
-    reducer = item["reducer"]
-    if item.get("condition_stage") == "observation":
-        value = comparison_sql(
-            value,
-            input_type(item),
-            item["condition"],
-            params,
-            prefix=f"observation_{item['alias']}",
+    constant = condition.get("value")
+    valid = (
+        (kind == "text" and isinstance(constant, str) and len(constant) <= 2048)
+        or (kind == "boolean" and type(constant) is bool)
+        or (
+            kind == "number"
+            and type(constant) in (int, float)
+            # type(constant) in (int, float) excludes None; mypy cannot see it.
+            and abs(constant) <= 1e15  # type: ignore[arg-type]
+            and math.isfinite(constant)  # type: ignore[arg-type]
         )
-    present = f"({where}) AND isNotNull({value})"
-    if reducer in {"first", "latest"}:
-        function = "argMinIf" if reducer == "first" else "argMaxIf"
-        # A tuple prevents ClickHouse from skipping a selected NULL observation.
-        return f"if(countIf({where}) > 0, tupleElement({function}(tuple({value}), {order}, {where}), 1), NULL)"
-    if reducer == "count":
-        return f"if(countIf({present}) > 0, toFloat64(countIf({present})), NULL)"
-    if reducer in {"any", "all"}:
-        decisive = 1 if reducer == "any" else 0
-        return (
-            f"multiIf(countIf(({where}) AND {value} = {decisive}) > 0, toNullable(toUInt8({decisive})), "
-            f"countIf({where}) = 0 OR countIf(({where}) AND isNull({value})) > 0, NULL, "
-            f"toNullable(toUInt8({1 - decisive})))"
-        )
-    function = {
-        "min": "minOrNullIf",
-        "max": "maxOrNullIf",
-        "mean": "avgOrNullIf",
-        "sum": "sumOrNullIf",
-    }[reducer]
-    return f"{function}({value}, {where})"
+    )
+    if not valid:
+        raise FormulaError("Comparison constant does not match its source type.")
+    return lambda left, right=None: None if left is None else apply(left, constant)
 
 
-def span_observation_sql(item: dict, value: str) -> str:
-    """Which member spans are observations of a span source.
+def reduce_values(item: dict, observations: Iterable[tuple[tuple, Value]]) -> Value:
+    """Reduce one input's ``(order, value)`` observations of one unit.
 
-    A span map has the key or it does not, so a sentence (typed) span source
-    observes only spans that carry a value: first/latest pick the first/latest
-    PRESENT value, count counts present values, and a conversation with no
-    present value reduces to No value. Unknowns for any/all therefore come only
-    from evaluation rows whose typed output is NULL. Legacy custom descriptors
-    keep their selected-NULL behaviour (latest span by updated_at, even if NULL).
+    ``first`` and ``latest`` keep a selected missing value. ``any``/``all`` are
+    three-valued: a missing value leaves them unknown unless another one decides.
     """
     validate_descriptor(item)
-    return f"isNotNull({value})" if "value_type" in item else "1"
+    reducer = item["reducer"]
+    rows = list(observations)
+    if item.get("condition_stage") == "observation":
+        test = comparison(input_type(item), item["condition"])
+        rows = [(order, test(value, None)) for order, value in rows]
+    if not rows:
+        return None
+    if reducer in {"first", "latest"}:
+        pick = min if reducer == "first" else max
+        return pick(rows, key=lambda row: row[0])[1]
+    present = [value for _, value in rows if value is not None]
+    if reducer == "count":
+        return float(len(present)) if present else None
+    if reducer in {"any", "all"}:
+        decisive = reducer == "any"
+        if any(bool(value) is decisive for value in present):
+            return decisive
+        return None if len(present) < len(rows) else not decisive
+    if not present:
+        return None
+    numbers = [float(value) for value in present]
+    if reducer == "min":
+        return min(numbers)
+    if reducer == "max":
+        return max(numbers)
+    total = _total(numbers)
+    return total / len(numbers) if reducer == "mean" else total
 
 
-def span_value_sql(item: dict, params: dict, measures: dict[str, str]) -> str:
+def _total(numbers: list[float]) -> float:
+    try:
+        return math.fsum(numbers)
+    except (OverflowError, ValueError):
+        return float(sum(numbers))
+
+
+def observes(item: dict, value: Value) -> bool:
+    """Whether a member span is an observation of a span source.
+
+    A span carries the attribute or it does not, so a sentence (typed) span
+    source observes only spans that carry a value: first/latest pick the
+    first/latest PRESENT value, count counts present values, and a conversation
+    with no present value reduces to No value. Unknowns for any/all therefore
+    come only from evaluation rows whose typed output is missing. Legacy custom
+    descriptors keep their selected-missing behaviour (latest span, even if it
+    has no value).
+    """
+    return value is not None or "value_type" not in item
+
+
+ATTRIBUTE_FIELDS = {
+    "attribute_number": "number",
+    "attribute_bool": "boolean",
+    "attribute_text": "text",
+}
+
+
+def span_attribute_key(item: dict) -> str | None:
+    """The attribute a span input reads, or ``None`` for a built-in measure."""
+    return item["attribute_key"] if item["field"] in ATTRIBUTE_FIELDS else None
+
+
+def attribute_value(kind: str, value: Any) -> Value:
+    """An attribute as ``kind``; one stored with another type is absent."""
+    if kind == "boolean":
+        return value if isinstance(value, bool) else None
+    if kind == "text":
+        return value if isinstance(value, str) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def span_value(
+    item: dict, measures: Mapping[str, Callable[[Any], float | None]]
+) -> Callable[[Any], Value]:
+    """Reader of one span input, checked once for a whole relation."""
     validate_descriptor(item)
     field, kind = item["field"], input_type(item)
     if field in measures:
         if kind != "number":
             raise FormulaError("Built-in measures are numeric.")
         return measures[field]
-    fields = {
-        "attribute_number": ("attrs_number", "number"),
-        "attribute_bool": ("attrs_bool", "boolean"),
-        "attribute_text": ("attrs_string", "text"),
-    }
-    if field not in fields:
+    if field not in ATTRIBUTE_FIELDS:
         raise FormulaError("Unsupported span field.")
-    mapping, actual = fields[field]
+    actual = ATTRIBUTE_FIELDS[field]
     legacy_bool = "value_type" not in item and actual == "boolean"
     if actual != kind and not legacy_bool:
         raise FormulaError("Attribute type does not match source type.")
-    key = f"attr_{item['alias']}"
-    params[key] = item["attribute_key"]
-    value = f"s.{mapping}[%({key})s]"
-    if kind == "number":
-        value = f"toFloat64({value})"
-    return f"if(mapContains(s.{mapping}, %({key})s), {value}, NULL)"
+    key = item["attribute_key"]
+
+    def read(span):
+        value = attribute_value(actual, span.attributes.get(key))
+        return float(value) if legacy_bool and value is not None else value
+
+    return read
 
 
-def eval_value_sql(item: dict) -> str:
+def eval_value(item: dict, row: Any) -> Value:
+    """The typed output of one evaluation; a legacy input reads its score."""
     validate_descriptor(item)
     if "value_type" not in item:
-        return "score"
-    return {"number": "output_float", "boolean": "output_bool", "text": "output_str"}[
-        input_type(item)
-    ]
+        return row.score
+    return {
+        "number": row.output_float,
+        "boolean": row.output_bool,
+        "text": row.output_str,
+    }[input_type(item)]
 
 
 @dataclass(frozen=True)
 class TypedConditions:
-    sql: str
-    complete_sql: str
-    parameters: dict
+    """AND of the conditions as 1.0/0.0, or ``None`` when an input is missing."""
+
+    required: tuple[str, ...]
+    tests: tuple[Callable[[Mapping[str, Value]], bool | None], ...]
+
+    def evaluate(self, values: Mapping[str, Value]) -> float | None:
+        for name in self.required:
+            value = values.get(name)
+            if value is None or (
+                isinstance(value, float) and not math.isfinite(value)
+            ):
+                return None
+        return float(all(test(values) for test in self.tests))
 
 
 def compile_conditions(conditions: list[dict], inputs: list[dict]) -> TypedConditions:
@@ -234,10 +280,8 @@ def compile_conditions(conditions: list[dict], inputs: list[dict]) -> TypedCondi
     if not conditions or len(conditions) > 16:
         raise FormulaError("Use 1–16 field conditions.")
     kinds = {item["alias"]: reduced_type(item) for item in inputs}
-    params: dict = {}
-    predicates: list[str] = []
-    required: set = set()
-    for index, condition in enumerate(conditions):
+    tests, required = [], set()
+    for condition in conditions:
         if condition.get("condition_stage", "after_reduction") != "after_reduction":
             raise FormulaError(
                 "Observation predicates belong to one source descriptor."
@@ -248,22 +292,14 @@ def compile_conditions(conditions: list[dict], inputs: list[dict]) -> TypedCondi
         required.add(alias)
         if right_alias:
             required.add(right_alias)
-        predicates.append(
-            comparison_sql(
-                f"v_{alias}",
-                kinds[alias],
-                condition,
-                params,
-                prefix=f"field_condition_{index}",
-                right=f"v_{right_alias}" if right_alias else None,
-                right_type=kinds.get(right_alias),
-            )
+        compare = comparison(
+            kinds[alias],
+            condition,
+            right_type=kinds[right_alias] if right_alias else None,
         )
-    complete = " AND ".join(
-        f"isNotNull(v_{name})"
-        + (f" AND isFinite(v_{name})" if kinds[name] == "number" else "")
-        for name in sorted(required)
-    )
-    return TypedConditions(
-        f"if({complete}, toFloat64({' AND '.join(predicates)}), NULL)", complete, params
-    )
+
+        def test(values, alias=alias, right=right_alias, compare=compare):
+            return compare(values[alias], values[right] if right else None)
+
+        tests.append(test)
+    return TypedConditions(tuple(sorted(required)), tuple(tests))

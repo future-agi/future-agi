@@ -14,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -23,7 +24,7 @@ import (
 )
 
 // Walk the real scanner -> pdata decoder -> converter -> chunk writer. The
-// capture is ClickHouse's HTTP boundary, not a second model of row encoding.
+// capture is TrajectDB's HTTP boundary, not a second model of row encoding.
 func assertCorrectnessWirePrice(t *testing.T, body []byte, isJSON bool) otlpShape {
 	t.Helper()
 	shape, err := scanBody(body, isJSON)
@@ -39,17 +40,17 @@ func assertCorrectnessWirePrice(t *testing.T, body []byte, isJSON bool) otlpShap
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, ids, err := chexp.ConvertWithIdentities(context.Background(), req.Traces(), nil)
+	rows, ids, err := trajectdbexporter.ConvertWithIdentities(context.Background(), req.Traces(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, writer := newCHBodies(t)
+	ch, writer := newDBBodies(t)
 	s := New(Config{}, writer, nil, nil, nil)
 	s.enqueue(rows, ids)
 	s.drainNow(context.Background())
 	total, largest := ch.lines("spans")
 	var curated int64
-	for _, table := range []string{"traces", "end_users", "trace_sessions"} {
+	for _, table := range []string{"curated_traces", "curated_end_users", "curated_trace_sessions"} {
 		n, _ := ch.lines(table)
 		curated += n
 	}
@@ -76,6 +77,48 @@ func TestCorrectnessPromotedStringWirePrice(t *testing.T) {
 				assertCorrectnessWirePrice(t, calBody(t, td, isJSON), isJSON)
 			})
 		}
+	}
+}
+
+// Columns filled from an attribute that is stored too are priced as well:
+// environment, release and tags. Tags are also in the trace's curated row.
+func TestCorrectnessCopiedColumnsWirePrice(t *testing.T) {
+	for name, tags := range map[string]string{
+		"numbers":  "[" + strings.Repeat("1e20,", 4096) + "1]",
+		"text":     `["` + strings.Repeat(`<&>\\ \" `, 2048) + `"]`,
+		"one word": strings.Repeat("\x01<\"", 2048),
+		"objects":  "[" + strings.Repeat(`{"<":"\\"},`, 2048) + "1]",
+	} {
+		for _, isJSON := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/json=%t", name, isJSON), func(t *testing.T) {
+				td := calTraces(1, 1, 2, func(rs ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+					for _, key := range trajectdbexporter.NamedKeys() {
+						rs.Resource().Attributes().PutStr(key, strings.Repeat("\x01\"<", 1024))
+						sp.Attributes().PutStr(key, strings.Repeat("\x02\\>", 4096))
+					}
+					sp.Attributes().PutStr("tag.tags", tags)
+				})
+				assertCorrectnessWirePrice(t, calBody(t, td, isJSON), isJSON)
+			})
+		}
+	}
+}
+
+// A renamed attribute name is longer than the one sent, in every spelling.
+func TestCorrectnessRenamedKeysWirePrice(t *testing.T) {
+	for _, isJSON := range []bool{false, true} {
+		t.Run(fmt.Sprintf("json=%t", isJSON), func(t *testing.T) {
+			td := calTraces(1, 1, 2, func(rs ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				for _, name := range trajectdbexporter.ReservedNames() {
+					for i := range name {
+						key := name[:i] + strings.ToUpper(name[i:])
+						rs.Resource().Attributes().PutInt(key, 1)
+						sp.Attributes().PutInt(key, 1)
+					}
+				}
+			})
+			assertCorrectnessWirePrice(t, calBody(t, td, isJSON), isJSON)
+		})
 	}
 }
 
@@ -174,7 +217,7 @@ func TestCorrectnessPartialChunkHandoff(t *testing.T) {
 			t.Run(fmt.Sprintf("concurrent=%d/ambiguous=%t", concurrent, ambiguous), func(t *testing.T) {
 				var mu sync.Mutex
 				sent := map[string]int{}
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					b, _ := io.ReadAll(r.Body)
 					if insertTable(r) != "spans" {
 						w.WriteHeader(200)
@@ -192,8 +235,7 @@ func TestCorrectnessPartialChunkHandoff(t *testing.T) {
 					mu.Unlock()
 					if id == "bad" {
 						if ambiguous {
-							w.Header().Set("X-ClickHouse-Exception-Code", "241")
-							w.WriteHeader(200)
+							_, _ = io.WriteString(w, "OK 0\n")
 						} else {
 							w.WriteHeader(400)
 						}

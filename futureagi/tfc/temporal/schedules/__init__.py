@@ -54,7 +54,6 @@ from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
 from tfc.temporal.schedules.omega_host_events import OMEGA_HOST_EVENT_SCHEDULES
 from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
-from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
 from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
@@ -93,8 +92,6 @@ ALL_SCHEDULES = [
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
     *ENTERPRISE_HEARTBEAT_SCHEDULES,
-    # Empty unless FI_CDC_MODE=outbox (the standalone install).
-    *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
     # Empty unless FI_ATTACHMENTS_ENABLED=true.

@@ -894,7 +894,30 @@ METRICS_FEATURE_SETTING_SPECS = _specs(
     )
 )
 
+# TRAJECTDB_TIMEOUT_SECONDS is the wall of a statement whose caller names none;
+# the server's own --max-query-ms (30 s by default) still applies.
+# TRAJECTDB_MAX_BATCH_BYTES is one write request. The server caps a replicated
+# write at 8 MiB after base64, hence the maximum.
+TRAJECTDB_SETTING_SPECS = {
+    **_specs(
+        (
+            ("TIMEOUT_SECONDS", 30.0, 0.1, 600.0),
+            ("CONNECT_TIMEOUT_SECONDS", 5.0, 0.1, 60.0),
+        ),
+        value_type=float,
+        prefix="TRAJECTDB_",
+    ),
+    **_specs(
+        (
+            ("POOL_SIZE", 16, 1, 256),
+            ("MAX_BATCH_BYTES", 3_670_016, 64 * 1024, 6_000_000),
+        ),
+        prefix="TRAJECTDB_",
+    ),
+}
+
 RUNTIME_NUMERIC_SETTING_SPECS = {
+    **TRAJECTDB_SETTING_SPECS,
     **METRICS_FEATURE_SETTING_SPECS,
     **PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
     **DATASET_READ_SETTING_SPECS,
@@ -906,6 +929,7 @@ if len(RUNTIME_NUMERIC_SETTING_SPECS) != sum(
     map(
         len,
         (
+            TRAJECTDB_SETTING_SPECS,
             METRICS_FEATURE_SETTING_SPECS,
             PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
             DATASET_READ_SETTING_SPECS,

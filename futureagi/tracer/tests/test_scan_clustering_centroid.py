@@ -5,18 +5,19 @@ Three defects, all in how ``cluster_centroids`` is written and read:
 1. ``assign_to_cluster`` INSERTs a new row per member instead of updating, and
    ``find_nearest_centroid`` read the table without collapsing versions, so the
    distance sort ran over stale centroids as well as current ones.
-2. ``last_updated`` is second-granularity, so two updates to one cluster inside
-   the same second could not be ordered.
+2. ``last_updated`` cannot order two updates to one cluster inside the same
+   instant.
 3. Centroids outlive their TraceErrorGroup. Matching an orphan made
    ``assign_to_cluster`` raise DoesNotExist straight into the blanket handler in
    ``cluster_issues``, dropping the issue permanently.
 
-The SQL tests assert on the emitted query rather than standing up ClickHouse:
-what is being pinned is that versions are collapsed *before* the distance sort,
-which is a property of the statement.
+TrajectDB collapses versions itself, by ``_version``; that is tested on a real
+server in ``test_clustering_grouping_live.py``. These tests pin what the
+statement must not do to stay correct there.
 """
 
 import re
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from tracer.models.trace_error_analysis import TraceErrorGroup
@@ -28,62 +29,51 @@ def _norm(sql):
     return re.sub(r"\s+", " ", sql).strip()
 
 
-def _vector_db(rows):
-    db = MagicMock()
-    db.execute_read.return_value = rows
-    return db
+@contextmanager
+def _centroid_store(rows):
+    client = MagicMock()
+    client.query.return_value.rows = rows
+    with (
+        patch(
+            "tracer.queries.scan_clustering.get_trajectdb_client", return_value=client
+        ),
+        patch("tracer.queries.scan_clustering.ensure_centroid_table"),
+    ):
+        yield client
 
 
-class TestFindNearestCentroidCollapsesVersions:
-    def test_dedupes_to_one_row_per_cluster_before_distance_sort(self):
-        """The distance sort must run over current centroids only.
-
-        Without the inner LIMIT 1 BY, every historical version of a centroid is
-        a separate candidate row and the nearest *stale* version can win.
-        """
-        db = _vector_db([])
-        with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db),
-            patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-        ):
+class TestFindNearestCentroidReadsCurrentCentroids:
+    def test_leaves_the_version_choice_to_the_table(self):
+        """A recency order or GROUP BY of its own could pick another version
+        than the table does."""
+        with _centroid_store([]) as client:
             find_nearest_centroid([0.1, 0.2], "proj-1", "Language-only")
 
-        sql = _norm(db.execute_read.call_args.args[0])
-        assert "LIMIT 1 BY cluster_id" in sql
-        # The dedupe has to happen in a subquery, i.e. before the outer sort.
-        inner = sql.split("LIMIT 1 BY cluster_id")[0]
-        assert "ORDER BY distance" not in inner, (
-            "distance sort must come after version collapse, not before"
-        )
+        sql = _norm(client.query.call_args.args[0])
+        assert "last_updated" not in sql
+        assert "GROUP BY" not in sql
 
-    def test_orders_by_recency_then_member_count(self):
-        """member_count breaks ties last_updated cannot.
-
-        last_updated is DateTime (second granularity); two updates to one
-        cluster in the same second are otherwise unordered, and member_count is
-        strictly increasing per cluster.
-        """
-        db = _vector_db([])
-        with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db),
-            patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-        ):
+    def test_ignores_deleted_centroids_and_missing_distances(self):
+        """A deleted centroid has no vector, and a vector without a distance
+        must sort behind the ones that have one."""
+        with _centroid_store([]) as client:
             find_nearest_centroid([0.1, 0.2], "proj-1", "Language-only")
 
-        sql = _norm(db.execute_read.call_args.args[0])
-        assert "ORDER BY last_updated DESC, member_count DESC" in sql
+        sql = _norm(client.query.call_args.args[0])
+        assert "is_deleted = 0 AND centroid IS NOT NULL" in sql
+        assert "ORDER BY distance ASC NULLS LAST, cluster_id ASC LIMIT 1" in sql
 
     def test_still_applies_the_threshold(self):
         """Guard against the rewrite quietly dropping the distance cutoff."""
-        db = _vector_db([("S-AAA", 0.9)])
-        with (
-            patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db),
-            patch("tracer.queries.scan_clustering.ensure_centroid_table"),
-        ):
+        with _centroid_store([("S-AAA", 0.9)]) as client:
             assert find_nearest_centroid([0.1], "proj-1", "cat") is None
 
-            db.execute_read.return_value = [("S-AAA", 0.01)]
+            client.query.return_value.rows = [("S-AAA", 0.01)]
             assert find_nearest_centroid([0.1], "proj-1", "cat") == ("S-AAA", 0.01)
+
+    def test_no_comparable_centroid_is_no_match(self):
+        with _centroid_store([("S-ZERO", None)]):
+            assert find_nearest_centroid([0.1], "proj-1", "cat") is None
 
 
 def _issue():

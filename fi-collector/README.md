@@ -1,16 +1,16 @@
 # fi-collector
 
-A custom Go OTLP receiver and ClickHouse 25.3 writer for Future AGI's v2 spans
+A custom Go OTLP receiver and TrajectDB 25.3 writer for Future AGI's v2 spans
 schema. It uses OTel `pdata` and gRPC libraries, **not** the OpenTelemetry Collector
 service/processor/exporter framework or OCB. The writer uses **HTTP JSONEachRow**,
-not the native `clickhouse-go` protocol.
+not the native `trajectdb-go` protocol.
 
 ```text
 SDK → OTLP/HTTP JSON or protobuf, or OTLP/gRPC
     → authentication + usage check + byte leases
     → converter (typed Maps + JSON overflow + GenAI hot columns)
     → in-memory pending rows (retain accounted work leases)
-    → bounded concurrent flushers → ClickHouse HTTP JSONEachRow
+    → bounded concurrent flushers → TrajectDB HTTP JSONEachRow
     → optional best-effort curated dimensions and configured sidecars
 ```
 
@@ -23,7 +23,7 @@ acknowledgement as durable storage. A byte budget is not a hard RSS bound.
 
 - `cmd/fi-collector`: custom entrypoint; YAML plus `FI_*` environment configuration.
 - `pkg/server`: HTTP/gRPC receivers, usage checks, byte admission and batching.
-- `exporter/clickhouse25exporter/converter.go`: OTLP-to-v2 row conversion.
+- `exporter/trajectdb25exporter/converter.go`: OTLP-to-v2 row conversion.
 - `pkg/adapter`, `pkg/chwriter`: attribute splitting and HTTP inserts/retries.
 - `pkg/curatedwriter`, `pkg/observedcatalog`, `pkg/traceavailable`: sidecar paths.
 - `config/collector.yaml`: current configuration (no local/prod OCB configs).
@@ -44,9 +44,9 @@ The relative output path works from a clean checkout: `go build` creates `bin/`
 if it does not exist. No absolute output path or prebuilt binary is required.
 
 To run against an existing local Future AGI stack, use `config/collector.yaml`.
-Set `FI_CH_URL` to the ClickHouse **HTTP** endpoint (not the native-protocol
+Set `FI_CH_URL` to the TrajectDB **HTTP** endpoint (not the native-protocol
 port), `FI_CH_DATABASE` to the database containing the v2 spans schema, and
-configure PostgreSQL authentication as described below. The YAML `clickhouse`
+configure PostgreSQL authentication as described below. The YAML `trajectdb`
 and `db` hostnames belong to the container network; replace them with reachable
 endpoints when running the binary outside that network. Do not copy placeholder
 credentials from the YAML into a deployment.
@@ -83,7 +83,7 @@ local development smoke test; it is not a deployment or benchmark configuration.
 cd fi-collector/
 docker compose -f docker-compose.standalone.yml up --build --wait
 # SDKs → localhost:4317 (gRPC) or http://localhost:4318/v1/traces (HTTP)
-# ClickHouse 25.3 at localhost:8123 (HTTP) / 9000 (native)
+# TrajectDB 25.3 at localhost:8123 (HTTP) / 9000 (native)
 curl --fail http://localhost:9464/healthz
 ```
 
@@ -99,7 +99,7 @@ seeded database. Send the public local-test pair `X-Api-Key: standalone-api-key`
 and `X-Secret-Key: standalone-secret-key` (lowercase metadata keys for gRPC).
 The seed uses UUID organization/workspace/user IDs; projects are auto-created
 with UUID IDs by the normal resolver. Do not substitute human-readable IDs:
-ClickHouse's `org_id` and `project_id` columns require UUIDs.
+TrajectDB's `org_id` and `project_id` columns require UUIDs.
 
 Each OTLP `ResourceSpans` must have a nonempty string **resource attribute**
 `project_name` (not merely a span attribute). Alternatively, `X-Project-Name`
@@ -149,7 +149,7 @@ Expect `org_id = 00000000-0000-4000-8000-000000000001` and a nonzero UUID
 `project_id`. If no span appears, inspect the collector logs with
 `docker compose -f docker-compose.standalone.yml logs fi-collector` and the
 dead-letter file `/var/lib/fi-collector/dead_letter.jsonl` in its persistent volume.
-A successful request alone is not proof of a ClickHouse span insert.
+A successful request alone is not proof of a TrajectDB span insert.
 
 The rig omits Redis, so quota enforcement, billing emission and immediate
 key/project cache invalidation are unavailable (auth still uses PostgreSQL and
@@ -434,12 +434,12 @@ SDK ──OTLP/HTTP or gRPC──► fi-collector
                             ├─ scan the body, work lease        (limits; price of decode + rows)
                             ├─ decode, route/stamp, reprice     (final authenticated shape)
                             ├─ convert, park the rows           (the rows keep their lease)
-                            └─ flush: inserts of a bounded size, ─► ClickHouse 25.3
+                            └─ flush: inserts of a bounded size, ─► TrajectDB 25.3
                                up to 3 at once
 ```
 
 One budget bounds the memory that all OTLP requests (plain, gzip and gRPC)
-hold at once, from reading a body until ClickHouse has stored its rows. A
+hold at once, from reading a body until TrajectDB has stored its rows. A
 request leases its body before reading it and the price of decoding and
 storing it (measured from the body before it is decoded) before decoding it.
 When the budget is full, requests wait their turn while it frees up (up to
@@ -504,7 +504,7 @@ protobuf size of accepted traces **after** project-header filling, org/project
 stamping and permanent resource drops. HTTP protobuf, HTTP JSON, either with
 gzip, and gRPC use the same calculation. It includes accepted resource/scope
 metadata and stamped attributes; it is decoded semantic bytes, not wire bytes,
-JSON text length, or compressed/stored ClickHouse table bytes. This preserves
+JSON text length, or compressed/stored TrajectDB table bytes. This preserves
 gRPC's existing byte basis and intentionally replaces HTTP's decompressed-body
 length, including on full success for protobuf/JSON/plain/gzip. It is not raw
 JSON or compressed-body length: gzip already used the decompressed body before
@@ -516,7 +516,7 @@ durable database insert; existing retry/dedup semantics are unchanged.
 
 Standalone defaults to `GOMEMLIMIT=512MiB` (`FI_COLLECTOR_GOMEMLIMIT` in
 Standalone): a 216 MiB ingest budget and a 144 MiB work pool, with three
-ClickHouse inserts at once (`FI_INSERT_CONCURRENCY=3`). At those defaults,
+TrajectDB inserts at once (`FI_INSERT_CONCURRENCY=3`). At those defaults,
 measured Standalone throughput tops out at roughly **3,200–4,100 spans/s** over
 OTLP HTTP/JSON on an `n2d-standard-32` host; sustained bursts beyond that
 ceiling receive `503 "server busy"` (`Retry-After: 1`) so exporters retry rather
@@ -537,18 +537,18 @@ load at minimum Standalone resources has not been measured, so leave headroom.
 | `FI_GRPC_MAX_RECV_MIB` (`server.grpc_max_recv_mib`) | the body cap | largest OTLP/gRPC message |
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
-| `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
-| `FI_INGEST_BATCH_SIZE` (`server.batch_max_rows`) | 5000 | maximum pending span rows before a batch flushes to ClickHouse (also flushed by `FI_BATCH_MAX_AGE`, default `5s`) |
+| `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | TrajectDB inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
+| `FI_INGEST_BATCH_SIZE` (`server.batch_max_rows`) | 5000 | maximum pending span rows before a batch flushes to TrajectDB (also flushed by `FI_BATCH_MAX_AGE`, default `5s`) |
 | `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. With the trajectory store off, dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on); the 5s default fits the 10s default stop grace of Docker Compose and supervisord, so raise it only together with the grace. This release keeps the trajectory store off: the collector refuses to start with `FI_TRAJECTORY_DEDUP_MODE` other than `off`, so the rest of this entry applies from the release that lets you turn it on. With the trajectory store on (`FI_TRAJECTORY_DEDUP_MODE` `canary` or `on`), shutdown takes longer, and this setting does not bound the extra time: after the final drain the usage workers' stop takes up to 16s (10s for the workers, 3s to emit the usage jobs still queued, 3s for the jobs still being written), then the usage emitter's close takes up to about 6s. From the start of shutdown that is this setting + 22s, 27s at the 5s default, plus the dead-letter writes and up to 10s more with Error Feed on (37s). So keep it at least 22s plus a few seconds under the stop grace period after any preStop sleep (32s plus a few with Error Feed on). The 10s default stop grace of Docker Compose (`stop_grace_period`) and supervisord (`stopwaitsecs`) is then too short: raise it, or a stop killed early can leave usage unwritten without counting the loss. The Helm chart sets this to its grace period less the preStop sleep less 15s (20s at the chart defaults), which leaves too little with the store on: set `fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT` to fit the rule above, and raise `fiCollector.terminationGracePeriodSeconds` if that leaves the drain too short |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes
 per ResourceSpans, attribute values nested at most 64 levels, and rows of at
-most 8 times the body cap once encoded for ClickHouse. The resolved limits
+most 8 times the body cap once encoded for TrajectDB. The resolved limits
 are logged at startup ("ingest limits"), and `/healthz` reports the budget's
 use and the requests refused by transport, reason and code under `ingest`.
 
-If ClickHouse is slow or down, the pending rows keep their share of the
+If TrajectDB is slow or down, the pending rows keep their share of the
 budget until their inserts finish (or are dead-lettered), so new requests
 wait and then get 503 / UNAVAILABLE instead of growing memory.
 
@@ -558,7 +558,7 @@ budget) swaps the pending batch out to one free inserter, and a large
 batch's inserts (each of about the insert size) also go out at once, within
 the same cap. A batch's leases
 are released when its insert has ended and every batch swapped out before it
-has too, so a lease is never released while ClickHouse may still be reading
+has too, so a lease is never released while TrajectDB may still be reading
 its rows. Shutdown waits for the inserts under way, then stores what is
 left. Span rows carry their own `_version`, so the order in which concurrent
 inserts land does not matter; the curated `end_users`/`trace_sessions` rows
@@ -583,7 +583,7 @@ with the same message as the gRPC status, so exporters can log why; 415 and
 
 ## Measurement and durability boundaries
 
-Successful OTLP responses acknowledge in-memory enqueue before ClickHouse insertion.
+Successful OTLP responses acknowledge in-memory enqueue before TrajectDB insertion.
 The byte budget bounds accounted ingestion ownership, not hard RSS, crash loss or
 exactly-once storage. Graceful shutdown closes enqueue before the final drain.
 Unauthenticated `/healthz` requests return only minimal `{"status":...}` (preserving
@@ -610,9 +610,9 @@ following process-wide series have no labels:
 | `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
 | `fi_collector_quota_checks_failed_open_total` | counter | always: quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer |
 | `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
-| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
+| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that TrajectDB did store, or rows already written before a dead-letter write failed part-way) |
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
-| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
+| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert TrajectDB answered with success |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
 | `fi_collector_writer_batches_inserted_total` | counter | always: span batches whose insert completed successfully |
 | `fi_collector_writer_batches_retried_total` | counter | always: span batch retry attempts |
@@ -697,7 +697,7 @@ Lost rows never change the `/healthz` status code, which stays 200 unless more
 than half of over 100 span batches failed. `stats.BatchesFailed` includes batches
 whose dead-letter writes failed, while readiness excludes those batches through
 the writer health snapshot. A 503 for lost rows would take the pod out of service
-while ClickHouse is down, the time rows are most likely to be lost, and the
+while TrajectDB is down, the time rows are most likely to be lost, and the
 remaining pods would refuse more data, not less. Alert on the counters instead,
 with one rule per counter (the expressions are separate rules, not one query):
 
@@ -710,7 +710,7 @@ with one rule per counter (the expressions are separate rules, not one query):
 
 `increase()` needs two samples of a series. A pod that is already losing rows
 before its first scrape (for example, one that starts during a rollout while
-ClickHouse is down) first appears with a non-zero counter, so `increase()`
+TrajectDB is down) first appears with a non-zero counter, so `increase()`
 reports nothing for that loss, while its `/healthz` body is degraded; the
 rules above fire only if the counter grows again. Add a rule per counter on
 the raw value as well; it fires for new series too, and, like the degraded
@@ -782,7 +782,7 @@ WHERE left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>';
 
 ### Replaying the dead-letter file
 
-Span rows ClickHouse did not take are appended to the dead-letter file
+Span rows TrajectDB did not take are appended to the dead-letter file
 (`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row; curated rows go to the
 `curated_` file beside it, each line naming its table in `_dead_letter_table`.
 Replay both with `fi-dead-letter-replay`, shipped in the collector image:
@@ -815,7 +815,7 @@ like the collector, and:
   passed. Retention is set per organization (14 days and up): pass a lower
   `--max-age` when the rows' organizations keep spans for less;
 - sends rows that carry trajectory pointer columns with
-  `input_format_skip_unknown_fields=0`; if ClickHouse lacks those columns the
+  `input_format_skip_unknown_fields=0`; if TrajectDB lacks those columns the
   rows are kept, never stored without their payload;
 - writes every line it did not insert (too old, malformed, refused) unchanged
   to `SNAPSHOT.remainder`, keeps its progress in `SNAPSHOT.replayed` so a
@@ -829,18 +829,18 @@ like the collector, and:
 
 Run it in a one-off pod that mounts the volume of a stopped collector pod, or
 with `kubectl exec` in a collector pod that is not under load: it shares the
-pod's memory limit. On replicated ClickHouse, point `FI_CH_URL` at one
+pod's memory limit. On replicated TrajectDB, point `FI_CH_URL` at one
 replica, not a load balancer, so the existence check sees the run's own
 inserts.
 
-By hand, use `clickhouse-client`, setting both input settings explicitly
+By hand, use `trajectdb-client`, setting both input settings explicitly
 rather than relying on the server's or the user profile's defaults, and
 reconcile the file against the table first (see below). Spans inserted this
 way keep their old `_version`, so continuous evaluation tasks do not pick them
 up; use the tool when they should be evaluated:
 
 ```bash
-clickhouse-client --database "$FI_CH_DATABASE" \
+trajectdb-client --database "$FI_CH_DATABASE" \
   --input_format_skip_unknown_fields=1 \
   --input_format_null_as_default=1 \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
@@ -849,9 +849,9 @@ clickhouse-client --database "$FI_CH_DATABASE" \
 A row that could not be JSON-encoded (a NaN or infinite number, an
 unsupported value) is written with those values as null and an extra
 `_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1`
-makes ClickHouse skip that field instead of refusing the line, and
+makes TrajectDB skip that field instead of refusing the line, and
 `input_format_null_as_default=1` stores each null as the column's default.
-With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an
+With `input_format_skip_unknown_fields=1`, TrajectDB also drops, without an
 error, any column the target table does not have. Before replaying, check that
 the table has every column the dead-letter lines carry, apart from
 `_dead_letter_reason`.
@@ -865,17 +865,17 @@ whole file against the table before replaying it.
 See [benchmark design and runbook](benchmark/README.rst) for safe defaults, the
 OTLP/HTTP protobuf/JSON (optionally gzip) and uncompressed gRPC wire paths, per-request
 outcome accounting (acknowledged, partial, whole-request rejected, ambiguous),
-exact-ID ClickHouse verification that separates acknowledged-but-missing spans from
+exact-ID TrajectDB verification that separates acknowledged-but-missing spans from
 rejected ones and can resume from a checkpoint, the measured collector settings for the 15k
 spans/s x 24h and 60k spans/s burst target profiles need (neither profile has been
-run), direct ClickHouse and authenticated application read probes, provenance
+run), direct TrajectDB and authenticated application read probes, provenance
 recording, measurement limitations and an explicitly extrapolated sizing
 worksheet.
 
 The CLI is offline by default and requires `--execute` to send anything. Remote
 hosts need an exact allowlist and run-ID confirmation; larger load also needs a
 separate confirmation. It never starts/stops containers or inserts directly into
-ClickHouse. Unit/mock tests and a small real smoke do **not** establish capacity.
+TrajectDB. Unit/mock tests and a small real smoke do **not** establish capacity.
 The full-scale soak, burst, application read latency at that volume and measured
 hardware-specific sizing remain pending until run on provisioned infrastructure.
 

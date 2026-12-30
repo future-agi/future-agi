@@ -14,8 +14,8 @@ urls.app the API trusts the origins of localhost:3000 (APP_URL), both schemes. *
 {{- $uiLocal := ternary (printf "https://localhost%s" (ternary "" (printf ":%d" $uiTlsPort) (eq $uiTlsPort 443))) "http://localhost:3000" $uiHttps -}}
 {{- $tag := $v.backend.image.tag | default $v.image.tag | default .Chart.AppVersion | toString -}}
 {{- $bundled := list -}}
-{{- $labels := dict "postgres" "PostgreSQL" "clickhouse" "ClickHouse" "redis" "Redis" "temporal" "Temporal" "objectStorage" "object storage" -}}
-{{- range $store := list "postgres" "clickhouse" "redis" "temporal" "objectStorage" -}}
+{{- $labels := dict "postgres" "PostgreSQL" "trajectdb" "TrajectDB" "redis" "Redis" "temporal" "Temporal" "objectStorage" "object storage" -}}
+{{- range $store := list "postgres" "trajectdb" "redis" "temporal" "objectStorage" -}}
 {{- if eq (index $v $store).mode "bundled" }}{{ $bundled = append $bundled (get $labels $store) }}{{ end -}}
 {{- end -}}
 Future AGI {{ $tag }} is installed: release {{ .Release.Name }} in namespace {{ $ns }} (Distributed setup).

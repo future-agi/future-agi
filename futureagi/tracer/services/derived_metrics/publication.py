@@ -1,102 +1,82 @@
-"""Manifest-only reads and synchronous, lossless ClickHouse batch receipts.
+"""Manifest-only reads and synchronous, verified TrajectDB batch receipts.
 
-The client must address the selected LOCAL writer/read shard, not Distributed or
-load-balanced replicas. A receipt from another server/database fails closed. A
-replica needs its own verified receipts before it can serve the same manifest.
-Opaque RowBinary preserves AggregateFunction states without decoding/rebuilding
-sketches in Python. Payloads are private, bounded and never included in errors.
+A batch is frozen as text before it is sent: one canonical JSON object per
+stored row (``storage.MetricTable.encode``). The digest of that text is what the
+Postgres ledger records, what a replay sends again byte for byte, and what the
+rows read back from TrajectDB must reproduce. Payloads are private, bounded and
+never included in errors.
 """
 
+import json
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
-from time import monotonic
+from time import monotonic, sleep
+from typing import Any
+from uuid import uuid4
 
 from tracer.models.derived_metric import MetricGenerationPin, MetricStateConflict
 from tracer.services.derived_metrics.deletion_protocol import (
     capture_pin,
     serialized_project,
 )
-from tracer.services.derived_metrics.sketch_serialization import canonical_sketch_row
+from tracer.services.derived_metrics.key_slices import (
+    range_clause,
+    slice_column,
+    slices,
+)
 from tracer.services.derived_metrics.storage import (
+    ALL_TABLES,
     BUCKET_CHECKPOINT,
     BUCKET_TOTALS,
     FIELD_CHECKPOINT,
-    FIELD_CHECKPOINT_BUCKETS,
-    FIELD_CHECKPOINT_PARTITION,
     FIELD_VALUES,
     TABLES,
+    MetricTable,
+    canonical_json,
 )
+from tracer.services.read_deadlines.read_deadline import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import (
+    TrajectDbPermissionError,
+    TrajectDbQueryError,
+)
+from tracer.services.trajectdb.params import identifier
 
 MAX_BATCH_ROWS = 500
 # Checkpoint transport is independent of discovery/admission's 500-row pages.
-# Both paths retain the same byte and statement-memory ceilings.
+# Its byte cap closes a page long before the row cap does.
 MAX_COMPACTION_ROWS = 50_000
 MAX_BATCH_BYTES = 16 * 1024 * 1024
-# format(RowBinary, unhex(bound_literal)) constant-folds and copies the hex
-# multiple times before INSERT. A 16 MiB frozen page measured 624.69 MiB
-# statement memory under the 512 MiB cap; checkpoint transport stays smaller.
 MAX_COMPACTION_BYTES = 4 * 1024 * 1024
-WRITE_SETTINGS = {
-    "async_insert": 0,
-    "max_threads": 2,
-    # Parallel primary-key/skip-index analysis keeps untracked per-thread
-    # memory proportional to parts x IN-set size and charges it at once: one
-    # 1,000-unit page on 773 spans parts peaked at 1.19 GiB (max_threads 2)
-    # versus 102 MB with a single index-analysis thread.
-    "max_threads_for_indexes": 1,
-    "max_memory_usage": 512 * 1024 * 1024,
-    "max_execution_time": 60,
-    "use_query_cache": 0,
-    # Execution blocks are not publication pages. Using the 500-row transport
-    # limit here also fragments every upstream scan, sort and digest. Keep the
-    # wire/page limits in freeze_select/FrozenRows, and amortize scan work within
-    # a preferred byte target. The hard memory/thread/time caps above still apply.
-    "max_block_size": 8192,
-    "preferred_block_size_bytes": 4 * 1024 * 1024,
-    # RowBinary is bound as one opaque hex string, not parsed as row literals.
-    "max_query_size": 64 * 1024 * 1024,
-}
+# TrajectDB ignores per-query SETTINGS, so every statement is bounded by the
+# client's wall clock, which also cancels the query on the server.
+STATEMENT_SECONDS = 60
+# A replica may serve the read that follows a write a moment later.
+_VISIBILITY_WAITS = (0.0, 0.2, 0.5, 1.5)
 
 
 class MetricVisibilityError(MetricStateConflict):
     code = "metric_visibility_unavailable"
 
 
-class MetricCheckpointLayoutPending(MetricVisibilityError):
-    code = "committed_layout_pending"
-
-
 class MetricStatementTimeout(MetricVisibilityError):
-    """The client-side statement wall elapsed while packets were still pending."""
-
-
-# ClickHouse TIMEOUT_EXCEEDED: the server enforced the max_execution_time we set.
-SERVER_TIMEOUT_CODE = 159
+    """The client-side statement wall elapsed while the reply was pending."""
 
 
 def statement_timed_out(exc):
     """Only transport/statement walls, never a memory, storage or query error."""
-    from clickhouse_driver import errors
-
-    timeouts = (
-        MetricStatementTimeout,
-        TimeoutError,
-        getattr(errors, "SocketTimeoutError", TimeoutError),
-    )
-    if isinstance(exc, timeouts):
-        return True
-    return (
-        isinstance(exc, errors.ServerException)
-        and getattr(exc, "code", None) == SERVER_TIMEOUT_CODE
+    return isinstance(
+        exc, (MetricStatementTimeout, TimeoutError, ReadDeadlineExceeded)
     )
 
 
 def pass_bounded(lease, statement_deadline):
     """Whether the reservation's monotonic pass deadline bounded a statement.
 
-    int() flooring of the server cap leaves at most one second of slack. The
+    int() flooring of the statement wall leaves at most one second of slack. The
     60-second statement cap, a compaction wall or lease expiry are not ours.
     """
     deadline = getattr(lease, "deadline", None)
@@ -110,10 +90,9 @@ def pass_bounded(lease, statement_deadline):
 def cooperative_timeout(lease, statement_deadline, exc):
     """Map a timeout caused by OUR pass-budget clamp to cooperative cancellation.
 
-    Only a statement/transport timeout of a statement whose wall was reduced to
-    the reservation's remaining pass budget qualifies (also ClickHouse's early
-    estimate against that reduced cap). Unclamped timeouts and every other
-    backend failure still fail. Callers have already discarded the connection.
+    Only a timeout of a statement whose wall was reduced to the reservation's
+    remaining pass budget qualifies. Unclamped timeouts and every other backend
+    failure still fail.
     """
     if not statement_timed_out(exc) or not pass_bounded(lease, statement_deadline):
         return None
@@ -122,21 +101,11 @@ def cooperative_timeout(lease, statement_deadline, exc):
     return MetricPassDeadline()
 
 
-@dataclass(frozen=True)
-class CheckpointPartition:
-    partition: str
-    partition_id: str
-    active_parts: int
-    rows: int
-    bytes_on_disk: int
-
-
 @dataclass(frozen=True, repr=False)
 class FrozenRows:
     """Exact serialized rows in version order; safe for equal-version retries."""
 
     rows: tuple[str, ...]
-    last_key: tuple | None = None
     row_limit: int = MAX_BATCH_ROWS
 
     def __post_init__(self):
@@ -144,28 +113,49 @@ class FrozenRows:
             raise ValueError("invalid metric batch row cap")
         if len(self.rows) > self.row_limit:
             raise ValueError("metric batch row cap exceeded")
-        try:
-            size = sum(len(bytes.fromhex(row)) for row in self.rows)
-        except (ValueError, TypeError):
-            raise ValueError("invalid frozen metric payload") from None
-        byte_cap = (
+        # The digest proves the content; the store refuses text that is no object.
+        if any(not isinstance(row, str) or not row for row in self.rows):
+            raise ValueError("invalid frozen metric payload")
+        if sum(len(row.encode("utf-8")) for row in self.rows) > self.byte_limit:
+            raise ValueError("metric batch byte cap exceeded")
+
+    @property
+    def byte_limit(self):
+        return (
             MAX_COMPACTION_BYTES
             if self.row_limit == MAX_COMPACTION_ROWS
             else MAX_BATCH_BYTES
         )
-        if size > byte_cap:
-            raise ValueError("metric batch byte cap exceeded")
 
     @classmethod
     def from_plan(cls, plan):
         return cls(tuple(plan["rows"]), row_limit=plan.get("row_limit", MAX_BATCH_ROWS))
 
+    @classmethod
+    def freeze(
+        cls,
+        table: MetricTable,
+        rows: Iterable[Mapping[str, Any]],
+        *,
+        row_limit: int = MAX_BATCH_ROWS,
+    ):
+        """Serialize complete logical rows of one table."""
+        return cls(tuple(frozen_text(table, row) for row in rows), row_limit=row_limit)
+
+    def decode(self, table: MetricTable) -> list[dict[str, Any]]:
+        """The logical rows of this payload, without reading the store."""
+        return [table.decode(json.loads(row)) for row in self.rows]
+
     @property
     def digest(self):
-        return sha256(bytes.fromhex("".join(self.rows))).hexdigest()
+        return sha256("\n".join(self.rows).encode("utf-8")).hexdigest()
 
     def __repr__(self):
         return f"<FrozenRows count={len(self.rows)}>"
+
+
+def frozen_text(table: MetricTable, row: Mapping[str, Any]) -> str:
+    return canonical_json(table.encode(row))
 
 
 def physical_table(table, *, checkpoint=False):
@@ -184,72 +174,131 @@ def committed_rows_select(
     *,
     org_id,
     project_id,
-    overlay=None,
     key_after=None,
     key_in=None,
-    key_relation=None,
+    key_range=None,
+    columns=None,
     param_prefix="pub",
 ):
     """Collapse an exact allowlist BEFORE any mutable/time/deletion predicate.
 
-    An optional writer-owned overlay is an already frozen attempt, never a raw
-    latest-row read. All columns include tombstones, including for compaction.
-    Identifiers come exclusively from storage.py. Callers may wrap this SQL with
-    post-collapse filters. key_in accepts bounded scalar or correlated-tuple
-    memberships in immutable logical keys ONLY; an empty membership is false.
-    key_relation is a compiler-owned positive key subquery for large nominations,
-    not a raw predicate on the revisions being collapsed.
-    Give composed readers distinct param_prefix values so their bindings cannot
-    overwrite each other. No mutable/time/deletion pushdown is exposed.
+    Returns ``(sql, params)`` over *stored* columns; ``bounded_reads`` has the
+    readers that decode them. Tombstones are included, also for compaction.
+    Callers may wrap this SQL with post-collapse filters. key_in accepts bounded
+    scalar or tuple memberships in immutable logical keys ONLY; an empty
+    membership is false, and one in several columns matches a superset that
+    ``bounded_reads.exact_members`` narrows. Give composed readers distinct param_prefix values so
+    their bindings cannot overwrite each other. No mutable/time/deletion
+    pushdown is exposed.
     """
     from tracer.services.derived_metrics.bounded_reads import committed_branches
 
     table = TABLES[table.name if hasattr(table, "name") else table]
-    columns = ", ".join(table.columns)
+    wanted = table.columns if columns is None else tuple(columns)
+    projection = ", ".join(table.physical_for(wanted))
+    # The winner is chosen by these columns, whatever the caller projects.
+    inner = tuple(
+        dict.fromkeys(
+            (*wanted, *table.logical_key, "generation", table.version_column)
+        )
+    )
     branches, params = committed_branches(
         table,
         manifest,
         org_id=org_id,
         project_id=project_id,
-        overlay=overlay,
         key_after=key_after,
         key_in=key_in,
-        key_relation=key_relation,
+        key_range=key_range,
+        columns=inner,
         param_prefix=param_prefix,
     )
     if not branches:
-        branches.append(f"SELECT {columns} FROM {table.name} WHERE 0")
+        branches.append(
+            f"SELECT {', '.join(table.physical_for(inner))} FROM {table.name} WHERE 0"
+        )
     return (
-        f"SELECT {columns} FROM ({' UNION ALL '.join(branches)}) "
+        f"SELECT {projection} FROM (SELECT * FROM ({' UNION ALL '.join(branches)}) "
         f"ORDER BY generation DESC, {table.version_column} DESC "
-        f"LIMIT 1 BY {', '.join(table.logical_key)}",
+        f"LIMIT 1 BY {', '.join(table.logical_key)})",
         params,
     )
 
 
-class ClickHousePublicationStore:
-    """One local shard, with server-enforced bounds on every statement."""
+_READ_ONLY = re.compile(r"\A\s*(?:SELECT|WITH)\b", re.I)
 
-    def __init__(self, client, *, lease=None):
-        self.client = client
+
+_UNKNOWN_TABLE = 60
+
+
+def described(client, name: str) -> frozenset[str] | None:
+    """Column names of ``name``; None when it does not exist.
+
+    TrajectDB describes a view without columns, or refuses it to a role that may
+    not read it. Both prove that it exists.
+    """
+    try:
+        reply = client.query(f"DESCRIBE TABLE {identifier(name)}", timeout_seconds=30)
+    except TrajectDbPermissionError:
+        return frozenset()
+    except TrajectDbQueryError as exc:
+        if exc.code == _UNKNOWN_TABLE:
+            return None
+        raise
+    return frozenset(str(row[0]) for row in reply.rows)
+
+
+class MetricStore:
+    """TrajectDB as the metric writer and its readers use it.
+
+    Every statement has a wall clock: the reservation's lease and pass budget,
+    an enclosing ``compaction_budget``, and ``STATEMENT_SECONDS``.
+    """
+
+    def __init__(self, client=None, *, lease=None, statement_seconds=STATEMENT_SECONDS):
+        self._client = client
+        # A client the caller chose serves every statement of this store.
+        self._admin = client
         self.lease = lease
+        self.statement_seconds = statement_seconds
 
-    def _restore_transients(self):
-        """Rebuild checked session captures after the driver replaced the session.
+    @property
+    def client(self):
+        if self._client is None:
+            from tracer.services.trajectdb import get_trajectdb_client
 
-        Every exception discards the native connection (and therefore its
-        temporary tables). Retry paths such as bucket subdivision continue on a
-        new session; registered captures replay their immutable sources there.
+            self._client = get_trajectdb_client()
+        return self._client
+
+    @property
+    def admin(self):
+        """Deletes, merges and catalog reads need TrajectDB's admin role.
+
+        The schema's tables belong to no role, and only an admin may remove rows
+        from such a table. Without API keys this is the ordinary client.
         """
-        relations = getattr(self, "_transient_relations", None)
-        if not relations or getattr(self, "_restoring", False):
-            return
-        self._restoring = True
-        try:
-            for relation in tuple(relations):
-                relation.ensure()
-        finally:
-            self._restoring = False
+        if self._admin is None:
+            from tracer.services.trajectdb import get_trajectdb_client
+
+            self._admin = get_trajectdb_client("admin")
+        return self._admin
+
+    def catalog(self, sql, params=None):
+        """Rows of a ``system`` table.
+
+        Never read one as another role: its tables look absent to it, without an
+        error. ``system.processes`` lists queries and DELETEs but no INSERT.
+        """
+        return self._run(
+            lambda seconds: self.admin.query(sql, params or {}, timeout_seconds=seconds)
+        ).rows
+
+    def stored_columns(self, table) -> frozenset[str] | None:
+        """The columns of a table, or None when no such table exists.
+
+        A view has none, and every role gets the same answer.
+        """
+        return described(self.client, _name(table))
 
     @contextmanager
     def compaction_budget(self, deadline):
@@ -265,18 +314,16 @@ class ClickHousePublicationStore:
         finally:
             self._compaction_deadline = previous
 
-    def execute(self, sql, params=None, **kwargs):
-        self._restore_transients()
+    def _run(self, send):
+        """Run ``send(seconds)`` within the smallest remaining budget."""
         deadline = getattr(self, "_compaction_deadline", None)
         if self.lease is not None:
             self.lease.keepalive()
             lease_deadline = monotonic() + self.lease.remaining_seconds()
             deadline = min(deadline, lease_deadline) if deadline else lease_deadline
         if deadline is None:
-            return self.client.execute(
-                sql, params or {}, settings=WRITE_SETTINGS, **kwargs
-            )
-        seconds = min(WRITE_SETTINGS["max_execution_time"], int(deadline - monotonic()))
+            return send(self.statement_seconds)
+        seconds = min(self.statement_seconds, int(deadline - monotonic()))
         if seconds < 1:
             if self.lease is not None:
                 from tracer.services.derived_metrics.lease import MetricPassDeadline
@@ -286,293 +333,208 @@ class ClickHousePublicationStore:
             raise MetricVisibilityError("checkpoint compaction deadline exceeded")
         statement_deadline = min(deadline, monotonic() + seconds)
         try:
-            return self._bounded_execute(
-                sql, params, seconds, statement_deadline, **kwargs
-            )
+            return send(seconds)
         except Exception as exc:
-            # The connection is already discarded. Our own remaining-budget
-            # clamp is a cooperative yield: resumable, not a refresh failure.
+            # Our own remaining-budget clamp is a cooperative yield: resumable,
+            # not a refresh failure.
             cancelled = cooperative_timeout(self.lease, statement_deadline, exc)
             if cancelled is not None:
                 raise cancelled from exc
             raise
 
-    def _bounded_execute(self, sql, params, seconds, statement_deadline, **kwargs):
-        connection = self.client.connection
-        old_connect = connection.connect_timeout
-        old_receive = connection.send_receive_timeout
-        socket = connection.socket
-        old_timeout = socket.gettimeout() if socket is not None else None
-        try:
-            connection.connect_timeout = min(old_connect, seconds)
-            connection.send_receive_timeout = min(old_receive, seconds)
-            if socket is not None:
-                socket.settimeout(seconds)
-            result = self.client.execute_with_progress(
+    def execute(self, sql, params=None, *, max_response_bytes=None, query_id=None):
+        """Positional rows of one read. Times are as TrajectDB returned them."""
+        if not _READ_ONLY.match(sql):
+            raise ValueError("MetricStore.execute only reads")
+        return self._run(
+            lambda seconds: self.client.query(
                 sql,
                 params or {},
-                settings={**WRITE_SETTINGS, "max_execution_time": seconds},
-                **kwargs,
+                timeout_seconds=seconds,
+                max_response_bytes=max_response_bytes,
+                query_id=query_id,
             )
-            socket = connection.socket
-            packets = iter(result.packet_generator)
-            while True:
-                remaining = statement_deadline - monotonic()
-                if remaining <= 0:
-                    raise MetricStatementTimeout(
-                        "checkpoint compaction statement timed out"
-                    )
-                socket.settimeout(min(old_receive, remaining))
-                try:
-                    packet = next(packets)
-                except StopIteration:
-                    break
-                result.store(packet)
-            return result.get_result()
-        except BaseException:
-            self.client.disconnect()
-            raise
-        finally:
-            connection.connect_timeout = old_connect
-            connection.send_receive_timeout = old_receive
-            if socket is not None and connection.socket is socket:
-                socket.settimeout(old_receive if old_timeout is None else old_timeout)
+        ).rows
+
+    def rows(self, table, sql, params=None, *, columns=None):
+        """Decoded logical rows of a statement over ``table``'s stored columns.
+
+        ``columns`` are the logical columns the statement projects, in the order
+        of ``table.physical_for(columns)``.
+        """
+        names = table.physical_for(table.columns if columns is None else columns)
+        return [
+            table.decode(dict(zip(names, row, strict=True)))
+            for row in self.execute(sql, params)
+        ]
+
+    def exists(self, table, predicate, params=None):
+        """Whether any stored row matches, however many there are."""
+        return any(
+            rows
+            for rows in self.sliced(
+                table, f"SELECT 1 FROM {_name(table)} WHERE ({predicate})", params, "LIMIT 1"
+            )
+        )
+
+    def sliced(self, table, head, params=None, tail=""):
+        """The reply of ``head [AND slice] tail`` for each slice of the table.
+
+        ``head`` ends in its WHERE clause. An aggregate has to be combined over
+        the slices by the caller.
+        """
+        table = ALL_TABLES[_name(table)]
+        column = slice_column(table)
+
+        def read(bounds):
+            clause, bound = range_clause(column, bounds, "table_slice")
+            return self.execute(
+                f"{head} AND {clause} {tail}", {**(params or {}), **bound}
+            )
+
+        return slices(read, kind=table.types[column])
 
     def identity(self):
-        engines = self.execute(
-            "SELECT name, engine FROM system.tables WHERE database = currentDatabase() AND name IN %(local_tables)s",
-            {"local_tables": tuple(TABLES)},
-        )
-        if len(engines) != len(TABLES) or any(
-            not engine.endswith("ReplacingMergeTree") for _, engine in engines
-        ):
-            raise MetricVisibilityError("publication requires all local shard tables")
-        row = self.execute("SELECT toString(serverUUID()), currentDatabase()")[0]
-        return list(row)
+        """Which physical store this is; receipts are only valid for that one.
 
-    def freeze_select(
-        self,
-        table,
-        sql,
-        params,
-        *,
-        key_columns=(),
-        row_limit=MAX_BATCH_ROWS,
-        byte_paged=False,
-    ):
-        """Serialize a bounded, deterministically ordered SELECT on this shard.
-
-        formatRowNoNewline MUST NOT be used: it removes the final byte of a
-        RowBinary record, not just text newlines. formatRow is lossless.
-        ``byte_paged`` also truncates an ordinary page by bytes on the server,
-        to the checkpoint transport size and never above MAX_BATCH_BYTES.
+        TrajectDB has no server UUID. The first entry of its migration ledger is
+        written once when a store is created and is never replaced, so a rebuilt
+        or restored-elsewhere store differs and its receipts fail closed.
         """
-        # Computed SELECTs can infer e.g. Int64 rather than UInt8, empty maps,
-        # or DateTime64(9) rather than (6). Serialize the PHYSICAL types exactly.
-        columns = ", ".join(
-            "CAST(" + name + ", '" + kind.replace("'", "\\'") + "')"
-            for name, kind in table.schema
+        created = self.execute(
+            "SELECT applied_at FROM fi_schema_migrations ORDER BY applied_at LIMIT 1"
         )
-        if set(key_columns) - set(table.logical_key):
-            raise ValueError("invalid metric batch paging keys")
-        if row_limit not in (MAX_BATCH_ROWS, MAX_COMPACTION_ROWS):
-            raise ValueError("invalid metric batch row cap")
-        keys = (", " + ", ".join(key_columns)) if key_columns else ""
-        encoded = (
-            f"SELECT hex(formatRow('RowBinary', {columns})) AS encoded{keys}, "
-            f"{table.version_column} AS encoded_version FROM ({sql}) "
-            f"ORDER BY {table.version_column} LIMIT %(pub_limit)s"
-        )
-        page_bytes = MAX_BATCH_BYTES
-        if row_limit == MAX_COMPACTION_ROWS:
-            page_bytes = MAX_COMPACTION_BYTES
-        elif byte_paged:
-            # A full 16 MiB page exceeds the INSERT statement memory cap.
-            page_bytes = min(MAX_COMPACTION_BYTES, MAX_BATCH_BYTES)
-        if row_limit == MAX_COMPACTION_ROWS or byte_paged:
-            # Truncate by bytes on the server, BEFORE transporting the payload.
-            # Keep an oversized first record so FrozenRows fails closed instead
-            # of mistaking an indivisible oversize key for an empty range.
-            encoded = (
-                "SELECT * FROM (SELECT *, "
-                "sum(length(encoded) / 2) OVER (ORDER BY encoded_version "
-                "ROWS UNBOUNDED PRECEDING) AS encoded_bytes, "
-                "row_number() OVER (ORDER BY encoded_version) AS encoded_row "
-                f"FROM ({encoded})) WHERE encoded_bytes <= %(pub_bytes)s OR encoded_row = 1"
-            )
-        rows = self.execute(
-            f"SELECT encoded{keys} FROM ({encoded}) ORDER BY encoded_version",
-            {**params, "pub_limit": row_limit, "pub_bytes": page_bytes},
-        )
-        return FrozenRows(
-            tuple(canonical_sketch_row(table, row[0]) for row in rows),
-            tuple(rows[-1][1:]) if rows and key_columns else None,
-            row_limit=row_limit,
-        )
+        if not created:
+            raise MetricVisibilityError("the store has no schema ledger")
+        return ["trajectdb", self.client.database, str(created[0][0])]
 
     def insert(self, table, payload):
+        """Send one frozen batch. The same batch may be sent again.
+
+        Each call has its own idempotency key: it makes the client's retries
+        inside this call safe, while a later replay after a delete still writes.
+        """
         if payload.rows:
-            if table == FIELD_CHECKPOINT:
-                self.assert_checkpoint_schema()
-            structure = ", ".join(f"{name} {kind}" for name, kind in table.schema)
-            self.execute(
-                f"INSERT INTO {table.name} ({', '.join(table.columns)}) "
-                "SELECT * FROM format(RowBinary, %(pub_structure)s, unhex(%(pub_payload)s))",
-                {"pub_structure": structure, "pub_payload": "".join(payload.rows)},
+            self._run(
+                lambda seconds: self.client.insert_rows(
+                    table.name,
+                    [json.loads(row) for row in payload.rows],
+                    idempotency_key=uuid4().hex,
+                    timeout_seconds=seconds,
+                )
             )
+
+    def insert_logical(self, table, rows):
+        """Insert logical rows of a run table; returns how many were stored."""
+        stored = [table.encode(row) for row in rows]
+        if stored:
+            self._run(
+                lambda seconds: self.client.insert_rows(
+                    table.name,
+                    stored,
+                    idempotency_key=uuid4().hex,
+                    timeout_seconds=seconds,
+                )
+            )
+        return len(stored)
+
+    def delete(self, table, predicate, params=None):
+        """Physically delete the matching rows; returns how many there were."""
+        result = self._run(
+            lambda seconds: self.admin.command(
+                f"DELETE FROM {_name(table)} WHERE {predicate}",
+                params or {},
+                idempotency_key=uuid4().hex,
+                timeout_seconds=seconds,
+            )
+        )
+        return int(result.rows[0][-1]) if result.rows else 0
+
+    def optimize(self, table):
+        """Merge a table's segments. ``delete`` has already freed its rows' bytes.
+
+        Not ``FINAL CLEANUP``: TrajectDB refuses it for a table without an
+        ``is_deleted`` column, and these tables must not have one (storage.py).
+        """
+        self._run(
+            lambda seconds: self.admin.command(
+                f"OPTIMIZE TABLE {_name(table)} FINAL",
+                idempotency_key=uuid4().hex,
+                timeout_seconds=seconds,
+            )
+        )
 
     def verify(self, table, attempt, batch):
-        """Hash complete shard rows, normalizing only unordered sketch hashes.
-
-        Canonical full-state equality retains arbitrary future merge behavior;
-        equal finalized cardinalities alone would not detect different members.
-        Non-sketch payloads and every other byte keep the original exact check.
-        """
+        """Read one batch back and require the frozen text, row for row."""
         lo = (attempt.fencing_epoch << 32) | batch.row_sequence_first
         hi = (attempt.fencing_epoch << 32) | batch.row_sequence_last
-        columns = ", ".join(table.columns)
-        rows = self.execute(
-            f"SELECT hex(formatRow('RowBinary', {columns})) FROM ("
-            f"SELECT DISTINCT {columns} FROM {table.name} "
-            "WHERE project_id = toUUID(%(project)s) AND attempt_id = toUUID(%(attempt)s) "
-            f"AND generation = %(generation)s AND {table.version_column} BETWEEN %(lo)s AND %(hi)s) "
-            f"ORDER BY {table.version_column}",
-            {
-                "project": str(attempt.project_id),
-                "attempt": str(attempt.id),
-                "generation": attempt.generation,
-                "lo": lo,
-                "hi": hi,
-            },
+        sql = (
+            f"SELECT {', '.join(table.physical_columns)} FROM {table.name} "
+            "WHERE project_id = %(project)s AND attempt_id = %(attempt)s "
+            f"AND generation = %(generation)s AND {table.version_column} >= %(lo)s "
+            f"AND {table.version_column} <= %(hi)s ORDER BY {table.version_column}"
         )
-        actual = FrozenRows(
-            tuple(dict.fromkeys(canonical_sketch_row(table, row[0]) for row in rows)),
-            row_limit=MAX_COMPACTION_ROWS
-            if attempt.purpose == "compaction"
-            else MAX_BATCH_ROWS,
-        )
-        if (len(actual.rows), actual.digest) != (batch.row_count, batch.payload_sha256):
-            raise MetricVisibilityError("frozen batch not visible on selected shard")
-        return {"count": len(actual.rows), "sha256": actual.digest}
-
-    def assert_checkpoint_schema(self):
-        """IF NOT EXISTS cannot change an existing preview table's partition key.
-
-        Fail before writing; a nonempty old table needs a reviewed shadow copy
-        and cutover retaining every reachable attempt. Never auto-drop it.
-        """
-        rows = self.execute(
-            "SELECT partition_key FROM system.tables WHERE database = currentDatabase() AND name = %(table)s",
-            {"table": FIELD_CHECKPOINT.name},
-        )
-        expected = FIELD_CHECKPOINT_PARTITION.replace(" ", "")
-        actual = rows[0][0].replace(" ", "") if len(rows) == 1 else ""
-        if actual not in {expected, "tuple" + expected}:
-            raise MetricVisibilityError(
-                "checkpoint partition schema requires reviewed cutover"
+        params = {
+            "project": str(attempt.project_id),
+            "attempt": str(attempt.id),
+            "generation": attempt.generation,
+            "lo": lo,
+            "hi": hi,
+        }
+        expected = (batch.row_count, batch.payload_sha256)
+        for wait in _VISIBILITY_WAITS:
+            if wait:
+                sleep(wait)
+            actual = FrozenRows.freeze(
+                table,
+                self.rows(table, sql, params),
+                row_limit=MAX_COMPACTION_ROWS
+                if attempt.purpose == "compaction"
+                else MAX_BATCH_ROWS,
             )
-
-    def checkpoint_group(self, project_id):
-        return self.execute(
-            "SELECT cityHash64(toUUID(%(project)s)) %% 32",
-            {"project": str(project_id)},
-        )[0][0]
-
-    def checkpoint_layout(self, project_id):
-        """Actual tuple IDs and ALL colliding-project/pinned-attempt bytes.
-
-        Tuple partition IDs are opaque; use system.parts.partition_id rather
-        than constructing IDs from the displayed partition expression.
-        """
-        self.assert_checkpoint_schema()
-        rows = self.execute(
-            "SELECT partition, partition_id, count(), sum(rows), sum(bytes_on_disk) "
-            "FROM system.parts WHERE database = currentDatabase() AND table = %(table)s "
-            "AND active AND replaceAll(partition, ' ', '') IN "
-            "(SELECT concat('(', toString(cityHash64(toUUID(%(project)s)) %% 32), "
-            f"',', toString(number), ')') FROM numbers({FIELD_CHECKPOINT_BUCKETS})) "
-            "GROUP BY partition, partition_id ORDER BY partition",
-            {"table": FIELD_CHECKPOINT.name, "project": str(project_id)},
-        )
-        if len(rows) > FIELD_CHECKPOINT_BUCKETS:
-            raise MetricVisibilityError("checkpoint partition layout is invalid")
-        return tuple(CheckpointPartition(*row) for row in rows)
-
-    def optimize_checkpoint(self, partition_id, query_id, seconds):
-        """Bound the whole client receive loop, not only each idle socket read.
-
-        A timeout disconnects this client but is NOT proof the merge stopped.
-        The caller retains its durable query-id obligation for reconciliation.
-        """
-        if not 0 < seconds <= 60:
-            raise ValueError("invalid checkpoint statement deadline")
-        deadline = monotonic() + seconds
-        connection = self.client.connection
-        # The preceding identity/layout reads established this local connection.
-        # force_connect also claims the driver's query-execution lock, so only
-        # execute_with_progress may call it when submitting this statement.
-        socket = connection.socket
-        if socket is None:
-            raise MetricVisibilityError("checkpoint local connection unavailable")
-        old_timeout = socket.gettimeout()
-        try:
-            socket.settimeout(seconds)
-            progress = self.client.execute_with_progress(
-                f"OPTIMIZE TABLE {FIELD_CHECKPOINT.name} PARTITION ID %(partition)s FINAL",
-                {"partition": partition_id},
-                query_id=query_id,
-                settings={**WRITE_SETTINGS, "max_execution_time": seconds},
-            )
-            packets = iter(progress.packet_generator)
-            while True:
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise MetricVisibilityError("checkpoint layout statement timed out")
-                socket.settimeout(remaining)
-                try:
-                    next(packets)
-                except StopIteration:
-                    break
-        except BaseException:
-            self.client.disconnect()
-            raise
-        finally:
-            if connection.socket is socket:
-                socket.settimeout(old_timeout)
-
-    def consolidate_checkpoint(self, project_id, *, deadline=None):
-        from tracer.services.derived_metrics.compaction import consolidate_checkpoint
-
-        return consolidate_checkpoint(self, project_id, deadline=deadline)
+            if (len(actual.rows), actual.digest) == expected:
+                return {"count": len(actual.rows), "sha256": actual.digest}
+        raise MetricVisibilityError("frozen batch is not visible in the store")
 
     def assert_visible(self, manifest):
         receipts = manifest.visibility_receipts
         if receipts.get("shard") != self.identity() or "batches" not in receipts:
             raise MetricVisibilityError(
-                "manifest visibility is not proven on this shard"
+                "manifest visibility is not proven on this store"
             )
-        ranges = receipts.get("ranges")
-        if ranges is not None or receipts.get("format") == 2:
-            from tracer.services.derived_metrics.compaction_ranges import ALGORITHM
 
-            allowed = {str(attempt) for _, attempt in manifest.allowed_attempts()}
-            if (
-                receipts.get("format") != 2
-                or not isinstance(ranges, list)
-                or not ranges
-                or any(
-                    not isinstance(receipt, dict)
-                    or receipt.get("attempt") not in allowed
-                    or not isinstance(receipt.get("registry"), dict)
-                    or receipt["registry"].get("algorithm") != ALGORITHM
-                    or not isinstance(receipt["registry"].get("sha256"), str)
-                    or len(receipt["registry"]["sha256"]) != 64
-                    or type(receipt["registry"].get("count")) is not int
-                    or receipt["registry"]["count"] < 56
-                    for receipt in ranges
-                )
-            ):
-                raise MetricVisibilityError("invalid range visibility envelope")
+
+# The name callers outside this package import.
+ClickHousePublicationStore = MetricStore
+
+
+def _name(table) -> str:
+    return identifier(table.name if hasattr(table, "name") else table)
+
+
+def batches(
+    table: MetricTable,
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    row_limit: int = MAX_BATCH_ROWS,
+) -> Iterator[list[Mapping[str, Any]]]:
+    """Split complete logical rows into pages that fit one frozen batch.
+
+    One row over the byte cap is a page of its own, and ``FrozenRows`` then
+    refuses it: an oversized key must fail, not be dropped.
+    """
+    limit = FrozenRows((), row_limit=row_limit).byte_limit
+    page: list[Mapping[str, Any]] = []
+    size = 0
+    for row in rows:
+        length = len(frozen_text(table, row).encode("utf-8"))
+        if page and (len(page) == row_limit or size + length > limit):
+            yield page
+            page, size = [], 0
+        page.append(row)
+        size += length
+    if page:
+        yield page
 
 
 @contextmanager

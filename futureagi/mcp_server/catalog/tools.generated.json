@@ -27064,7 +27064,7 @@
     },
     {
       "name": "run_sql",
-      "description": "Start one read-only project-scoped ClickHouse SELECT or JOIN in a required time window (at most 31 days). Returns a personal job id; poll get_sql_result. No raw tables, settings, writes, external functions, or public result links.",
+      "description": "Start one read-only project-scoped SQL or ATQL query in a required time window (at most 31 days). The optional dialect selects SQL or the closed SQL Workbench ATQL grammar. Returns a personal job id; poll get_sql_result. No raw tables, settings, writes, external functions, or public result links.",
       "group": "observability",
       "inputSchema": {
         "type": "object",
@@ -27094,6 +27094,14 @@
             "title": "Reuse",
             "type": "boolean",
             "default": true
+          },
+          "dialect": {
+            "type": "string",
+            "enum": [
+              "sql",
+              "atql"
+            ],
+            "default": "sql"
           }
         },
         "additionalProperties": false,
@@ -27121,7 +27129,8 @@
             "sql",
             "start",
             "end",
-            "reuse"
+            "reuse",
+            "dialect"
           ]
         }
       },
@@ -27243,7 +27252,7 @@
     },
     {
       "name": "get_sql_catalog",
-      "description": "List the stable scoped SQL datasets and columns available in a project.",
+      "description": "List the stable scoped SQL datasets and columns plus SQL and ATQL capability metadata available in a project.",
       "group": "observability",
       "inputSchema": {
         "type": "object",
@@ -27251,6 +27260,14 @@
           "project_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "dialect": {
+            "type": "string",
+            "enum": [
+              "sql",
+              "atql"
+            ],
+            "default": "sql"
           }
         },
         "additionalProperties": false,
@@ -27270,7 +27287,8 @@
         "parameters": {
           "path": [],
           "query": [
-            "project_id"
+            "project_id",
+            "dialect"
           ],
           "body": []
         }

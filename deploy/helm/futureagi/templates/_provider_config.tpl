@@ -17,7 +17,7 @@ values are treated as credentials: a custom vendor header cannot bypass us.
     "cache.s3.access_key_id" "cache.s3.secret_access_key"
     "cache.azure_blob.connection_string" "cache.azure_blob.sas_token"
     "cache.redis.password" "redis.password"
-    "cache.semantic.qdrant.api_key" "cache.semantic.weaviate.api_key" "cache.semantic.pinecone.api_key"
+    "cache.semantic.trajectdb.api_key"
     "auth.keys.*.key" "admin.token" "control_plane.admin_token" "control_plane.webhook_secret"
     "mcp.servers.*.auth.token" "mcp.servers.*.auth.key"
     "a2a.agents.*.auth.token" "a2a.agents.*.auth.key"

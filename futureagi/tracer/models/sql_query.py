@@ -6,12 +6,20 @@ from django.db import models
 from tfc.utils.base_model import BaseModel
 
 
+class QueryDialect(models.TextChoices):
+    SQL = "sql", "SQL"
+    ATQL = "atql", "ATQL"
+
+
 class SavedSQLQuery(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey("tracer.Project", on_delete=models.CASCADE)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     name = models.CharField(max_length=160)
     sql = models.TextField()
+    dialect = models.CharField(
+        max_length=16, choices=QueryDialect.choices, default=QueryDialect.SQL, db_index=True
+    )
     visibility = models.CharField(
         max_length=12,
         choices=(("private", "Private"), ("project", "Project")),
@@ -38,6 +46,9 @@ class SQLExecution(models.Model):
     workspace = models.ForeignKey("accounts.Workspace", on_delete=models.CASCADE)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     sql = models.TextField()
+    dialect = models.CharField(
+        max_length=16, choices=QueryDialect.choices, default=QueryDialect.SQL, db_index=True
+    )
     start = models.DateTimeField()
     end = models.DateTimeField()
     state = models.CharField(

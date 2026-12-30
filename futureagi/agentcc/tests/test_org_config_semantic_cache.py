@@ -39,14 +39,14 @@ def test_normalize_cache_config_defaults_semantic_off_and_preserves_valid_thresh
                 "semantic": {
                     "enabled": True,
                     "threshold": raw,
-                    "backend": "qdrant",
+                    "backend": "trajectdb",
                 },
             }
         )
         assert opted_in["semantic"] == {
             "enabled": True,
             "threshold": expected,
-            "backend": "qdrant",
+            "backend": "trajectdb",
         }
 
     # Out-of-range (< 0.50 or > 1.00), non-finite, or non-numeric threshold is dropped cleanly.

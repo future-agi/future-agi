@@ -109,6 +109,7 @@ from tfc.utils.install_setup import (
     helm_deployment,
     helm_namespace,
 )
+from tracer.services.trajectdb.health import TrajectDbHealthClient
 
 PASSED = "passed"
 WARNING = "warning"
@@ -160,10 +161,11 @@ def _postgres_up() -> bool:
     return True
 
 
-def _clickhouse_up() -> bool:
-    host = os.environ.get("CH_HOST", "clickhouse")
-    port = os.environ.get("CH_HTTP_PORT", "8123")
-    return _http_ok(f"http://{host}:{port}/ping")
+def _trajectdb_up() -> bool:
+    """Alive, ready, and it runs a query with this install's key."""
+    # Three requests share the probe's time.
+    health = TrajectDbHealthClient().check(timeout_seconds=PROBE_TIMEOUT_SECONDS / 3)
+    return health.status == "healthy"
 
 
 def _redis_up() -> bool:
@@ -487,13 +489,14 @@ CHECKS = (
         },
     },
     {
-        "id": "clickhouse",
+        "id": "trajectdb",
         "label": "Tracing data warehouse",
         "down_detail": "Traces, spans and dashboards will not load",
-        "probe": _clickhouse_up,
+        "probe": _trajectdb_up,
         "fix": _same_on_compose(
-            "Start it: `docker compose up -d clickhouse`, then check `docker compose logs clickhouse`.",
-            _helm_datastore("clickhouse.external"),
+            "Start it: `docker compose up -d trajectdb`, then check `docker compose logs trajectdb`. "
+            "If it runs, check `TRAJECTDB_URL` and `TRAJECTDB_API_KEY` in `.env`.",
+            _helm_datastore("trajectdb.external"),
         ),
         "docs_url": _PREFLIGHT_DOCS + "tracing-data-warehouse-failed",
         LIVE: {

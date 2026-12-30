@@ -298,17 +298,13 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
 	}
 	budget := c.workBudget
 	if budget == 0 {
-		budget = 2 * maxClickHouseRequestTimeout
+		budget = 2 * maxRequestTimeout
 	}
 	start := time.Now()
-	workDeadline := start.Add(budget)
-	work, cancel := context.WithDeadline(ctx, workDeadline)
+	work, cancel := context.WithDeadline(ctx, start.Add(budget))
 	defer func() {
-		// A quorum write can run out of whole milliseconds before work expires.
 		// A shorter per-table deadline does not constrain the poll size.
-		var quorum insufficientQuorumBudget
-		if ctx.Err() == nil && (work.Err() == context.DeadlineExceeded ||
-			errors.As(err, &quorum) && quorum.deadline.Equal(workDeadline)) {
+		if ctx.Err() == nil && work.Err() == context.DeadlineExceeded {
 			c.pollLimit = max(1, len(records)/2)
 		}
 		cancel()

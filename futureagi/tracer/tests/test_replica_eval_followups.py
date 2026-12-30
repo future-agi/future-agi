@@ -251,7 +251,7 @@ def test_c13_localizer_writes_back_onto_result_of_config_created_after_freeze(
 
 @pytest.fixture
 def clustering(monkeypatch):
-    """Embedding/serving and the ClickHouse centroid store, nothing else.
+    """Embedding/serving and the TrajectDB centroid store, nothing else.
 
     The centroid read returns no row, so every fetched result takes the
     create path; a result fetched twice joins its own cluster again.
@@ -260,13 +260,13 @@ def clustering(monkeypatch):
     import tracer.utils.eval_clustering as service
 
     store = MagicMock()
-    store.return_value.execute_read.return_value = []
+    store.return_value.query.return_value.rows = []
     monkeypatch.setattr(service, "serving_available", lambda: True)
     monkeypatch.setattr(
         service, "embed_texts", lambda texts: [list(_EMBEDDING) for _ in texts]
     )
     monkeypatch.setattr(service, "distill_eval_failure_phrases", lambda results: None)
-    monkeypatch.setattr(queries, "ClickHouseVectorDB", store)
+    monkeypatch.setattr(queries, "get_trajectdb_client", store)
     monkeypatch.setattr(queries, "ensure_centroid_table", MagicMock())
     monkeypatch.setattr(
         "tracer.ee_boundary.generate_eval_cluster_meta", lambda *a, **k: None

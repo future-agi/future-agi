@@ -1,14 +1,13 @@
 """B20: exact, bounded user reductions of pinned committed conversation fields.
 
 No routes, user/window persistence, raw-span reads, or rollout enablement live here.
-The application adapter reuses B07's exact physical branches. Its caller must hold
-``pinned_read`` and read admission through assembly and supply the lifecycle guard
-and authoritative retention boundary. B21 owns those request/surface lifetimes.
+The application adapter reads the pinned manifest's current rows. Its caller must
+hold ``pinned_read`` and read admission through assembly and supply the lifecycle
+guard and authoritative retention boundary. B21 owns those request/surface lifetimes.
 
 R2 deliberately trades repeated source scans for bounded live state. Neither this
 implementation nor a SMALL development run qualifies M13's 10M/complete-request
-gates. The source client must be a local, admitted native streaming read client;
-never pass the eager interactive client or change the writer's memory settings.
+gates.
 """
 
 from __future__ import annotations
@@ -17,15 +16,14 @@ import math
 import struct
 import time
 from bisect import bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from threading import BoundedSemaphore
+from hashlib import blake2b
+from typing import Any
 from uuid import UUID
 
-from tracer.services.clickhouse.application_read_policy import application_read_context
-from tracer.services.clickhouse.native_read_stream import _ManagedNativeReadStream
 from tracer.services.derived_metrics.storage import FIELD_VALUES
 
 MAX_COUNT = (1 << 64) - 1
@@ -35,51 +33,14 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SNAP_US = 900_000_000
 # Hard maxima, not expected hash occupancy. Tests may use smaller caps.
 MAX_ROWS = 65_536
-MAX_PAGE_BYTES = 16 * 1024 * 1024
 MAX_STATES = 32_768
 MAX_KEY_BYTES = 1024
 MAX_LIVE_KEY_BYTES = 16 * 1024 * 1024
 MAX_DESCRIPTORS = 256
-SOURCE_SETTINGS = {
-    "max_threads": 1,
-    "max_threads_for_indexes": 1,
-    "max_memory_usage": 1610612736,
-    "max_bytes_before_external_group_by": 0,
-    "max_bytes_ratio_before_external_group_by": 0,
-    "max_bytes_before_external_sort": 0,
-    "max_bytes_ratio_before_external_sort": 0,
-    "group_by_two_level_threshold": 0,
-    "group_by_two_level_threshold_bytes": 0,
-    "group_by_overflow_mode": "throw",
-    "set_overflow_mode": "throw",
-    "max_bytes_in_set": 134217728,
-    "max_result_rows": MAX_ROWS + 1,
-    "max_result_bytes": MAX_PAGE_BYTES,
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-    "read_overflow_mode": "throw",
-    "use_query_cache": 0,
-    "max_execution_time": 15,
-    "max_block_size": 1024,
-    "preferred_block_size_bytes": 65536,
-    "optimize_aggregation_in_order": 0,
-    "optimize_use_projections": 0,
-    # Byte strings preserve identities, including invalid UTF-8 and NUL.
-    "strings_as_bytes": True,
-}
-# Reserve worst-size CPython counters/keys/tuple/dict growth BEFORE insertion.
-# Numeric integer state is <=2162 bits, independent of conversation cardinality.
-STATE_RESERVATION = 2048
-ROW_RESERVATION = 768
 
 
 class UserRulesUnavailable(RuntimeError):
     """A complete result could not be proven; never expose tentative values."""
-
-
-class _Split(Exception):
-    def __init__(self, pivot: bytes | None = None):
-        self.pivot = pivot
 
 
 def _rule(rule):
@@ -374,7 +335,6 @@ class _PointState:
 @dataclass(frozen=True, slots=True)
 class Limits:
     rows: int = MAX_ROWS
-    page_bytes: int = MAX_PAGE_BYTES
     states: int = MAX_STATES
     key_bytes: int = MAX_LIVE_KEY_BYTES
     seconds: float = 15.0
@@ -382,7 +342,6 @@ class Limits:
     def __post_init__(self):
         for name, maximum in (
             ("rows", MAX_ROWS),
-            ("page_bytes", MAX_PAGE_BYTES),
             ("states", MAX_STATES),
             ("key_bytes", MAX_LIVE_KEY_BYTES),
         ):
@@ -436,111 +395,10 @@ class _Range:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class _SourceRange(_Range):
-    """Immutable byte ranges prune the existing unit-ordered primary index.
-
-    Unlike user routing, unit routing must not subdivide an unindexed hash.
-    Every revision of a key remains in the same exhaustive/exclusive leaf.
-    A singleton still resolves all its retries without a preceding LIMIT.
-    """
-
-    def split(self, pivot):
-        if self.single is not None or pivot is None or not self.contains(pivot, 0):
-            raise UserRulesUnavailable("resource_limit")
-        return (
-            replace(self, upper=pivot),
-            replace(self, single=pivot, lower=None, upper=None),
-            replace(self, lower=pivot),
-        )
-
-
 def _push(stack, children):
     if len(stack) + len(children) > MAX_DESCRIPTORS:
         raise UserRulesUnavailable("resource_limit")
     stack.extend(reversed(children))
-
-
-# Narrow, bounded transport: SQL emits at most limit+1 bytes per identity. The
-# sentinel is rejected, NEVER used as a truncated identity. The native decoder
-# therefore cannot allocate an arbitrarily wide String before Python admission.
-# Full identifiers still determine immutable ranges, hashes and argMax keys.
-_COLUMNS = (
-    "unit_id",
-    "generation",
-    "_version",
-    "user_id",
-    "unit_start",
-    "status",
-    "value_bool",
-    "value_number",
-    "sample_probability",
-    "invalid_probability",
-    "is_deleted",
-    "settled_at",
-    "workspace_id",
-)
-_PROJECTION = (
-    f"substring(unit_id, 1, {MAX_KEY_BYTES + 1})",
-    "generation",
-    "_version",
-    f"substring(user_id, 1, {MAX_KEY_BYTES + 1})",
-    "cityHash64(user_id)",
-    "toUnixTimestamp64Micro(unit_start)",
-    "substring(status, 1, 65)",
-    "value_bool",
-    "value_number",
-    "sample_probability",
-    "invalid_probability",
-    "is_deleted",
-    "isNotNull(settled_at)",
-    "workspace_id",
-)
-
-
-def source_query(branch: str, partition: _Range, *, rows=MAX_ROWS, ordered=False):
-    """Wrap ONE shared committed branch, never an unrestricted caller relation.
-
-    The only aggregate is a one-immutable-unit argMax across all its revisions.
-    Workspace, mutable user/time/status and tombstones are checked AFTER latest.
-    """
-    params: dict[str, object] = {}
-    where = "1"
-    if partition.depth:
-        params.update(ur_mask=partition.mask, ur_bucket=partition.bucket)
-        where = "bitAnd(cityHash64(unit_id), %(ur_mask)s) = %(ur_bucket)s"
-    if partition.single is not None:
-        params["ur_unit"] = partition.single.hex()
-        # Two fixed-size extrema at the winning revision detect contradictory
-        # retries without GROUP BY over its arbitrarily many older revisions.
-        # Float bit patterns (including NaN payloads and signed zero) are ordered
-        # as integers; nullable floats must not be skipped by an aggregate.
-        canonical = list(_PROJECTION)
-        canonical[7] = "tuple(isNull(value_bool), ifNull(value_bool, 0))"
-        for index, name in ((8, "value_number"), (9, "sample_probability")):
-            canonical[index] = (
-                f"tuple(isNull({name}), ifNull(reinterpretAsUInt64({name}), 0))"
-            )
-        identity = f"tuple({', '.join(canonical)})"
-        high = f"tuple(generation, _version, {identity})"
-        low = f"tuple(-toInt128(generation), -toInt128(_version), {identity})"
-        return (
-            f"SELECT max(toUInt8(1)), argMax(tuple({', '.join(_PROJECTION)}), {high}), "
-            f"argMax({identity}, {high}) != argMin({identity}, {low}) "
-            f"FROM ({branch}) WHERE unit_id = unhex(%(ur_unit)s)",
-            params,
-        )
-    if partition.lower is not None:
-        params["ur_lower"] = partition.lower.hex()
-        where += " AND unit_id > unhex(%(ur_lower)s)"
-    if partition.upper is not None:
-        params["ur_upper"] = partition.upper.hex()
-        where += " AND unit_id < unhex(%(ur_upper)s)"
-    order = " ORDER BY unit_id" if ordered else ""
-    return (
-        f"SELECT {', '.join(_PROJECTION)} FROM ({branch}) WHERE {where}{order} LIMIT {rows + 1}",
-        params,
-    )
 
 
 @dataclass(slots=True, repr=False)
@@ -560,9 +418,28 @@ class Conversation:
     settled: int
     workspace: UUID
 
-    @property
-    def reservation(self):
-        return ROW_RESERVATION + len(self.unit) + len(self.user) + len(self.status)
+    @classmethod
+    def of(cls, row: dict[str, Any]) -> Conversation:
+        """A committed ``metric_field_values`` row, checked before it is kept."""
+        user = row["user_id"].encode("utf-8", "surrogatepass")
+        conversation = cls(
+            unit=row["unit_id"].encode("utf-8", "surrogatepass"),
+            generation=row["generation"],
+            version=row["_version"],
+            user=user,
+            user_hash=int.from_bytes(blake2b(user, digest_size=8).digest()),
+            start_us=_micros(row["unit_start"]),
+            status=row["status"].encode("utf-8", "surrogatepass"),
+            boolean=row["value_bool"],
+            number=row["value_number"],
+            probability=row["sample_probability"],
+            invalid_probability=row["invalid_probability"],
+            deleted=row["row_deleted"],
+            settled=int(row["settled_at"] is not None),
+            workspace=row["workspace_id"],
+        )
+        conversation.validate()
+        return conversation
 
     def validate(self):
         if (
@@ -580,236 +457,67 @@ class Conversation:
             raise UserRulesUnavailable("corrupt_source")
 
 
-class _BorrowedNativeOwner:
-    """Test/internal leased-native adapter; application reads use their real pool.
-
-    A raw native client is already exclusively borrowed by the source's caller.
-    This adapter only lets it reuse the identical managed transport lifetime.
-    It is not a replacement for application read admission or a manifest pin.
-    """
-
-    read_timeout_ceiling_ms = 15000
-
-    def __init__(self, client):
-        self.client = client
-        self._read_admission = BoundedSemaphore(1)
-
-    def _get_client(self):
-        return self.client
-
-    def _return_client(self, client):
-        pass
+# Logical columns one conversation needs; the inputs and the parts stay behind.
+_COLUMNS = (
+    "unit_id",
+    "generation",
+    "_version",
+    "user_id",
+    "unit_start",
+    "status",
+    "value_bool",
+    "value_number",
+    "sample_probability",
+    "invalid_probability",
+    "row_deleted",
+    "settled_at",
+    "workspace_id",
+)
 
 
-class NativeSource:
-    """Internal stream of bounded complete source leaves; not a public read API.
+class CommittedSource:
+    """The current conversations of one pinned definition, in bounded pages.
 
-    ``branches`` come exclusively from ``committed_branches`` via the factory
-    below. Tests may supply synthetic exact-allowlisted branches. ``guard`` must
-    raise when the caller's existing pin/admission is unusable, including after
-    the final source statement. No new head or retention default is obtained.
+    Each page is complete: the newest revision of a conversation is chosen before
+    the page is cut, and workspace, user, time, status and tombstones are checked
+    by ``reduce_users`` afterwards. ``guard`` must raise when the caller's pin or
+    admission is unusable, also after the final page.
     """
 
     def __init__(
-        self,
-        client,
-        branches,
-        params,
-        *,
-        workspace_id,
-        guard: Callable,
-        limits=Limits(),
+        self, pages: Callable[[], Iterator[list]], *, workspace_id, guard, limits
     ):
-        if not callable(guard) or not any(
-            callable(getattr(client, name, None))
-            for name in ("execute_read_block_stream", "execute_iter")
-        ):
-            raise ValueError("user rules require a guarded streaming read")
-        if not isinstance(branches, Sequence) or len(branches) > 2:
-            raise ValueError("expected checkpoint and delta branches")
-        self.client = client
-        self.branches = tuple(branches)
-        self.params = dict(params)
+        if not callable(guard) or not callable(pages):
+            raise ValueError("user rules require a guarded paged read")
+        self.pages = pages
         self.workspace = UUID(str(workspace_id))
         self.guard = guard
         self.limits = limits
-        self.statements = 0
-        self.splits = 0
-        self.peak_page_bytes = 0
 
-    def _stream(self, sql, params, check):
-        remaining = check()
-        # The public wrapper accepts integer milliseconds. Never round up a
-        # depleted sub-millisecond budget, or reset it to a full statement cap.
-        timeout_ms = math.floor(remaining * 1000)
-        if timeout_ms < 1:
-            raise UserRulesUnavailable("deadline")
-        settings = {**SOURCE_SETTINGS, "max_execution_time": timeout_ms / 1000}
-        managed = getattr(self.client, "execute_read_block_stream", None)
-        if callable(managed):
-            if getattr(self.client, "server_enforced_readonly", False) and not getattr(
-                self.client, "allow_query_settings_with_server_readonly", False
-            ):
-                raise UserRulesUnavailable("bounded_stream_settings_required")
-            # General application mode intentionally removes result/time caps.
-            # B20 is explicitly bounded: capture the existing opt-out here, not
-            # in a caller or global configuration, preserving all B20 settings.
-            with application_read_context(False):
-                stream = managed(
-                    sql,
-                    params,
-                    timeout_ms=timeout_ms,
-                    block_size=1024,
-                    settings=settings,
-                )
-        else:
-            stream = _ManagedNativeReadStream(
-                _BorrowedNativeOwner(self.client),
-                sql,
-                params,
-                timeout_ms=timeout_ms,
-                block_size=1024,
-                query_settings=settings,
-            )
-        with stream as blocks:
-            for block in blocks:
-                yield from block
-
-    def _page(self, partition, check, *, ordered=False):
-        latest: dict[bytes, Conversation]
-        latest, total_bytes, boundary = {}, 0, None
-        for branch in self.branches:
+    def rows(self, check) -> Iterator[Conversation]:
+        self.guard()
+        check()
+        for page in self.pages():
+            check()
+            for row in page:
+                yield Conversation.of(row)
             self.guard()
             check()
-            selected = (
-                replace(partition, upper=boundary)
-                if boundary is not None
-                else partition
-            )
-            sql, bound = source_query(
-                branch, selected, rows=self.limits.rows, ordered=ordered
-            )
-            iterator = self._stream(sql, {**self.params, **bound}, check)
-            self.statements += 1
-            physical_rows, page_bytes, pivot = 0, 0, None
-            try:
-                for raw in iterator:
-                    check()
-                    if partition.single is not None:
-                        present, raw, conflict = raw
-                        if not present:
-                            continue
-                        if conflict:
-                            raise UserRulesUnavailable("conflicting_retry")
-                    row = Conversation(*raw)
-                    row.validate()
-                    pivot = row.unit
-                    physical_rows += 1
-                    reservation = row.reservation
-                    page_bytes += reservation
-                    if (
-                        physical_rows > self.limits.rows
-                        or page_bytes > self.limits.page_bytes
-                    ):
-                        raise _Split(pivot)
-                    # Charge conservative objects+hash growth, before retaining.
-                    total_bytes += reservation
-                    if total_bytes > 2 * self.limits.page_bytes:
-                        raise _Split(pivot)
-                    old = latest.get(row.unit)
-                    if old is None or (row.generation, row.version) > (
-                        old.generation,
-                        old.version,
-                    ):
-                        latest[row.unit] = row
-                    elif (row.generation, row.version) == (old.generation, old.version):
-                        # Receipt-backed retries must be identical. NaNs are valid
-                        # source missing inputs, so compare their binary payload.
-                        if not _same_row(old, row):
-                            raise UserRulesUnavailable("conflicting_retry")
-            except BaseException as error:
-                # CH TOO_MANY_ROWS_OR_BYTES is the only native overflow that
-                # permits a split. Memory/time/replica errors never become a
-                # successful prefix or a retry with relaxed settings.
-                from clickhouse_driver.errors import ServerException
-
-                overflow = isinstance(error, _Split) or (
-                    isinstance(error, ServerException) and error.code == 396
-                )
-                if not overflow:
-                    raise
-                if not ordered or pivot is None:
-                    raise _Split(pivot) from None
-                if isinstance(error, ServerException):
-                    # No clean terminal: do not accept even a sorted prefix.
-                    raise UserRulesUnavailable("source_result_limit") from error
-                # Drain the bounded LIMIT result without retaining its tail.
-                # A later server/transport/deadline failure invalidates the
-                # prefix too; observing a pivot alone is not a successful EOF.
-                for _ in iterator:
-                    check()
-                # In native unit order, seeing pivot proves *all* revisions of
-                # keys strictly below it were read. The boundary key itself is
-                # never accepted from a prefix: resolve it separately without
-                # LIMIT. The next branch uses the same exclusive upper bound.
-                boundary = pivot
-                for unit in tuple(latest):
-                    if unit >= boundary:
-                        del latest[unit]
-            finally:
-                self.peak_page_bytes = max(
-                    self.peak_page_bytes, min(total_bytes, 2 * self.limits.page_bytes)
-                )
-                close = getattr(iterator, "close", None)
-                if close:
-                    close()
-        self.guard()
-        check()  # An empty or successful LIMIT result still needs clean EOF.
-        return (latest, boundary) if ordered else latest
-
-    def rows(self, check):
-        # Indexed continuation, like committed_key_ranges: never restart at the
-        # root or reread a completed prefix merely to discover its upper bound.
-        cursor = None
-        while True:
-            check()
-            latest, boundary = self._page(
-                _SourceRange(lower=cursor), check, ordered=True
-            )
-            yield from latest.values()
-            del latest
-            if boundary is None:
-                return
-            if cursor is not None and boundary <= cursor:
-                raise UserRulesUnavailable("source_cursor_did_not_advance")
-            self.splits += 1
-            latest = self._page(_SourceRange(single=boundary), check)
-            yield from latest.values()
-            del latest
-            cursor = boundary
-
-
-def _same_row(left, right):
-    for name in Conversation.__slots__:
-        a, b = getattr(left, name), getattr(right, name)
-        if isinstance(a, float) and isinstance(b, float):
-            if struct.pack(">d", a) != struct.pack(">d", b):
-                return False
-        elif a != b:
-            return False
-    return True
 
 
 def source_for_manifest(
     store, manifest, *, scope, field_id, field_version, guard, limits=Limits()
-):
+) -> CommittedSource:
     """Application adapter; invoke only inside B07 pinned_read + read admission.
 
     Scope is the permission-checked Scope, version is the pin's active definition,
     and guard rechecks that same pin. No raw attempt list/overlay is accepted.
     This does not authorize an API read or replace workspace permissions.
     """
-    from tracer.services.derived_metrics.bounded_reads import committed_branches
+    from tracer.services.derived_metrics.bounded_reads import (
+        READ_PAGE_ROWS,
+        committed_pages,
+    )
     from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
     if not metrics_enabled():
@@ -821,26 +529,25 @@ def source_for_manifest(
     ):
         raise ValueError("a pinned definition and manifest are required")
     guard()
-    branches, params = committed_branches(
-        FIELD_VALUES,
-        manifest,
-        org_id=scope.organization,
-        project_id=scope.project,
-        key_in={
-            "field_id": (UUID(str(field_id)),),
-            "field_version": (field_version,),
-            "level": ("conversation",),
-        },
-        columns=_COLUMNS,
-        param_prefix="user_rule",
-    )
-    return NativeSource(
-        store.client,
-        branches,
-        params,
-        workspace_id=scope.workspace,
-        guard=guard,
-        limits=limits,
+
+    def pages():
+        return committed_pages(
+            store,
+            FIELD_VALUES,
+            manifest,
+            org_id=scope.organization,
+            project_id=scope.project,
+            key_in={
+                "field_id": (UUID(str(field_id)),),
+                "field_version": (field_version,),
+                "level": ("conversation",),
+            },
+            columns=_COLUMNS,
+            page_rows=min(limits.rows, READ_PAGE_ROWS),
+        )
+
+    return CommittedSource(
+        pages, workspace_id=scope.workspace, guard=guard, limits=limits
     )
 
 

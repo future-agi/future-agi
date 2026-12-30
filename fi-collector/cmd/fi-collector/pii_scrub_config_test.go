@@ -150,7 +150,7 @@ func TestMainRefusesMissingRequiredIDTokenSecret(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMainRefusesMissingRequiredIDTokenSecret$")
 	cmd.Env = []string{
 		"TEST_COLLECTOR_REQUIRED_SECRET_CONFIG=" + filepath.Join(dir, "missing.yaml"),
-		"FI_CH_URL=http://127.0.0.1:1", "FI_PG_WRITE=postgres://test@127.0.0.1:1/test",
+		"FI_TRAJECTDB_URL=http://127.0.0.1:1", "FI_PG_WRITE=postgres://test@127.0.0.1:1/test",
 		"FI_GRPC_ADDR=127.0.0.1:0", "FI_HTTP_ADDR=127.0.0.1:0", "FI_ADMIN_ADDR=127.0.0.1:0",
 		"FI_PRICING_CATALOGUE_URL=", "FI_DEAD_LETTER_FILE=" + filepath.Join(dir, "dead-letter.jsonl"),
 		"FI_REQUIRE_ID_TOKEN_SECRET=true", "ID_TOKEN_SECRET=",

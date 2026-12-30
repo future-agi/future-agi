@@ -109,6 +109,7 @@ from .instrumentation import (  # Core framework instrumentation; HTTP clients; 
     instrument_redis,
     instrument_requests,
     instrument_threading,
+    instrument_trajectdb_client,
     instrument_urllib3,
     instrument_vertexai,
     instrument_weaviate,
@@ -116,6 +117,7 @@ from .instrumentation import (  # Core framework instrumentation; HTTP clients; 
     trace_clickhouse_query,
     trace_clickhouse_query_async,
     trace_minio_operation,
+    trace_trajectdb_call,
     trace_websocket_consumer,
 )
 from .llm_spans import create_llm_span, set_llm_attributes
@@ -207,6 +209,9 @@ __all__ = [
     "trace_clickhouse_query",
     "trace_clickhouse_query_async",
     "instrument_clickhouse_client",
+    # Instrumentation - TrajectDB (custom)
+    "trace_trajectdb_call",
+    "instrument_trajectdb_client",
     # Instrumentation - Django Channels/WebSocket (custom)
     "trace_websocket_consumer",
     "trace_channel_layer_send",

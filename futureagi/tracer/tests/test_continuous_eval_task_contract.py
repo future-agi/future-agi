@@ -57,7 +57,6 @@ def test_background_eval_reads_follow_shared_clickhouse_policy() -> None:
         EVAL_CH_GUARDRAILS,
         row_resolver._EVAL_TASK_STREAM_READ_SETTINGS,
         row_resolver._EVAL_TASK_FILTER_CLASSIFY_READ_SETTINGS,
-        continuous_candidates._READ_SETTINGS,
     )
     for settings in settings_sets:
         assert settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
@@ -2065,10 +2064,7 @@ def test_sample_query_selects_by_project_eval_configs(
 
 
 @pytest.mark.unit
-def test_eval_trigger_pages_owned_configs_before_span_expansion(
-    monkeypatch, settings
-) -> None:
-    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+def test_eval_trigger_pages_owned_configs_before_span_expansion(monkeypatch) -> None:
     config = str(uuid.uuid4())
     monkeypatch.setattr(
         row_resolver, "project_eval_config_ids", lambda _, *, include_retired: (config,)
@@ -2082,7 +2078,7 @@ def test_eval_trigger_pages_owned_configs_before_span_expansion(
             nonlocal relation_calls
             observed_sql.append(query)
             assert timeout_ms > 0
-            if "FROM tracer_eval_logger_v2" in query:
+            if "FROM pg_tracer_eval_logger\n" in query:
                 assert "custom_eval_config_id IN %(relation_config_ids)s" in query
                 assert params["relation_config_ids"] == (config,)
                 relation_calls += 1
@@ -2148,8 +2144,10 @@ def test_eval_trigger_pages_owned_configs_before_span_expansion(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("configured_table", ["legacy", "unset"])
-def test_changed_eval_refs_follow_authoritative_legacy_table(
+@pytest.mark.parametrize(
+    "configured_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
+)
+def test_changed_eval_refs_read_the_mirrored_table_whatever_is_configured(
     monkeypatch, settings, configured_table
 ) -> None:
     monkeypatch.setattr(
@@ -2157,10 +2155,7 @@ def test_changed_eval_refs_follow_authoritative_legacy_table(
         "project_eval_config_ids",
         lambda _, *, include_retired: (str(uuid.uuid4()),),
     )
-    if configured_table == "legacy":
-        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
-    else:
-        del settings.CH25_EVAL_LOGGER_TABLE
+    settings.CH25_EVAL_LOGGER_TABLE = configured_table
 
     observed: dict[str, object] = {}
 
@@ -2186,8 +2181,8 @@ def test_changed_eval_refs_follow_authoritative_legacy_table(
 
     assert affected == []
     query = str(observed["query"])
-    assert "FROM tracer_eval_logger\n" in query
-    assert "FROM tracer_eval_logger_v2" not in query
+    # The bare name is one of TrajectDB's built-in tables, which would answer.
+    assert "FROM pg_tracer_eval_logger\n" in query
     assert "status" not in query
     assert "skipped_reason" not in query
     assert "config_hash" not in query

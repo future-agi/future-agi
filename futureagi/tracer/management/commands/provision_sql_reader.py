@@ -1,4 +1,4 @@
-"""Print reviewed scope-specific ClickHouse DDL for self-hosted BI access."""
+"""Print reviewed scope-specific TrajectDB DDL for self-hosted BI access."""
 
 import os
 from datetime import timedelta
@@ -15,7 +15,7 @@ from tracer.sql_workbench.service import eval_config_scope
 
 
 class Command(BaseCommand):
-    help = "Print rolling-window, project-scoped readonly ClickHouse views/user/row policies. Does not execute DDL."
+    help = "Print project-scoped TrajectDB read-only role and RLS policies. Does not execute DDL."
 
     def add_arguments(self, parser):
         parser.add_argument("--organization", type=UUID, required=True)
@@ -48,12 +48,12 @@ class Command(BaseCommand):
                 end - timedelta(days=options["window_days"]),
                 end,
                 configs,
-                settings.CH25_EVAL_LOGGER_TABLE,
+                "tracer_eval_logger_v2",
                 deleted_eval_config_ids=deleted,
             )
             statements = direct_access_ddl(
                 scope,
-                database=settings.CLICKHOUSE_V2["CH25_DATABASE"],
+                database=settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"),
                 principal=options["principal"],
                 password=os.environ.get("SQL_DIRECT_PASSWORD", ""),
                 cidr=options["client_cidr"],
@@ -64,7 +64,7 @@ class Command(BaseCommand):
             "-- Rolling-window access: expire/revoke this principal with your DB account lifecycle."
         )
         self.stdout.write(
-            "-- Store securely: contains a credential hash. Apply with the operator's ClickHouse client."
+            "-- Store securely: contains a credential. Apply with the TrajectDB operator client."
         )
         for statement in statements:
             self.stdout.write(statement + ";")

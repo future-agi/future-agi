@@ -1,99 +1,55 @@
-"""The ClickHouse schema Metrics needs: packaged files 009, 011 and 028-038.
+"""The TrajectDB tables Metrics needs: schema file 004 and its extra columns.
 
-``--apply`` is a step of every install path: bootstrap_install (the Helm
-bootstrap Job and the Standalone bootstrap) and the Distributed stack's
-metrics-schema-bootstrap job. It does nothing while METRICS_ENABLED is off, so
-turning Metrics on later applies the files on the next bootstrap (Standalone:
-``docker compose up -d`` recreates ``app``; Distributed: the job runs again
-before the backend and workers start). The packaged runner
-(tracer.services.clickhouse.v2.apply_schema) records a receipt per file and
-skips files whose receipt matches, so every rerun is a no-op.
+``--apply`` is a step of every install path (bootstrap_install). It does nothing
+while METRICS_ENABLED is off, so turning Metrics on later applies it on the next
+bootstrap. The schema runner (tracer.services.trajectdb.apply_schema) records a
+receipt per file and skips files whose receipt matches; the added columns use
+``IF NOT EXISTS``. Every rerun is a no-op.
 
-``--check`` only reads: with Metrics on, it exits 1 while the schema is
-missing. Install paths pass ``--advisory``: a failure is reported and the exit
-code is 0, so the rest of the product still starts. The API and the refresh worker run the same read-only probe
-(:func:`ensure_installed`) and answer ``metric_schema_not_installed`` instead
-of reporting "recalculating" indefinitely.
+004 has no column for part of a field value, a frozen run or a source dependency
+(storage.MetricTable.extensions). TrajectDB answers a SELECT of an unknown column
+with NULL instead of an error, so a missing one would read as missing data. The
+probe therefore checks every column the engine stores.
 
-Hosted production applies its replicated schema through its own runbook; there
-``--apply`` changes nothing.
+``--check`` only reads: with Metrics on, it exits 1 while the schema is missing.
+Install paths pass ``--advisory``: a failure is reported and the exit code is 0,
+so the rest of the product still starts. The API and the refresh worker run the
+same probe (:func:`ensure_installed`) and answer ``metric_schema_not_installed``
+instead of reporting "recalculating" indefinitely.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 import time
 from collections.abc import Callable, Iterable
 
-# Apply order. 028 adds columns to tracer_eval_logger_v2, which 011 creates;
-# 011's materialized view writes the rollup 009 creates.
+from tracer.services.derived_metrics.storage import ALL_TABLES, extension_statements
+
+# 001 adds the columns of ``spans`` the metrics read, 002 the id remaps and
+# deleted_traces; 004 holds the metric tables and the ``derived_metrics`` view.
 FILES = (
-    "009_per_eval_rollup.sql",
-    "011_eval_logger_v2.sql",
-    "028_derived_metrics.sql",
-    "029_derived_metric_uncertainty.sql",
-    "030_derived_metric_view_refresh.sql",
-    "031_metric_field_values.sql",
-    "032_metric_bucket_totals.sql",
-    "033_metric_unit_state.sql",
-    "034_metric_source_dependencies.sql",
-    "035_metric_bucket_retired_parts.sql",
-    "036_list_current_root_facts.sql",
-    "037_list_current_user_activity.sql",
-    "038_metric_snapshot_sketches.sql",
+    "001_builtin_extensions.sql",
+    "002_core_tables.sql",
+    "004_derived_metrics.sql",
 )
+VIEW = "derived_metrics"
+TABLES = tuple(ALL_TABLES)
 
-# Every Metrics table carries project_id. The last two columns exist only once
-# the later files ran: 029/030 re-project the derived_metrics view and 038 adds
-# value_text. 009 and 011 are applied only because 028 alters 011's table.
-# Metrics reads config_hash from whichever eval table CH25_EVAL_LOGGER_TABLE
-# selects: the legacy table has it from its own DDL, and 028 adds it to
-# tracer_eval_logger_v2 before creating its tables, so 028's markers imply it.
-TABLES = (
-    "derived_metric_inputs",
-    "derived_metric_results",
-    "derived_metric_commits",
-    "metric_field_values",
-    "metric_field_values_checkpoint",
-    "metric_bucket_totals",
-    "metric_bucket_totals_checkpoint",
-    "metric_unit_state",
-    "metric_source_dependencies",
-    "metric_bucket_retired_parts",
-    "list_current_root_facts",
-    "list_current_members",
-    "list_current_user_activity",
-    "derived_metric_snapshot_units",
-    "derived_metric_snapshot_buckets",
-)
-MARKERS = (
-    *((table, "project_id") for table in TABLES),
-    ("derived_metrics", "ci_interval"),
-    ("derived_metric_inputs", "value_text"),
-)
-
-# Exit codes of --apply/--check (the runner's 2 and 3 pass through).
 CAUSES = {
     1: "schema_missing",
     2: "drift_detected",
-    3: "apply_aborted_or_clickhouse_unreachable",
+    3: "apply_aborted_or_trajectdb_unreachable",
 }
 
 MESSAGE = "Metrics schema not installed"
 COMMAND = "python -m tracer.services.derived_metrics.schema_install --apply"
-HINT = (
-    f"Run `{COMMAND}` in the backend image (Standalone: `docker compose exec app "
-    f"{COMMAND}`; Distributed: `docker compose run --rm metrics-schema-bootstrap "
-    "--apply`), or set METRICS_ENABLED=0."
-)
+HINT = f"Run `{COMMAND}` in the backend image, or set METRICS_ENABLED=0."
 # A missing schema is checked again after this many seconds; a present one
 # never is (nothing removes it while the process runs).
 RECHECK_SECONDS = 30.0
-
-_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*")
 
 
 class _Readiness:
@@ -116,69 +72,44 @@ class MetricSchemaNotInstalled(Exception):
         super().__init__(f"{MESSAGE}. {HINT}")
 
 
-def probe_query() -> str:
-    """One read of system.columns; names are constants, so no parameters."""
-    tables = sorted({table for table, _ in MARKERS})
-    columns = sorted({column for _, column in MARKERS})
-    for name in (*tables, *columns):
-        if not _IDENTIFIER.fullmatch(name):
-            raise ValueError(f"not a plain identifier: {name!r}")
-    # Constant identifiers, validated above.
-    return (
-        "SELECT table, name FROM system.columns WHERE database = currentDatabase()"  # noqa: S608
-        f" AND table IN ({', '.join(repr(t) for t in tables)})"
-        f" AND name IN ({', '.join(repr(c) for c in columns)})"
-    )
+def missing(client=None) -> list[str]:
+    """Every table the store lacks, and ``table.column`` for a missing column.
 
+    ``system.columns`` cannot answer this: it silently omits a table the
+    credential does not own.
+    """
+    from tracer.services.derived_metrics.publication import described
+    from tracer.services.trajectdb import get_trajectdb_client
 
-def missing(execute: Callable[[str], Iterable]) -> list[str]:
-    """``table.column`` for every marker the current database lacks."""
-    found = {(str(table), str(column)) for table, column in execute(probe_query())}
-    return [
-        f"{table}.{column}" for table, column in MARKERS if (table, column) not in found
-    ]
-
-
-def _connect():
-    from clickhouse_driver import Client
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    config = get_v2_config()
-    return Client(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        connect_timeout=5,
-        send_receive_timeout=30,
-    )
-
-
-def _probe() -> list[str]:
-    client = _connect()
-    try:
-        return missing(client.execute)
-    finally:
-        client.disconnect()
+    client = client or get_trajectdb_client()
+    absent = []
+    for table in ALL_TABLES.values():
+        found = described(client, table.name)
+        if found is None:
+            absent.append(table.name)
+        else:
+            absent.extend(
+                f"{table.name}.{column}"
+                for column in table.physical_columns
+                if column not in found
+            )
+    if described(client, VIEW) is None:
+        absent.append(VIEW)
+    return absent
 
 
 def ensure_installed(
-    execute: Callable[[str], Iterable] | None = None,
-    *,
-    clock: Callable[[], float] = time.monotonic,
+    client=None, *, clock: Callable[[], float] = time.monotonic
 ) -> None:
     """Raise MetricSchemaNotInstalled while the Metrics schema is missing.
 
-    ``execute`` runs the probe on an open connection; without one a short-lived
-    connection from get_v2_config() is used. A probe that cannot reach
-    ClickHouse raises its own error and caches nothing."""
+    Without a client the process's own one is asked. A probe that cannot reach
+    TrajectDB raises its own error and caches nothing."""
     if _cache.installed:
         return
     if clock() < _cache.recheck_at:
         raise MetricSchemaNotInstalled(_cache.absent)
-    absent = missing(execute) if execute is not None else _probe()
+    absent = missing(client)
     if absent:
         _cache.absent, _cache.recheck_at = tuple(absent), clock() + RECHECK_SECONDS
         raise MetricSchemaNotInstalled(absent)
@@ -191,62 +122,47 @@ def _say(message: str) -> None:
 
 
 def _apply() -> int:
-    from tracer.services.clickhouse.v2 import apply_schema, get_v2_config
+    from django.conf import settings
 
-    config = get_v2_config()
-    argv = [
-        "--ch-host",
-        str(config["host"]),
-        "--ch-http-port",
-        str(config["http_port"]),
-        "--ch-user",
-        str(config["user"]),
-        "--ch-database",
-        str(config["database"]),
-        "--files",
-        *FILES,
-    ]
-    _say(
-        f"applying {FILES[0]}, {FILES[1]} and {FILES[2]} to {FILES[-1]} on "
-        f"{config['host']}:{config['http_port']}/{config['database']}"
+    from tfc.utils.trajectdb_auth import credential_from
+    from tracer.services.trajectdb import get_trajectdb_client
+    from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBHTTP
+
+    config = settings.TRAJECTDB
+    credential = credential_from(
+        config["TRAJECTDB_ADMIN_API_KEY"], config["TRAJECTDB_ADMIN_API_KEY_FILE"]
+    ) or credential_from(config["TRAJECTDB_API_KEY"], config["TRAJECTDB_API_KEY_FILE"])
+    runner = TrajectDBHTTP(
+        config["TRAJECTDB_URL"], api_key=credential() if credential else ""
     )
-    # The runner reads its password from CH_PASSWORD, never from argv.
-    saved = {
-        name: os.environ.get(name) for name in ("CH_PASSWORD", "FI_MIGRATION_USER")
-    }
-    os.environ["CH_PASSWORD"] = str(config["password"] or "")
-    os.environ.setdefault("FI_MIGRATION_USER", "metrics-schema-install")
+    _say(f"applying {', '.join(FILES)}")
     try:
-        code = apply_schema.main(argv)
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-    if code == 2:
+        SchemaApplier(runner).apply(selected=FILES)
+        client = get_trajectdb_client("admin")
+        for statement in extension_statements():
+            client.command(statement)
+    except Exception as exc:
+        if "schema drift" in str(exc):
+            _say(
+                "a schema file changed after it was applied. Review that change; "
+                "set METRICS_ENABLED=0 to start without Metrics meanwhile."
+            )
+            return 2
+        # The message can quote a statement or the endpoint; the type is enough.
         _say(
-            "a Metrics schema file changed after it was applied (drift_detected "
-            "above names it). Review that change with the ClickHouse owner; "
-            "set METRICS_ENABLED=0 to start without Metrics meanwhile."
+            f"TrajectDB refused a Metrics schema statement ({type(exc).__name__}). "
+            "Check that its credential may change the schema."
         )
-    elif code == 3:
-        _say(
-            "ClickHouse rejected a Metrics schema statement (apply_aborted above "
-            "names the file). Check that the ClickHouse user may change the "
-            "schema of this database."
-        )
-    elif code:
-        _say("the schema runner refused its options (see above)")
-    return code
+        return 3
+    return 0
 
 
 def _check() -> int:
     try:
-        absent = _probe()
+        absent = missing()
     except Exception as exc:  # noqa: BLE001 - any unreadable probe is reported as exit 3
-        # Driver messages can carry connection details; the type is enough.
-        _say(f"could not read system.columns ({type(exc).__name__})")
+        # Client messages can carry connection details; the type is enough.
+        _say(f"could not read the metric tables ({type(exc).__name__})")
         return 3
     if absent:
         _say(f"{MESSAGE}: missing {', '.join(absent)}. {HINT}")
@@ -259,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     parser = argparse.ArgumentParser(
         prog="schema_install",
-        description="Apply or check the ClickHouse schema Metrics needs.",
+        description="Apply or check the TrajectDB schema Metrics needs.",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--apply", action="store_true", help="apply missing files")
@@ -275,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         if not args.advisory:
             raise
-        # Driver messages can carry connection details; the type is enough.
+        # Client messages can carry connection details; the type is enough.
         _say(f"the Metrics schema step failed ({type(exc).__name__})")
         code = 3
     if code:
@@ -300,18 +216,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
-    from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
     from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
     if not metrics_enabled():
         _say("METRICS_ENABLED is off; nothing to do")
         return 0
     if args.apply:
-        if is_hosted_production(
-            os.environ.get("ENV_TYPE", ""), os.environ.get("CLOUD_DEPLOYMENT", "")
-        ):
-            _say("hosted production applies its replicated schema separately; skipped")
-            return 0
         code = _apply()
         if code:
             return code

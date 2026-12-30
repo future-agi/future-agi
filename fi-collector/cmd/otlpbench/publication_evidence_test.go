@@ -33,7 +33,7 @@ func TestCLIPublicationChecksEvidenceBeyondCompletionLabel(t *testing.T) {
 			applicationError(r)
 			r.Status = "measured-with-errors"
 		}},
-		{"direct-error-clean-label", "direct ClickHouse read", func(r *ingestbench.Result) {
+		{"direct-error-clean-label", "direct TrajectDB read", func(r *ingestbench.Result) {
 			p := &r.DirectReads[0]
 			p.Status, p.Errors, p.FailureLatency = "errors", 1, latency
 		}},

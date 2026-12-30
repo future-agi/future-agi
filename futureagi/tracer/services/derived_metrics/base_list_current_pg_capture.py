@@ -1,7 +1,7 @@
 """A04 request-local PG evidence, NOT a serving capability or endpoint binding.
 
 Only the cooperative A03 domain is detected. External/cascade producer coverage,
-CH/helpers/privacy and bounded execution must be qualified independently. No
+TrajectDB/helpers/privacy and bounded execution must be qualified independently. No
 locks are acquired here: the A03 writer gate must never be held over a response.
 All reads are on default at READ COMMITTED, before/after *complete* assembly.
 The immutable materialized bytes can be shared by native/shadow assembly without

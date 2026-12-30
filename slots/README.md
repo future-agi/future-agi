@@ -25,8 +25,8 @@ Common examples:
 SLOTS_RUNTIME_APPROVED=1 make slot-up SLOT=3 SERVICES=none
 
 # Backend change; create a private backend and consolidated worker.
-# Simulation, collector, and PeerDB also become private because they consume
-# the backend provider's state identity.
+# Simulation and collector become private because they consume the
+# backend provider's state identity.
 SLOTS_RUNTIME_APPROVED=1 make slot-up SLOT=3 SERVICES=backend
 
 # Physically isolate selected state engines as well.
@@ -95,7 +95,6 @@ For slot 3 the default routes are:
 - `http://3.localhost`
 - `http://api.3.localhost`
 - `http://temporal.3.localhost`
-- `http://peerdb.3.localhost`
 
 Set `SLOTS_HTTP_PORT` when port 80 is unavailable. All active slots must use the
 same public port. The status and URL targets print the resolved routes and any

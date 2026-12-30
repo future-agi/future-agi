@@ -13,9 +13,9 @@ import (
 )
 
 type Options struct {
-	OTLPHeaders       http.Header
-	ClickHouseHeaders http.Header
-	ResourceWriter    io.Writer
+	OTLPHeaders      http.Header
+	TrajectDBHeaders http.Header
+	ResourceWriter   io.Writer
 	// CommandLine is recorded after redaction (RedactArgs).
 	CommandLine []string
 	// Warn receives loud human-readable warnings (for example stderr).
@@ -116,7 +116,7 @@ func Run(ctx context.Context, c Config, options Options) (Result, error) {
 		if c.DirectProbes.Enabled {
 			status = "not-executed"
 		}
-		r.DirectReads = idleDirectReads(clickHouse{cfg: c}, status)
+		r.DirectReads = idleDirectReads(trajectDB{cfg: c}, status)
 		return r, nil
 	}
 	if !c.AllowUnauth && len(options.OTLPHeaders) == 0 {
@@ -139,7 +139,7 @@ func Run(ctx context.Context, c Config, options Options) (Result, error) {
 	defer client.CloseIdleConnections()
 	readClient := c.readClient()
 	defer readClient.CloseIdleConnections()
-	ch := clickHouse{cfg: c, client: readClient, headers: options.ClickHouseHeaders}
+	ch := trajectDB{cfg: c, client: readClient, headers: options.TrajectDBHeaders}
 	r.Status = "preflight-failed"
 
 	// Provenance of the system under test, before any load.
@@ -163,9 +163,9 @@ func Run(ctx context.Context, c Config, options Options) (Result, error) {
 	if sut.Revision == "" {
 		return r, fmt.Errorf("the revision of the system under test is unknown: pass --revision or a --collector-health-url whose /healthz reports one (no data was sent)")
 	}
-	r.Provenance.ClickHouse = clickHouseInfo(ctx, ch)
-	if r.Provenance.ClickHouse.Error != "" {
-		r.warn(options, "ClickHouse provenance incomplete: "+r.Provenance.ClickHouse.Error)
+	r.Provenance.TrajectDB = trajectDBInfo(ctx, ch)
+	if r.Provenance.TrajectDB.Error != "" {
+		r.warn(options, "TrajectDB provenance incomplete: "+r.Provenance.TrajectDB.Error)
 	}
 	preexisting, err := ch.preflight(ctx)
 	r.Verification.PreexistingRunRows = preexisting
@@ -183,7 +183,7 @@ func Run(ctx context.Context, c Config, options Options) (Result, error) {
 
 	r.Resources = resourceSnapshots(ctx, ch)
 	storage := tableStorage(ctx, ch)
-	r.Provenance.ClickHouse.StorageBefore = &storage
+	r.Provenance.TrajectDB.StorageBefore = &storage
 	r.Clock = ClockResult{Method: clockMethod, Start: measureClock(ctx, ch)}
 	r.Started = time.Now().UTC()
 	start := time.Now()
@@ -392,7 +392,7 @@ produce:
 	sort.Slice(records, func(i, j int) bool { return records[i].StartS < records[j].StartS })
 	r.Verification = verifyRun(ctx, ch, ledger, tl, r.Counters.Attempted, preexisting, c.durableLagOrigin(start, r.Clock.Start), records...)
 	storage = tableStorage(ctx, ch)
-	r.Provenance.ClickHouse.StorageAfter = &storage
+	r.Provenance.TrajectDB.StorageAfter = &storage
 	if len(records) > 0 {
 		s.mu.Lock()
 		records = analyseRecovery(c, records, s, start, backlog.kept())

@@ -170,7 +170,7 @@ type MissingRange struct {
 	MissingSpans    uint64  `json:"missing_spans"`
 }
 
-// DurableLagResult is, for every distinct stored span of the run, ClickHouse's
+// DurableLagResult is, for every distinct stored span of the run, TrajectDB's
 // own insert timestamp (created_at, DEFAULT now64(6) evaluated when the server
 // processes the INSERT, not set by the collector) minus the scheduled send of
 // the span's request, corrected by the measured server-minus-generator clock
@@ -238,7 +238,7 @@ var HistogramMethod = LatencyHistogram{
 	UpperSeriesQuantum: "upper edge of the quantile's bucket, capped at the exact maximum: never below the true value",
 	LowerSeriesQuantum: "lower edge of the quantile's bucket: never above the true value",
 	LowerBoundSeries: []string{"lag.read_visible_lag_lower_bound_from_scheduled_send", "verification.durable_lag.insert_lag_from_scheduled_send",
-		"direct_clickhouse_reads[].censored_query_elapsed_lower_bound", "application_reads[].censored_response_elapsed_lower_bound"},
+		"direct_trajectdb_reads[].censored_query_elapsed_lower_bound", "application_reads[].censored_response_elapsed_lower_bound"},
 }
 
 // LatencyHistogram states how quantiles are quantised: MaxRelativeWidth is the
@@ -492,7 +492,7 @@ type Result struct {
 	Recovery                    *RecoveryResult    `json:"recovery,omitempty"`
 	LatencyHistogram            LatencyHistogram   `json:"latency_histogram"`
 	Reads                       []ProbeResult      `json:"application_reads"`
-	DirectReads                 []DirectReadResult `json:"direct_clickhouse_reads"`
+	DirectReads                 []DirectReadResult `json:"direct_trajectdb_reads"`
 	Resources                   []ResourceSnapshot `json:"resources"`
 	Warnings                    []string           `json:"warnings"`
 	Limitations                 []string           `json:"limitations"`
@@ -506,10 +506,10 @@ func newResult(c Config) Result {
 			"Accepted/acknowledged means the collector's OTLP response claims acceptance; neither means durable storage.",
 			"No client retries. Ambiguous exports may still be persisted; partial success does not identify rejected IDs, so loss inside partial-success requests is a lower bound.",
 			"Read-visible lag is measured on sentinel spans of the load (the first span of every k-th acknowledged request) and bracketed by the polls around it; its upper bound includes polling/query delay. It is not storage commit latency.",
-			"Durable lag uses ClickHouse's created_at, evaluated when the server processes the INSERT and before the part is committed, corrected by a measured clock offset: a lower bound on commit latency.",
+			"Durable lag uses TrajectDB's created_at, evaluated when the server processes the INSERT and before the part is committed, corrected by a measured clock offset: a lower bound on commit latency.",
 			"Duplicate counts cover rows visible during verification, not duplicates already removed by MergeTree merges.",
 			"Verification is chunked by trace range and time window, not a transactional cross-shard snapshot; quiesce the run and record replica routing/consistency.",
-			"Direct ClickHouse reads measure database latency for fixed probe queries, not application API or browser latency.",
+			"Direct TrajectDB reads measure database latency for fixed probe queries, not application API or browser latency.",
 			"A target profile is not evidence of reaching that rate; full-scale sustained and burst acceptance remain pending until measured.",
 		}}
 	for _, name := range []string{"trace-list", "attribute-filter", "session-view", "dashboard"} {
@@ -537,8 +537,8 @@ func Report(w io.Writer, r Result) error {
 	fmt.Fprintf(w, "Wire path: %s%s\n", r.Config.Encoding, map[bool]string{true: " + gzip", false: ""}[r.Config.Gzip])
 	sut := r.Provenance.SUT
 	fmt.Fprintf(w, "System under test revision: %s (source: %s)\n", orUnknown(sut.Revision), orUnknown(sut.RevisionSource))
-	chInfo := r.Provenance.ClickHouse
-	fmt.Fprintf(w, "ClickHouse: version %s; server memory %s; cgroup CPU limit %s; max_threads %s\n", orUnknown(chInfo.Version),
+	chInfo := r.Provenance.TrajectDB
+	fmt.Fprintf(w, "TrajectDB: version %s; server memory %s; cgroup CPU limit %s; max_threads %s\n", orUnknown(chInfo.Version),
 		reportedBytes(chInfo.Hardware.OSMemoryBytes), reportedNumber(chInfo.Hardware.CGroupMaxCPU), orUnknown(chInfo.Hardware.MaxThreads))
 	if rt := r.Provenance.Collector.Runtime; rt != nil {
 		fmt.Fprintf(w, "Collector runtime: num_cpu %v, gomaxprocs %v\n", rt["num_cpu"], rt["gomaxprocs"])
@@ -596,7 +596,7 @@ func Report(w io.Writer, r Result) error {
 			d.Status, d.Rows, d.NegativeRows, d.Lag.P50, d.Lag.P95, d.Lag.P99, d.Lag.P999, d.Lag.Max, d.ClockOffsetMS, d.ClockUncertaintyMS)
 	}
 	if r.Clock.Limited {
-		fmt.Fprintln(w, "Clock-limited: the generator-to-ClickHouse offset or its uncertainty exceeds 10 ms; durable lags below that are not resolved.")
+		fmt.Fprintln(w, "Clock-limited: the generator-to-TrajectDB offset or its uncertainty exceeds 10 ms; durable lags below that are not resolved.")
 	}
 	if k := r.RequestLatencyFromScheduled; k.Count > 0 {
 		fmt.Fprintf(w, "OTLP request latency p50/p99/max: %g/%g/%g ms from the actual send, %g/%g/%g ms from the scheduled send\n",
@@ -631,14 +631,14 @@ func Report(w io.Writer, r Result) error {
 	}
 	for _, d := range r.DirectReads {
 		if d.Latency.Count == 0 {
-			fmt.Fprintf(w, "Direct ClickHouse %s/%s: %s; successes/errors/skipped/censored %d/%d/%d/%d; latency not measured%s\n", d.Phase, d.Name, d.Status, d.Successes, d.Errors, d.Skipped, d.Censored, censored(d.Censored, d.CensoredElapsed))
+			fmt.Fprintf(w, "Direct TrajectDB %s/%s: %s; successes/errors/skipped/censored %d/%d/%d/%d; latency not measured%s\n", d.Phase, d.Name, d.Status, d.Successes, d.Errors, d.Skipped, d.Censored, censored(d.Censored, d.CensoredElapsed))
 			continue
 		}
 		payload := ""
 		if d.PayloadBytes != nil {
 			payload = fmt.Sprintf("; payload text read per query p50/max %d/%d bytes", d.PayloadBytes.P50, d.PayloadBytes.Max)
 		}
-		fmt.Fprintf(w, "Direct ClickHouse %s/%s: %s; successes/errors/skipped/censored %d/%d/%d/%d; p50/p95/p99 %g/%g/%g ms; non-empty results %d of %d%s%s\n",
+		fmt.Fprintf(w, "Direct TrajectDB %s/%s: %s; successes/errors/skipped/censored %d/%d/%d/%d; p50/p95/p99 %g/%g/%g ms; non-empty results %d of %d%s%s\n",
 			d.Phase, d.Name, d.Status, d.Successes, d.Errors, d.Skipped, d.Censored, d.Latency.P50, d.Latency.P95, d.Latency.P99, d.NonEmpty, d.Successes, payload, censored(d.Censored, d.CensoredElapsed))
 	}
 	reads := append([]ProbeResult(nil), r.Reads...)

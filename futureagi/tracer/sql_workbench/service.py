@@ -48,6 +48,7 @@ from .catalog import (
     Scope,
 )
 from .compiler import MAX_RESULT_BYTES, MAX_RESULT_ROWS, compile_query, validate
+from .atql_compiler import compile_atql
 from .runner import QUERY_SETTINGS, QueryUnavailable, connection_config
 from .types import ExecutionSnapshot
 
@@ -75,7 +76,7 @@ TERMINAL_STATES = ("succeeded", "failed", "cancelled")
 # A queued job expires if no worker starts it within this window.
 QUEUE_SECONDS = 90
 # Measured from the worker's actual start, never from submission: the Temporal
-# activity limit, which also bounds the 30-second ClickHouse execution ceiling.
+# activity limit, which also bounds the 30-second TrajectDB execution ceiling.
 EXECUTION_SECONDS = 45
 # A cancel request waits at most this long for the worker to confirm that its
 # native query stopped (the watchdog polls every 0.5 s) before it returns. The
@@ -92,7 +93,7 @@ def active_filter(now):
     """Jobs that hold an admission slot.
 
     A running job that was cancelled keeps its slot (state ``cancelled`` with no
-    ``finished_at``) until its worker confirms the ClickHouse query stopped or
+    ``finished_at``) until its worker confirms the TrajectDB query stopped or
     its execution deadline passes, so a slot is never handed out while the
     previous scan may still be running, and a lost worker cannot hold it forever.
     """
@@ -152,11 +153,26 @@ def _resource_limit(name, default):
     return value
 
 
-def query_scope(actor, project, start, end, sql):
+def query_scope(actor, project, start, end, sql, dialect="sql"):
     from .metric_retention import require_source
 
+    if dialect not in {"sql", "atql"}:
+        raise QueryUnavailable("Unknown SQL Workbench dialect.")
     require_source(actor.organization_id, project.id, start, sql, end=end)
-    _, references = validate(sql)
+    if dialect == "sql":
+        _, references = validate(sql)
+    else:
+        # Tier-2 statements have no virtual relation references. Tier-1 ATQL
+        # uses the same catalog parser as SQL after replacing its three prefix
+        # predicates with private scalar markers. This keeps eval-config
+        # ownership and derived-metric availability identical in both modes.
+        from .atql_compiler import _extract_predicates
+
+        if re.match(r"(?is)^\s*(SHOW|DIFF|ANALYZE|CLUSTER)\b", sql):
+            references = ()
+        else:
+            rewritten, _ = _extract_predicates(sql)
+            _, references = validate(rewritten)
     if (
         project.organization_id != actor.organization_id
         or project.workspace_id != actor.workspace_id
@@ -172,8 +188,8 @@ def query_scope(actor, project, start, end, sql):
         start,
         end,
         configs,
-        getattr(settings, "CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger"),
-        settings.CLICKHOUSE_V2["CH25_DATABASE"],
+        "tracer_eval_logger_v2",
+        settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"),
         os.environ.get("SQL_WORKBENCH_DERIVED_METRICS_ENABLED", "false").lower()
         == "true",
         deleted,
@@ -189,7 +205,7 @@ def result_cache_seconds():
     return value
 
 
-def result_cache_key(actor, project, scope, sql):
+def result_cache_key(actor, project, scope, sql, dialect="sql"):
     """Everything a result depends on, and everything its reader's access rests on.
 
     The person (and organization, workspace and project), their current
@@ -200,7 +216,12 @@ def result_cache_key(actor, project, scope, sql):
     different time predicate, even within the same minute.
     """
 
-    tree, _ = validate(sql)
+    if dialect == "sql":
+        tree, _ = validate(sql)
+        from .compiler import SQLGLOT_DIALECT
+        canonical_sql = tree.sql(dialect=SQLGLOT_DIALECT, comments=False)
+    else:
+        canonical_sql = " ".join(sql.split())
     payload = {
         "catalog_version": CATALOG_VERSION,
         "actor": [
@@ -210,7 +231,8 @@ def result_cache_key(actor, project, scope, sql):
         ],
         "project": str(project.id),
         "access": authorization_fingerprint(actor),
-        "sql": tree.sql(dialect="clickhouse", comments=False),
+        "dialect": dialect,
+        "sql": canonical_sql,
         "window_exact": [
             value.astimezone(UTC).isoformat(timespec="microseconds")
             for value in (scope.start, scope.end)
@@ -224,10 +246,8 @@ def result_cache_key(actor, project, scope, sql):
         # A deployment can switch stores or service principals while snapshots
         # remain in PostgreSQL. Never reuse the previous connection's data.
         "connection": [
-            settings.CLICKHOUSE_V2.get("CH25_HOST"),
-            int(settings.CLICKHOUSE_V2.get("CH25_TCP_PORT") or 9000),
-            os.environ.get("SQL_WORKBENCH_CH_USER", ""),
-            os.environ.get("SQL_WORKBENCH_CH_SECURE", "false").lower() == "true",
+            settings.TRAJECTDB.get("TRAJECTDB_URL"),
+            settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"),
         ],
         "derived_metrics": scope.derived_metrics_enabled,
         "limits": sorted((key, str(value)) for key, value in QUERY_SETTINGS.items()),
@@ -280,9 +300,10 @@ def submit(
     start: datetime,
     end: datetime,
     reuse: bool = True,
+    dialect: str = "sql",
 ) -> SQLExecution:
     return submit_receipt(
-        actor, project_id=project_id, sql=sql, start=start, end=end, reuse=reuse
+        actor, project_id=project_id, sql=sql, start=start, end=end, reuse=reuse, dialect=dialect
     ).job
 
 
@@ -294,15 +315,21 @@ def submit_receipt(
     start: datetime,
     end: datetime,
     reuse: bool = True,
+    dialect: str = "sql",
 ) -> SubmissionReceipt:
+    if dialect not in {"sql", "atql"}:
+        raise QueryUnavailable("Unknown SQL Workbench dialect.")
     project = authorize(actor, project_id)
-    scope = query_scope(actor, project, start, end, sql)
-    compile_query(sql, scope)
+    scope = query_scope(actor, project, start, end, sql, dialect)
+    if dialect == "atql":
+        compile_atql(sql, scope)
+    else:
+        compile_query(sql, scope)
     connection_config()  # Fail before admitting jobs on unconfigured installations.
     task_queue = require_exact_aggregation_task_queue()
     now = timezone.now()
     key = (
-        result_cache_key(actor, project, scope, sql)
+        result_cache_key(actor, project, scope, sql, dialect)
         if reuse and result_cache_seconds()
         else ""
     )
@@ -383,6 +410,7 @@ def submit_receipt(
             workspace_id=actor.workspace_id,
             created_by_id=actor.user_id,
             sql=sql,
+            dialect=dialect,
             start=start,
             end=end,
             deadline=now + timedelta(seconds=QUEUE_SECONDS),
@@ -484,28 +512,32 @@ def _granularity(engine_full):
     return value if value > 0 else DEFAULT_INDEX_GRANULARITY
 
 
-def estimate(actor, *, project_id, sql, start, end):
+def estimate(actor, *, project_id, sql, start, end, dialect="sql"):
     """Advisory pre-run estimate: same authorization and SQL as a run.
 
     It creates no execution record or execution-principal admission slot.
     Any estimate failure is reported as ``unavailable``. Shared-server physical
     resources are not isolated; execution's per-user concurrency slots are.
     """
-    from .catalog import additional_table_filters
     from .runner import QUERY_SETTINGS
     from .runner import estimate as index_estimate
 
     project = authorize(actor, project_id)
     if not _estimate_allowed(actor):
         raise AdmissionFull("Too many estimates. The estimate resumes shortly.")
-    scope = query_scope(actor, project, start, end, sql)
-    compiled = compile_query(sql, scope)
+    scope = query_scope(actor, project, start, end, sql, dialect)
+    if dialect == "atql":
+        compiled_query = compile_atql(sql, scope)
+        compiled, tier = compiled_query.statement, compiled_query.tier
+    else:
+        compiled, tier = compile_query(sql, scope), 1
     started = time.monotonic()
     try:
         raw = index_estimate(
             compiled,
-            table_filters=additional_table_filters(scope),
-            database=scope.database,
+            project_id=project.id,
+            dialect=dialect,
+            tier=tier,
         )
         result = summarize_estimate(raw, scope.database)
     except Exception:
@@ -516,6 +548,14 @@ def estimate(actor, *, project_id, sql, start, end):
             "max_rows_to_read": QUERY_SETTINGS["max_rows_to_read"],
             "exceeds_scan_bound": None,
         }
+    if "estimated_rows" in result:
+        result.update(
+            status="ok",
+            reason=result.get("advisory_note", ""),
+            sources=[],
+            max_rows_to_read=QUERY_SETTINGS["max_result_rows"],
+            exceeds_scan_bound=None,
+        )
     result["elapsed_ms"] = round((time.monotonic() - started) * 1000)
     return result
 
@@ -609,6 +649,7 @@ def snapshot(job: SQLExecution, *, include_result: bool = True) -> ExecutionSnap
         "id": str(job.id),
         "project_id": str(job.project_id),
         "sql": job.sql,
+        "dialect": job.dialect,
         "state": "failed" if stale else job.state,
         "created_at": job.created_at,
         "finished_at": job.finished_at,
@@ -722,7 +763,7 @@ def history(actor, project_id, offset):
 
 def cancel(actor, project_id, job_id):
     job = execution(actor, project_id, job_id)
-    # A queued job never reached ClickHouse, so it is finished at once.
+    # A queued job never reached TrajectDB, so it is finished at once.
     SQLExecution.objects.filter(id=job.id, state="queued").update(
         state="cancelled", finished_at=timezone.now(), result={}
     )
@@ -786,14 +827,29 @@ def saved_query(actor, project_id, saved_id):
     return saved
 
 
-def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours):
+def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours, dialect="sql"):
+    if dialect not in {"sql", "atql"}:
+        raise QueryUnavailable("Unknown SQL Workbench dialect.")
     project = authorize(actor, project_id, write=True)
-    validate(sql)
+    end = timezone.now()
+    scope = query_scope(
+        actor,
+        project,
+        end - timedelta(hours=window_hours),
+        end,
+        sql,
+        dialect,
+    )
+    if dialect == "atql":
+        compile_atql(sql, scope)
+    else:
+        compile_query(sql, scope)
     saved = SavedSQLQuery.no_workspace_objects.create(
         project=project,
         created_by_id=actor.user_id,
         name=name,
         sql=sql,
+        dialect=dialect,
         visibility=visibility,
         chart=chart,
         window_hours=window_hours,
@@ -811,12 +867,15 @@ def update_saved(
     project_id,
     name,
     sql,
+    dialect=None,
     visibility=None,
     chart=None,
     window_hours=None,
 ):
     """Rename/re-query a saved query; an omitted setting keeps its saved value."""
-    authorize(actor, project_id, write=True)
+    if dialect is not None and dialect not in {"sql", "atql"}:
+        raise QueryUnavailable("Unknown SQL Workbench dialect.")
+    project = authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
     if not saved.can_manage:
         raise AccessDenied(
@@ -825,9 +884,26 @@ def update_saved(
         )
     if not saved.is_owner and visibility not in (None, "project"):
         raise AccessDenied("Only the query owner can change who can open it.")
-    validate(sql)
+    effective_dialect = dialect or saved.dialect
+    effective_window = window_hours or saved.window_hours
+    end = timezone.now()
+    scope = query_scope(
+        actor,
+        project,
+        end - timedelta(hours=effective_window),
+        end,
+        sql,
+        effective_dialect,
+    )
+    if effective_dialect == "atql":
+        compile_atql(sql, scope)
+    else:
+        compile_query(sql, scope)
     saved.name, saved.sql = name, sql
     changed = ["name", "sql"]
+    if dialect is not None:
+        saved.dialect = dialect
+        changed.append("dialect")
     for field, value in (
         ("visibility", visibility),
         ("chart", chart),
@@ -856,6 +932,21 @@ def add_widget(actor, project_id, saved_id, dashboard_id):
         raise AccessDenied(
             "Share this query with the project before adding it to a dashboard."
         )
+    if saved.dialect == "atql":
+        end = timezone.now()
+        scope = query_scope(
+            actor,
+            saved.project,
+            end - timedelta(hours=saved.window_hours),
+            end,
+            saved.sql,
+            "atql",
+        )
+        if not compile_atql(saved.sql, scope).tabular:
+            raise ValueError(
+                "Diagnostic ATQL commands cannot be pinned as dashboard charts. "
+                "Use a SELECT ... WHERE TRAJECTORY/MATCHES/SIMILAR_TO query instead."
+            )
     dashboard_id = object_id(dashboard_id)
     if dashboard_id is None:
         raise AccessDenied("Dashboard not available.")
@@ -912,10 +1003,17 @@ def live_sql_widget_presentation(
             project__workspace_id=dashboard.workspace_id,
             project__organization_id=dashboard.workspace.organization_id,
             project__trace_type="observe",
-        ).only("id", "project_id", "name", "chart")
+        ).only("id", "project_id", "name", "sql", "dialect", "chart")
     }
     for widget_id, (widget, saved_id, project_id) in refs.items():
         row = live.get((saved_id, project_id))
+        # A diagnostic ATQL result is text-oriented and has no chartable
+        # contract.  Keep the widget's stored copy if an old row predates the
+        # add-widget guard.
+        if row is not None and row.dialect == "atql" and re.match(
+            r"(?is)^\s*(SHOW|DIFF|ANALYZE|CLUSTER)\b", row.sql
+        ):
+            row = None
         if row is not None and widget.dashboard_id == dashboard.id:
             shown[widget_id] = (row.name, row.chart)
     return shown

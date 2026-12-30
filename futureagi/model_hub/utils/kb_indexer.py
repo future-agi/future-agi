@@ -510,8 +510,8 @@ class KBIndexer:
         """
         Remove a file's chunks from the knowledge base.
 
-        Soft delete only: chunks are tombstoned (``deleted = 1``), never
-        physically deleted. Retrieval filters on ``deleted = 0``.
+        Soft delete only: chunks are tombstoned (``is_deleted = 1``), never
+        physically deleted. Retrieval filters on ``is_deleted = 0``.
 
         Args:
             file_id (str): The file whose chunks are removed
@@ -542,7 +542,8 @@ class KBIndexer:
         if not dataset_id or not kb_id or not organization_id:
             raise ValueError("dataset_id, kb_id and organization_id are required")
         db_client = self.embedding_manager.db_client
-        if not db_client.client.execute(f"EXISTS TABLE {KB_TABLE_NAME}")[0][0]:
+        table_rows = db_client.execute_read(f"EXISTS TABLE {KB_TABLE_NAME}")
+        if not table_rows or not table_rows[0][0]:
             # The first upsert creates the table; nothing is stored before it.
             return
         db_client.mark_deleted_by_metadata(

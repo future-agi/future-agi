@@ -1408,14 +1408,12 @@ type CacheConfig struct {
 // SemanticCacheConfig controls the text-match (L2) cache, which answers a
 // prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
-	Enabled    bool           `yaml:"enabled" json:"enabled"`
-	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
-	Dimensions int            `yaml:"dimensions" json:"dimensions"`
-	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
-	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
-	Weaviate   WeaviateConfig `yaml:"weaviate" json:"weaviate"`
-	Pinecone   PineconeConfig `yaml:"pinecone" json:"pinecone"`
+	Enabled    bool                 `yaml:"enabled" json:"enabled"`
+	Backend    string               `yaml:"backend" json:"backend"`       // "memory" (default) or "trajectdb"
+	Threshold  float64              `yaml:"threshold" json:"threshold"`   // accepted, has no effect
+	Dimensions int                  `yaml:"dimensions" json:"dimensions"` // accepted for compatibility; TrajectDB uses Vector(256)
+	MaxEntries int                  `yaml:"max_entries" json:"max_entries"`
+	TrajectDB  TrajectDBCacheConfig `yaml:"trajectdb" json:"trajectdb"`
 
 	// MaxSizeBytes is CacheConfig.MaxSizeBytes for the semantic memory
 	// backend, which has a cap of its own: the two add up.
@@ -1476,27 +1474,13 @@ type RedisCacheConfig struct {
 	Timeout   time.Duration `yaml:"timeout" json:"timeout"`
 }
 
-// QdrantConfig configures the Qdrant vector database backend.
-type QdrantConfig struct {
-	URL        string        `yaml:"url" json:"url"`
-	Collection string        `yaml:"collection" json:"collection"`
-	APIKey     string        `yaml:"api_key" json:"-"`
-	Timeout    time.Duration `yaml:"timeout" json:"timeout"`
-}
-
-// WeaviateConfig configures the Weaviate vector database backend.
-type WeaviateConfig struct {
-	URL     string        `yaml:"url" json:"url"`
-	Class   string        `yaml:"class" json:"class"`
-	APIKey  string        `yaml:"api_key" json:"-"`
-	Timeout time.Duration `yaml:"timeout" json:"timeout"`
-}
-
-// PineconeConfig configures the Pinecone vector database backend.
-type PineconeConfig struct {
-	URL     string        `yaml:"url" json:"url"`
-	APIKey  string        `yaml:"api_key" json:"-"`
-	Timeout time.Duration `yaml:"timeout" json:"timeout"`
+// TrajectDBCacheConfig configures the TrajectDB semantic cache backend.
+type TrajectDBCacheConfig struct {
+	URL      string        `yaml:"url" json:"url"`
+	APIKey   string        `yaml:"api_key" json:"-"`
+	Database string        `yaml:"database" json:"database"`
+	Table    string        `yaml:"table" json:"table"`
+	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
 }
 
 // CacheEdgeConfig configures CDN edge caching.
@@ -3129,6 +3113,19 @@ func loadFromEnv(cfg *Config) {
 	cfg.StateDir.loadEnv()
 	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
 	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_CACHE_SEMANTIC_TRAJECTDB_URL")); v != "" {
+		cfg.Cache.Semantic.TrajectDB.URL = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_CACHE_SEMANTIC_TRAJECTDB_API_KEY"); ok {
+		cfg.Cache.Semantic.TrajectDB.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_CACHE_SEMANTIC_TRAJECTDB_DATABASE")); v != "" {
+		cfg.Cache.Semantic.TrajectDB.Database = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_CACHE_SEMANTIC_TRAJECTDB_TABLE")); v != "" {
+		cfg.Cache.Semantic.TrajectDB.Table = v
+	}
+	envDuration("AGENTCC_CACHE_SEMANTIC_TRAJECTDB_TIMEOUT", &cfg.Cache.Semantic.TrajectDB.Timeout)
 
 	loadCatalogueFamiliesEnv(cfg)
 	cfg.Batches.loadEnv()

@@ -2,7 +2,7 @@
 Knowledge Base Search tool for AI agents.
 
 Searches a knowledge base using vector similarity (RAG) to find
-relevant content chunks. Uses the EmbeddingManager + ClickHouse
+relevant content chunks. Uses the EmbeddingManager + TrajectDB
 vector database internally.
 """
 
@@ -157,10 +157,13 @@ class KBSearchTool(BaseTool):
                     chunk_text = result.get("chunk_text", result.get("text", ""))
                     metadata = result.get("metadata", {})
                     score = result.get("score", result.get("similarity", 0))
+                elif isinstance(result, (list, tuple)) and len(result) >= 4:
+                    # TrajectDBVectorDB returns (id, vector, metadata, distance).
+                    metadata = result[2] if isinstance(result[2], dict) else {}
+                    chunk_text = metadata.get("chunk_text", metadata.get("text", ""))
+                    score = result[3] if isinstance(result[3], (int, float)) else 0
                 elif isinstance(result, (list, tuple)) and len(result) >= 2:
-                    chunk_text = (
-                        result[0] if isinstance(result[0], str) else str(result[0])
-                    )
+                    chunk_text = result[0] if isinstance(result[0], str) else str(result[0])
                     score = result[1] if isinstance(result[1], (int, float)) else 0
                     metadata = result[2] if len(result) > 2 else {}
                 else:

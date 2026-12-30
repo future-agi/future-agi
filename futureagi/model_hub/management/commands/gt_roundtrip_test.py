@@ -1,7 +1,7 @@
-"""Live round-trip test for the Ground Truth <-> ClickHouse path.
+"""Live round-trip test for the Ground Truth <-> TrajectDB path.
 
 Builds a real ``EvalGroundTruth``, runs it through
-:meth:`GroundTruthService.embed_dataset`, then verifies the CH vectors
+:meth:`GroundTruthService.embed_dataset`, then verifies the TrajectDB vectors
 are queryable via :meth:`GroundTruthService.retrieve_few_shot`.
 
     python manage.py gt_roundtrip_test [--keep] [--inspect]
@@ -17,7 +17,7 @@ from django.core.management.base import BaseCommand
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings.embedding_manager import (
     GROUND_TRUTH_TABLE_NAME,
 )
@@ -38,7 +38,7 @@ class _Fixture:
 
 class Command(BaseCommand):
     help = (
-        "End-to-end round-trip test for the GT → ClickHouse path. "
+        "End-to-end round-trip test for the GT → TrajectDB path. "
         "Creates a temporary EvalGroundTruth, embeds it, runs both the "
         "service-level retrieval and the agent tool against it, then "
         "tears the fixtures down (unless --keep is set)."
@@ -49,7 +49,7 @@ class Command(BaseCommand):
             "--keep",
             action="store_true",
             help=(
-                "Leave PG fixtures + CH vectors in place after the run. "
+                "Leave PG fixtures + TrajectDB vectors in place after the run. "
                 "Use with --inspect to query them with manage.py shell."
             ),
         )
@@ -322,33 +322,32 @@ class Command(BaseCommand):
             self.stdout.write(f"   data       = {fx.gt.data}")
 
     def _live_row_count(self, fx: _Fixture) -> int:
-        db = ClickHouseVectorDB()
+        db = TrajectDBVectorDB()
         try:
             db.create_table(GROUND_TRUTH_TABLE_NAME)
-            rows = db.client.execute(
+            rows = db.execute_read(
                 f"SELECT count() FROM {GROUND_TRUTH_TABLE_NAME} "
-                f"WHERE deleted = 0 AND eval_id = '{fx.template.id}' AND "
-                f"has(metadata.key, 'organization_id') AND "
-                f"metadata.value[indexOf(metadata.key, 'organization_id')] = '{fx.org.id}'"
+                "WHERE is_deleted = 0 AND eval_id = {eval_id:String} "
+                "AND organization_id = {organization_id:String}",
+                {"eval_id": str(fx.template.id), "organization_id": str(fx.org.id)},
             )
             return int(rows[0][0]) if rows else 0
         finally:
             db.close()
 
     def _teardown(self, fx: _Fixture) -> None:
-        # Soft-delete the CH vectors for this run, then drop the PG
+        # Soft-delete the TrajectDB vectors for this run, then drop the PG
         # fixtures. We delete in reverse FK order.
-        db = ClickHouseVectorDB()
+        db = TrajectDBVectorDB()
         try:
-            db.client.execute(
-                f"ALTER TABLE {GROUND_TRUTH_TABLE_NAME} UPDATE deleted = 1 "
-                f"WHERE eval_id = '{fx.template.id}' AND "
-                f"has(metadata.key, 'organization_id') AND "
-                f"metadata.value[indexOf(metadata.key, 'organization_id')] = '{fx.org.id}'"
+            db.mark_deleted_by_metadata(
+                GROUND_TRUTH_TABLE_NAME,
+                {"organization_id": str(fx.org.id)},
+                eval_id=str(fx.template.id),
             )
         except Exception as exc:
             self.stdout.write(
-                self.style.WARNING(f"  CH cleanup failed (ignored): {exc!r}")
+                self.style.WARNING(f"  TrajectDB cleanup failed (ignored): {exc!r}")
             )
         finally:
             db.close()

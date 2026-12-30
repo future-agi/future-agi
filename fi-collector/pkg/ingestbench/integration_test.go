@@ -22,13 +22,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // mockStorage stores REAL converter/writer output, but only emulates the
-// verification and probe queries. It is deliberately not a ClickHouse SQL or
-// performance test: the live tests run the same queries on real ClickHouse.
+// verification and probe queries. It is deliberately not a TrajectDB SQL or
+// performance test: the live tests run the same queries on real TrajectDB.
 type mockStorage struct {
 	mu        sync.Mutex
 	rows      []map[string]any
@@ -101,6 +101,7 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(q.Get("query"), "INSERT INTO spans ") {
 		m.inserts.Add(1)
 		d := json.NewDecoder(r.Body)
+		sentRows := 0
 		for {
 			var row map[string]any
 			if err := d.Decode(&row); err == io.EOF {
@@ -109,6 +110,7 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "invalid writer row", 400)
 				return
 			}
+			sentRows++
 			if m.drop && row["id"] == spanID(3) {
 				continue
 			}
@@ -121,12 +123,14 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 				m.rows = append(m.rows, row)
 			}
 		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, "OK %d\n", sentRows)
 		return
 	}
 	if strings.HasPrefix(q.Get("query"), "INSERT") {
 		return
 	}
-	if q.Get("readonly") != "2" || q.Get("wait_end_of_query") != "1" {
+	if (q.Get("readonly") != "1" && q.Get("readonly") != "2") || q.Get("wait_end_of_query") != "1" {
 		http.Error(w, "benchmark reads must be readonly=2 with wait_end_of_query=1", 400)
 		return
 	}
@@ -158,7 +162,7 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(query, "FROM system.tables"):
 		_ = enc.Encode(map[string]any{"engine": "MockMergeTree", "sorting_key": "trace_id, id", "primary_key": "trace_id", "partition_key": "", "create_table_query": "CREATE TABLE mock.spans (id String) ENGINE = MockMergeTree"})
 	case strings.Contains(query, "FROM system.clusters"):
-	case strings.HasPrefix(query, clickHouseHardwareQuery):
+	case strings.HasPrefix(query, trajectDBHardwareQuery):
 		_ = enc.Encode(map[string]any{"max_threads": "'auto(4)'", "os_memory_total": 8 << 30, "cgroup_max_cpu": 0, "cgroup_memory_total": 0})
 	case strings.HasPrefix(query, "SELECT count() AS rows FROM (SELECT 1"):
 		_ = enc.Encode(map[string]any{"rows": min(1, len(m.matching(q)))})
@@ -350,22 +354,22 @@ func freeAddr(t *testing.T) string {
 
 func startFixtureCollector(t *testing.T, chURL string) string {
 	t.Helper()
-	return startCollector(t, chwriter.Config{URL: chURL, Table: "spans", Database: "default"}, server.Config{}).httpURL
+	return startCollector(t, tdbwriter.Config{URL: chURL, Table: "spans", Database: "default"}, server.Config{}).httpURL
 }
 
-func startCollectorWithWriterConfig(t *testing.T, cfg chwriter.Config) string {
+func startCollectorWithWriterConfig(t *testing.T, cfg tdbwriter.Config) string {
 	t.Helper()
 	return startCollector(t, cfg, server.Config{}).httpURL
 }
 
-func startCollector(t *testing.T, cfg chwriter.Config, sc server.Config) *collectorFixture {
+func startCollector(t *testing.T, cfg tdbwriter.Config, sc server.Config) *collectorFixture {
 	t.Helper()
 	cfg.MaxRetries, cfg.InitialBackoff, cfg.MaxBackoff = 1, time.Millisecond, time.Millisecond
 	if cfg.RequestTimeout == 0 {
 		cfg.RequestTimeout = 5 * time.Second
 	}
 	cfg.DeadLetterFile = t.TempDir() + "/dl.jsonl"
-	writer, err := chwriter.New(cfg)
+	writer, err := tdbwriter.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +422,7 @@ func mockRunConfig() Config {
 	// 12 spans in three batches due at 0, 333 and 667 ms: a third of a second of
 	// slack for the last batch on a loaded race-test runner.
 	c.Rate, c.Duration, c.BatchSize, c.VerifyChunk = 12, time.Second, 4, 5
-	c.Settle, c.PollInterval, c.Environment = 220*time.Millisecond, 100*time.Millisecond, "mock-ClickHouse-real-collector"
+	c.Settle, c.PollInterval, c.Environment = 220*time.Millisecond, 100*time.Millisecond, "mock-TrajectDB-real-collector"
 	c.DirectProbes = DirectProbeConfig{Enabled: true, Interval: 500 * time.Millisecond, MinAge: 0, AfterSettleSamples: 2, QueryTimeout: 2 * time.Second}
 	return c
 }
@@ -433,7 +437,7 @@ func TestMockCollectorPipelineAndIndependentLossDetection(t *testing.T) {
 			store := &mockStorage{cfg: c, drop: mode == "drop", duplicate: mode == "duplicate"}
 			ch := httptest.NewServer(http.HandlerFunc(store.serve))
 			defer ch.Close()
-			c.ClickHouseURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
+			c.TrajectDBURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
 			store.cfg = c
 			r, err := Run(context.Background(), c, Options{})
 			if err != nil {
@@ -485,12 +489,12 @@ func TestMockCollectorPipelineAndIndependentLossDetection(t *testing.T) {
 						t.Fatalf("count-only probe reports payload bytes: %+v", d)
 					}
 				}
-				if r.Provenance.SUT.Revision != "in-process-test-build" || r.Provenance.ClickHouse.Version != "mock" || r.Workload.Spans != 12 {
+				if r.Provenance.SUT.Revision != "in-process-test-build" || r.Provenance.TrajectDB.Version != "mock" || r.Workload.Spans != 12 {
 					t.Fatalf("provenance/workload missing: %+v %+v", r.Provenance, r.Workload)
 				}
 				// The database server's own hardware view; unreported limits stay unset.
-				if hw := r.Provenance.ClickHouse.Hardware; hw.Error != "" || hw.OSMemoryBytes != 8<<30 || hw.MaxThreads != "auto(4)" || hw.CGroupMaxCPU != 0 || hw.CGroupMemoryBytes != 0 {
-					t.Fatalf("ClickHouse hardware provenance: %+v", hw)
+				if hw := r.Provenance.TrajectDB.Hardware; hw.Error != "" || hw.OSMemoryBytes != 8<<30 || hw.MaxThreads != "auto(4)" || hw.CGroupMaxCPU != 0 || hw.CGroupMemoryBytes != 0 {
+					t.Fatalf("TrajectDB hardware provenance: %+v", hw)
 				}
 				if path := os.Getenv("OTLPBENCH_MOCK_RESULT"); path != "" {
 					f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -532,8 +536,8 @@ func TestMockPipelineOverEveryEncoding(t *testing.T) {
 			store := &mockStorage{cfg: c}
 			ch := httptest.NewServer(http.HandlerFunc(store.serve))
 			defer ch.Close()
-			fixture := startCollector(t, chwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{})
-			c.ClickHouseURL, c.Endpoint = ch.URL, fixture.endpoint(tc.encoding)
+			fixture := startCollector(t, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, server.Config{})
+			c.TrajectDBURL, c.Endpoint = ch.URL, fixture.endpoint(tc.encoding)
 			store.cfg = c
 			r, err := Run(context.Background(), c, Options{})
 			if err != nil {
@@ -590,7 +594,7 @@ func insertDelayProxy(t *testing.T, target, table string, delay time.Duration) s
 // B11: a real collector driven into backpressure. Whole-request 503 /
 // UNAVAILABLE refusals are counted as rejected with their retry hint,
 // none of their spans is stored, and every acknowledged span is.
-func runBackpressureCase(t *testing.T, chURL string, headers http.Header, writer chwriter.Config, encoding string, gzip bool, prepare func(Config) Config) Result {
+func runBackpressureCase(t *testing.T, chURL string, headers http.Header, writer tdbwriter.Config, encoding string, gzip bool, prepare func(Config) Config) Result {
 	t.Helper()
 	c := mockRunConfig()
 	c.RunID = NewRunID()
@@ -602,9 +606,9 @@ func runBackpressureCase(t *testing.T, chURL string, headers http.Header, writer
 	c.DirectProbes.Enabled = false
 	writer.URL = insertDelayProxy(t, writer.URL, writer.Table, 300*time.Millisecond)
 	fixture := startCollector(t, writer, server.Config{IngestBudgetMiB: 2, IngestMaxWait: time.Millisecond, InsertConcurrency: 1, BatchMaxRows: 16, BatchMaxAge: 400 * time.Millisecond})
-	c.ClickHouseURL, c.Endpoint = chURL, fixture.endpoint(encoding)
+	c.TrajectDBURL, c.Endpoint = chURL, fixture.endpoint(encoding)
 	c = prepare(c)
-	r, err := Run(context.Background(), c, Options{ClickHouseHeaders: headers})
+	r, err := Run(context.Background(), c, Options{TrajectDBHeaders: headers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +645,7 @@ func runBackpressureCase(t *testing.T, chURL string, headers http.Header, writer
 
 // A request too large for the entire work pool is a permanent refusal in the
 // current collector. No overshoot is allowed and no rejected identity is stored.
-func runOverBudgetCase(t *testing.T, chURL string, headers http.Header, writer chwriter.Config, encoding string, gzip bool, prepare func(Config) Config) Result {
+func runOverBudgetCase(t *testing.T, chURL string, headers http.Header, writer tdbwriter.Config, encoding string, gzip bool, prepare func(Config) Config) Result {
 	t.Helper()
 	c := mockRunConfig()
 	c.RunID = NewRunID()
@@ -650,9 +654,9 @@ func runOverBudgetCase(t *testing.T, chURL string, headers http.Header, writer c
 	c.Payload, c.Settle = "small", time.Second
 	c.DirectProbes.Enabled = false
 	fixture := startCollector(t, writer, server.Config{IngestBudgetMiB: 2, InsertConcurrency: 1, BatchMaxRows: 16})
-	c.ClickHouseURL, c.Endpoint = chURL, fixture.endpoint(encoding)
+	c.TrajectDBURL, c.Endpoint = chURL, fixture.endpoint(encoding)
 	c = prepare(c)
-	r, err := Run(context.Background(), c, Options{ClickHouseHeaders: headers})
+	r, err := Run(context.Background(), c, Options{TrajectDBHeaders: headers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +677,7 @@ func runOverBudgetCase(t *testing.T, chURL string, headers http.Header, writer c
 	return r
 }
 
-// tamperProxy sits between a collector's writer and ClickHouse and corrupts the
+// tamperProxy sits between a collector's writer and TrajectDB and corrupts the
 // span INSERTs the way a lossy, duplicating storage path would: it drops the
 // first `drop` rows that pass and stores the next `dup` rows twice. The copy
 // differs only in service_name, a column of the table's ORDER BY key, so no
@@ -746,7 +750,7 @@ func (p *tamperProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // J further spans stored twice, the exact-ID verification must report exactly K
 // missing (all acknowledged-but-missing, data loss) and exactly J duplicate rows,
 // no unexpected row, and must not certify the run.
-func runTamperCase(t *testing.T, chURL string, headers http.Header, writer chwriter.Config, prepare func(Config) Config) Result {
+func runTamperCase(t *testing.T, chURL string, headers http.Header, writer tdbwriter.Config, prepare func(Config) Config) Result {
 	t.Helper()
 	// Equal counts deliberately hide corruption from a plain count(): only
 	// the exact identity verifier can distinguish the lost and duplicated rows.
@@ -759,9 +763,9 @@ func runTamperCase(t *testing.T, chURL string, headers http.Header, writer chwri
 	proxy, front := newTamperProxy(t, writer.URL, writer.Table, drop, dup)
 	writer.URL = front
 	fixture := startCollector(t, writer, server.Config{})
-	c.ClickHouseURL, c.Endpoint = chURL, fixture.endpoint(EncodingProtobuf)
+	c.TrajectDBURL, c.Endpoint = chURL, fixture.endpoint(EncodingProtobuf)
 	c = prepare(c)
-	r, err := Run(context.Background(), c, Options{ClickHouseHeaders: headers})
+	r, err := Run(context.Background(), c, Options{TrajectDBHeaders: headers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +797,7 @@ func TestVerifierCountsExactlyTheDroppedAndDuplicatedSpans(t *testing.T) {
 	store := &mockStorage{}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
-	runTamperCase(t, ch.URL, nil, chwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, func(c Config) Config {
+	runTamperCase(t, ch.URL, nil, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, func(c Config) Config {
 		store.mu.Lock()
 		store.cfg = c
 		store.mu.Unlock()
@@ -810,7 +814,7 @@ func TestBackpressureAndOverBudgetAccountingThroughRealCollector(t *testing.T) {
 			store := &mockStorage{}
 			ch := httptest.NewServer(http.HandlerFunc(store.serve))
 			defer ch.Close()
-			writer := chwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}
+			writer := tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}
 			// The mock checks stored identities against the run's config.
 			prepare := func(c Config) Config {
 				store.mu.Lock()
@@ -834,7 +838,7 @@ func TestVerificationResumesFromCheckpoint(t *testing.T) {
 	store := &mockStorage{cfg: c, failChunk: 2}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
-	c.ClickHouseURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
+	c.TrajectDBURL, c.Endpoint = ch.URL, startFixtureCollector(t, ch.URL)
 	store.cfg = c
 	r, err := Run(context.Background(), c, Options{})
 	if err != nil {
@@ -900,7 +904,7 @@ func cannedVerifier(t *testing.T, handler http.HandlerFunc, attempted int64, pre
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 	c := testConfig()
-	c.ClickHouseURL, c.VerifyQueryRetries = srv.URL, 0
+	c.TrajectDBURL, c.VerifyQueryRetries = srv.URL, 0
 	ledger := newOutcomeLedger(int64(c.BatchSize))
 	if attempted > 0 {
 		if err := ledger.record(0, exportOutcome{class: outcomeAcknowledged}); err != nil {
@@ -909,7 +913,7 @@ func cannedVerifier(t *testing.T, handler http.HandlerFunc, attempted int64, pre
 	}
 	tl := newTimeline(time.Now())
 	tl.add(time.Now(), 0, attempted)
-	return verifyRun(context.Background(), clickHouse{cfg: c, client: c.readClient()}, ledger, tl, attempted, preexisting, nil)
+	return verifyRun(context.Background(), trajectDB{cfg: c, client: c.readClient()}, ledger, tl, attempted, preexisting, nil)
 }
 
 func TestVerificationRejectsInvalidAndChangingResponses(t *testing.T) {
@@ -974,8 +978,8 @@ func TestDirectProbesWithoutACandidateAreReportedAsSkipped(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testConfig()
-	c.ClickHouseURL = srv.URL
-	d := newDirectRunner(clickHouse{cfg: c, client: c.readClient()}, time.Now())
+	c.TrajectDBURL = srv.URL
+	d := newDirectRunner(trajectDB{cfg: c, client: c.readClient()}, time.Now())
 	d.round(context.Background(), "during-load", candidate{})
 	d.round(context.Background(), "during-load", candidate{})
 	for _, r := range d.results() {
@@ -1015,7 +1019,7 @@ func TestDirectProbeCutOffByThePhaseIsCensored(t *testing.T) {
 					fmt.Fprint(w, `{"rows":1,"payload_bytes":10}`)
 					return
 				}
-				// The phase ends while ClickHouse is still answering, after the
+				// The phase ends while TrajectDB is still answering, after the
 				// query has already run for 200 ms.
 				time.Sleep(200 * time.Millisecond)
 				cancel()
@@ -1028,8 +1032,8 @@ func TestDirectProbeCutOffByThePhaseIsCensored(t *testing.T) {
 			// Runs before srv.Close, which waits for the handler to return.
 			defer close(release)
 			c := testConfig()
-			c.ClickHouseURL = srv.URL
-			d := newDirectRunner(clickHouse{cfg: c, client: c.readClient()}, time.Now())
+			c.TrajectDBURL = srv.URL
+			d := newDirectRunner(trajectDB{cfg: c, client: c.readClient()}, time.Now())
 			if answeredFirst {
 				d.round(ctx, "during-load", candidate{seq: 0, ok: true})
 				answering.Store(false)
@@ -1122,7 +1126,7 @@ func TestMissingSpansDecomposeByRequestOutcome(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer srv.Close()
-	c.ClickHouseURL = srv.URL
+	c.TrajectDBURL = srv.URL
 	store.cfg = c
 	ledger := newOutcomeLedger(int64(c.BatchSize))
 	for i, o := range []exportOutcome{
@@ -1139,7 +1143,7 @@ func TestMissingSpansDecomposeByRequestOutcome(t *testing.T) {
 	}
 	tl := newTimeline(start)
 	tl.add(start, 0, 36)
-	v := verifyRun(context.Background(), clickHouse{cfg: c, client: c.readClient()}, ledger, tl, 36, 0, nil)
+	v := verifyRun(context.Background(), trajectDB{cfg: c, client: c.readClient()}, ledger, tl, 36, 0, nil)
 	if !v.Complete || v.Error != "" || v.TotalChunks != 5 {
 		t.Fatalf("verification did not finish: %+v", v)
 	}
@@ -1209,7 +1213,7 @@ func TestThrottledRequestsAreCountedAsRetryableRejections(t *testing.T) {
 		_, _ = io.Copy(w, resp.Body)
 	}))
 	defer proxy.Close()
-	c.ClickHouseURL, c.Endpoint = ch.URL, proxy.URL+"/v1/traces"
+	c.TrajectDBURL, c.Endpoint = ch.URL, proxy.URL+"/v1/traces"
 	store.cfg = c
 	r, err := Run(context.Background(), c, Options{})
 	if err != nil {
@@ -1249,7 +1253,7 @@ func TestPreexistingRunRowsSurviveVerification(t *testing.T) {
 }
 
 // B4: the verification budget and per-query limit are configurable, derive
-// from the run size by default, and reach ClickHouse as server-side limits.
+// from the run size by default, and reach TrajectDB as server-side limits.
 func TestVerificationBudgetsScaleAndReachTheServer(t *testing.T) {
 	c := testConfig()
 	if got := c.effectiveVerifyTimeout(1_296_000_000); got < 7*time.Hour {
@@ -1326,7 +1330,7 @@ func TestSlowDurableLagQueriesDoNotSpendTheExactIDBudget(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testConfig()
-	c.ClickHouseURL, c.VerifyQueryRetries, c.VerifyTimeout = srv.URL, 0, time.Second
+	c.TrajectDBURL, c.VerifyQueryRetries, c.VerifyTimeout = srv.URL, 0, time.Second
 	ledger := newOutcomeLedger(int64(c.BatchSize))
 	if err := ledger.record(0, exportOutcome{class: outcomeAcknowledged}); err != nil {
 		t.Fatal(err)
@@ -1334,7 +1338,7 @@ func TestSlowDurableLagQueriesDoNotSpendTheExactIDBudget(t *testing.T) {
 	start := time.Now()
 	tl := newTimeline(start)
 	tl.add(start, 0, 1)
-	v := verifyRun(context.Background(), clickHouse{cfg: c, client: c.readClient()}, ledger, tl, 1, 0, c.durableLagOrigin(start, ClockSample{}))
+	v := verifyRun(context.Background(), trajectDB{cfg: c, client: c.readClient()}, ledger, tl, 1, 0, c.durableLagOrigin(start, ClockSample{}))
 	if !v.Complete || v.DistinctExpected != 1 || v.Error != "" {
 		t.Fatalf("the exact-ID verification ran out of budget because of the durable lag: %+v", v)
 	}

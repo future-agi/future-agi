@@ -38,16 +38,15 @@ func TestConsumerReleasesFailedSourceBeforeRetry(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name       string
-		code       string
+		status     int
 		commitErr  error
 		wantRetry  bool
 		wantCommit int
 	}{
-		// Topology resolves first, so 285 comes from the INSERT itself.
-		{"quorum unavailable", "285", nil, true, 0},
-		{"missing grant", "497", nil, false, 0},
-		{"lost group generation", "", kerr.IllegalGeneration, true, 1},
-		{"offset lost", "", kerr.OffsetOutOfRange, false, 1},
+		{"TrajectDB unavailable", http.StatusServiceUnavailable, nil, true, 0},
+		{"no permission", http.StatusForbidden, nil, false, 0},
+		{"lost group generation", 0, kerr.IllegalGeneration, true, 1},
+		{"offset lost", 0, kerr.OffsetOutOfRange, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -56,20 +55,12 @@ func TestConsumerReleasesFailedSourceBeforeRetry(t *testing.T) {
 				records: []*kgo.Record{{Topic: DefaultTopic, Value: raw}}, commitErr: tc.commitErr,
 			}}
 			var sink Sink = sinkFunc(func(context.Context, Batch) error { return nil })
-			if tc.code != "" {
+			if tc.status != 0 {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if tc.wantRetry && strings.HasPrefix(r.URL.Query().Get("query"), "SELECT") {
-						_, _ = w.Write([]byte(`{"engine":"AggregatingMergeTree"}` + "\n"))
-						return
-					}
-					w.Header().Set("X-ClickHouse-Exception-Code", tc.code)
-					w.WriteHeader(http.StatusInternalServerError)
+					w.WriteHeader(tc.status)
 				}))
 				defer server.Close()
-				sink, err = NewClickHouseSink(ClickHouseConfig{URL: server.URL, Database: "test"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				sink = newTestSink(t, TrajectDBConfig{URL: server.URL})
 			}
 			c := Consumer{source: source, sink: sink, cfg: KafkaConfig{Topic: DefaultTopic, Timeout: time.Second}}
 			err := c.Run(ctx)
@@ -190,7 +181,9 @@ func TestConsumerAdjustsPollSizeAcrossWorkTimeout(t *testing.T) {
 	})
 }
 
-func TestConsumerSizesRecoveryPollByQuorumDeadline(t *testing.T) {
+// Only a poll whose writes outlast their shared deadline shrinks the next one;
+// an insert that hits its own, shorter timeout does not.
+func TestConsumerSizesRecoveryPollByWriteDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		tableTimeout time.Duration
@@ -200,14 +193,16 @@ func TestConsumerSizesRecoveryPollByQuorumDeadline(t *testing.T) {
 		{"table deadline", 500 * time.Microsecond, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// TrajectDB that never answers.
+			useTransport(t, roundTripper(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}))
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				sink, err := NewClickHouseSink(ClickHouseConfig{URL: "https://clickhouse.invalid", Database: "test", Timeout: tc.tableTimeout})
-				if err != nil {
-					t.Fatal(err)
-				}
-				sink.client.Transport = insertRejectingTransport{errors.New("expected only a topology query")}
+				sink := newTestSink(t, TrajectDBConfig{URL: "https://trajectdb.invalid", Timeout: tc.tableTimeout})
 				raw := keyRecordValue(t, "a", 1)
 				first := &sourceStub{records: []*kgo.Record{{Topic: DefaultTopic, Value: raw}, {Topic: DefaultTopic, Offset: 1, Value: raw}}}
 				replacement := &sourceStub{onRelease: cancel}
@@ -216,16 +211,8 @@ func TestConsumerSizesRecoveryPollByQuorumDeadline(t *testing.T) {
 					cfg:        KafkaConfig{Topic: DefaultTopic, Timeout: time.Second},
 					pollLimit:  2,
 					workBudget: 3 * time.Millisecond,
-					sink: sinkFunc(func(work context.Context, batch Batch) error {
-						time.Sleep(2 * time.Millisecond)
-						err := sink.Insert(work, batch)
-						var quorum insufficientQuorumBudget
-						if !errors.As(err, &quorum) || work.Err() != nil {
-							t.Fatalf("expected a quorum budget error during a live poll: insert=%v work=%v", err, work.Err())
-						}
-						return err
-					}),
-					newSource: func(KafkaConfig, func()) (RecordSource, error) { return replacement, nil },
+					sink:       sink,
+					newSource:  func(KafkaConfig, func()) (RecordSource, error) { return replacement, nil },
 				}
 				if err := c.Run(ctx); !errors.Is(err, context.Canceled) || first.commits != 0 || replacement.limit != tc.wantLimit {
 					t.Fatalf("expected recovery poll limit %d, got %d; commits=%d err=%v", tc.wantLimit, replacement.limit, first.commits, err)

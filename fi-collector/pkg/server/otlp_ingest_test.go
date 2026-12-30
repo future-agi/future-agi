@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -424,24 +425,24 @@ func TestOTLPHTTPBadProjectHeaderIgnoredWhenResourceNamesProject(t *testing.T) {
 
 // ── gRPC: x-project-name metadata ──────────────────────────────────────────
 
-// startGRPCOnly boots a gRPC-only server against a stub CH and returns its
+// startGRPCOnly boots a gRPC-only server against a stub TrajectDB and returns its
 // address plus an accessor for the first `spans` insert body.
 func startGRPCOnly(t *testing.T, cfg Config) (string, func() (int32, string)) {
 	t.Helper()
 	var seen atomic.Int32
 	var seenBody atomic.Value
 	seenBody.Store("")
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if insertTable(r) == "spans" && seen.Add(1) == 1 {
 			seenBody.Store(string(b))
 		}
 		w.WriteHeader(200)
 	}))
-	t.Cleanup(chSrv.Close)
+	t.Cleanup(db.Close)
 
-	w, err := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, err := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -451,7 +452,7 @@ func startGRPCOnly(t *testing.T, cfg Config) (string, func() (int32, string)) {
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 
 	addr := testTCPAddr(t)

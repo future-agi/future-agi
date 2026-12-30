@@ -14,7 +14,6 @@ from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from tfc.constants.api_calls import APICallStatusChoices
-from tfc.utils.clickhouse import ClickHouseClientSingleton
 
 logger = structlog.get_logger(__name__)
 
@@ -30,14 +29,6 @@ def add_one_day_in_date(date_str):
     new_date_str = new_date_obj.strftime("%Y-%m-%d %H:%M:%S")
 
     return new_date_str
-
-
-def sql_query_to_get_count(query):
-    clickhouse_client = ClickHouseClientSingleton()
-    raw_data_points = clickhouse_client.execute_read(query, max_result_rows=1)
-    total_count = int(raw_data_points[0][0])
-
-    return total_count
 
 
 def calculate_percentiles(values):

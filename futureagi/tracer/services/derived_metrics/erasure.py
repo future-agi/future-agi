@@ -48,6 +48,13 @@ from tracer.services.derived_metrics.snapshots import (
     snapshot_execution_gate,
     snapshot_store,
 )
+from tracer.services.derived_metrics.sources import SESSION_REMAP, USER_REMAP
+from tracer.services.derived_metrics.storage import (
+    SNAPSHOT_COMMITS,
+    SNAPSHOT_INPUTS,
+    SNAPSHOT_RESULTS,
+    SNAPSHOT_TABLES,
+)
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
 
 private_logger = PrivateBoundaryLogger(__name__)
@@ -77,6 +84,8 @@ class ErasureProgressPending(MetricStateConflict):
 # Failed requests remain outstanding privacy fences. Stop automatic retries,
 # not the obligation: an operator can retry process_erasure after remediation.
 MAX_AUTOMATIC_ATTEMPTS = 5
+# Aliases one erasure may expand to. More needs an operator, not a partial purge.
+MAX_LINEAGE = 10_000
 TERMINAL_ERRORS = (
     "source_rebuild_required",
     "ambiguous_organization_scope",
@@ -181,35 +190,28 @@ def _runs(request):
 
 
 def _frozen_subjects(store, request):
-    """Expand the retained 019 identity bridge, not the current survivor alone.
+    """Expand the retained identity bridge, not the current survivor alone.
 
     Those maps have no TTL and retain every historical old ID (including owners
     that stopped being the survivor on consolidation). Traverse both directions
     to cover chained aliases. Missing/unreadable lineage or a bound overflow is
-    an error, never a zero-match completion. No private IDs enter query logs.
+    an error, never a zero-match completion. Every stored revision counts: an
+    extra alias only erases more.
     """
-    from tracer.services.derived_metrics.queries import QUERY_SETTINGS
-
-    table = (
-        "end_user_id_remap"
-        if request.scope_kind == "users"
-        else "trace_session_id_remap"
-    )
-    subjects = set(request.subject_ids)
+    table = USER_REMAP if request.scope_kind == "users" else SESSION_REMAP
+    subjects = {str(value) for value in request.subject_ids}
     for _ in range(32):
-        if len(subjects) > 10000:
+        if len(subjects) > MAX_LINEAGE:
             break
-        rows = store.client.execute(
-            "SELECT groupArray((toString(old_id), toString(new_id))) FROM ("
-            f"SELECT old_id, new_id FROM {table} FINAL "
-            "WHERE toString(old_id) IN %(subjects)s OR toString(new_id) IN %(subjects)s "
-            "LIMIT 10001)",
+        rows = store.execute(
+            f"SELECT old_id, new_id FROM {table} "
+            "WHERE old_id IN %(subjects)s OR new_id IN %(subjects)s "
+            f"LIMIT {MAX_LINEAGE + 1}",
             {"subjects": tuple(sorted(subjects))},
-            settings={**QUERY_SETTINGS, "log_queries": 0},
-        )[0][0]
-        if len(rows) > 10000:
+        )
+        if len(rows) > MAX_LINEAGE:
             break
-        expanded = subjects | {value for row in rows for value in row}
+        expanded = subjects | {str(value) for row in rows for value in row}
         if expanded == subjects:
             return sorted(subjects)
         subjects = expanded
@@ -220,7 +222,7 @@ def _subject_predicate(kind):
     if kind in {"organization", "project"}:
         return "1"
     if kind == "users":
-        # 028 has only a single owner slot. A blank slot cannot prove that an
+        # A frozen unit has only a single owner slot. A blank slot cannot prove that an
         # anonymous/multi-user conversation excludes the erased user's inputs.
         # Remove unknown-owner contributions conservatively, never retain them
         # merely because newer live membership can no longer identify them.
@@ -287,7 +289,7 @@ def _redact_owned(store, request, token):
         run_id=run.id,
     )
     # The independent organization mutex serializes redactors/cleanup, while
-    # _write revalidates this run attempt before every durable native dispatch.
+    # _write revalidates this run attempt before every durable dispatch.
     # Deletes, probes and sketch rebuilds must not monopolize the project
     # lifecycle key.
     params = {
@@ -297,37 +299,25 @@ def _redact_owned(store, request, token):
         "run": str(run.id),
         "subjects": tuple(request.store_payload["subjects"]),
     }
-    base = "org_id = toUUID(%(org)s) AND project_id = toUUID(%(project)s)"
+    base = "org_id = %(org)s AND project_id = %(project)s"
     # Delete ALL result versions first. SQL workbench can bypass commit pointers.
     # A successor redaction reuses this run's result and sketch namespaces, so
     # these DELETEs are dispatched submissions of OUR attempt: losing the gate
     # connection while paused cannot let them reach a successor's rows.
-    for table in ("derived_metric_results", "derived_metric_commits"):
-        fenced_delete_rows(
-            store, run, table, base + " AND run_id = toUUID(%(run)s)", params
-        )
+    for table in (SNAPSHOT_RESULTS.name, SNAPSHOT_COMMITS.name):
+        fenced_delete_rows(store, run, table, base + " AND run_id = %(run)s", params)
     # Opaque sketches cannot be subtracted. Remove every old state before
     # deleting typed identities, including retries after partial rebuilds.
-    fenced_delete_rows(
-        store,
-        run,
-        BUCKET_TABLE,
-        base + " AND snapshot_id = toUUID(%(snapshot)s)",
-        params,
-    )
+    namespace = base + " AND snapshot_id = %(snapshot)s"
+    fenced_delete_rows(store, run, BUCKET_TABLE, namespace, params)
     # Typed identities are not rebuilt by a successor: re-deleting erased
-    # subjects there is idempotent, so these private DELETEs stay unlogged.
+    # subjects there is idempotent, so these DELETEs need no receipt.
     predicate = _subject_predicate(request.store_payload["subject_kind"])
-    for table in (UNIT_TABLE, "derived_metric_inputs"):
-        delete_rows(
-            store,
-            table,
-            base + " AND snapshot_id = toUUID(%(snapshot)s) AND " + predicate,
-            params,
-        )
+    for table in (UNIT_TABLE, SNAPSHOT_INPUTS.name):
+        delete_rows(store, table, f"{namespace} AND {predicate}", params)
     if is_sketch(run.definition):
         # Every rebuilt INSERT goes through _write: its own short dispatch CAS
-        # revalidates this redaction attempt; no lifecycle lock spans native I/O.
+        # revalidates this redaction attempt; no lifecycle lock spans store I/O.
         rebuild_buckets(store, run)
     commit_results(store, run)
     # No per-run receipt is inferred from result values. Parent hard deletion can
@@ -472,8 +462,8 @@ def _redact_subjects(store, request):
                 "subjects": tuple(request.subject_ids),
             }
             count = store.execute(
-                "SELECT count() FROM derived_metric_inputs WHERE org_id = toUUID(%(org)s) "
-                "AND project_id = toUUID(%(project)s) AND snapshot_id = toUUID(%(snapshot)s) AND "
+                f"SELECT count() FROM {SNAPSHOT_INPUTS.name} WHERE org_id = %(org)s "
+                "AND project_id = %(project)s AND snapshot_id = %(snapshot)s AND "
                 + _subject_predicate(request.scope_kind),
                 params,
             )[0][0]
@@ -629,16 +619,10 @@ def _purge_snapshots(store, request):
             "org": str(request.organization_key),
             "project": str(request.project_key),
         }
-        predicate = "org_id = toUUID(%(org)s)"
+        predicate = "org_id = %(org)s"
         if request.project_key:
-            predicate += " AND project_id = toUUID(%(project)s)"
-        for table in (
-            "derived_metric_results",
-            "derived_metric_commits",
-            "derived_metric_inputs",
-            BUCKET_TABLE,
-            UNIT_TABLE,
-        ):
+            predicate += " AND project_id = %(project)s"
+        for table in SNAPSHOT_TABLES:
             delete_rows(store, table, predicate, params)
 
 
@@ -754,11 +738,13 @@ def _process_erasure(request_id, *, store=None, writer=None):
                     from tracer.services.derived_metrics.lease import project_lease
                     from tracer.services.derived_metrics.refresh import (
                         RefreshWriter,
+                        adopt_store,
                     )
 
                     with project_lease(
                         request.project_key, holder="metric-erasure"
                     ) as lease:
+                        adopt_store(lease, connection)
                         purge_by_scope(
                             connection,
                             request,

@@ -566,6 +566,7 @@ func (j *jsonScan) keyValue(depth int) (kvInfo, error) {
 			kv.keyJSON, kv.keyHTML, kv.keyRaw = info.plain, info.html, info.decoded
 			kv.promoted, kv.stampKey = 0, 0
 			if j.keyN >= 0 {
+				kv.keyJSON += renamedKeyJSON(j.key[:j.keyN])
 				kv.promoted = promotedStringKey(j.key[:j.keyN])
 				kv.stampKey = resourceStampKey(j.key[:j.keyN])
 				if c := classifyKey(j.key[:j.keyN]); c != keyPlain {

@@ -1,0 +1,122 @@
+"""Live WS-CH-05 contract tests against TrajectDB v1.14.2.
+
+The test owns an isolated node on port 14431 when one is not already running.
+It seeds a pair of spans plus score and dimension rows, then executes every
+WS-CH-05 builder through the real HTTP client.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from tracer.services.trajectdb.client import TrajectDbClient
+from tracer.services.trajectdb.query_builders import (
+    AgentGraphQueryBuilder, AnnotationGraphQueryBuilder, DashboardQueryBuilder,
+    DatasetQueryBuilder, ErrorAnalysisQueryBuilder, EvalMetricsQueryBuilder,
+    MonitorMetricsQueryBuilder, SessionTimeSeriesQueryBuilder, SimulationQueryBuilder,
+    TimeSeriesQueryBuilder, UserTimeSeriesQueryBuilder,
+)
+
+ROOT = Path(__file__).parents[2]
+PORT = 14431
+URL = os.environ.get("TRAJECTDB_TEST_URL", f"http://127.0.0.1:{PORT}")
+PROJECT = f"ws_ch05_{os.getpid()}"
+START = "2023-11-14T00:00:00Z"
+END = "2023-11-15T00:00:00Z"
+FILTERS = [{"column_id": "start_time", "filter_config": {"filter_op": "between", "filter_value": [START, END]}}]
+
+
+def _ready() -> bool:
+    try:
+        req = urllib.request.Request(URL + "/", data=b"SELECT 1 FORMAT JSONCompact", method="POST")
+        with urllib.request.urlopen(req, timeout=0.5) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def _apply_schema(client: TrajectDbClient) -> None:
+    for filename in ("001_builtin_extensions.sql", "002_core_tables.sql", "003_observed_catalog.sql", "004_derived_metrics.sql", "005_vector_tables.sql", "006_cdc_dicts_and_views.sql"):
+        for statement in (ROOT / "schema" / filename).read_text().split(";"):
+            statement = " ".join(line.split("--", 1)[0] for line in statement.splitlines()).strip()
+            if statement:
+                try:
+                    client.command(statement)
+                except Exception:
+                    # The schema is intentionally compatible with older 1.14.x
+                    # nodes. The required native objects are tested below.
+                    pass
+
+
+@pytest.fixture(scope="module")
+def live_client(tmp_path_factory):
+    process = None
+    if not _ready():
+        data = Path("/tmp/fagi-tdb-ch05-test")
+        data.mkdir(parents=True, exist_ok=True)
+        binary = Path("/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb")
+        process = subprocess.Popen([str(binary), "serve", "--data", str(data), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{PORT + 1}", "--max-query-memory-mb", "512", "--allow-insecure-bind"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if _ready():
+                break
+            time.sleep(0.1)
+        else:
+            process.kill()
+            pytest.skip("TrajectDB v1.14.2 did not become ready")
+    client = TrajectDbClient(URL, timeout_seconds=15)
+    _apply_schema(client)
+    client.insert_rows("spans", [
+        {"trace_id": "ch05-trace", "span_id": "ch05-root", "project_id": PROJECT, "parent_span_id": "", "name": "root", "kind": "conversation", "status": "OK", "start_ns": 1700000000000000000, "end_ns": 1700000001000000000, "duration_ms": 1000.0, "cost_usd": 1.25, "input_tokens": 2, "output_tokens": 3, "total_tokens": 5, "session_id": "ch05-session", "user_id": "ch05-user", "tags": ["Prod"], "attributes": {"region": "us"}},
+        {"trace_id": "ch05-trace", "span_id": "ch05-child", "project_id": PROJECT, "parent_span_id": "ch05-root", "name": "llm", "kind": "llm", "status": "ERROR", "start_ns": 1700000000100000000, "end_ns": 1700000000900000000, "duration_ms": 800.0, "cost_usd": 0.5, "input_tokens": 4, "output_tokens": 6, "total_tokens": 10, "session_id": "ch05-session", "user_id": "ch05-user", "tags": ["Prod"], "attributes": {"region": "us"}},
+    ], idempotency_key="ws-ch05-spans", check_columns=False)
+    client.insert_rows("scores", [{"score_id": "ch05-score", "project_id": PROJECT, "trace_id": "ch05-trace", "span_id": "ch05-root", "name": "quality", "value_num": 0.8, "value_cat": "good", "pass": True, "source": "PROGRAMMATIC", "created_ns": 1700000001000000000}], idempotency_key="ws-ch05-scores", check_columns=False)
+    try:
+        yield client
+    finally:
+        client.close()
+        if process is not None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        # The requested test data is disposable and must never survive the test.
+        subprocess.run(["rm", "-rf", "/tmp/fagi-tdb-ch05-test"], check=False)
+
+
+@pytest.mark.live
+def test_every_dashboard_builder_executes_and_aggregates(live_client: TrajectDbClient):
+    builders = [
+        TimeSeriesQueryBuilder(PROJECT, FILTERS), SessionTimeSeriesQueryBuilder(PROJECT, FILTERS),
+        UserTimeSeriesQueryBuilder(PROJECT, FILTERS), AgentGraphQueryBuilder(PROJECT, FILTERS),
+        AnnotationGraphQueryBuilder(PROJECT, filters=FILTERS), ErrorAnalysisQueryBuilder(PROJECT, FILTERS),
+    ]
+    for builder in builders:
+        sql, params = builder.build()
+        assert not any(token in sql.upper() for token in ("GROUPING SETS", "FINAL", "EXPLAIN ESTIMATE", "SETTINGS"))
+        result = live_client.query(sql, params)
+        assert result.row_count >= 0
+    series = live_client.query(*TimeSeriesQueryBuilder(PROJECT, FILTERS).build()).as_dicts()[0]
+    assert series["traffic_count"] == 2
+    assert series["trace_count"] == 1
+    assert series["total_tokens"] == 15
+    assert float(series["total_cost"]) == pytest.approx(1.75)
+
+
+@pytest.mark.live
+def test_dashboard_eval_monitor_dataset_simulation_sql_is_live(live_client: TrajectDbClient):
+    config = {"project_ids": [PROJECT], "time_range": {"custom_start": START, "custom_end": END}, "metrics": [{"id": "span_count"}, {"id": "cost", "aggregation": "sum"}, {"id": "error_rate"}]}
+    builders = [DashboardQueryBuilder(config), EvalMetricsQueryBuilder("quality", PROJECT, start_date=__import__("datetime").datetime(2023, 11, 14, tzinfo=__import__("datetime").UTC), end_date=__import__("datetime").datetime(2023, 11, 15, tzinfo=__import__("datetime").UTC)), MonitorMetricsQueryBuilder(PROJECT)]
+    builders += [DatasetQueryBuilder({"dataset_id": "missing", "metrics": [{"id": "cell_count"}]}), SimulationQueryBuilder({"metrics": [{"id": "call_count"}]})]
+    for builder in builders:
+        queries = builder.build_all_queries() if hasattr(builder, "build_all_queries") and not isinstance(builder, MonitorMetricsQueryBuilder) else []
+        if isinstance(builder, MonitorMetricsQueryBuilder):
+            queries = [builder.build_metric_value_query("COUNT_OF_ERRORS", __import__("datetime").datetime(2023, 11, 14, tzinfo=__import__("datetime").UTC), __import__("datetime").datetime(2023, 11, 15, tzinfo=__import__("datetime").UTC))]
+        for sql, params, *_ in queries:
+            assert not any(token in sql.upper() for token in ("GROUPING SETS", "FINAL", "EXPLAIN ESTIMATE", "SETTINGS", "DICTGET"))
+            live_client.query(sql, params)

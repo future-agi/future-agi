@@ -65,7 +65,7 @@ spec:
       serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
       automountServiceAccountToken: {{ include "futureagi.automountServiceAccountToken" . }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
-      # The preStop sleep, then the collector drains its batches to ClickHouse until
+      # The preStop sleep, then the collector drains its batches to TrajectDB until
       # FI_SHUTDOWN_DRAIN_TIMEOUT and dead-letters the rest (see _env.tpl).
       terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds | default 45 }}
       securityContext:
@@ -95,7 +95,7 @@ spec:
                   fieldPath: metadata.name
             {{- end }}
             {{- include "futureagi.env.collector" (dict "root" .) | trim | nindent 12 }}
-          # /healthz turns 503 while most ClickHouse writes fail: stop routing
+          # /healthz turns 503 while most TrajectDB writes fail: stop routing
           # spans to the pod, but do not restart it (spans are dead-lettered).
           readinessProbe:
             httpGet:
@@ -114,7 +114,7 @@ spec:
           securityContext:
             {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $c.containerSecurityContext) | nindent 12 }}
           volumeMounts:
-            # Dead-letter file: spans ClickHouse refused, kept for replay.
+            # Dead-letter file: spans TrajectDB refused, kept for replay.
             - name: data
               mountPath: /var/lib/fi-collector
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}

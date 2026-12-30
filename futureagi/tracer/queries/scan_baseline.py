@@ -1,12 +1,13 @@
-"""Bounded ClickHouse baseline and representative-embedding readers for Error Feed."""
+"""Bounded TrajectDB baseline and representative-embedding readers for Error Feed."""
 
 from __future__ import annotations
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from tracer.models.trace_error_analysis import ErrorClusterTraces
-from tracer.services.clickhouse.clustering_tables import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.clustering_tables import (
     TRACE_INPUTS_TABLE,
     ensure_trace_inputs_table,
+    read_rows,
 )
 
 _TRACE_ID_BATCH = 1000
@@ -22,38 +23,36 @@ def find_success_trace_baseline(
 ) -> list[tuple[str, float]]:
     """Return up to ``k`` nearest passing traces, excluding ``exclude_trace_ids``.
 
-    Avoids inlining large ``NOT IN (...)`` lists into ClickHouse SQL by
-    overfetching up to ``_EXCLUDE_OVERFETCH_CAP`` extra deduplicated rows and
-    filtering excluded trace IDs in Python.
+    Avoids sending large ``NOT IN (...)`` lists to TrajectDB by overfetching up
+    to ``_EXCLUDE_OVERFETCH_CAP`` extra rows and filtering excluded trace IDs
+    in Python. The table keeps one row per trace, so no trace comes back twice.
     """
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        vector_str = "[" + ",".join(map(str, query_embedding)) + "]"
-        excluded = {str(tid) for tid in (exclude_trace_ids or ()) if tid}
-        k_int = int(k)
-        limit = k_int + min(len(excluded), _EXCLUDE_OVERFETCH_CAP)
-
-        rows = db.execute_read(
-            f"""
-            SELECT
-                trace_id,
-                cosineDistance(embedding, {vector_str}) AS distance
-            FROM {TRACE_INPUTS_TABLE}
-            WHERE project_id = %(project_id)s
-            AND has_issues = false
-            ORDER BY distance ASC
-            LIMIT 1 BY trace_id
-            LIMIT {limit}
-            """,  # noqa: S608
-            {"project_id": project_id},
-            max_result_rows=max(1, limit),
-        )
-        return [(str(tid), dist) for tid, dist in rows if str(tid) not in excluded][
-            :k_int
-        ]
-    finally:
-        db.close()
+    excluded = {str(tid) for tid in (exclude_trace_ids or ()) if tid}
+    k_int = int(k)
+    limit = k_int + min(len(excluded), _EXCLUDE_OVERFETCH_CAP)
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    rows = read_rows(
+        client,
+        f"""
+        SELECT
+            trace_id,
+            cosineDistance(embedding, {{embedding:Array(Float32)}}) AS distance
+        FROM {TRACE_INPUTS_TABLE}
+        WHERE project_id = {{project_id:String}}
+        AND has_issues = 0
+        AND is_deleted = 0
+        AND embedding IS NOT NULL
+        ORDER BY distance ASC NULLS LAST, trace_id ASC
+        LIMIT {{limit:UInt32}}
+        """,  # noqa: S608
+        {"embedding": query_embedding, "project_id": project_id, "limit": limit},
+    )
+    return [
+        (str(tid), dist)
+        for tid, dist in rows
+        if dist is not None and str(tid) not in excluded
+    ][:k_int]
 
 
 def find_nearest_success_trace(
@@ -75,7 +74,7 @@ def get_cluster_trace_embeddings(
     """Return ``(trace_id, embedding)`` for the earliest embedded cluster member.
 
     Deduplicates cluster members in oldest-first order, caps candidates to
-    ``_EMBEDDING_PROBE_CHUNKS * _TRACE_ID_BATCH``, and probes ClickHouse in
+    ``_EMBEDDING_PROBE_CHUNKS * _TRACE_ID_BATCH``, and probes TrajectDB in
     bounded ``LIMIT 1`` chunks so large clusters never build oversized IN lists.
     """
     candidates: list[str] = []
@@ -102,24 +101,25 @@ def get_cluster_trace_embeddings(
     if not candidates:
         return None
 
-    db = ClickHouseVectorDB()
-    try:
-        ensure_trace_inputs_table(db)
-        for offset in range(0, len(candidates), _TRACE_ID_BATCH):
-            chunk = candidates[offset : offset + _TRACE_ID_BATCH]
-            rows = db.execute_read(
-                f"""
-                SELECT trace_id, embedding
-                FROM {TRACE_INPUTS_TABLE}
-                WHERE trace_id IN %(trace_ids)s
-                AND project_id = %(project_id)s
-                LIMIT 1
-                """,  # noqa: S608
-                {"trace_ids": tuple(chunk), "project_id": project_id},
-                max_result_rows=1,
-            )
-            if rows:
-                return str(rows[0][0]), list(rows[0][1])
-        return None
-    finally:
-        db.close()
+    client = get_trajectdb_client()
+    ensure_trace_inputs_table(client)
+    for offset in range(0, len(candidates), _TRACE_ID_BATCH):
+        rows = read_rows(
+            client,
+            f"""
+            SELECT trace_id, embedding
+            FROM {TRACE_INPUTS_TABLE}
+            WHERE project_id = {{project_id:String}}
+            AND trace_id IN {{trace_ids:Array(String)}}
+            AND is_deleted = 0
+            AND embedding IS NOT NULL
+            LIMIT 1
+            """,  # noqa: S608
+            {
+                "project_id": project_id,
+                "trace_ids": candidates[offset : offset + _TRACE_ID_BATCH],
+            },
+        )
+        if rows:
+            return str(rows[0][0]), list(rows[0][1])
+    return None

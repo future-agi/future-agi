@@ -17,6 +17,7 @@ ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78
 ARG BUILD_IMAGE=${GO_IMAGE}
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
+ARG TRAJECTDB_IMAGE=ghcr.io/future-agi/trajectdb:v1.14.2
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # Cross-compile on the build host ($BUILDPLATFORM): the Go toolchain never runs
@@ -181,7 +182,7 @@ ARG VERSION=dev
 ARG REVISION=unknown
 ARG CREATED=""
 LABEL org.opencontainers.image.title="Future AGI fi-collector" \
-      org.opencontainers.image.description="OTLP (gRPC :4317, HTTP :4318) trace receiver that writes spans to ClickHouse; also ships the property-catalog consumer and observed-catalog backfill commands." \
+      org.opencontainers.image.description="OTLP (gRPC :4317, HTTP :4318) trace receiver that writes spans to TrajectDB; also ships the property-catalog consumer and observed-catalog backfill commands." \
       org.opencontainers.image.source="https://github.com/future-agi/future-agi" \
       org.opencontainers.image.url="https://futureagi.com" \
       org.opencontainers.image.documentation="https://docs.futureagi.com/docs/self-hosting/images" \

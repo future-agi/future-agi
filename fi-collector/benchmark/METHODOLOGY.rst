@@ -64,7 +64,7 @@ and as a 1-second series in the telemetry stream (``run.json.telemetry.jsonl``).
 **Accepted** (``counters.acknowledged_spans``)
     The collector answered OTLP success, minus partial rejections. **This is not
     durability.** The fi-collector acknowledges an export when the rows enter its
-    buffer, before the ClickHouse insert. A hard crash can lose acknowledged
+    buffer, before the TrajectDB insert. A hard crash can lose acknowledged
     in-memory rows. Current collectors use wire/work byte leases, not the older
     ``max_pending_rows`` admission rule. No finite row-loss bound is inferred
     from a byte budget or a zero legacy row-cap field. The budget is accounting
@@ -78,7 +78,7 @@ and as a 1-second series in the telemetry stream (``run.json.telemetry.jsonl``).
       an independent read connection checks the exact trace and span ID of every
       attempted span, chunk by chunk. This is what the database holds. It is not
       a guarantee that the data survives a disk or node failure.
-    * ``verification.durable_lag``: for every distinct stored span, ClickHouse's own
+    * ``verification.durable_lag``: for every distinct stored span, TrajectDB's own
       ``created_at`` (``DEFAULT now64(6)``, which the collector does not set) minus
       the scheduled send of the span's request, after the clock correction below.
       ``created_at`` is evaluated when the server processes the INSERT, *before*
@@ -104,7 +104,7 @@ and as a 1-second series in the telemetry stream (``run.json.telemetry.jsonl``).
     queries fail. With a stable population of 40,960 unseen IDs, a complete pass
     needs ten ticks, plus query time; an individual sentinel is not polled every
     100 ms. Failed queries retain unseen status and the previous last-miss time.
-    The poll uses a ``start_time`` window so ClickHouse prunes by its primary key.
+    The poll uses a ``start_time`` window so TrajectDB prunes by its primary key.
     Each sentinel's visibility instant is bracketed:
 
     ::
@@ -248,7 +248,7 @@ enters a run:
 * **Injected**: a test harness that owns the system injects it (``Options.Faults``).
   The repository's tests restart the in-process collector (a graceful stop, then a
   new collector on the same ports). Separately, they hold every request from the
-  collector's writer to ClickHouse, as a paused server holds an accepted
+  collector's writer to TrajectDB, as a paused server holds an accepted
   connection.
 * **Declared**: an operator performs it on an isolated stack and passes
   ``--declare-fault name@offset+duration``. It is recorded as declared, not
@@ -301,7 +301,7 @@ byte limits cannot be turned into a guaranteed crash-loss row count. Actual
 acknowledged-missing identities are measured independently. No durability claim
 comes from an observed graceful restart or a held-insert test.
 Rows the writer dead-lettered are reported from ``/healthz``: they
-are acknowledged and missing from ClickHouse until an operator replays them.
+are acknowledged and missing from TrajectDB until an operator replays them.
 
 Publication
 -----------
@@ -489,7 +489,7 @@ Comparisons this tool does not support
   send-to-acknowledgement, flush-to-server and UI-inclusive times measure
   different stages. Without equivalent start/end points and per-span coverage,
   they cannot establish the same read-visible lag for this workload.
-* **Do not compare runs across ClickHouse default changes.** CI pins
+* **Do not compare runs across TrajectDB default changes.** CI pins
   25.3.14.14; insert deduplication and async-insert defaults differ in 26.2 and
   later.
 * **Do not compare durable lags below the clock limit** (10 ms, or the
@@ -524,10 +524,10 @@ against them.
 * wrk2 and HdrHistogram: latency corrected from the intended start. The wrk2
   README describes a 1.4 s pause that made the corrected p99 about 200x the
   uncorrected one (https://github.com/giltene/wrk2).
-* ClickHouse LogHouse: a 1-hour hard stop of ClickHouse at 120,000 events/s.
+* TrajectDB LogHouse: a 1-hour hard stop of TrajectDB at 120,000 events/s.
   The post states the system could not tell which specific data was still
   outstanding
-  (https://clickhouse.com/blog/reliable-opentelemetry-ingestion-at-scale).
+  (https://trajectdb.com/blog/reliable-opentelemetry-ingestion-at-scale).
 * TPCx-IoT: a full disclosure report detailed enough to replicate, reporting
   the lower of two measured runs
   (https://www.tpc.org/TPC_Documents_Current_Versions/pdf/TPCX-IOT_v2.1.2.pdf).
@@ -545,10 +545,10 @@ These are functional measurements on a development machine (Apple M2 Pro), where
 the load average was 35 to 93 from unrelated jobs. They are not capacity
 figures, and are not comparable with the figures above.
 
-Real ClickHouse 25.3.14.14 (a shared development container with a 2-CPU
+Real TrajectDB 25.3.14.14 (a shared development container with a 2-CPU
 cgroup), real in-process collector with PostgreSQL authentication bypassed:
 
-* ``TestLiveClickHouseCollectorPipeline``, 20 spans, three runs: 20 of 20
+* ``TestLiveTrajectDBCollectorPipeline``, 20 spans, three runs: 20 of 20
   verified by ID each time, and the insert lag (``durable_lag``) covered 20 of
   20 stored spans each time.
 
@@ -563,7 +563,7 @@ cgroup), real in-process collector with PostgreSQL authentication bypassed:
     container's clock moves by tens of milliseconds between runs. Every run is
     flagged clock-limited, and its insert lags below that are not resolved.
 
-* ``TestLiveClickHouseRecovery``, 160 spans per case, two runs (one under the
+* ``TestLiveTrajectDBRecovery``, 160 spans per case, two runs (one under the
   race detector):
 
   * A graceful collector restart lasting about 0.8 s left 8 requests ambiguous.
@@ -576,7 +576,7 @@ cgroup), real in-process collector with PostgreSQL authentication bypassed:
     bounded by the backlog's return to its baseline in one run and by sentinel
     visibility in the other.
 
-Mock ClickHouse, real in-process collector (``recovery_test.go``,
+Mock TrajectDB, real in-process collector (``recovery_test.go``,
 ``publish_test.go``):
 
 * **Coordinated omission (historical observations before dev reconciliation).**

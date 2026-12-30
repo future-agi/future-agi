@@ -2,7 +2,7 @@
 // columns of the CH 25.3 spans table: attrs_string / attrs_number /
 // attrs_bool typed Maps, plus an attributes_extra JSON overflow tier.
 //
-// This is the GO port of futureagi/tracer/services/clickhouse/v2/adapter.py:
+// This is the GO port of futureagi/tracer/services/trajectdb/v2/adapter.py:
 // split_attributes() that powers the one-shot historical backfill — same rules,
 // same overflow-key prefix list, same bool-vs-int discrimination. We keep both
 // implementations in lockstep so backfilled rows and live-ingested rows look
@@ -29,7 +29,7 @@ import (
 // overflow keeps the typed Maps' cardinality bounded.
 //
 // Must match _OVERFLOW_KEY_PREFIXES in
-// futureagi/tracer/services/clickhouse/v2/adapter.py.
+// futureagi/tracer/services/trajectdb/v2/adapter.py.
 var overflowKeyPrefixes = []string{
 	"llm.prompt",
 	"llm.completion",
@@ -43,7 +43,7 @@ var overflowKeyPrefixes = []string{
 
 // Scalar keys that match an overflow prefix but stay typed, checked first.
 // Must match _TYPED_KEY_EXCEPTIONS in
-// futureagi/tracer/services/clickhouse/v2/adapter.py.
+// futureagi/tracer/services/trajectdb/v2/adapter.py.
 var typedKeyExceptions = map[string]struct{}{
 	"llm.prompt_template.version": {},
 }

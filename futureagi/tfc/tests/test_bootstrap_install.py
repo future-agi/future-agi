@@ -1,18 +1,18 @@
 """``manage.py bootstrap_install``: the Helm chart's bootstrap Job, whose
 steps the Standalone install's deploy/standalone/bin/bootstrap.py runs too.
 
-No datastore is contacted: every step that would reach Postgres, ClickHouse,
+No datastore is contacted: every step that would reach Postgres, TrajectDB,
 Redis or Temporal is replaced, and the tests pin the order, the authorization
-contract and the failure behaviour both install paths rely on.
+contract and the failure behaviour both install paths rely on. What the schema
+and capture steps do to real stores is tested in
+tracer/services/trajectdb/tests/test_cdc_bootstrap_consistency.py.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
-import re
-import sys
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,17 +26,18 @@ from tfc.management.commands import bootstrap_install as command
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CHART = REPO_ROOT / "deploy" / "helm" / "futureagi"
 STANDALONE_BOOTSTRAP = REPO_ROOT / "deploy" / "standalone" / "bin" / "bootstrap.py"
-CATALOG_SCHEMA = (
-    REPO_ROOT / "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql"
-)
-CATALOG_VALIDATION = (
-    REPO_ROOT / "futureagi/scripts/property_catalog_oss/validate_clickhouse.sql"
-)
-CATALOG_SHELL_BOOTSTRAP = (
-    REPO_ROOT / "futureagi/scripts/property_catalog_oss/bootstrap_clickhouse.sh"
-)
 # Before any fixture replaces it.
 REGISTER_SEARCH_ATTRIBUTES = command.register_search_attributes
+TRAJECTDB = {
+    "TRAJECTDB_URL": "http://trajectdb.data:4318",
+    "TRAJECTDB_DATABASE": "default",
+    "TRAJECTDB_API_KEY": "app-secret",
+    "TRAJECTDB_API_KEY_FILE": "",
+    "TRAJECTDB_ADMIN_API_KEY": "",
+    "TRAJECTDB_ADMIN_API_KEY_FILE": "",
+    "TRAJECTDB_PG_MIRROR_STATUS_URL": "",
+    "TRAJECTDB_TIMEOUT_SECONDS": 30.0,
+}
 
 
 @pytest.fixture
@@ -64,15 +65,11 @@ def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(
         command, "migrate_and_seed", lambda log: steps.append("migrate")
     )
-    monkeypatch.setattr(
-        command,
-        "clickhouse_native_schema",
-        lambda log, timeout: steps.append(f"clickhouse {timeout}"),
-    )
-    monkeypatch.setattr(command, "metrics_schema", lambda log: steps.append("metrics"))
-    monkeypatch.setattr(
-        command, "property_catalog", lambda log: steps.append("catalog")
-    )
+    # The second name is the one the Standalone bootstrap calls.
+    for name in ("trajectdb_schema", "clickhouse_native_schema"):
+        monkeypatch.setattr(
+            command, name, lambda log, timeout: steps.append(f"trajectdb {timeout}")
+        )
     monkeypatch.setattr(
         command,
         "register_search_attributes",
@@ -91,15 +88,13 @@ def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_runs_every_step_in_order(local_operator, recorded_steps) -> None:
-    call_command("bootstrap_install", "--clickhouse-timeout", "321")
+    call_command("bootstrap_install", "--schema-timeout", "321")
 
     assert recorded_steps == [
         "wait Postgres",
         "wait Temporal",
         "migrate",
-        "clickhouse 321",
-        "metrics",
-        "catalog",
+        "trajectdb 321",
         "search attributes",
         "cdc",
         "register_temporal_schedules",
@@ -142,13 +137,6 @@ def test_the_standalone_bootstrap_runs_the_same_steps_in_the_same_order(
     standalone.main()
 
     assert recorded_steps == job
-
-
-def test_property_catalog_can_be_skipped(local_operator, recorded_steps) -> None:
-    call_command("bootstrap_install", "--skip-property-catalog")
-
-    assert "catalog" not in recorded_steps
-    assert recorded_steps[-2:] == ["register_temporal_schedules", "first admin"]
 
 
 @pytest.mark.parametrize(
@@ -326,47 +314,6 @@ def test_ready_environments_refused_authorization_is_fatal(
         command.ready_environments(lambda _: None)
 
 
-def test_clickhouse_native_schema_failure_is_fatal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_cdc_install
-
-    seen: list[list[str]] = []
-
-    def fake_main(argv):
-        seen.append(argv)
-        return 1
-
-    monkeypatch.setattr(oss_cdc_install, "main", fake_main)
-
-    with pytest.raises(command.BootstrapError, match="ClickHouse native schema"):
-        command.clickhouse_native_schema(lambda _: None, 42)
-
-    assert seen == [["--phase", "native", "--apply", "--timeout", "42"]]
-
-
-def test_metrics_schema_applies_and_a_failure_never_stops_the_bootstrap(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.derived_metrics import schema_install
-
-    seen: list[list[str]] = []
-    exits = [0, 2]
-    monkeypatch.setattr(
-        schema_install, "main", lambda argv: seen.append(argv) or exits.pop(0)
-    )
-    logged: list[str] = []
-
-    command.metrics_schema(logged.append)
-    assert logged[0] == "Metrics schema ..."
-    assert logged[1].startswith("Metrics schema done in ")
-    # A failing run (drift here) never stops the bootstrap.
-    command.metrics_schema(logged.append)
-    assert logged[3].startswith("Metrics schema done in ")
-
-    assert seen == [["--apply", "--advisory"], ["--apply", "--advisory"]]
-
-
 def test_wait_tcp_gives_up_with_an_actionable_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -380,17 +327,222 @@ def test_wait_tcp_gives_up_with_an_actionable_message(
         now[0] += seconds
 
     logged: list[str] = []
-    with pytest.raises(command.BootstrapError, match="ClickHouse at ch:8123"):
+    with pytest.raises(command.BootstrapError, match="TrajectDB at tdb:4318"):
         command.wait_tcp(
-            "ClickHouse",
-            "ch",
-            8123,
+            "TrajectDB",
+            "tdb",
+            4318,
             5,
             logged.append,
             clock=lambda: now[0],
             sleep=sleep,
         )
-    assert logged == ["waiting for ClickHouse at ch:8123"]
+    assert logged == ["waiting for TrajectDB at tdb:4318"]
+
+
+@pytest.fixture
+def admin(monkeypatch: pytest.MonkeyPatch) -> list:
+    """The admin client's ``select_one``: raises what the test queues, in order."""
+    from tracer.services.trajectdb import client
+
+    failures: list[Exception] = []
+
+    def select_one() -> None:
+        if failures:
+            raise failures.pop(0)
+
+    monkeypatch.setattr(
+        client,
+        "get_trajectdb_client",
+        lambda role: SimpleNamespace(role=role, select_one=select_one),
+    )
+    return failures
+
+
+def test_the_schema_step_leaves_the_mirrors_file_to_the_capture_step(
+    admin, monkeypatch: pytest.MonkeyPatch, settings
+) -> None:
+    from tracer.services.trajectdb import apply_schema
+
+    settings.TRAJECTDB = {**TRAJECTDB, "TRAJECTDB_ADMIN_API_KEY": "admin-secret"}
+    seen: dict = {}
+
+    def apply(self, *, selected):
+        seen.update(files=selected, key=self.client.api_key, url=self.client.url)
+        return [{"file": name, "status": "skipped"} for name in selected[1:]] + [
+            {"file": selected[0], "status": "applied"}
+        ]
+
+    monkeypatch.setattr(apply_schema.SchemaApplier, "apply", apply)
+    logged: list[str] = []
+
+    command.trajectdb_schema(logged.append, 42)
+
+    assert "001_builtin_extensions.sql" in seen["files"]
+    assert "003_observed_catalog.sql" in seen["files"]
+    # Its views would take the names of the tables the mirror writes to.
+    assert "006_cdc_dicts_and_views.sql" not in seen["files"]
+    assert (seen["key"], seen["url"]) == ("admin-secret", "http://trajectdb.data:4318/")
+    assert logged[0] == "TrajectDB schema ..."
+    assert logged[1].endswith("(applied: 001_builtin_extensions.sql)")
+    assert command.clickhouse_native_schema is command.trajectdb_schema
+
+
+def test_a_refused_schema_file_is_fatal_and_named(
+    admin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracer.services.trajectdb import apply_schema
+
+    def apply(self, *, selected):
+        raise apply_schema.TrajectDBError("schema drift for 002_core_tables.sql")
+
+    monkeypatch.setattr(apply_schema.SchemaApplier, "apply", apply)
+
+    with pytest.raises(command.BootstrapError, match="drift for 002_core_tables.sql"):
+        command.trajectdb_schema(lambda _: None, 42)
+
+
+def test_the_schema_step_waits_until_trajectdb_serves(admin) -> None:
+    from tracer.services.trajectdb.errors import (
+        TrajectDbConnectionError,
+        TrajectDbPermissionError,
+    )
+
+    now = [0.0]
+
+    def wait() -> None:
+        command.wait_trajectdb(
+            5, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)
+        )
+
+    admin.extend(TrajectDbConnectionError() for _ in range(3))
+    wait()
+    assert now == [3.0]
+
+    admin.extend(TrajectDbConnectionError() for _ in range(9))
+    with pytest.raises(command.BootstrapError, match="not serving after 5s"):
+        wait()
+
+    # A wrong key does not get better by waiting.
+    admin[:] = [TrajectDbPermissionError(status=401)]
+    before = now[0]
+    with pytest.raises(command.BootstrapError, match="TRAJECTDB_ADMIN_API_KEY"):
+        wait()
+    assert now[0] == before
+
+
+@pytest.fixture
+def capture(monkeypatch: pytest.MonkeyPatch, settings, admin) -> SimpleNamespace:
+    """The capture step without stores. ``outcomes`` are results or exceptions of
+    ``bootstrap_cdc``; ``order`` is what ran."""
+    from tracer.services.trajectdb import cdc_bootstrap
+
+    fake = SimpleNamespace(outcomes=[], order=[], schedules=[], triggers=())
+    settings.TRAJECTDB = dict(TRAJECTDB)
+
+    def retired_schedules():
+        fake.order.append("schedules")
+        return fake.schedules
+
+    def retired_triggers(cursor, atomic):
+        fake.order.append("triggers")
+        return fake.triggers
+
+    def bootstrap(**options):
+        fake.order.append("bootstrap")
+        fake.options = options
+        outcome = fake.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(command, "remove_retired_schedules", retired_schedules)
+    monkeypatch.setattr(cdc_bootstrap, "retire_outbox_capture", retired_triggers)
+    monkeypatch.setattr(cdc_bootstrap, "bootstrap_cdc", bootstrap)
+    monkeypatch.setattr(
+        "django.db.connection",
+        SimpleNamespace(cursor=lambda: contextlib.nullcontext("cursor")),
+    )
+    fake.result = cdc_bootstrap.CdcBootstrapResult
+    return fake
+
+
+def test_capture_removes_the_old_drain_before_its_tables(capture) -> None:
+    capture.schedules = ["outbox-cdc-drain"]
+    capture.triggers = ("public.model_hub_score.fi_cdc_ins",)
+    capture.outcomes = [capture.result("pending", pending=("mirror_unreachable",))]
+    logged: list[str] = []
+
+    command.change_data_capture(logged.append, attempts=1, delay=0)
+
+    assert capture.order == ["schedules", "triggers", "bootstrap"]
+    assert capture.options["cursor"] == "cursor"
+    assert logged == [
+        "change data capture ...",
+        "removed retired schedules: outbox-cdc-drain",
+        "removed retired capture triggers: public.model_hub_score.fi_cdc_ins",
+        'change data capture: {"state": "pending", "pending": ["mirror_unreachable"]}',
+    ]
+
+
+def test_a_mirror_that_can_never_run_fails_the_install_where_one_is_configured(
+    capture, settings
+) -> None:
+    blocked = capture.result("blocked", blocked=("wal_level=replica",))
+    capture.outcomes = [blocked, blocked]
+
+    command.change_data_capture(lambda _: None, attempts=1, delay=0)
+
+    settings.TRAJECTDB["TRAJECTDB_PG_MIRROR_STATUS_URL"] = "http://mirror:8082/status"
+    # Final: trying again cannot change a server setting.
+    with pytest.raises(command.BootstrapError, match="wal_level=replica"):
+        command.change_data_capture(lambda _: None, attempts=5, delay=0)
+    assert capture.outcomes == []
+
+
+def test_capture_retries_and_hides_driver_messages(capture) -> None:
+    capture.outcomes = [
+        ConnectionError("postgres://user:pg-secret@pg/db refused"),
+        capture.result("ready"),
+    ]
+    logged: list[str] = []
+
+    command.change_data_capture(logged.append, attempts=2, delay=0)
+
+    assert logged == [
+        "change data capture ...",
+        "change data capture failed "
+        "(RuntimeError: ConnectionError from the CDC bootstrap); retrying in 0s",
+        'change data capture: {"state": "ready"}',
+    ]
+
+
+def test_only_the_retired_schedules_that_exist_are_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tfc.temporal.common import client as temporal_client
+    from tfc.temporal.schedules import ALL_SCHEDULES, manager
+
+    deleted: list[str] = []
+
+    async def get_client():
+        return "temporal"
+
+    async def list_schedules(client):
+        return ["outbox-cdc-drain", "tracer-sweep"]
+
+    async def delete(client, name):
+        deleted.append(name)
+        return True
+
+    monkeypatch.setattr(temporal_client, "get_client", get_client)
+    monkeypatch.setattr(manager, "a_list_schedules", list_schedules)
+    monkeypatch.setattr(manager, "a_delete_schedule", delete)
+
+    assert command.remove_retired_schedules() == deleted == ["outbox-cdc-drain"]
+    # Registration must not bring them back.
+    registered = {schedule.schedule_id for schedule in ALL_SCHEDULES}
+    assert registered.isdisjoint(command.RETIRED_SCHEDULES)
 
 
 def test_with_retries_retries_transient_errors_only() -> None:
@@ -418,86 +570,6 @@ def test_with_retries_retries_transient_errors_only() -> None:
     assert len(calls) == 1
 
 
-def _outbox_module_in(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
-    """Import the outbox module from ``directory`` only: as an image without
-    the module when it is empty."""
-    import tracer.services.clickhouse as package
-
-    monkeypatch.setattr(package, "__path__", [str(directory)])
-    monkeypatch.delattr(package, "oss_outbox_cdc", raising=False)
-    monkeypatch.delitem(sys.modules, command.OUTBOX_CDC_MODULE, raising=False)
-
-
-def test_change_data_capture_skips_an_image_without_the_outbox_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    _outbox_module_in(monkeypatch, tmp_path)
-    logged: list[str] = []
-
-    command.change_data_capture(logged.append, attempts=1, delay=0)
-
-    assert logged == [
-        "this image has no outbox CDC installer; skipping change data capture"
-    ]
-
-
-def test_change_data_capture_reports_an_import_error_inside_the_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "oss_outbox_cdc.py").write_text(
-        "import fi_missing_dependency_for_this_test\n", encoding="utf-8"
-    )
-    _outbox_module_in(monkeypatch, tmp_path)
-    logged: list[str] = []
-
-    # Not mistaken for an image without the module.
-    with pytest.raises(ModuleNotFoundError) as raised:
-        command.change_data_capture(logged.append, attempts=1, delay=0)
-
-    assert raised.value.name == "fi_missing_dependency_for_this_test"
-    assert logged == []
-
-
-def test_change_data_capture_installer_errors_are_final(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_outbox_cdc
-
-    monkeypatch.setenv("FI_CDC_MODE", "outbox")
-    attempts: list[int] = []
-
-    def refuse():
-        attempts.append(1)
-        raise oss_outbox_cdc.OutboxCDCError("a running PeerDB still owns the slots")
-
-    monkeypatch.setattr(oss_outbox_cdc, "ensure_installed", refuse)
-
-    with pytest.raises(command.BootstrapError, match="FI_CDC_MODE=outbox"):
-        command.change_data_capture(lambda _: None, attempts=5, delay=0)
-    assert attempts == [1]
-
-
-def test_change_data_capture_hides_driver_messages(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_outbox_cdc
-
-    monkeypatch.setenv("FI_CDC_MODE", "outbox")
-
-    def leak():
-        raise OSError("password=hunter2 rejected")
-
-    monkeypatch.setattr(oss_outbox_cdc, "ensure_installed", leak)
-    monkeypatch.setattr(command.time, "sleep", lambda _: None)
-
-    with pytest.raises(RuntimeError) as raised:
-        command.change_data_capture(lambda _: None, attempts=2, delay=0)
-    assert "hunter2" not in str(raised.value)
-    assert "OSError" in str(raised.value)
-    # `from None`: the traceback carries no driver text either.
-    assert raised.value.__suppress_context__
-
-
 def test_datastore_endpoints_follow_the_configured_services(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -507,245 +579,33 @@ def test_datastore_endpoints_follow_the_configured_services(
         SimpleNamespace(
             DATABASES={"default": {"HOST": "pg.data", "PORT": "5432"}},
             REDIS_URL="redis://:secret@redis.data:6380/0",
+            TRAJECTDB=TRAJECTDB,
         ),
     )
     env = {
         "PG_HOST": "pg.data",
         "PG_PORT": "5432",
-        "CH_HOST": "ch.data",
-        "CH_HTTP_PORT": "8123",
         "TEMPORAL_HOST": "temporal-frontend.temporal:7233",
     }
 
     assert command.datastore_endpoints(env) == [
         ("Postgres", "pg.data", 5432),
-        ("ClickHouse", "ch.data", 8123),
+        ("TrajectDB", "trajectdb.data", 4318),
         ("Redis", "redis.data", 6380),
         ("Temporal", "temporal-frontend.temporal", 7233),
     ]
 
 
-class FakeClickHouse:
-    """Records connections, statements and closes in one ordered log."""
-
-    def __init__(self, fake: SimpleNamespace, **connect) -> None:
-        self.fake = fake
-        self.database = connect.get("database")
-        fake.log.append(("connect", connect))
-
-    def command(self, sql, parameters=None):
-        self.fake.log.append(("command", self.database, sql, parameters))
-        if self.fake.fail_on and self.fake.fail_on in sql:
-            raise RuntimeError("read-only")
-
-    def query(self, sql, parameters=None):
-        self.fake.log.append(("query", self.database, sql, parameters))
-        return SimpleNamespace(result_rows=self.fake.rows)
-
-    def close(self) -> None:
-        self.fake.log.append(("close", self.database))
-
-
-@pytest.fixture
-def clickhouse(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """ClickHouse as property_catalog() sees it: ``log`` is what it did,
-    ``rows`` the validation result, ``fail_on`` a statement that fails."""
-    import clickhouse_connect
-
-    fake = SimpleNamespace(log=[], rows=[(1,)], fail_on=None)
-    monkeypatch.setattr(
-        clickhouse_connect,
-        "get_client",
-        lambda **connect: FakeClickHouse(fake, **connect),
-    )
-    return fake
-
-
-CATALOG_ENV = {
-    "CH_HOST": "ch",
-    "CH_HTTP_PORT": "8124",
-    "CH_USERNAME": "admin",
-    "CH_PASSWORD": "ch-secret",
-    "CH_DATABASE": "traces",
-    "PROPERTY_CATALOG_DATABASE": "catalog",
-    "PROPERTY_CATALOG_CONSUMER_PASSWORD": "writer-secret",
-    "PROPERTY_CATALOG_CH_PASSWORD": "reader-secret",
-}
-
-
-def _user_and_grant_statements(log: list) -> list:
-    return [
-        event
-        for event in log
-        if event[0] == "command"
-        and event[2].startswith(("CREATE USER", "ALTER USER", "GRANT"))
-    ]
-
-
-def test_property_catalog_creates_the_index_users_and_grants(clickhouse) -> None:
-    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
-
-    logged: list[str] = []
-
-    command.property_catalog(logged.append, CATALOG_ENV)
-
-    connect = {"host": "ch", "port": 8124, "username": "admin", "password": "ch-secret"}
-    identified = "IDENTIFIED WITH sha256_password BY {password:String} HOST ANY"
-    writer = {"password": "writer-secret"}
-    reader = {"password": "reader-secret"}
-    tables = split_statements(CATALOG_SCHEMA.read_text())
-    assert len(tables) == 2
-    assert all(sql.startswith("CREATE TABLE IF NOT EXISTS") for sql in tables)
-    grants = []
-    for table in ("observed_attribute_keys", "observed_attribute_values"):
-        grants += [
-            (
-                "command",
-                None,
-                f"GRANT SELECT, INSERT ON `catalog`.{table} TO observed_catalog_writer",
-                None,
-            ),
-            (
-                "command",
-                None,
-                f"GRANT SELECT ON `catalog`.{table} TO observed_catalog_reader",
-                None,
-            ),
-        ]
-    assert clickhouse.log == [
-        ("connect", connect),
-        ("command", None, "CREATE DATABASE IF NOT EXISTS `catalog`", None),
-        ("connect", {"database": "catalog", **connect}),
-        *[("command", "catalog", sql, None) for sql in tables],
-        ("close", "catalog"),
-        (
-            "query",
-            None,
-            CATALOG_VALIDATION.read_text().strip().rstrip(";"),
-            {"database": "catalog"},
-        ),
-        (
-            "command",
-            None,
-            f"CREATE USER IF NOT EXISTS observed_catalog_writer {identified}",
-            writer,
-        ),
-        ("command", None, f"ALTER USER observed_catalog_writer {identified}", writer),
-        (
-            "command",
-            None,
-            f"CREATE USER IF NOT EXISTS observed_catalog_reader {identified}",
-            reader,
-        ),
-        (
-            "command",
-            None,
-            f"ALTER USER observed_catalog_reader {identified} SETTINGS readonly=2",
-            reader,
-        ),
-        *grants,
-        ("close", None),
-    ]
-    assert logged == [
-        "observed-attribute index in catalog ...",
-        "observed-attribute index done",
-    ]
-
-
-def test_property_catalog_defaults_match_the_compose_files(clickhouse) -> None:
-    command.property_catalog(lambda _: None, {"CH_USER": "legacy", "CH_HTTP_PORT": ""})
-
-    assert clickhouse.log[0] == (
-        "connect",
-        {"host": "clickhouse", "port": 8123, "username": "legacy", "password": ""},
-    )
-    assert clickhouse.log[1][2] == "CREATE DATABASE IF NOT EXISTS `property_catalog`"
-    assert [
-        parameters["password"]
-        for _, _, sql, parameters in _user_and_grant_statements(clickhouse.log)
-        if "USER" in sql
-    ] == [command.CATALOG_WRITER_DEFAULT] * 2 + [command.CATALOG_READER_DEFAULT] * 2
-
-
-def test_property_catalog_users_and_grants_match_the_shell_bootstrap(
-    clickhouse,
-) -> None:
-    """The Distributed stack runs bootstrap_clickhouse.sh instead (no Python
-    in the ClickHouse image); both must create the same users and grants."""
-    script = CATALOG_SHELL_BOOTSTRAP.read_text()
-    script = re.sub(
-        r"(?ms)^[ \t]*for table in ([\w ]+); do\n(.*?)^[ \t]*done$",
-        lambda loop: "".join(
-            loop[2].replace("$table", table) for table in loop[1].split()
-        ),
-        script,
-    )
-    passwords = {
-        "WRITER": {"password": "writer-secret"},
-        "READER": {"password": "reader-secret"},
-        "": None,
-    }
-    shell = [
-        (
-            sql.replace("\\`", "`").replace("$TARGET_DATABASE", "catalog"),
-            passwords[password],
-        )
-        for password, sql in re.findall(
-            r'clickhouse (?:--param_password "\$(WRITER|READER)_PARAMETER" )?'
-            r'--query "((?:CREATE USER|ALTER USER|GRANT) [^"]*)"',
-            script,
-        )
-    ]
-
-    command.property_catalog(lambda _: None, CATALOG_ENV)
-
-    assert [
-        (sql, parameters)
-        for _, _, sql, parameters in _user_and_grant_statements(clickhouse.log)
-    ] == shell
-    assert dict(
-        re.findall(r"(?m)^(WRITER|READER)_PASSWORD=\$\{\w+:-([^}]*)\}$", script)
-    ) == {
-        "WRITER": command.CATALOG_WRITER_DEFAULT,
-        "READER": command.CATALOG_READER_DEFAULT,
-    }
-
-
-@pytest.mark.parametrize("rows", [[(1,)], [(True,)]])
-def test_property_catalog_accepts_a_compatible_index(clickhouse, rows) -> None:
-    clickhouse.rows = rows
-
-    command.property_catalog(lambda _: None, CATALOG_ENV)
-
-    assert len(_user_and_grant_statements(clickhouse.log)) == 8
-
-
-@pytest.mark.parametrize("rows", [[(0,)], [(False,)], []])
-def test_property_catalog_grants_nothing_on_an_incompatible_index(
-    clickhouse, rows
-) -> None:
-    clickhouse.rows = rows
-
-    with pytest.raises(
-        command.BootstrapError,
-        match="^observed-attribute index in catalog is incompatible",
+def test_trajectdb_endpoint_uses_the_schemes_port_and_needs_a_host(settings) -> None:
+    for url, expected in (
+        ("https://tdb.example.com", ("tdb.example.com", 443)),
+        ("http://tdb", ("tdb", 80)),
     ):
-        command.property_catalog(lambda _: None, CATALOG_ENV)
-
-    assert _user_and_grant_statements(clickhouse.log) == []
-    assert clickhouse.log[-1] == ("close", None)
-
-
-def test_property_catalog_closes_both_clients_when_a_statement_fails(
-    clickhouse,
-) -> None:
-    clickhouse.fail_on = "CREATE TABLE"
-
-    with pytest.raises(RuntimeError, match="read-only"):
-        command.property_catalog(lambda _: None, CATALOG_ENV)
-
-    assert clickhouse.log[-2:] == [("close", "catalog"), ("close", None)]
-    assert not [event for event in clickhouse.log if event[0] == "query"]
+        settings.TRAJECTDB = {"TRAJECTDB_URL": url}
+        assert command.trajectdb_endpoint() == expected
+    settings.TRAJECTDB = {"TRAJECTDB_URL": "trajectdb:4318"}
+    with pytest.raises(command.BootstrapError, match="TRAJECTDB_URL"):
+        command.trajectdb_endpoint()
 
 
 def test_summary_never_prints_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -763,14 +623,14 @@ def test_summary_never_prints_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
                 }
             },
             REDIS_URL="redis://:redis-secret@redis:6379/0",
+            TRAJECTDB=TRAJECTDB,
         ),
     )
-    text = "\n".join(
-        command.summary({"CH_PASSWORD": "ch-secret", "FUTURE_AGI_VERSION": "v9.9.9"})
-    )
+    text = "\n".join(command.summary({"FUTURE_AGI_VERSION": "v9.9.9"}))
 
     assert "v9.9.9" in text
-    for secret in ("pg-secret", "redis-secret", "ch-secret"):
+    assert "trajectdb.data:4318/default" in text
+    for secret in ("pg-secret", "redis-secret", "app-secret"):
         assert secret not in text
 
 
@@ -828,12 +688,12 @@ def test_datastore_endpoints_fall_back_to_redis_host_and_the_defaults(
         SimpleNamespace(
             DATABASES={"default": {"HOST": "pgbouncer", "PORT": 6432}},
             REDIS_URL=redis_url,
+            TRAJECTDB=TRAJECTDB,
         ),
     )
     env = {
         "PG_HOST": "postgres",
         "PG_PORT": "",
-        "CH_HTTP_PORT": "",
         "REDIS_HOST": "cache",
         "REDIS_PORT": "6390",
     }
@@ -842,7 +702,7 @@ def test_datastore_endpoints_fall_back_to_redis_host_and_the_defaults(
     assert command.datastore_endpoints(env) == [
         ("Postgres", "pgbouncer", 6432),
         ("Postgres", "postgres", 5432),
-        ("ClickHouse", "clickhouse", 8123),
+        ("TrajectDB", "trajectdb.data", 4318),
         ("Redis", "cache", 6390),
         ("Temporal", "localhost", 7233),
     ]
@@ -875,23 +735,6 @@ def test_wait_tcp_returns_once_the_port_accepts_and_announces_every_30s(
     assert closed == [True]
     # At 0 s and 40 s; not again at 20 s.
     assert logged == ["waiting for Redis at redis:6379"] * 2
-
-
-def test_run_cli_turns_returns_and_exits_into_an_exit_code() -> None:
-    def exits(code):
-        def main(argv):
-            raise SystemExit(code)
-
-        return main
-
-    seen: list[list[str]] = []
-    assert command.run_cli(seen.append, ["--phase", "native"]) == 0
-    assert seen == [["--phase", "native"]]
-    assert command.run_cli(lambda argv: 3, []) == 3
-    assert command.run_cli(exits(0), []) == 0
-    assert command.run_cli(exits(4), []) == 4
-    # sys.exit("message") prints the message and exits 1.
-    assert command.run_cli(exits("invalid --phase"), []) == 1
 
 
 @pytest.fixture
@@ -927,62 +770,6 @@ def test_call_refuses_a_mutation_command_this_process_may_not_run(
     # Commands outside the mutation allowlist need no authorization.
     command.call("check", lambda _: None)
     assert ran == ["check"]
-
-
-def test_clickhouse_native_schema_success_is_logged(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_cdc_install
-
-    monkeypatch.setattr(oss_cdc_install, "main", lambda argv: 0)
-    logged: list[str] = []
-
-    command.clickhouse_native_schema(logged.append, 600)
-
-    assert logged[0] == "ClickHouse native schema ..."
-    assert logged[1].startswith("ClickHouse native schema done in ")
-    assert len(logged) == 2
-
-
-@pytest.mark.parametrize(
-    ("env", "message"),
-    [
-        (
-            {"CH_DATABASE": "traces; DROP USER default"},
-            "source database must be a ClickHouse identifier",
-        ),
-        (
-            {"CH_DATABASE": "traces", "PROPERTY_CATALOG_DATABASE": "catalog`x"},
-            "PROPERTY_CATALOG_DATABASE database must be a ClickHouse identifier",
-        ),
-        # FI_CH_DATABASE, then CH25_DATABASE, is the trace database over CH_DATABASE.
-        (
-            {"FI_CH_DATABASE": "property_catalog", "CH_DATABASE": "default"},
-            "its own database",
-        ),
-        (
-            {"CH25_DATABASE": "property_catalog", "CH_DATABASE": "default"},
-            "its own database",
-        ),
-        (
-            {"CH_DATABASE": "default", "PROPERTY_CATALOG_DATABASE": "default"},
-            "its own database",
-        ),
-        ({"PROPERTY_CATALOG_DATABASE": "System"}, "its own database"),
-        ({"PROPERTY_CATALOG_DATABASE": "information_schema"}, "its own database"),
-    ],
-)
-def test_property_catalog_checks_database_names_before_connecting(
-    monkeypatch: pytest.MonkeyPatch, env, message
-) -> None:
-    import clickhouse_connect
-
-    monkeypatch.setattr(
-        clickhouse_connect, "get_client", lambda **_: pytest.fail("connected")
-    )
-
-    with pytest.raises(command.BootstrapError, match=message):
-        command.property_catalog(lambda _: None, env)
 
 
 class FakeOperatorService:
@@ -1082,59 +869,6 @@ def test_the_job_retries_search_attributes_until_temporal_serves(
         call_command("bootstrap_install", "--temporal-attempts", "1", stdout=out)
     assert "cdc" not in recorded_steps
     assert sleeps == []
-
-
-def test_an_unknown_cdc_mode_fails_before_the_installer_runs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_outbox_cdc
-
-    monkeypatch.setenv("FI_CDC_MODE", "outbax")
-    monkeypatch.setattr(
-        oss_outbox_cdc, "ensure_installed", lambda: pytest.fail("installer ran")
-    )
-    logged: list[str] = []
-
-    with pytest.raises(
-        command.BootstrapError, match="FI_CDC_MODE must be one of"
-    ) as raised:
-        command.change_data_capture(logged.append, attempts=3, delay=0)
-
-    assert raised.value.__suppress_context__
-    assert logged == []
-
-
-def test_change_data_capture_retries_transient_failures_and_logs_the_result(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_outbox_cdc
-
-    monkeypatch.setenv("FI_CDC_MODE", " Outbox ")
-    outcomes = iter(
-        [
-            ConnectionError("clickhouse restarting"),
-            {"mode": "outbox", "ready": True, "run": uuid.UUID(int=7)},
-        ]
-    )
-
-    def ensure_installed():
-        outcome = next(outcomes)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    monkeypatch.setattr(oss_outbox_cdc, "ensure_installed", ensure_installed)
-    logged: list[str] = []
-
-    command.change_data_capture(logged.append, attempts=2, delay=0)
-
-    assert logged == [
-        "change data capture (FI_CDC_MODE=outbox) ...",
-        "change data capture failed "
-        "(RuntimeError: ConnectionError from the CDC installer); retrying in 0s",
-        'change data capture: {"mode": "outbox", "ready": true, '
-        '"run": "00000000-0000-0000-0000-000000000007"}',
-    ]
 
 
 class _Users:
@@ -1269,22 +1003,6 @@ def test_a_password_the_validators_reject_fails_the_job_with_guidance() -> None:
             lambda line: None, env={**ADMIN_ENV, "FAGI_ADMIN_PASSWORD": "password"}
         )
     assert not User.objects.filter(email__iexact="owner@example.com").exists()
-
-
-def test_clickhouse_native_schema_failure_hint_covers_schema_mismatch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracer.services.clickhouse import oss_cdc_install
-
-    monkeypatch.setattr(oss_cdc_install, "main", lambda _argv: 1)
-
-    with pytest.raises(command.BootstrapError) as caught:
-        command.clickhouse_native_schema(lambda _: None, 42)
-
-    message = str(caught.value)
-    assert "ClickHouse native schema" in message
-    assert "table-creation permissions" in message
-    assert "schema mismatch" in message
 
 
 @pytest.mark.django_db

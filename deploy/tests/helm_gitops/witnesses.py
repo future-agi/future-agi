@@ -38,19 +38,19 @@ with connection.cursor() as cursor:
     cursor.execute("SELECT app, name FROM django_migrations ORDER BY app, name")
     migrations = cursor.fetchall()
 
-def clickhouse(sql):
-    url = "http://" + os.environ["CH_HOST"] + ":" + os.environ["CH_HTTP_PORT"] + "/"
+def trajectdb(sql):
+    url = "http://" + os.environ["TRAJECTDB_HOST"] + ":" + os.environ["TRAJECTDB_PORT"] + "/"
     req = urllib.request.Request(url, data=sql.encode())
-    credentials = os.environ.get("CH_USERNAME", "default") + ":" + os.environ["CH_PASSWORD"]
+    credentials = os.environ.get("TRAJECTDB_USERNAME", "default") + ":" + os.environ["TRAJECTDB_API_KEY"]
     req.add_header("Authorization", "Basic " + base64.b64encode(credentials.encode()).decode())
     with urllib.request.urlopen(req, timeout=30) as response:
         return response.read()
 
 if mode == "seed":
-    clickhouse("CREATE TABLE default.phase3_gitops_witness (id String, payload String) ENGINE=MergeTree ORDER BY id")
-    clickhouse("INSERT INTO default.phase3_gitops_witness VALUES ('" + token + "', 'persistent-" + token + "')")
-ch_rows = clickhouse("SELECT id, payload FROM default.phase3_gitops_witness ORDER BY id FORMAT JSONEachRow")
-assert [json.loads(line) for line in ch_rows.splitlines()] == [{"id": token, "payload": "persistent-" + token}]
+    trajectdb("CREATE TABLE default.phase3_gitops_witness (id String, payload String) ENGINE=MergeTree ORDER BY id")
+    trajectdb("INSERT INTO default.phase3_gitops_witness VALUES ('" + token + "', 'persistent-" + token + "')")
+tdb_rows = trajectdb("SELECT id, payload FROM default.phase3_gitops_witness ORDER BY id FORMAT JSONEachRow")
+assert [json.loads(line) for line in tdb_rows.splitlines()] == [{"id": token, "payload": "persistent-" + token}]
 
 s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"],
     aws_access_key_id=os.environ["S3_ACCESS_KEY"], aws_secret_access_key=os.environ["S3_SECRET_KEY"],
@@ -69,7 +69,7 @@ print("GITOPS_WITNESS=" + json.dumps({
     "health_services": 4, "account_login": True, "postgres_rows": len(rows),
     "postgres_sha256": hashlib.sha256(json.dumps(rows).encode()).hexdigest(),
     "object_sha256": hashlib.sha256(actual).hexdigest(),
-    "clickhouse_sha256": hashlib.sha256(ch_rows).hexdigest(),
+    "trajectdb_sha256": hashlib.sha256(tdb_rows).hexdigest(),
     "migration_count": len(migrations),
     "migration_sha256": hashlib.sha256(json.dumps(migrations).encode()).hexdigest(),
 }, sort_keys=True))

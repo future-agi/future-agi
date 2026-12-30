@@ -5,8 +5,8 @@ default) so grouping keeps exact cosine retrieval in
 ``GroupingFeatureStore.candidate_occurrences`` unless explicitly opted in.
 When enabled and a project's eligible candidate count exceeds
 ``LSH_EXACT_FALLBACK_THRESHOLD``, this module probes exact + 1-bit Hamming
-neighbor LSH buckets in ClickHouse first so the downstream ``IN %(candidates)s``
-exact cosine scan stays well under ``MAX_QUERY_BYTES`` (16 MB).
+neighbor LSH buckets in TrajectDB first so the downstream exact cosine scan and
+its digest list stay well under TrajectDB's 16 MiB statement limit.
 """
 
 from __future__ import annotations
@@ -19,12 +19,8 @@ from typing import Any
 
 from django.conf import settings
 
-from tracer.services.clickhouse.client import ClickHouseClient
-from tracer.services.grouping.feature_store import (
-    BUCKET_TABLE,
-    MAX_QUERY_BYTES,
-    _bucket_key,
-)
+from tracer.services.grouping.feature_store import BUCKET_TABLE, _bucket_key
+from tracer.services.trajectdb.client import TrajectDbClient
 
 LSH_EXACT_FALLBACK_THRESHOLD = 2000
 MAX_LSH_CANDIDATES = 20000
@@ -76,19 +72,19 @@ def expand_lsh_probe_keys(view: str, bucket_keys: Sequence[object]) -> list[str]
 def lsh_bucket_sql() -> str:
     """Primary-indexed LSH candidate narrowing ranked by multi-table collisions."""
     return (
-        "SELECT feature_digest\n"
+        "SELECT feature_digest, count() AS collisions\n"
         f"FROM {BUCKET_TABLE}\n"
-        "WHERE organization_id = %(org)s AND project_id = %(project)s\n"
-        "  AND view = %(view)s AND bucket_key IN %(buckets)s\n"
+        "WHERE organization_id = {org:String} AND project_id = {project:String}\n"
+        "  AND view = {view:String} AND bucket_key IN {buckets:Array(String)}\n"
         "GROUP BY feature_digest\n"
-        "ORDER BY count() DESC, feature_digest ASC\n"
-        "LIMIT %(bucket_limit)s"
+        "ORDER BY collisions DESC, feature_digest ASC\n"
+        "LIMIT {bucket_limit:UInt32}"
     )
 
 
 def narrow_candidates_with_lsh(
     *,
-    client: ClickHouseClient,
+    client: TrajectDbClient,
     organization_id: uuid.UUID,
     project_id: uuid.UUID,
     pending: Sequence[Any],
@@ -128,17 +124,16 @@ def narrow_candidates_with_lsh(
             narrowed_all.extend(view_candidates)
             continue
 
-        bucket_rows = client.execute_read(
+        bucket_rows = client.query(
             lsh_bucket_sql(),
             {
                 "org": organization_id,
                 "project": project_id,
                 "view": view,
-                "buckets": tuple(probe_keys),
+                "buckets": probe_keys,
                 "bucket_limit": MAX_LSH_CANDIDATES * 2,
             },
-            settings={"max_query_size": MAX_QUERY_BYTES},
-        )[0]
+        ).rows
         by_digest: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in view_candidates:
             by_digest[str(item["feature_digest"])].append(item)

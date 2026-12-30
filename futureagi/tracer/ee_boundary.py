@@ -131,8 +131,8 @@ def attribute_key_moments(
     """Reconstruct span attribution for old scans whose stored key_moments
     predate role attribution. No-op on OSS or when spans are unavailable.
 
-    ``project_id`` scopes the span read to the trace's tenant so the ClickHouse
-    primary-key prefix prunes the scan."""
+    ``project_id`` scopes the span read to the trace's tenant, which also lets
+    the span store prune the scan."""
     if not _ee_available:
         return key_moments
     try:

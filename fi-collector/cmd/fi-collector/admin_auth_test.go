@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/ingestbench"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // adminHandler serves unauthenticated full /healthz and /metrics for handler
 // unit tests; production uses newAdminMux.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+func adminHandler(w *tdbwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
 	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
@@ -86,7 +86,7 @@ func TestWithAdminAuthEnforcesBearerToken(t *testing.T) {
 
 func TestNewAdminMuxAuthPolicy(t *testing.T) {
 	const token = "collector-admin-secret-token"
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestNewAdminMuxAuthPolicy(t *testing.T) {
 
 func TestNewAdminMuxFeedsBenchmarkWithAdminToken(t *testing.T) {
 	const token = "collector-admin-secret-token"
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", AsyncInsert: true, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}

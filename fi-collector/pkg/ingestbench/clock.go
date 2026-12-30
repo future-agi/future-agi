@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The durable lag compares ClickHouse's own insert timestamp (created_at) with
+// The durable lag compares TrajectDB's own insert timestamp (created_at) with
 // the generator's schedule, so the two clocks must be compared. The offset is
 // measured NTP-style over the read connection: for each probe, server time minus
 // the midpoint of the request, keeping the probe with the shortest round trip;
@@ -39,7 +39,7 @@ type ClockResult struct {
 	Limited bool `json:"offset_or_uncertainty_exceeds_10ms"`
 }
 
-func measureClock(ctx context.Context, ch clickHouse) ClockSample {
+func measureClock(ctx context.Context, ch trajectDB) ClockSample {
 	best := ClockSample{}
 	bestRTT := time.Duration(math.MaxInt64)
 	for i := 0; i < clockProbes && ctx.Err() == nil; i++ {

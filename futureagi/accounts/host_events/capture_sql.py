@@ -6,8 +6,7 @@ Why triggers, not only Django signals: most member removals in this code base ar
 workspace revoke, the ``remove_user`` AI tool) or go through ``_base_manager``.
 ``post_save`` never fires for those. A row-level AFTER trigger runs in the writer's
 own transaction for every path, so a committed removal always has its outbox row and
-a rolled-back one never does. ``tracer/services/clickhouse/oss_outbox_cdc.py`` reached
-the same conclusion for its own capture.
+a rolled-back one never does.
 
 The triggers record raw facts only (who, where, old and new access columns). What a
 change means for Omega (removed, or a new role) is decided in Python by

@@ -1,3 +1,5 @@
+import { normalizeDialect } from "./queryDialect";
+
 export const SQL_EDITOR_LINE_HEIGHT = 23;
 export const SQL_EDITOR_PADDING = 12;
 
@@ -13,6 +15,8 @@ export const isPreviousQuery = (submitted, current) =>
   Boolean(
     submitted &&
       (submitted.sql !== current.sql ||
+        normalizeDialect(submitted.dialect) !==
+          normalizeDialect(current.dialect) ||
         submitted.projectId !== current.projectId ||
         submitted.hours !== current.hours),
   );

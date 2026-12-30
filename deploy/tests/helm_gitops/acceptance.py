@@ -542,8 +542,6 @@ class Fixture:
                 "SECRET_KEY",
                 "AGENTCC_INTERNAL_API_KEY",
                 "AGENTCC_ADMIN_TOKEN",
-                "PROPERTY_CATALOG_API_PASSWORD",
-                "PROPERTY_CATALOG_CONSUMER_PASSWORD",
                 "AGENTCC_WEBHOOK_SECRET",
             ]
         }
@@ -595,7 +593,7 @@ class Fixture:
                 },
             }
         )
-        for store in ("postgres", "clickhouse", "redis"):
+        for store in ("postgres", "trajectdb", "redis"):
             self.values[store]["password"] = "Fixture-" + self.token
         self.values["objectStorage"].update(
             accessKey="fixture-access", secretKey="Fixture-" + self.token

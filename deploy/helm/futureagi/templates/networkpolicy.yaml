@@ -36,10 +36,13 @@
 {{- else -}}
 {{- $public = append $public "agentcc-gateway" -}}
 {{- end -}}
-{{- range $store := list "postgres" "clickhouse" "redis" "temporal" -}}
+{{- range $store := list "postgres" "trajectdb" "redis" "temporal" -}}
 {{- if eq (index $v $store).mode "bundled" -}}
 {{- $internal = append $internal $store -}}
 {{- end -}}
+{{- end -}}
+{{- if $v.trajectdb.pgMirror.enabled -}}
+{{- $internal = append $internal "pg-mirror" -}}
 {{- end -}}
 {{- if eq $v.objectStorage.mode "bundled" -}}
 {{- if or (and $v.ingress.enabled $v.ingress.objects.host) (ne (dig "bundled" "service" "type" "ClusterIP" $v.objectStorage) "ClusterIP") -}}

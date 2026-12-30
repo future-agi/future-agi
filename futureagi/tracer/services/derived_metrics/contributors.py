@@ -2,7 +2,7 @@
 
 Reads only the run's immutable snapshot (never mutable raw telemetry), so the
 answer matches the persisted value while its source remains retained. The
-group's weighted totals come from the persisted result row, so one scan of the
+group's weighted totals come from the persisted result row, so one pass over the
 snapshot ranks the units:
 
 * ``influence`` is the exact leave-one-out change: the persisted value minus
@@ -20,80 +20,30 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import date
+from heapq import nsmallest
 
-from tracer.services.clickhouse.client import get_clickhouse_client
 from tracer.services.derived_metrics.errors import MetricInputError
-from tracer.services.derived_metrics.formula import compile_formula
 from tracer.services.derived_metrics.queries import (
-    QUERY_SETTINGS,
     SCOPE_SQL,
     Scope,
-    rollup_group_sql,
+    definition_formula,
 )
+from tracer.services.derived_metrics.snapshot_sketches import (
+    frozen_pages,
+    reject_scoped,
+    window_scope,
+)
+from tracer.services.derived_metrics.storage import SNAPSHOT_INPUTS, SNAPSHOT_RESULTS
 
 MAX_CONTRIBUTORS = 100
 EXAMPLES_PER_REASON = 5
-
-
-def _units_source(formula, rollup: str) -> str:
-    group, group_filter = rollup_group_sql(rollup)
-    unpack = ", ".join(
-        f"input_values['{alias}'] AS v_{alias}" for alias in formula.required
-    )
-    valid = f"({formula.complete_sql}) AND isNotNull(n) AND isFinite(n) AND isNotNull(d) AND isFinite(d)"
-    return f"""
-        SELECT *, ifNull({valid}, 0) AS complete, complete AND invalid_probability = 0 AS ok
-        FROM (
-            SELECT *, {formula.numerator} AS n, {formula.denominator} AS d
-            FROM (
-                SELECT *, {unpack} FROM derived_metric_inputs
-                WHERE {SCOPE_SQL} AND snapshot_id = %(snapshot_id)s
-            )
-        ) WHERE {group} = %(group_key)s AND {group_filter}
-    """
-
-
-def contributors_select(formula, rollup: str) -> str:
-    ratio_kind = formula.kind not in {"sum", "count_if"}
-    if ratio_kind:
-        weighted_d = "d / probability"
-        influence = (
-            "if(isNull(%(value)s) OR %(denominator)s - d / probability = 0, NULL, "
-            "%(value)s - (%(numerator)s - n / probability) / (%(denominator)s - d / probability))"
-        )
-    else:
-        weighted_d = "CAST(NULL, 'Nullable(Float64)')"
-        influence = "if(isNull(%(value)s), NULL, n / probability)"
-    return f"""
-        SELECT unit_id, session_id, user_id, cohort, toString(day) AS day, probability,
-            1 / probability AS weight, n AS numerator, {"d" if ratio_kind else "NULL"} AS denominator,
-            n / probability AS weighted_numerator, {weighted_d} AS weighted_denominator,
-            {influence} AS influence
-        FROM ({_units_source(formula, rollup)})
-        WHERE ok
-        ORDER BY abs(ifNull(influence, n / probability)) DESC, unit_id
-        LIMIT %(limit)s
-    """
-
-
-def diagnostics_select(formula, rollup: str) -> str:
-    ratio_kind = formula.kind not in {"sum", "count_if"}
-    missing_inputs = [
-        f"countIf(isNull(v_{alias}) OR NOT isFinite(v_{alias})) AS missing_{alias}"
-        for alias in formula.required
-    ]
-    examples = EXAMPLES_PER_REASON
-    return f"""
-        SELECT count() AS unit_count, countIf(ok) AS valid_count,
-            countIf(NOT complete) AS missing_count,
-            countIf(invalid_probability != 0) AS invalid_probability_count,
-            countIf(ok AND {"d = 0" if ratio_kind else "0"}) AS outside_denominator_count,
-            countIf(NOT complete AND ({formula.complete_sql})) AS undefined_arithmetic_count,
-            {", ".join(missing_inputs)},
-            groupArraySortedIf({examples})(unit_id, NOT complete) AS missing_examples,
-            groupArraySortedIf({examples})(unit_id, invalid_probability != 0) AS invalid_probability_examples
-        FROM ({_units_source(formula, rollup)})
-    """
+_GROUP_COLUMNS = {
+    "session": "session_id",
+    "user": "user_id",
+    "cohort": "cohort",
+    "day": "day",
+}
 
 
 def _trace_id(unit_id: str, selection_unit: str) -> str | None:
@@ -106,15 +56,112 @@ def _trace_id(unit_id: str, selection_unit: str) -> str | None:
     return str(trace)
 
 
+def _influence(n, d, probability, group) -> float | None:
+    """``group`` is the persisted (value, numerator, denominator)."""
+    value, numerator, denominator = group
+    if value is None:
+        return None
+    if d is None:
+        return n / probability
+    rest = denominator - d / probability
+    return None if rest == 0 else value - (numerator - n / probability) / rest
+
+
+class _Group:
+    """One pass over a group's units: its largest contributors and its counts."""
+
+    def __init__(self, formula, persisted, limit):
+        self.formula, self.persisted, self.limit = formula, persisted, limit
+        self.ratio = formula.kind not in {"sum", "count_if"}
+        self.top: list[dict] = []
+        self.missing_examples: list[str] = []
+        self.invalid_examples: list[str] = []
+        self.counts = dict.fromkeys(
+            (
+                "unit_count",
+                "valid_count",
+                "missing_count",
+                "invalid_probability_count",
+                "outside_denominator_count",
+                "undefined_arithmetic_count",
+            ),
+            0,
+        )
+        self.missing_by_input = dict.fromkeys(formula.required, 0)
+
+    def add(self, page) -> None:
+        counts, found = self.counts, []
+        for unit in page:
+            inputs = unit["input_values"]
+            absent = [
+                name
+                for name in self.formula.required
+                if inputs.get(name) is None or not math.isfinite(inputs[name])
+            ]
+            n, d, complete = self.formula.parts(inputs)
+            invalid = bool(unit["invalid_probability"])
+            counts["unit_count"] += 1
+            counts["missing_count"] += not complete
+            counts["undefined_arithmetic_count"] += not complete and not absent
+            counts["invalid_probability_count"] += invalid
+            for name in absent:
+                self.missing_by_input[name] += 1
+            if not complete:
+                self.missing_examples = _smallest(self.missing_examples, unit)
+            if invalid:
+                self.invalid_examples = _smallest(self.invalid_examples, unit)
+            if complete and not invalid:
+                counts["valid_count"] += 1
+                counts["outside_denominator_count"] += self.ratio and d == 0
+                found.append(self._contributor(unit, n, d if self.ratio else None))
+        self.top = nsmallest(self.limit, [*self.top, *found], key=_rank)
+
+    def _contributor(self, unit, n, d) -> dict:
+        probability = unit["probability"]
+        return {
+            "unit_id": unit["unit_id"],
+            "session_id": unit["session_id"],
+            "user_id": unit["user_id"],
+            "cohort": unit["cohort"],
+            "day": unit["day"].isoformat(),
+            "probability": probability,
+            "weight": 1 / probability,
+            "numerator": n,
+            "denominator": d,
+            "weighted_numerator": n / probability,
+            "weighted_denominator": None if d is None else d / probability,
+            "influence": _influence(n, d, probability, self.persisted),
+        }
+
+    def diagnostics(self) -> dict:
+        return {
+            **self.counts,
+            "missing_examples": self.missing_examples,
+            "invalid_probability_examples": self.invalid_examples,
+            "missing_by_input": self.missing_by_input,
+        }
+
+
+def _rank(item) -> tuple[float, str]:
+    influence = item["influence"]
+    size = item["weighted_numerator"] if influence is None else influence
+    return (-abs(size), item["unit_id"])
+
+
+def _smallest(examples: list[str], unit) -> list[str]:
+    return sorted([*examples, unit["unit_id"]])[:EXAMPLES_PER_REASON]
+
+
 def read_contributors(run, rollup="overall", group_key="", limit=20):
+    from tracer.services.derived_metrics.reads import read_store
     from tracer.services.derived_metrics.snapshots import snapshot_read
 
-    with snapshot_read(run) as current:
-        return _read_contributors(current, rollup, group_key, limit)
+    with snapshot_read(run) as current, read_store() as store:
+        return _read_contributors(store, current, rollup, group_key, limit)
 
 
 def _read_contributors(
-    run, rollup: str = "overall", group_key: str = "", limit: int = 20
+    store, run, rollup: str = "overall", group_key: str = "", limit: int = 20
 ) -> dict:
     from tracer.services.derived_metrics.service import _authorized_metric
 
@@ -137,83 +184,73 @@ def _read_contributors(
         if formula is None:  # e.g. a custom-kind version with an empty formula.
             raise MetricInputError("Contributor influence needs a metric formula.")
     else:
-        formula = compile_formula(
-            definition.formula, [item["alias"] for item in definition.inputs]
-        )
-    params = {
-        **Scope(
-            metric.organization_id, metric.workspace_id, metric.project_id
-        ).parameters(),
-        **formula.parameters,
-        "metric_id": str(metric.id),
-        "run_id": str(run.id),
-        "result_id": str(run.result_id),
-        "snapshot_id": str(run.snapshot_id),
-        "rollup": rollup,
-        "group_key": group_key,
-    }
-    client = get_clickhouse_client()
-    persisted = client.execute(
-        f"""SELECT value, numerator, denominator, status FROM derived_metric_results
-        WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s AND run_id = %(run_id)s
-          AND result_id = %(result_id)s AND rollup = %(rollup)s AND group_key = %(group_key)s
-        LIMIT 2""",
-        params,
-        settings=QUERY_SETTINGS,
+        formula = definition_formula(definition)
+    columns =("value", "numerator", "denominator", "status")
+    persisted = store.rows(
+        SNAPSHOT_RESULTS,
+        f"SELECT {', '.join(SNAPSHOT_RESULTS.physical_for(columns))} "
+        f"FROM {SNAPSHOT_RESULTS.name} "
+        f"WHERE {SCOPE_SQL} AND metric_id = %(metric_id)s AND run_id = %(run_id)s "
+        "AND result_id = %(result_id)s AND rollup = %(rollup)s "
+        "AND group_key = %(group_key)s LIMIT 2",
+        {
+            **Scope(
+                metric.organization_id, metric.workspace_id, metric.project_id
+            ).parameters(),
+            "metric_id": str(metric.id),
+            "run_id": str(run.id),
+            "result_id": str(run.result_id),
+            "rollup": rollup,
+            "group_key": group_key,
+        },
+        columns=columns,
     )
     if len(persisted) != 1:
         raise MetricInputError(
             {"group_key": "This group has no persisted result in this run and rollup."}
         )
-    value, numerator, denominator, status = persisted[0]
-    params.update(
-        value=value if status == "ok" else None,
-        numerator=numerator,
-        denominator=denominator,
-        limit=limit + 1,
+    result = persisted[0]
+    value = result["value"] if result["status"] == "ok" else None
+    group = _Group(
+        formula, (value, result["numerator"], result["denominator"]), limit + 1
     )
-    rows, columns = client.execute(
-        contributors_select(formula, rollup),
-        params,
-        with_column_types=True,
-        settings=QUERY_SETTINGS,
-    )
-    names = [column[0] for column in columns]
-    units = []
-    for row in rows[:limit]:
-        item = dict(zip(names, row, strict=True))
+    _, mixed = window_scope(store, run)
+    column = _GROUP_COLUMNS.get(rollup)
+    for page in frozen_pages(
+        store,
+        SNAPSHOT_INPUTS,
+        run,
+        where=f"{column} = %(contributor_group)s" if column else "1",
+        params={
+            "contributor_group": date.fromisoformat(group_key)
+            if rollup == "day"
+            else group_key
+        }
+        if column
+        else None,
+    ):
+        group.add(reject_scoped(page) if mixed else page)
+    units = group.top[:limit]
+    for item in units:
         if any(
-            isinstance(value, float) and not math.isfinite(value)
-            for value in item.values()
+            isinstance(number, float) and not math.isfinite(number)
+            for number in item.values()
         ):
             raise MetricInputError(
                 "Contributor weights or influence cannot be represented as finite numbers for this group."
             )
         item["trace_id"] = _trace_id(item["unit_id"], definition.selection_unit)
-        units.append(item)
-    counts, count_columns = client.execute(
-        diagnostics_select(formula, rollup),
-        params,
-        with_column_types=True,
-        settings=QUERY_SETTINGS,
-    )
-    diagnostics = dict(
-        zip([column[0] for column in count_columns], counts[0], strict=True)
-    )
-    diagnostics["missing_by_input"] = {
-        alias: diagnostics.pop(f"missing_{alias}") for alias in formula.required
-    }
     return {
-        "result_id": params["result_id"],
+        "result_id": str(run.result_id),
         "rollup": rollup,
         "group_key": group_key,
         "kind": formula.kind,
         "selection_unit": definition.selection_unit,
-        "status": status,
-        "value": value if status == "ok" else None,
-        "numerator": numerator,
-        "denominator": denominator,
+        "status": result["status"],
+        "value": value,
+        "numerator": result["numerator"],
+        "denominator": result["denominator"],
         "results": units,
-        "truncated": len(rows) > limit,
-        "diagnostics": diagnostics,
+        "truncated": len(group.top) > limit,
+        "diagnostics": group.diagnostics(),
     }

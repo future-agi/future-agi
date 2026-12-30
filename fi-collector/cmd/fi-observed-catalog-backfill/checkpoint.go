@@ -11,27 +11,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Fits a maximum canonical legacy value and key escaped again inside JSON.
 // Save and resume must enforce the same bound, before replacing progress.
 const maxCheckpointBytes = 256 << 10
 
 // This is local progress, not a catalog version or activation record. Advancing
-// it proves Kafka acknowledgement only, not consumer completion or replica lag.
+// it proves Kafka (or direct index write) acknowledgement only, not consumer
+// completion.
 type checkpoint struct {
-	Binding  string       `json:"binding"`
-	Hour     time.Time    `json:"hour"`
-	After    physicalKey  `json:"after"`
-	Pages    uint64       `json:"published_pages"`
-	Rows     uint64       `json:"source_rows"`
-	Complete bool         `json:"scan_complete"`
-	Legacy   legacyCursor `json:"legacy_after,omitempty"`
-	// Optional for old checkpoints. Counts only exclusions recorded by this
-	// checkpoint; an older binary can ignore and drop the field when rewriting.
+	Binding  string    `json:"binding"`
+	Hour     time.Time `json:"hour"`
+	After    spanKey   `json:"after"`
+	Pages    uint64    `json:"published_pages"`
+	Rows     uint64    `json:"source_rows"`
+	Complete bool      `json:"scan_complete"`
+	// Counts only exclusions recorded by this checkpoint.
 	PolicyExclusionSpans uint64 `json:"recorded_policy_exclusion_spans,omitempty"`
 	QuarantinedSpans     uint64 `json:"recorded_quarantined_spans,omitempty"`
-	// Trajectory spans catalogued without their promoted attribute (items
-	// gone); their identities are in the quarantine receipt.
-	ContentUnavailableSpans uint64 `json:"recorded_trajectory_content_unavailable_spans,omitempty"`
 }
 
 func lockCheckpoint(path string) (*os.File, error) {

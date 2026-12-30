@@ -10,16 +10,14 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
-	"strings"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 )
 
-// Keys the collector adds to dead-letter lines (chwriter): never inserted.
+// Keys the collector adds to dead-letter lines (tdbwriter): never inserted.
 const (
 	reasonKey = "_dead_letter_reason"
 	tableKey  = "_dead_letter_table"
@@ -28,23 +26,25 @@ const (
 // rowTime is the collector's DateTime64(6) layout; the fraction is optional.
 const rowTime = "2006-01-02 15:04:05.999999"
 
+const tracesTable = "curated_traces"
+
 // curatedTime names, per curated table the collector dead-letters, the
 // column its age is read from.
-var curatedTime = map[string]string{"traces": "created_at", "end_users": "first_seen", "trace_sessions": "first_seen"}
+var curatedTime = map[string]string{tracesTable: "created_at", "curated_end_users": "first_seen", "curated_trace_sessions": "first_seen"}
 
-// safeID bounds trace and span ids to characters that need no quoting in a
-// ClickHouse array literal.
-var safeID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+// safeID is the trace and span ids the deleted-trace check can look up: it
+// skips any other, which must not pass for one that was not deleted.
+var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // Why a line went to the remainder file.
 const (
-	reasonMalformed     = "malformed"
-	reasonUnknownTable  = "unknown_table"
-	reasonInvalidSpan   = "invalid_identity_or_time"
-	reasonTooOld        = "older_than_retention"
-	reasonInsertFailed  = "insert_failed"
-	reasonSchemaRefused = "schema_refused"
-	reasonTraceDeleted  = "trace_deleted"
+	reasonMalformed    = "malformed"
+	reasonUnknownTable = "unknown_table"
+	reasonInvalidSpan  = "invalid_identity_or_time"
+	reasonTooOld       = "older_than_retention"
+	reasonInsertFailed = "insert_failed"
+	reasonPayloadGone  = "payload_was_in_trajectory_items"
+	reasonTraceDeleted = "trace_deleted"
 )
 
 type summary struct {
@@ -70,16 +70,14 @@ type item struct {
 	line
 	row     map[string]any
 	table   string // "spans" or a curated table
-	pointer bool
 	project string
 	key     spanKey
-	at      string
 }
 
 type replayer struct {
 	opts options
 	path string
-	ch   *clickHouse
+	db   *trajectDB
 	now  func() time.Time
 	out  io.Writer
 	rem  *remainder
@@ -224,15 +222,14 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 	}
 }
 
-// handle replays one batch: classify, skip spans ClickHouse has, insert the
+// handle replays one batch: classify, skip spans TrajectDB has, insert the
 // rest (in apply mode), and send every line not inserted to the remainder.
 func (r *replayer) handle(ctx context.Context, batch []line) error {
 	now := r.now()
 	cutoff := now.Add(-r.opts.maxAge)
-	// Continuous evaluation and live sampling find new spans by _version, the
-	// arrival clock, and have passed the time of the failed insert: a replayed
-	// span arrives now. Read before the existence check, so a version the
-	// collector makes after that check is newer and still wins.
+	// Continuous evaluation and live sampling find new spans by _version and
+	// ingested_at_ns (which the client stamps), the arrival clock, and have
+	// passed the time of the failed insert: a replayed span arrives now.
 	arrival := uint64(now.UnixNano())
 	var items []item
 	for _, l := range batch {
@@ -259,21 +256,17 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 		case it.table != "spans":
 			groups[it.table] = append(groups[it.table], it)
 		case spans[it.no]:
-			name := "spans"
-			if it.pointer {
-				name = "spans_pointer"
-			}
 			it.row["_version"] = arrival
-			groups[name] = append(groups[name], it)
+			groups[it.table] = append(groups[it.table], it)
 		}
 	}
-	names := make([]string, 0, len(groups))
-	for name := range groups {
-		names = append(names, name)
+	tables := make([]string, 0, len(groups))
+	for table := range groups {
+		tables = append(tables, table)
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		if err := r.insert(ctx, name, groups[name]); err != nil {
+	sort.Strings(tables)
+	for _, table := range tables {
+		if err := r.insert(ctx, table, groups[table]); err != nil {
 			return err
 		}
 	}
@@ -292,18 +285,26 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 	timeCol := "start_time"
 	if v, ok := it.row[tableKey]; ok {
 		table, _ := v.(string)
+		if today, ok := legacyTables[table]; ok {
+			table = today
+		}
 		if timeCol, ok = curatedTime[table]; !ok {
 			return it, reasonUnknownTable
 		}
 		it.table = table
 		delete(it.row, tableKey)
+		upgradeCurated(it.row)
+	} else if pointerRow(it.row) {
+		return it, reasonPayloadGone
+	} else {
+		upgradeSpan(it.row)
 	}
 	at, _ := it.row[timeCol].(string)
 	t, err := time.Parse(rowTime, at)
-	if it.table == "traces" {
+	if it.table == tracesTable {
 		// Checked against deleted traces: needs a readable project and id.
 		project, _ := it.row["project_id"].(string)
-		id, _ := it.row["id"].(string)
+		id, _ := it.row["trace_id"].(string)
 		if pid, perr := uuid.Parse(project); perr != nil || pid.String() != project || !safeID.MatchString(id) {
 			return it, reasonInvalidSpan
 		}
@@ -317,13 +318,7 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 		if err != nil || perr != nil || pid.String() != project || !safeID.MatchString(trace) || !safeID.MatchString(id) {
 			return it, reasonInvalidSpan
 		}
-		it.project, it.key, it.at = project, spanKey{trace, id}, t.UTC().Format("2006-01-02 15:04:05.000000")
-		for _, c := range trajectory.SpansPointerColumns {
-			if _, ok := it.row[c.Name]; ok {
-				it.pointer = true
-				break
-			}
-		}
+		it.project, it.key = project, spanKey{trace, id}
 	}
 	if !r.opts.includeOld && (err != nil || t.Before(cutoff)) {
 		// No readable time counts as old: retention may have deleted the row.
@@ -332,17 +327,16 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 	return it, ""
 }
 
-// absentSpans returns the lines of span items ClickHouse does not have, and
-// the lines (absent spans and curated traces rows) of traces the user
+// absentSpans returns the lines of span items TrajectDB does not have, and
+// the lines (absent spans and curated_traces rows) of traces the user
 // deleted, checked per project before anything is inserted. A failed check
 // fails the batch: nothing is inserted on a guess.
 func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, deleted map[int64]bool, err error) {
 	type window struct {
-		lo, hi string
-		ids    []string
+		keys   []spanKey
 		traces []string
 		items  []item
-		rows   []item // curated traces rows
+		rows   []item // curated_traces rows
 	}
 	byProject := map[string]*window{}
 	var projects []string
@@ -350,7 +344,7 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 	// sees what earlier batches inserted.
 	seen := map[string]bool{}
 	for _, it := range items {
-		if it.table == "traces" {
+		if it.table == tracesTable {
 			w := byProject[it.project]
 			if w == nil {
 				w = &window{}
@@ -375,24 +369,18 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 			byProject[it.project] = w
 			projects = append(projects, it.project)
 		}
-		if w.lo == "" {
-			w.lo, w.hi = it.at, it.at
-		}
-		w.lo, w.hi = min(w.lo, it.at), max(w.hi, it.at)
-		w.ids = append(w.ids, it.key.id)
+		w.keys = append(w.keys, it.key)
 		w.traces = append(w.traces, it.key.trace)
 		w.items = append(w.items, it)
 	}
 	absent, deleted = map[int64]bool{}, map[int64]bool{}
 	for _, p := range projects {
 		w := byProject[p]
-		found := map[spanKey]bool{}
-		if len(w.ids) > 0 {
-			if found, err = r.ch.existing(ctx, p, w.lo, w.hi, dedupe(w.ids)); err != nil {
-				return nil, nil, err
-			}
+		found, err := r.db.existing(ctx, p, w.keys)
+		if err != nil {
+			return nil, nil, err
 		}
-		gone, err := r.ch.deletedTraces(ctx, p, dedupe(w.traces))
+		gone, err := r.db.deletedTraces(ctx, p, dedupe(w.traces))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -400,14 +388,14 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 			switch {
 			case found[it.key]:
 				r.sum.AlreadyPresent++
-			case gone[spanKey{trace: it.key.trace}]:
+			case gone[it.key.trace]:
 				deleted[it.no] = true
 			default:
 				absent[it.no] = true
 			}
 		}
 		for _, it := range w.rows {
-			if gone[it.key] {
+			if gone[it.key.trace] {
 				deleted[it.no] = true
 			}
 		}
@@ -415,49 +403,43 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 	return absent, deleted, nil
 }
 
+// dedupe sorts ids in place and returns each once.
 func dedupe(ids []string) []string {
-	sort.Strings(ids)
-	out := ids[:0]
-	for i, id := range ids {
-		if i == 0 || id != ids[i-1] {
-			out = append(out, id)
-		}
-	}
-	return out
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
-// insert sends one group (spans, spans_pointer or a curated table). In a
-// preview it only counts.
-func (r *replayer) insert(ctx context.Context, name string, items []item) error {
+// insert sends one table's rows, and keeps those TrajectDB did not confirm in
+// the remainder. In a preview it only counts.
+func (r *replayer) insert(ctx context.Context, table string, items []item) error {
 	if !r.opts.apply {
-		r.sum.Inserted[name] += int64(len(items))
+		r.sum.Inserted[table] += int64(len(items))
 		return nil
 	}
-	table, strict := strings.TrimSuffix(name, "_pointer"), name == "spans_pointer"
 	rows := make([]map[string]any, len(items))
 	for i, it := range items {
 		rows[i] = it.row
 	}
-	err := r.ch.insert(ctx, table, rows, strict)
+	confirmed, err := r.db.client.InsertTable(ctx, table, rows)
 	if err == nil {
-		r.sum.Inserted[name] += int64(len(items))
+		r.sum.Inserted[table] += int64(len(items))
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	reason := reasonInsertFailed
-	if strict && chwriter.IsSchemaMismatch(err) {
-		// ClickHouse lacks the pointer columns: never retry such rows on the
-		// lenient URL, which would store the preview as the whole payload.
-		reason = reasonSchemaRefused
-	}
-	fmt.Fprintf(r.out, "%s insert of %d rows failed (%s); rows kept in the remainder\n", name, len(items), describeInsertError(err))
-	for _, it := range items {
-		if err := r.toRemainder(reason, it.line); err != nil {
+	failed := 0
+	for i, it := range items {
+		if confirmed[i] {
+			r.sum.Inserted[table]++
+			continue
+		}
+		failed++
+		if err := r.toRemainder(reasonInsertFailed, it.line); err != nil {
 			return err
 		}
 	}
+	fmt.Fprintf(r.out, "%s insert failed for %d of %d rows (%s); they are kept in the remainder\n", table, failed, len(items), describeError(err))
 	return nil
 }
 

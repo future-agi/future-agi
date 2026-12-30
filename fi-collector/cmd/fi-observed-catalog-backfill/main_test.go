@@ -7,10 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -20,9 +19,8 @@ import (
 
 func testEnvironment() map[string]string {
 	return map[string]string{
-		"FI_PG_DSN":                        "postgres://test:test@127.0.0.1:15543/test",
-		"FI_OBSERVED_BACKFILL_CH_URL":      "http://127.0.0.1:18143",
-		"FI_OBSERVED_BACKFILL_CH_DATABASE": "source", "FI_OBSERVED_BACKFILL_CH_USERNAME": "readonly",
+		"FI_PG_DSN":                         "postgres://test:test@127.0.0.1:15543/test",
+		"FI_TRAJECTDB_URL":                  "http://127.0.0.1:14318",
 		"FI_OBSERVED_CATALOG_KAFKA_BROKERS": "127.0.0.1:19094",
 	}
 }
@@ -30,70 +28,34 @@ func testEnvironment() map[string]string {
 func TestBackfillDefaultsToPreviewAndValidatesSelection(t *testing.T) {
 	env := testEnvironment()
 	getenv := func(key string) string { return env[key] }
-	base := []string{"--project", exampleScope().ProjectID, "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z"}
-	cfg, err := parseOptions(base, getenv)
+	selection := func(since, until string, more ...string) []string {
+		return append([]string{"--project", exampleScope().ProjectID, "--since", since, "--until", until}, more...)
+	}
+	const since, until = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+	cfg, err := parseOptions(selection(since, until), getenv)
 	if err != nil || cfg.apply {
 		t.Fatal("preview not default", err)
 	}
-	if _, err := parseOptions(append(base, "--apply"), getenv); err == nil {
-		t.Fatal("apply without checkpoint accepted")
-	}
-	if _, err := parseOptions(append(base, "--legacy-epoch", "1"), getenv); err == nil {
-		t.Fatal("legacy epoch applied to raw spans")
-	}
-	if _, err := parseOptions(append(base, "--page-size", "257"), getenv); err == nil {
-		t.Fatal("unbounded page accepted")
+	for name, args := range map[string][]string{
+		"apply without checkpoint": selection(since, until, "--apply"),
+		"unbounded page":           selection(since, until, "--page-size", "257"),
+		"removed legacy import":    selection(since, until, "--source", "legacy"),
+		"empty range":              selection(since, since),
+		"before 1970":              selection("1969-12-31T00:00:00Z", until),
+		"after 2262":               selection(since, "2300-01-01T00:00:00Z"),
+	} {
+		if _, err := parseOptions(args, getenv); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 	env["FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN"] = "500"
-	cfg, err = parseOptions(base, getenv)
+	cfg, err = parseOptions(selection(since, until), getenv)
 	if err != nil || cfg.limits.MaxKeysPerSpan != 500 {
 		t.Fatal("backfill differs from live extraction limits", err)
 	}
-	legacy := []string{"--source", "legacy", "--project", exampleScope().ProjectID, "--legacy-epoch", "1", "--legacy-revision", "3", "--legacy-build", "00000000-0000-4000-8000-000000000040"}
-	if _, err := parseOptions(legacy, getenv); err != nil {
-		t.Fatal("legacy preview rejected", err)
-	}
-	if _, err := parseOptions(append(legacy, "--apply", "--checkpoint", "/tmp/test"), getenv); err == nil {
-		t.Fatal("unverified legacy apply accepted")
-	}
-}
-
-func TestCanonicalNormalizationPreservesTypesAndInput(t *testing.T) {
-	scope := exampleScope()
-	span := exampleSpan(scope)
-	encoded, _ := json.Marshal(span.Row)
-	var persisted map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.UseNumber()
-	if err := decoder.Decode(&persisted); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := json.Marshal(persisted)
-	canonical, err := canonicalRow(persisted)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, _ := json.Marshal(persisted)
-	if !bytes.Equal(before, after) {
-		t.Fatal("normalization mutated source payload")
-	}
-	live, _, _ := observedcatalog.Extract(span, observedcatalog.DefaultLimits())
-	backfill, report, err := observedcatalog.Extract(observedcatalog.ScopedSpan{OrganizationID: scope.OrganizationID, WorkspaceID: scope.WorkspaceID, Row: canonical}, observedcatalog.DefaultLimits())
-	if err != nil || !report.Complete {
-		t.Fatal(report, err)
-	}
-	if merged := observedcatalog.Merge(live, backfill); len(merged.Values) != len(live.Values) || len(merged.Keys) != len(live.Keys) {
-		t.Fatal("canonical JSON changed typed observations")
-	}
-}
-
-func TestCanonicalNormalizationRejectsNullInsteadOfInventingZero(t *testing.T) {
-	for _, field := range []string{"attrs_string", "attrs_number", "attrs_bool"} {
-		row := exampleSpan(exampleScope()).Row
-		row[field] = map[string]any{"value": nil}
-		if _, err := canonicalRow(row); err == nil {
-			t.Fatalf("%s null became a scalar", field)
-		}
+	delete(env, "FI_TRAJECTDB_URL")
+	if _, err := parseOptions(selection(since, until), getenv); err == nil {
+		t.Fatal("a source without a URL accepted")
 	}
 }
 
@@ -128,21 +90,8 @@ func TestFailedPublishOrOwnershipChangeNeverAdvancesCheckpoint(t *testing.T) {
 	for _, scenario := range []string{"publish", "ownership"} {
 		t.Run(scenario, func(t *testing.T) {
 			scope := exampleScope()
-			row := exampleSpan(scope).Row
-			row["is_deleted"], row["_version"] = 0, "1"
-			row["observation_type"], row["service_name"], row["trace_id"], row["id"] = "span", "s", "t", "a"
-			payload, _ := json.Marshal(row)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("param_limit") != "" {
-					w.Write([]byte(`{"observation_type":"span","service_name":"s","trace_id":"t","id":"a"}`))
-					return
-				}
-				w.Write(payload)
-			}))
-			defer server.Close()
-			reader, _ := newSourceReader(server.URL, "source", "readonly", "test")
-			start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-			cfg := options{project: scope.ProjectID, source: reader, since: start, until: start.Add(time.Hour), apply: true, checkpointPath: filepath.Join(t.TempDir(), "progress.json"), maxPages: 1, pageSize: 2, limits: observedcatalog.DefaultLimits()}
+			source := sourceServer(t, stored(t, exampleSpan(scope).Row))
+			cfg := options{project: scope.ProjectID, source: testReader(t, source.URL), since: exampleHour, until: exampleHour.Add(time.Hour), apply: true, checkpointPath: filepath.Join(t.TempDir(), "progress.json"), maxPages: 1, pageSize: 2, limits: observedcatalog.DefaultLimits()}
 			ownership := &testScopeReader{scope: scope}
 			publisher := &testPublisher{fail: true}
 			if scenario == "ownership" {
@@ -154,41 +103,39 @@ func TestFailedPublishOrOwnershipChangeNeverAdvancesCheckpoint(t *testing.T) {
 			if _, err := os.Stat(cfg.checkpointPath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("checkpoint advanced before acknowledgement")
 			}
-			if scenario == "ownership" && publisher.calls != 0 {
-				t.Fatal("published after project deletion")
+			if want := map[string]int{"publish": 1, "ownership": 0}[scenario]; publisher.calls != want {
+				t.Fatalf("published %d times, want %d", publisher.calls, want)
 			}
 		})
 	}
 }
 
-func TestCheckpointDoesNotContainCredentials(t *testing.T) {
+func TestCheckpointBindsSourceAndDestinationNotCredentials(t *testing.T) {
 	env := testEnvironment()
-	env["FI_OBSERVED_BACKFILL_CH_PASSWORD"] = "private-test-password"
-	cfg, err := parseOptions([]string{"--project", exampleScope().ProjectID, "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z"}, func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatal(err)
+	binding := func(name, value string) string {
+		t.Helper()
+		getenv := func(key string) string {
+			if key == name {
+				return value
+			}
+			return env[key]
+		}
+		cfg, err := parseOptions([]string{"--project", exampleScope().ProjectID, "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--apply", "--checkpoint", "/tmp/progress.json"}, getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scanBinding(cfg, exampleScope())
 	}
-	first := scanBinding(cfg, exampleScope())
-	cfg.source.password = "rotated-password"
-	if first != scanBinding(cfg, exampleScope()) {
+	first := binding("", "")
+	if binding("FI_TRAJECTDB_API_KEY", "rotated") != first {
 		t.Fatal("credential rotation changed scan binding")
 	}
-	cfg.kafka.Topic = "new-topic"
-	if first == scanBinding(cfg, exampleScope()) {
-		t.Fatal("destination change did not change binding")
-	}
-}
-
-func TestSourceURLsCannotCarrySecretsOrQueryOverrides(t *testing.T) {
-	for _, origin := range []string{"https://u:p@example.com", "https://example.com/?readonly=0", "file:///etc/passwd", "http://example.com/path"} {
-		if _, err := newSourceReader(origin, "source", "reader", ""); err == nil {
-			t.Fatal("unsafe source URL accepted")
+	for name, value := range map[string]string{
+		"FI_TRAJECTDB_URL": "http://other:4318", "FI_TRAJECTDB_DATABASE": "other", "FI_OBSERVED_CATALOG_KAFKA_TOPIC": "new-topic",
+	} {
+		if binding(name, value) == first {
+			t.Errorf("a checkpoint could resume with another %s", name)
 		}
-	}
-	reader, _ := newSourceReader("http://127.0.0.1:1", "source", "reader", "")
-	_, err := reader.selectRows(context.Background(), "SELECT 1", url.Values{"param_bad": {"one", "two"}})
-	if err == nil || strings.Contains(err.Error(), "one") {
-		t.Fatal("invalid parameters accepted or exposed", err)
 	}
 }
 
@@ -201,36 +148,26 @@ func TestSourceURLsCannotCarrySecretsOrQueryOverrides(t *testing.T) {
 // ascending and descending are indistinguishable.
 func TestSpanScanReplaysNewestHourFirst(t *testing.T) {
 	scope := exampleScope()
-	row := exampleSpan(scope).Row
-	row["is_deleted"], row["_version"] = 0, "1"
-	row["observation_type"], row["service_name"], row["trace_id"], row["id"] = "span", "s", "t", "a"
-	payload, _ := json.Marshal(row)
+	row := stored(t, exampleSpan(scope).Row)
 
 	var mu sync.Mutex
 	var requested []time.Time
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if start := r.URL.Query().Get("param_start"); start != "" {
-			if hour, err := time.Parse("2006-01-02 15:04:05.000000", start); err == nil {
-				mu.Lock()
-				if len(requested) == 0 || !requested[len(requested)-1].Equal(hour) {
-					requested = append(requested, hour)
-				}
-				mu.Unlock()
-			}
+		start, err := strconv.ParseInt(r.URL.Query().Get("param_start"), 10, 64)
+		if err != nil {
+			t.Error(err)
 		}
-		if r.URL.Query().Get("param_limit") != "" {
-			w.Write([]byte(`{"observation_type":"span","service_name":"s","trace_id":"t","id":"a"}`))
-			return
-		}
-		w.Write(payload)
+		mu.Lock()
+		requested = append(requested, time.Unix(0, start).UTC())
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(row)
 	}))
 	defer server.Close()
 
-	reader, _ := newSourceReader(server.URL, "source", "readonly", "test")
 	since := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
 	until := since.Add(5 * time.Hour)
 	cfg := options{
-		project: scope.ProjectID, source: reader, since: since, until: until,
+		project: scope.ProjectID, source: testReader(t, server.URL), since: since, until: until,
 		checkpointPath: filepath.Join(t.TempDir(), "progress.json"),
 		maxPages:       50, pageSize: 2, limits: observedcatalog.DefaultLimits(),
 	}
@@ -276,28 +213,14 @@ func TestExclusiveUntilSelectsTheLastHourThatCanHoldRows(t *testing.T) {
 // Only the integration suite exercised --apply, so unit coverage missed it.
 func TestApplyAcceptsItsOwnFreshCheckpoint(t *testing.T) {
 	scope := exampleScope()
-	row := exampleSpan(scope).Row
-	row["is_deleted"], row["_version"] = 0, "1"
-	row["observation_type"], row["service_name"], row["trace_id"], row["id"] = "span", "s", "t", "a"
-	payload, _ := json.Marshal(row)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("param_limit") != "" {
-			w.Write([]byte(`{"observation_type":"span","service_name":"s","trace_id":"t","id":"a"}`))
-			return
-		}
-		w.Write(payload)
-	}))
-	defer server.Close()
-	reader, _ := newSourceReader(server.URL, "source", "readonly", "test")
-
+	source := sourceServer(t, stored(t, exampleSpan(scope).Row))
 	for _, until := range []time.Time{
-		time.Date(2026, 1, 1, 13, 0, 0, 0, time.UTC),  // exactly on the hour
-		time.Date(2026, 1, 1, 13, 30, 0, 0, time.UTC), // mid-hour
+		exampleHour.Add(time.Hour),        // exactly on the hour
+		exampleHour.Add(90 * time.Minute), // mid-hour
 	} {
 		t.Run(until.Format("15:04"), func(t *testing.T) {
 			cfg := options{
-				project: scope.ProjectID, source: reader,
-				since: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), until: until,
+				project: scope.ProjectID, source: testReader(t, source.URL), since: exampleHour, until: until,
 				apply: true, checkpointPath: filepath.Join(t.TempDir(), "progress.json"),
 				maxPages: 20, pageSize: 2, limits: observedcatalog.DefaultLimits(),
 			}
@@ -309,5 +232,44 @@ func TestApplyAcceptsItsOwnFreshCheckpoint(t *testing.T) {
 				t.Fatalf("resume from own checkpoint failed: %v", err)
 			}
 		})
+	}
+}
+
+// The cursor after a full page is its last span, so the scan reads each span
+// once and then moves to the next hour.
+func TestScanContinuesAfterTheLastSpanOfAFullPage(t *testing.T) {
+	scope := exampleScope()
+	var rows []map[string]any
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		row := exampleSpan(scope).Row
+		row["id"] = id
+		rows = append(rows, stored(t, row))
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		left := 2
+		for _, row := range rows {
+			if left > 0 && row["span_id"].(string) > r.URL.Query().Get("param_span") {
+				_ = json.NewEncoder(w).Encode(row)
+				left--
+			}
+		}
+	}))
+	defer source.Close()
+	cfg := options{project: scope.ProjectID, source: testReader(t, source.URL), since: exampleHour, until: exampleHour.Add(time.Hour),
+		maxPages: 10, pageSize: 2, limits: observedcatalog.DefaultLimits()}
+	var output bytes.Buffer
+	if err := runSpans(context.Background(), cfg, &testScopeReader{scope: scope}, nil, &output); err != nil {
+		t.Fatal(err)
+	}
+	read, pages := 0.0, 0
+	for decoder := json.NewDecoder(&output); decoder.More(); pages++ {
+		var receipt map[string]any
+		if err := decoder.Decode(&receipt); err != nil {
+			t.Fatal(err)
+		}
+		read += receipt["source_rows"].(float64)
+	}
+	if read != 5 || pages != 3 {
+		t.Fatalf("read %v spans in %d pages, want 5 in 3", read, pages)
 	}
 }

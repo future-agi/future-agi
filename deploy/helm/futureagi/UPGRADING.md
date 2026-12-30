@@ -13,7 +13,7 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    the running old version's ability to use the schema during migration and after
    a failure. If that cannot be established, use an operator-controlled maintenance
    outage rather than a rolling deployment with old writers still running.
-2. Identify a recoverable, coordinated backup of PostgreSQL, ClickHouse, object
+2. Identify a recoverable, coordinated backup of PostgreSQL, TrajectDB, object
    storage, Temporal persistence and the application's encryption keys and secrets.
    Have a tested restore procedure for the actual external services/PVCs you use.
    A successful snapshot request or a previous Helm revision alone is not proof
@@ -292,17 +292,15 @@ image check and does not configure Kubernetes probes.
 
 ### The trajectory store schema
 
-This release adds the trajectory store's ClickHouse schema, and the pre-upgrade
+This release adds the trajectory store's TrajectDB schema, and the pre-upgrade
 bootstrap job applies it automatically as the named upgrade
 `native:040_trajectory_store`: a new, empty `trajectory_items` table and six
 columns on `spans` with constant defaults. Adding the columns is metadata-only:
 existing parts are not rewritten and no mutation is queued. An interrupted job
 resumes on the next run from the columns already added.
 
-- An external ClickHouse user (`clickhouse.user`) is the application's
-  ClickHouse user, and the job connects as it. It keeps the read and write
+  TrajectDB user, and the job connects as it. It keeps the read and write
   access it already has on the database: the application uses it, and with
-  `config.cdcMode=outbox` (the default) the same job also creates, reads and
   writes the change-data-capture landing tables with it. The job's native
   schema step also needs the privileges below. It reads the storage policy,
   the database's table and column metadata and `spans`, then creates the new
@@ -326,10 +324,9 @@ resumes on the next run from the columns already added.
   and columns they list.
 
   With a password set, each dictionary keeps the user and password it was
-  created with. When `clickhouse.user` or the password differs from those (a
   new user, a changed password, or a password set for the first time), the
   job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
-  ClickHouse builds each one under a temporary name, swaps it in and drops
+  TrajectDB builds each one under a temporary name, swaps it in and drops
   the old one, so for that run the user also needs:
 
   ```sql
@@ -340,14 +337,12 @@ resumes on the next run from the columns already added.
   the native schema step cannot read or change what it needs, the job fails,
   and the upgrade stops before any Deployment is rolled.
 
-- The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
-  empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
   other than `off`, because this release's collector refuses it at startup.
   Dedup cannot be turned on in this release; it arrives with the next one.
 - Rolling back: releases from v1.60.0 accept all six columns and ignore the new
   table, once the job has finished (they refuse a partial set). Releases before
   v1.60.0 refuse a `spans` table with these columns, and `helm rollback` does not
-  remove them, so going back to one of those needs the pre-upgrade ClickHouse
+  remove them, so going back to one of those needs the pre-upgrade TrajectDB
   backup restored.
 
 ### The Omega Hub search index
@@ -709,7 +704,7 @@ source must match the reviewed digest; application readiness must be checked too
    or incompatible migration requires the deployment-specific data restore plan;
    a newer chart becoming Healthy does not itself prove data preservation.
 4. If restoration is required, stop application writers and reconcile PostgreSQL,
-   ClickHouse, object storage, Temporal state and encryption keys to a consistent
+   TrajectDB, object storage, Temporal state and encryption keys to a consistent
    recovery point. Do not have old and recovered instances accept divergent writes.
    Follow the tested procedure for your datastore operators or backup system.
 5. Make the intended recovered release the Git source of truth before resuming

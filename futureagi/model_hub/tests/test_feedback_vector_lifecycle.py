@@ -7,7 +7,7 @@ from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.db import transaction
 
 from accounts.models import Organization, User
-from agentic_eval.core.database import ch_vector
+from agentic_eval.core.database import tdb_vector
 from agentic_eval.core.embeddings import embedding_manager
 from conftest import _open_ch_test_native_client
 from model_hub.models.evals_metric import EvalTemplate, Feedback
@@ -51,7 +51,7 @@ def vector_manager(monkeypatch):
     database = f"test_feedback_lifecycle_{uuid.uuid4().hex}"
     admin = _open_ch_test_native_client(owned_database=database)
     admin.execute(f"CREATE DATABASE {database}")
-    # ClickHouseVectorDB connects with get_clickhouse_client_kwargs(), whose
+    # TrajectDBVectorDB connects with get_clickhouse_client_kwargs(), whose
     # env defaults (clickhouse:9000) CI does not set. Give every vector client
     # the sidecar target the guard just proved for the admin client.
     host, port = admin.connection.hosts[0]
@@ -63,7 +63,7 @@ def vector_manager(monkeypatch):
         "database": database,
     }
     monkeypatch.setattr(
-        ch_vector, "get_clickhouse_client_kwargs", lambda: dict(client_kwargs)
+        tdb_vector, "get_clickhouse_client_kwargs", lambda: dict(client_kwargs)
     )
     monkeypatch.setenv("CH_DATABASE", database)
     monkeypatch.setattr(
@@ -333,7 +333,7 @@ def test_delete_revokes_retrieval_after_commit(
 def test_rolled_back_delete_does_not_revoke_vectors(feedback_factory, deletion):
     feedback = feedback_factory()
     feedback_id = feedback.pk
-    with patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client:
+    with patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB") as client:
         with pytest.raises(RuntimeError, match="rollback"):
             with transaction.atomic():
                 if deletion == "instance":
@@ -361,7 +361,7 @@ def test_deleting_several_records_queues_one_tombstone_task(
     records = [feedback_factory() for _ in range(3)]
     ids = {str(record.id) for record in records}
     with (
-        patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client,
+        patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB") as client,
         django_capture_on_commit_callbacks(execute=True),
     ):
         if deletion == "queryset":
@@ -394,7 +394,7 @@ def test_tombstones_that_cannot_be_queued_run_in_place(
     queued_tombstones.side_effect = [None, RuntimeError("temporal unavailable")]
     ids = {str(feedback_factory().id) for _ in range(3)}
     with (
-        patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client,
+        patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB") as client,
         django_capture_on_commit_callbacks(execute=True),
     ):
         Feedback.objects.filter(pk__in=ids).delete()
@@ -426,7 +426,7 @@ def test_the_tombstone_task_uses_one_connection_and_reports_failures():
     from model_hub.tasks.feedback_vectors import tombstone_feedback_vectors_task
 
     run = tombstone_feedback_vectors_task._original_func
-    with patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client:
+    with patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB") as client:
         mark = client.return_value.mark_deleted_by_metadata
         run(["a", "b"])
         assert [call.args for call in mark.call_args_list] == [
@@ -517,7 +517,7 @@ def test_runtime_grounding_retains_feedback_and_tenant_scope(
 
 def test_dataset_feedback_search_without_eligible_rows_runs_no_query():
     with patch(
-        "agentic_eval.core.database.ch_vector.clickhouse_driver.Client"
+        "agentic_eval.core.database.tdb_vector.clickhouse_driver.Client"
     ) as client:
         empty = DatasetFeedbackVectorDB([])
         scoped = DatasetFeedbackVectorDB([str(uuid.uuid4())])

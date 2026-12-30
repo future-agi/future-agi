@@ -12,7 +12,7 @@ non-identifying progress (phase, day bounds, counts) and move the CAS token.
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from time import monotonic
 
 from django.conf import settings
@@ -31,18 +31,21 @@ from tracer.models.derived_metric import (
 )
 from tracer.services.derived_metrics import changes
 from tracer.services.derived_metrics.bounded_reads import (
-    committed_branches,
-    committed_key_pages,
-    merge_bindings,
+    committed_pages,
+    leading_keys,
+    paged_keys,
+    read_keys,
+    sliced_branches,
 )
 from tracer.services.derived_metrics.changes import ReconciliationCheckpoint
 from tracer.services.derived_metrics.deletion_protocol import serialized_project
 from tracer.services.derived_metrics.errors import MetricInputError
-from tracer.services.derived_metrics.publication import committed_rows_select
+from tracer.services.derived_metrics.sources import count_spans
 from tracer.services.derived_metrics.storage import (
     BUCKET_TOTALS,
     FIELD_VALUES,
     SOURCE_DEPENDENCIES,
+    parse_timestamp,
 )
 
 MAX_HISTORY_DAYS = 90
@@ -59,6 +62,9 @@ DEFAULT_MAX_BACKFILL_SPANS = 150_000
 DEFAULT_BURST_PASS_SECONDS = 20
 DEFAULT_BURST_MAX_PAGES = 19  # below MAX_MANIFEST_DELTAS: one compaction a pass
 DEFAULT_BURST_PAGE_KEYS = 5000
+# Positions saved before the move to TrajectDB hold (type, service, hour, trace,
+# span). No page resumes from one, but its ids must still go once they expire.
+STORED_SOURCE_KEY_PARTS = 5
 HISTORY = DerivedMetricVersion.HistoryMode.HISTORY
 FORWARD = DerivedMetricVersion.HistoryMode.FORWARD
 
@@ -123,35 +129,20 @@ def history_days(retention_days):
     )
 
 
-def history_window_spans(analytics, project_id, *, now, retention_days, limit):
-    """Physical span rows in [now - window, now), counted only up to limit + 1.
+def history_window_spans(store, project_id, *, now, retention_days, limit):
+    """Live spans in [now - window, now), counted only up to limit + 1.
 
     The LIMIT stops the read once the answer (above the limit or not) is known,
-    so the cost does not grow with the project. Only the project and partition
-    keys are filtered: no GROUP BY, no collapse and no full scan. Unmerged
-    revisions can count twice; that only errs towards starting with no history.
+    so the cost does not grow with the project.
     """
     end = changes.utc(now)
-    start = end - timedelta(days=history_days(retention_days))
-    rows = changes.read(
-        analytics,
-        """SELECT count() AS spans FROM (
-            SELECT 1 FROM spans
-            PREWHERE project_id = toUUID(%(size_project)s)
-                AND start_time >= toDateTime64(%(size_start)s, 6, 'UTC')
-                AND start_time < toDateTime64(%(size_end)s, 6, 'UTC')
-            LIMIT %(size_cap)s
-        )""",
-        {
-            "size_project": str(project_id),
-            "size_start": start.strftime("%Y-%m-%d %H:%M:%S"),
-            "size_end": end.strftime("%Y-%m-%d %H:%M:%S"),
-            "size_cap": limit + 1,
-        },
-        changes.MetricReadBudget(),
-        settings=changes._block_settings(limit + 1),
+    return count_spans(
+        store,
+        changes._scope(project_id, project_id),
+        end - timedelta(days=history_days(retention_days)),
+        end,
+        limit=limit + 1,
     )
-    return int(rows[0]["spans"])
 
 
 def forward_coverage_start(definition):
@@ -188,7 +179,7 @@ def _undecided(project_id):
     )
 
 
-def enter_backfill(lease, analytics, *, retention_days, limit=None):
+def enter_backfill(lease, store, *, retention_days, limit=None):
     """Choose history or "start with no history" for versions entering backfill.
 
     Runs inside the writer's fenced pass, for the first enrollment and for every
@@ -210,7 +201,7 @@ def enter_backfill(lease, analytics, *, retention_days, limit=None):
     limit = max_backfill_spans() if limit is None else limit
     now = lease.clock()
     size = history_window_spans(
-        analytics,
+        store,
         project_id,
         now=now,
         retention_days=retention_days(),
@@ -437,14 +428,20 @@ def retirement_definitions(writer, head, definitions):
     versions = {(str(d.metric_id), d.version): d for d in definitions}
     needed: set[tuple[str, int]] = set()
     for table, prefix in ((FIELD_VALUES, "field"), (BUCKET_TOTALS, "metric")):
-        relation, params = committed_rows_select(
-            table, head, org_id=writer.org_id, project_id=writer.lease.project_id
-        )
+        # Every allowed revision, not only winners: a superset only loads recipes.
+        columns = (f"{prefix}_id", f"{prefix}_version")
+        names = ", ".join(columns)
         needed.update(
-            (str(metric), version)
-            for metric, version in writer.store.execute(
-                f"SELECT DISTINCT {prefix}_id, {prefix}_version FROM ({relation})",
-                params,
+            (str(metric), int(version))
+            for metric, version in sliced_branches(
+                writer.store,
+                table,
+                head,
+                org_id=writer.org_id,
+                project_id=writer.lease.project_id,
+                columns=columns,
+                select=lambda branch, names=names: f"SELECT DISTINCT {names} "
+                f"FROM ({branch})",
             )
         )
     if not needed - versions.keys():
@@ -518,9 +515,9 @@ def _position_expired(position, cutoff, *, fallback=None):
     """Whether ONE level's private keyset must go under the given horizon.
 
     cutoff=None is erasure or abandonment: every private position goes. Else an
-    exact keyset date decides; a source key falls back to its sorting hour (a
-    lower bound); a nested coverage key falls back to its own pass start. Any
-    other key that cannot be dated is conservatively treated as expired.
+    exact keyset date decides; a source key holds its own start; a nested
+    coverage key falls back to its own pass start. Any other key that cannot be
+    dated is conservatively treated as expired.
     """
     if not isinstance(position, dict) or position.get("after") is None:
         return False
@@ -530,6 +527,8 @@ def _position_expired(position, cutoff, *, fallback=None):
         return _moment(position["keyset_start"]) < cutoff
     after = position["after"]
     if position.get("phase") == "sources" and len(after) == len(changes.SOURCE_ORDER):
+        return changes.from_ns(int(after[0])) < cutoff
+    if position.get("phase") == "sources" and len(after) == STORED_SOURCE_KEY_PARTS:
         return _moment(after[2]) < cutoff
     return fallback is None or _moment(fallback) <= cutoff
 
@@ -857,133 +856,103 @@ def _initial_cursor(definition, *, now, retention_days):
     }
 
 
-def _bound_after(columns, after, prefix):
-    if after is None:
-        return "1", {}
-    return changes.keyset_after(columns, tuple(after), prefix)
+def _grouped_committed_page(reader, writer, head, table, columns, after, start, end, limit):
+    """The first ``limit`` owners with a CURRENT row dated in ``[start, end)``.
 
-
-def _grouped_committed_page(
-    analytics, writer, head, table, columns, after, start, end, limit, budget
-):
-    """Find the globally first groups, not the first groups in storage order.
-
-    A field's physical key starts with its definition, while backfill groups
-    by owner. Every full-key page must be collapsed and inspected before a
-    grouped cursor can be advanced. A read-budget failure leaves that cursor
-    unchanged; it is never evidence that the final group has been visited.
+    A field's key starts with its definition, while backfill groups by owner, so
+    the page is ordered by owner after the collapse. Returns their keys and the
+    earliest start of each.
     """
-    if limit <= 0:
+    if limit <= 0 or head is None:
         return []
-    winners: dict[tuple[str, ...], datetime] = {}
-    used_bytes = 0
-    for keys in committed_key_pages(
-        writer.store,
-        table,
-        head,
-        org_id=writer.org_id,
-        project_id=writer.lease.project_id,
-        target_rows=500,
-    ):
-        physical_keys = tuple(
-            c for c in table.logical_key if c not in {"org_id", "project_id"}
-        )
-        relation, bound = committed_rows_select(
+    starts: dict[tuple[str, ...], datetime] = {}
+    for scope in leading_keys(table, head):
+        keys = paged_keys(table, scope)
+        # The part of the cursor this definition's rows vary in.
+        cursor = None
+        if after is not None:
+            at = dict(zip(columns, map(str, after), strict=True))
+            fixed = tuple(name for name in columns if name not in keys)
+            here = tuple(str(scope[name][0]) for name in fixed)
+            there = tuple(at[name] for name in fixed)
+            if here < there:
+                continue
+            cursor = {name: at[name] for name in keys} if here == there else None
+        # An owner among the first ``limit`` of all is among them here too.
+        found = 0
+        for page in committed_pages(
+            reader,
             table,
             head,
             org_id=writer.org_id,
             project_id=writer.lease.project_id,
-            key_in={physical_keys: keys},
-            param_prefix="history_group",
-        )
-        predicate, cursor_bound = _bound_after(columns, after, "history_group_after")
-        group = ", ".join(columns)
-        rows = changes.read(
-            analytics,
-            f"SELECT {group}, min(unit_start) AS keyset_start FROM ({relation}) "
-            "WHERE unit_start >= toDateTime64(%(history_group_start)s, 6, 'UTC') "
-            "AND unit_start < toDateTime64(%(history_group_end)s, 6, 'UTC') "
-            f"AND {predicate} GROUP BY {group} ORDER BY {group}",
-            merge_bindings(
-                bound,
-                cursor_bound,
-                {
-                    "history_group_start": start,
-                    "history_group_end": end,
-                },
-            ),
-            budget,
-            settings=changes._block_settings(500),
-        )
-        for row in rows:
-            key = tuple(str(row[column]) for column in columns)
-            if key in winners:
-                winners[key] = min(winners[key], row["keyset_start"])
-                continue
-            size = sum(len(part.encode("utf-8")) for part in key)
-            if len(winners) == limit and key >= max(winners):
-                continue
-            if len(winners) == limit:
-                discarded = max(winners)
-                used_bytes -= sum(len(part.encode("utf-8")) for part in discarded)
-                del winners[discarded]
-            if used_bytes + size > 1024 * 1024:
-                raise changes.MetricChangeReadError(
-                    "backfill grouped key budget exceeded"
-                )
-            winners[key] = row["keyset_start"]
-            used_bytes += size
+            key_in=scope,
+            key_after=cursor,
+            columns=(*columns, "unit_start"),
+            where="unit_start >= %(group_from)s AND unit_start < %(group_until)s",
+            params={"group_from": changes.utc(start), "group_until": changes.utc(end)},
+            page_rows=limit,
+        ):
+            for row in page:
+                owner = tuple(str(row[name]) for name in columns)
+                begun = row["unit_start"]
+                starts[owner] = min(starts.get(owner, begun), begun)
+            found += len(page)
+            if found >= limit:
+                break
     return [
-        {**dict(zip(columns, key, strict=True)), "keyset_start": winners[key]}
-        for key in sorted(winners)
+        {**dict(zip(columns, owner, strict=True)), "keyset_start": starts[owner]}
+        for owner in sorted(starts)[:limit]
     ]
 
 
-def _older_history_end(analytics, writer, head, *, floor, end, budget):
-    """Conservative physical nominees, including losers/deletes and old owners.
+def _older_history_end(reader, writer, head, *, floor, end):
+    """Latest start before ``end`` of any span or committed row, losers included.
 
     A raw maximum may nominate an unnecessary day; it cannot skip a committed
     vanished field or dependency. No private identity is stored in this hint.
     """
-    params = {
-        "history_project": str(writer.lease.project_id),
-        "history_floor": floor,
-        "history_end": end,
-    }
-    branches = [
-        "SELECT start_time AS moment FROM spans PREWHERE project_id = toUUID(%(history_project)s) "
-        "AND start_time >= %(history_floor)s AND start_time < %(history_end)s"
+    found = [
+        changes.from_ns(latest)
+        for count, latest in reader.execute(
+            "SELECT count(), max(start_ns) FROM spans "
+            "WHERE project_id = %(history_project)s AND start_ns >= %(history_from_ns)s "
+            "AND start_ns < %(history_until_ns)s",
+            {
+                "history_project": str(writer.lease.project_id),
+                "history_from_ns": changes.ns(floor),
+                "history_until_ns": changes.ns(end),
+            },
+        )
+        if count
     ]
     for table in (SOURCE_DEPENDENCIES, FIELD_VALUES):
-        raw, bound = committed_branches(
-            table,
-            head,
-            org_id=writer.org_id,
-            project_id=writer.lease.project_id,
-            columns=("unit_start",),
-            param_prefix="history_" + table.name,
+        found.extend(
+            parse_timestamp(latest)
+            for count, latest in sliced_branches(
+                reader,
+                table,
+                head,
+                org_id=writer.org_id,
+                project_id=writer.lease.project_id,
+                columns=("unit_start",),
+                select=lambda branch: f"SELECT count(), max(unit_start) FROM ({branch}) "
+                "WHERE unit_start >= %(history_floor)s AND unit_start < %(history_end)s",
+                params={
+                    "history_floor": changes.utc(floor),
+                    "history_end": changes.utc(end),
+                },
+            )
+            if count
         )
-        params = merge_bindings(params, bound)
-        branches.extend(
-            f"SELECT unit_start AS moment FROM ({sql}) WHERE unit_start >= %(history_floor)s AND unit_start < %(history_end)s"
-            for sql in raw
-        )
-    rows = changes.read(
-        analytics,
-        "SELECT maxOrNull(moment) AS latest FROM ("
-        + " UNION ALL ".join(branches)
-        + ")",
-        params,
-        budget,
-    )
-    return changes.utc(rows[0]["latest"]) if rows[0]["latest"] is not None else None
+    return max(found, default=None)
 
 
-def day_page(analytics, writer, head, cursor, *, page_size, cutoff=None):
+def day_page(store, writer, head, cursor, *, page_size, cutoff=None):
     """Nominate one day's bounded source/dependency/field keys, newest first.
 
-    Date predicates here nominate a superset only. Recompute has NO cached
-    unit-start lower bound: a nominated conversation is always read in full.
+    Date predicates here nominate a superset only: a nominated conversation is
+    always read in full.
     Committed preimages and fields also visit vanished/moved physical sources.
     Reads never go below the CURRENT retained horizon, so a fresh keyset is
     retained when proposed; days wholly beyond it are complete, not restarted.
@@ -1003,10 +972,8 @@ def day_page(analytics, writer, head, cursor, *, page_size, cutoff=None):
             day_end=cursor["start"],
         )
     start = max(end - timedelta(days=1), floor)
-    attempts = [str(a) for _, a in head.allowed_attempts()] if head else []
-    params = changes._scope(writer.org_id, writer.lease.project_id, attempts)
-    params.update(day_start=start, day_end=end)
-    budget = changes.MetricReadBudget()
+    reader = changes.BudgetedStore(store, changes.MetricReadBudget())
+    scope = changes._scope(writer.org_id, writer.lease.project_id)
     keys: set[changes.SourceKey] = set()
     units: set[changes.UnitKey] = set()
     scanned = 0
@@ -1014,64 +981,35 @@ def day_page(analytics, writer, head, cursor, *, page_size, cutoff=None):
     while proposed["phase"] != "coverage" and scanned < page_size:
         phase, after = proposed["phase"], proposed["after"]
         remaining = page_size - scanned
+        following = None
         if phase == "sources":
-            predicate, bound = _bound_after(
-                changes.SOURCE_ORDER, after, "history_after"
+            page, following = changes.source_keys_page(
+                reader, scope, start, end, after=after, limit=remaining
             )
-            predicate = predicate.replace(
-                "%(history_after_2)s", "toDateTime(%(history_after_2)s, 'UTC')"
-            )
-            query = f"""SELECT observation_type, service_name,
-                toStartOfHour(start_time) AS hour, trace_id, id AS span_id
-                FROM spans PREWHERE project_id = toUUID(%(project_id)s)
-                AND start_time >= toDateTime64(%(day_start)s, 6, 'UTC')
-                AND start_time < toDateTime64(%(day_end)s, 6, 'UTC')
-                WHERE {predicate} ORDER BY {", ".join(changes.SOURCE_ORDER)}
-                LIMIT %(history_limit)s"""
-            columns: tuple[str, ...] = changes.SOURCE_ORDER
+            scanned += len(page)
+            keys.update(page)
         else:
             table = SOURCE_DEPENDENCIES if phase == "dependencies" else FIELD_VALUES
             columns = (
                 ("trace_id", "span_id") if phase == "dependencies" else ("unit_id",)
             )
             rows = _grouped_committed_page(
-                analytics,
-                writer,
-                head,
-                table,
-                columns,
-                after,
-                start,
-                end,
-                remaining,
-                budget,
+                reader, writer, head, table, columns, after, start, end, remaining
             )
-        if phase == "sources":
-            rows = changes.read(
-                analytics,
-                query,
-                {**params, **bound, "history_limit": remaining},
-                budget,
-            )
-        scanned += len(rows)
-        if phase in {"sources", "dependencies"}:
-            keys.update(
-                changes.SourceKey(str(r["trace_id"]), str(r["span_id"])) for r in rows
-            )
-        else:
-            units.update(
-                changes.UnitKey("conversation", str(r["unit_id"])) for r in rows
-            )
-        if len(rows) == remaining:
-            last = (
-                changes._source_key_values(rows[-1])
-                if phase == "sources"
-                else tuple(str(rows[-1][c]) for c in columns)
-            )
-            if after is not None and last <= tuple(after):
-                raise changes.MetricChangeReadError("backfill keyset did not advance")
-            proposed["after"] = list(last)
-            keyset_start = rows[-1].get("keyset_start")
+            scanned += len(rows)
+            if phase == "dependencies":
+                keys.update(
+                    changes.SourceKey(row["trace_id"], row["span_id"]) for row in rows
+                )
+            else:
+                units.update(
+                    changes.UnitKey("conversation", row["unit_id"]) for row in rows
+                )
+            if len(rows) == remaining:
+                following = tuple(rows[-1][c] for c in columns)
+                keyset_start = rows[-1]["keyset_start"]
+        if following is not None:
+            proposed["after"] = list(following)
             break
         proposed["after"] = None
         if phase != "fields":
@@ -1088,7 +1026,7 @@ def day_page(analytics, writer, head, cursor, *, page_size, cutoff=None):
             )
             if proposed["phase"] != "coverage" and not keys and not units:
                 latest = _older_history_end(
-                    analytics, writer, head, floor=floor, end=start, budget=budget
+                    reader, writer, head, floor=floor, end=start
                 )
                 if latest is None:
                     proposed.update(
@@ -1105,9 +1043,7 @@ def day_page(analytics, writer, head, cursor, *, page_size, cutoff=None):
                     proposed["done"] += skipped
                     proposed["day_end"] = (start - timedelta(days=skipped)).isoformat()
             break
-    batch = changes._batch(
-        analytics, tuple(sorted(keys)), params, budget, {}, extra_units=units
-    )
+    batch = changes._batch(reader, keys, head, scope, {}, extra_units=units)
     proposed["keyset_start"] = _private_keyset_start(
         batch, proposed["phase"], proposed["after"], fallback=keyset_start
     )
@@ -1122,7 +1058,7 @@ class VersionCoveragePage:
 
 
 def version_coverage_page(
-    analytics, writer, head, cursor, *, now, page_size, cutoff=None
+    store, writer, head, cursor, *, now, page_size, cutoff=None
 ):
     """Catch up only the version's approved nomination window.
 
@@ -1143,13 +1079,8 @@ def version_coverage_page(
     if phase == "sources" and day is not None and day < start.date():
         # Whole coverage days already beyond retention are done, not repeated.
         day, after = start.date(), None
-    params = changes._scope(
-        writer.org_id,
-        writer.lease.project_id,
-        [str(a) for _, a in head.allowed_attempts()] if head else [],
-    )
-    params.update(coverage_start=start, coverage_end=end)
-    budget = changes.MetricReadBudget()
+    reader = changes.BudgetedStore(store, changes.MetricReadBudget())
+    scope = changes._scope(writer.org_id, writer.lease.project_id)
     keys: set[changes.SourceKey] = set()
     units: set[changes.UnitKey] = set()
     scanned = 0
@@ -1158,50 +1089,19 @@ def version_coverage_page(
         day = day or start.date()
         last_day = last_day or end.date()
         for _ in range(changes.MAX_DAYS_PER_PAGE):
-            lower = max(datetime.combine(day, datetime.min.time(), UTC), start)
-            upper = min(
-                datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC),
-                end,
+            first, following_day = changes.day_bounds(day)
+            page, after = changes.source_keys_page(
+                reader,
+                scope,
+                max(first, start),
+                min(following_day, end),
+                after=after,
+                limit=page_size - scanned,
             )
-            predicate, bound = _bound_after(
-                changes.SOURCE_ORDER, after, "catchup_after"
-            )
-            predicate = predicate.replace(
-                "%(catchup_after_2)s", "toDateTime(%(catchup_after_2)s, 'UTC')"
-            )
-            remaining = page_size - scanned
-            rows = changes.read(
-                analytics,
-                f"""SELECT observation_type, service_name,
-                    toStartOfHour(start_time) AS hour, trace_id, id AS span_id
-                    FROM spans PREWHERE project_id = toUUID(%(project_id)s)
-                    AND start_time >= toDateTime64(%(coverage_day_start)s, 6, 'UTC')
-                    AND start_time < toDateTime64(%(coverage_day_end)s, 6, 'UTC')
-                    WHERE {predicate} ORDER BY {", ".join(changes.SOURCE_ORDER)}
-                    LIMIT %(coverage_limit)s""",
-                {
-                    **params,
-                    **bound,
-                    "coverage_day_start": lower,
-                    "coverage_day_end": upper,
-                    "coverage_limit": remaining,
-                },
-                budget,
-                settings=changes._block_settings(remaining),
-            )
-            keys.update(
-                changes.SourceKey(str(r["trace_id"]), str(r["span_id"])) for r in rows
-            )
-            scanned += len(rows)
-            if len(rows) == remaining:
-                next_after = changes._source_key_values(rows[-1])
-                if after is not None and next_after <= tuple(after):
-                    raise changes.MetricChangeReadError(
-                        "version coverage did not advance"
-                    )
-                after = next_after
+            keys.update(page)
+            scanned += len(page)
+            if after is not None:
                 break
-            after = None
             if day >= last_day:
                 phase, day, last_day = "dependencies", None, None
                 break
@@ -1216,19 +1116,10 @@ def version_coverage_page(
             else (FIELD_VALUES, ("level", "unit_id"))
         )
         rows = _grouped_committed_page(
-            analytics,
-            writer,
-            head,
-            table,
-            columns,
-            after,
-            start,
-            end,
-            page_size,
-            budget,
+            reader, writer, head, table, columns, after, start, end, page_size
         )
         scanned = len(rows)
-        values = [tuple(str(r[c]) for c in columns) for r in rows]
+        values = [tuple(row[c] for c in columns) for row in rows]
         if phase == "dependencies":
             keys.update(changes.SourceKey(*v) for v in values)
         else:
@@ -1253,9 +1144,7 @@ def version_coverage_page(
         last_day=last_day,
         covered_through=cp.started_at if complete else None,
     )
-    batch = changes._batch(
-        analytics, tuple(sorted(keys)), params, budget, {}, extra_units=units
-    )
+    batch = changes._batch(reader, keys, head, scope, {}, extra_units=units)
     return VersionCoveragePage(
         batch,
         proposed,
@@ -1305,32 +1194,30 @@ def _eval_config_ids(definitions):
     )
 
 
-def incremental_changes(analytics, writer, head, definitions, *, now):
+def incremental_changes(store, writer, head, definitions, *, now):
     definitions = list(definitions)
     state = MetricProjectRefresh.for_project(writer.lease.project_id)
     try:
         batch = changes.discover_changes(
-            analytics,
+            store,
             org_id=writer.org_id,
             project_id=writer.lease.project_id,
-            committed_attempts=[str(a) for _, a in head.allowed_attempts()]
-            if head
-            else [],
+            manifest=head,
             watermark_ns=state.watermark_ns,
             eval_watermark_ns=state.eval_watermark_ns,
             remap_cursor_ns=state.remap_cursor_ns,
             ceiling=now,
             eval_config_ids=_eval_config_ids(definitions),
         )
-    except changes.arrivals.ContinuousCandidateOverflow:
+    except changes.MetricChangeOverflow:
         raise
-    except changes.arrivals.ContinuousCandidateReadError as exc:
+    except changes.MetricChangeReadError as exc:
         if not changes.memory_limit_exceeded(exc):
             raise
         # Too many changed keys to buffer is the same condition as the key cap:
         # take the durable, paged fallback instead of failing this window on
         # every retry. Discovery ran once; no fallback re-runs it in this pass.
-        raise changes.arrivals.ContinuousCandidateOverflow(
+        raise changes.MetricChangeOverflow(
             "metric discovery exceeded its memory budget"
         ) from exc
     work_units = len(batch.units)
@@ -1340,7 +1227,7 @@ def incremental_changes(analytics, writer, head, definitions, *, now):
     if work_units > getattr(writer, "incremental_unit_limit", changes.MAX_KEYS):
         # Do not truncate or consume any watermark. Existing overflow handling
         # switches to fenced, durably checkpointed repair pages instead.
-        raise changes.arrivals.ContinuousCandidateOverflow(
+        raise changes.MetricChangeOverflow(
             "metric native write page exceeds admission cap"
         )
     return batch
@@ -1480,26 +1367,24 @@ def queue_bulk_change(project_id, *, now, burst=None):
         )
 
 
-def _burst_floor(analytics, writer, head, definitions, state, *, now):
+def _burst_floor(store, writer, head, definitions, state, *, now):
     """Where a forward-only burst sweep starts, or None to keep a full sweep."""
     coverage = forward_floor(definitions)
     if coverage is None:
         return None
     try:
         window = changes.arrival_window(
-            analytics,
+            store,
             org_id=writer.org_id,
             project_id=writer.lease.project_id,
-            committed_attempts=[str(a) for _, a in head.allowed_attempts()]
-            if head
-            else [],
+            manifest=head,
             watermark_ns=state.watermark_ns,
             eval_watermark_ns=state.eval_watermark_ns,
             remap_cursor_ns=state.remap_cursor_ns,
             ceiling=now,
             eval_config_ids=_eval_config_ids(definitions),
         )
-    except changes.arrivals.ContinuousCandidateReadError:
+    except changes.MetricChangeReadError:
         # Too many eval/remap keys, a key without a physical row, a memory
         # limit, a timeout or an exhausted budget: the burst cannot be dated,
         # and the full sweep (with its committed phases) still covers it.
@@ -1515,7 +1400,7 @@ def _burst_floor(analytics, writer, head, definitions, state, *, now):
     )
 
 
-def queue_overflow_sweep(analytics, writer, head, definitions, *, now):
+def queue_overflow_sweep(store, writer, head, definitions, *, now):
     """Send an arrival window too large for discovery to the durable sweep.
 
     A sweep already pending continues: completing it consumes arrivals up to
@@ -1549,7 +1434,7 @@ def queue_overflow_sweep(analytics, writer, head, definitions, *, now):
     )
     if bursting:
         return
-    window = _burst_floor(analytics, writer, head, definitions, state, now=now)
+    window = _burst_floor(store, writer, head, definitions, state, now=now)
     with transaction.atomic():
         locked = MetricProjectRefresh._locked(project_id, **writer.lease.check())
         if window is None:
@@ -1604,58 +1489,38 @@ def _retained_repair_checkpoint(cp, *, cutoff):
     return replace(cp, day=first, after=None)
 
 
-def _committed_keyset_start(writer, committed, phase, after):
-    """Date a committed-table repair keyset through sorting-key point lookups.
+def _committed_keyset_start(writer, head, phase, after):
+    """Date a committed-table repair keyset from the rows it names.
 
     The divergent-only dependency filter and the lifecycle table cannot date
     the boundary key from the page itself. None leaves it conservatively
     undated (expired at the next horizon check).
     """
-    if after is None or not committed or phase not in {"dependencies", "units"}:
+    if after is None or head is None or phase not in {"dependencies", "units"}:
         return None
-    params = {
-        "keyset_org": str(writer.org_id),
-        "keyset_project": str(writer.lease.project_id),
-        "keyset_attempts": tuple(committed),
-        "keyset_a": after[0],
-        "keyset_b": after[1],
-    }
-    scope = (
-        "org_id = toUUID(%(keyset_org)s) AND project_id = toUUID(%(keyset_project)s)"
+    table, columns = (
+        (SOURCE_DEPENDENCIES, ("trace_id", "span_id"))
+        if phase == "dependencies"
+        else (FIELD_VALUES, ("level", "unit_id"))
     )
-    if phase == "dependencies":
-        tables: tuple[str, ...] = (SOURCE_DEPENDENCIES.name,)
-        key = "trace_id = %(keyset_a)s AND span_id = %(keyset_b)s"
-    else:
-        versions = tuple(
-            (d.metric_id, d.version)
-            for d in working_definitions(writer.lease.project_id)
-        )
-        if not versions:
-            return None
-        params["keyset_versions"] = versions
-        tables = (FIELD_VALUES.name, FIELD_VALUES.name + "_checkpoint")
-        key = (
-            "(field_id, field_version) IN %(keyset_versions)s "
-            "AND level = %(keyset_a)s AND unit_id = %(keyset_b)s"
-        )
-    starts = []
-    for table in tables:
-        rows = writer.store.execute(
-            f"SELECT min(unit_start), count() FROM {table} PREWHERE {scope} AND {key} "
-            "WHERE attempt_id IN %(keyset_attempts)s",
-            params,
-        )
-        if rows and rows[0][1]:
-            starts.append(changes.utc(rows[0][0]))
-    return min(starts).isoformat() if starts else None
+    rows = read_keys(
+        writer.store,
+        table,
+        head,
+        org_id=writer.org_id,
+        project_id=writer.lease.project_id,
+        columns=columns,
+        values=[tuple(after)],
+        projection=("unit_start",),
+    )
+    return min(row["unit_start"] for row in rows).isoformat() if rows else None
 
 
 class BackfillRunner:
     """One bounded admission. Fleet admission/fairness remains B10's concern."""
 
     def __init__(
-        self, writer, analytics, scope, *, page_size=PAGE_SIZE, exhaustive_initial=False
+        self, writer, store, scope, *, page_size=PAGE_SIZE, exhaustive_initial=False
     ):
         if not 1 <= page_size <= PAGE_SIZE:
             raise ValueError("invalid backfill page size")
@@ -1667,7 +1532,7 @@ class BackfillRunner:
             raise MetricStateConflict("backfill scope mismatch")
         if writer.retention_days is None:
             raise MetricStateConflict("backfill requires current retention policy")
-        self.writer, self.analytics, self.scope = writer, analytics, scope
+        self.writer, self.store, self.scope = writer, store, scope
         self.page_size = page_size
         self.exhaustive_initial = exhaustive_initial
 
@@ -1757,9 +1622,9 @@ class BackfillRunner:
         overflowed = False
         try:
             incremental = incremental_changes(
-                self.analytics, writer, head, definitions, now=now
+                self.store, writer, head, definitions, now=now
             )
-        except changes.arrivals.ContinuousCandidateOverflow:
+        except changes.MetricChangeOverflow:
             # A large re-evaluation must make bounded progress, not retry the
             # same overflowing arrival interval forever. Do not consume ANY
             # arrival cursor until a complete retained-history pass publishes.
@@ -1795,7 +1660,7 @@ class BackfillRunner:
                 incremental = changes.ChangeBatch((), (), (), (), (), {})
         if cursor["phase"] == "coverage":
             coverage = version_coverage_page(
-                self.analytics,
+                self.store,
                 writer,
                 head,
                 cursor,
@@ -1816,7 +1681,7 @@ class BackfillRunner:
                 proposed["phase"] = "complete"
         else:
             batch, proposed = day_page(
-                self.analytics,
+                self.store,
                 writer,
                 head,
                 cursor,
@@ -1855,7 +1720,7 @@ class BackfillRunner:
 
         Only a brand-new, empty project can use this proof. There are no committed
         vanished dependencies/fields to reconcile, and zero watermarks mean the
-        bounded discovery just exhaustively visited source/eval/remap history.
+        bounded discovery just exhaustively visited every arrival.
         Overflow goes to the existing paged repair path, never this shortcut.
         All pending recipes are recomputed by the SAME frozen publication; every
         activation still validates its original progress/active-version CAS.
@@ -1933,7 +1798,6 @@ class BackfillRunner:
                 day_end=cursor["start"],
                 sweep={"id": now.isoformat(), "empty_head": head is None},
             )
-        committed = [str(a) for _, a in head.allowed_attempts()] if head else []
         # A new pass starts at this page's `now` (its id), like a first repair.
         checkpoint = (
             changes.ReconciliationCheckpoint.from_dict(cursor["coverage"])
@@ -1941,10 +1805,10 @@ class BackfillRunner:
             else None
         )
         page = changes.reconcile_page(
-            self.analytics,
+            self.store,
             org_id=writer.org_id,
             project_id=project_id,
-            committed_attempts=committed,
+            manifest=head,
             now=now,
             checkpoint=_retained_repair_checkpoint(checkpoint, cutoff=cutoff),
             page_size=self.page_size,
@@ -1985,9 +1849,7 @@ class BackfillRunner:
         coverage = {
             **proposed.to_dict(),
             "keyset_start": _private_keyset_start(batch, proposed.phase, proposed.after)
-            or _committed_keyset_start(
-                writer, committed, proposed.phase, proposed.after
-            ),
+            or _committed_keyset_start(writer, head, proposed.phase, proposed.after),
         }
         done = _sweep_done(cursor, proposed)
         intents = []
@@ -2065,7 +1927,6 @@ class BackfillRunner:
             scrub_expired_progress(writer.lease.project_id, cutoff=cutoff, now=now)
         state = MetricProjectRefresh.for_project(writer.lease.project_id)
         head = state.head_manifest
-        committed = [str(a) for _, a in head.allowed_attempts()] if head else []
         definitions = working_definitions(writer.lease.project_id)
         # Bound normal source repair to the earliest forward coverage. Overflow
         # burst cursors carry a narrower floor and reconcile_page skips their
@@ -2079,10 +1940,10 @@ class BackfillRunner:
             discovered = True
             try:
                 incremental = incremental_changes(
-                    self.analytics, writer, head, definitions, now=now
+                    self.store, writer, head, definitions, now=now
                 )
-            except changes.arrivals.ContinuousCandidateOverflow:
-                queue_overflow_sweep(self.analytics, writer, head, definitions, now=now)
+            except changes.MetricChangeOverflow:
+                queue_overflow_sweep(self.store, writer, head, definitions, now=now)
                 state = MetricProjectRefresh.for_project(writer.lease.project_id)
                 skip_incremental = True
         # A burst page is sized by METRICS_BURST_PAGE_KEYS unless the runner
@@ -2107,10 +1968,10 @@ class BackfillRunner:
                 else floor
             )
             return changes.reconcile_page(
-                self.analytics,
+                self.store,
                 org_id=writer.org_id,
                 project_id=writer.lease.project_id,
-                committed_attempts=committed,
+                manifest=head,
                 now=now,
                 checkpoint=_retained_repair_checkpoint(
                     checkpoint,
@@ -2126,9 +1987,9 @@ class BackfillRunner:
         if not discovered:
             try:
                 incremental = incremental_changes(
-                    self.analytics, writer, head, definitions, now=now
+                    self.store, writer, head, definitions, now=now
                 )
-            except changes.arrivals.ContinuousCandidateOverflow:
+            except changes.MetricChangeOverflow:
                 skip_incremental = True
         batch = merge_changes(page.changes, incremental)
         # Bound the page to what one pass can capture (bug 6: a pass over its
@@ -2159,10 +2020,7 @@ class BackfillRunner:
                             batch, page.checkpoint.phase, page.checkpoint.after
                         )
                         or _committed_keyset_start(
-                            writer,
-                            committed,
-                            page.checkpoint.phase,
-                            page.checkpoint.after,
+                            writer, head, page.checkpoint.phase, page.checkpoint.after
                         ),
                     },
                 },

@@ -1,0 +1,134 @@
+{{- if .Values.trajectdb.pgMirror.enabled }}
+{{- $v := .Values.trajectdb.pgMirror -}}
+{{- $ctx := dict "root" . "component" "pg-mirror" -}}
+{{- $name := include "futureagi.component" $ctx -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8082
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  {{- if .Values.reloader.enabled }}
+  annotations:
+    {{- toYaml .Values.reloader.annotations | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      securityContext:
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $v.podSecurityContext) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $v)) "indent" 6) }}
+      containers:
+        - name: pg-mirror
+          image: {{ include "futureagi.image" (dict "root" . "image" .Values.trajectdb.bundled.image) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" .Values.trajectdb.bundled.image) }}
+          command: ["trajectdb", "pg-mirror"]
+          args:
+            - --pg-host
+            - {{ include "futureagi.postgres.host" . | quote }}
+            - --pg-port
+            - {{ include "futureagi.postgres.port" . | quote }}
+            - --pg-db
+            - {{ .Values.postgres.database | quote }}
+            - --pg-user
+            - {{ .Values.postgres.user | quote }}
+            - --slot
+            - {{ $v.slot | quote }}
+            - --publication
+            - {{ $v.publication | quote }}
+            - --tables
+            - {{ join "," $v.tables | quote }}
+            - --target-url
+            - {{ include "futureagi.trajectdb.url" . | quote }}
+            - --target-database
+            - {{ .Values.trajectdb.database | quote }}
+            - --compat-columns
+            - {{ printf "peer%s" "db" | quote }}
+            - --target-prefix
+            - {{ $v.targetPrefix | default "pg_" | quote }}
+            - --checkpoint
+            - /checkpoint/pg-mirror.pgcd
+            - --metrics-bind
+            - 0.0.0.0:8082
+            - --allow-private-endpoints
+            {{- if $v.autoCreatePublication }}
+            - --auto-create-publication
+            {{- end }}
+          env:
+            - name: TRAJECTDB_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "futureagi.secretName" . }}
+                  key: PG_PASSWORD
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
+            {{- $platformEnv := include "futureagi.env.platform" (dict "root" . "kind" "pg-mirror") | fromYaml | default dict }}
+            {{- include "futureagi.envMap" $platformEnv | nindent 12 }}
+            {{- include "futureagi.env.platformSecrets" (dict "root" . "kind" "pg-mirror") | trim | nindent 12 }}
+          ports:
+            - name: metrics
+              containerPort: 8082
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "readOnly" false "overrides" $v.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: checkpoint
+              mountPath: /checkpoint
+            {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" .) "indent" 12) }}
+      volumes:
+        - name: checkpoint
+          persistentVolumeClaim:
+            claimName: {{ printf "%s-checkpoint" $name }}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" .) "indent" 8) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ printf "%s-checkpoint" $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- include "futureagi.storageClass" (dict "root" . "storageClass" $v.checkpoint.storageClass) | nindent 2 }}
+  resources:
+    requests:
+      storage: {{ $v.checkpoint.size }}
+{{- end }}

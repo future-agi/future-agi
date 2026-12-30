@@ -9,16 +9,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -28,17 +28,17 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Spin up the server, point it at an httptest CH, fire one OTLP request,
-// confirm the resulting CH HTTP POST contains the converted row.
+// Spin up the server, point it at a stub TrajectDB, fire one OTLP request,
+// confirm the resulting HTTP POST contains the converted row.
 func TestServerEnd2End(t *testing.T) {
 	var seen int32
 	var seenBody string
 	var seenMu sync.Mutex
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b := make([]byte, 1<<14)
 		n, _ := r.Body.Read(b)
 		// Scope to the `spans` insert so the span-contract checks stay exact; the
-		// `traces` insert has its own test (TestServerEnd2End_WritesTraceRow).
+		// `curated_traces` insert has its own test (TestServerEnd2End_WritesTraceRow).
 		if insertTable(r) == "spans" {
 			atomic.AddInt32(&seen, 1)
 			seenMu.Lock()
@@ -47,10 +47,10 @@ func TestServerEnd2End(t *testing.T) {
 		}
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, _ := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, _ := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -114,18 +114,9 @@ func TestServerEnd2End(t *testing.T) {
 	}
 }
 
-// insertTable extracts the target table from a CH HTTP insert request's
-// `query=INSERT INTO <table> ...` param, so a stub CH can distinguish the `spans`
-// insert from the curated / `traces` inserts.
-func insertTable(r *http.Request) string {
-	q := r.URL.Query().Get("query")
-	for _, tbl := range []string{"spans", "traces", "end_users", "trace_sessions"} {
-		if strings.Contains(q, "INTO "+tbl+" ") {
-			return tbl
-		}
-	}
-	return ""
-}
+// insertTable is the table an insert request names, so a stub TrajectDB can
+// distinguish the `spans` insert from the curated ones.
+func insertTable(r *http.Request) string { return tdbtest.Table(r) }
 
 type propertyCatalogWriterStub struct {
 	rows  []observedcatalog.ScopedSpan
@@ -139,9 +130,9 @@ func (s *propertyCatalogWriterStub) EnqueueCanonicalSpans(rows []observedcatalog
 	return s.err
 }
 
-func newSpanTestWriter(t *testing.T, url, deadLetterFile string) *chwriter.Writer {
+func newSpanTestWriter(t *testing.T, url, deadLetterFile string) *tdbwriter.Writer {
 	t.Helper()
-	writer, err := chwriter.New(chwriter.Config{
+	writer, err := tdbwriter.New(tdbwriter.Config{
 		URL:            url,
 		Database:       "default",
 		Table:          "spans",
@@ -157,18 +148,29 @@ func newSpanTestWriter(t *testing.T, url, deadLetterFile string) *chwriter.Write
 	return writer
 }
 
+// withoutIngestStamp is one encoded span row without the ingested_at_ns the
+// writer puts in front of it, the only thing it may add.
+func withoutIngestStamp(t *testing.T, line string) string {
+	t.Helper()
+	stamp, rest, _ := strings.Cut(line, ",")
+	if !strings.HasPrefix(stamp, `{"ingested_at_ns":`) {
+		t.Fatalf("row does not start with ingested_at_ns: %q", line)
+	}
+	return "{" + rest
+}
+
 func TestPropertyCatalogSidecarIsDefaultOffAndNeverChangesCanonicalSpanBytes(t *testing.T) {
 	var spanBody string
-	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if insertTable(r) == "spans" {
 			spanBody = string(body)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer chServer.Close()
+	defer db.Close()
 
-	writer := newSpanTestWriter(t, chServer.URL, t.TempDir()+"/spans.jsonl")
+	writer := newSpanTestWriter(t, db.URL, t.TempDir()+"/spans.jsonl")
 	without := New(Config{}, writer, nil, nil, nil)
 	if without.propertyCatalog != nil {
 		t.Fatal("unified property catalog must be nil unless explicitly installed")
@@ -186,7 +188,7 @@ func TestPropertyCatalogSidecarIsDefaultOffAndNeverChangesCanonicalSpanBytes(t *
 	}
 	without.enqueue([]map[string]any{row}, nil)
 	without.drainNow(context.Background())
-	if spanBody != expected.String() || strings.Contains(spanBody, "fi.workspace_id") {
+	if withoutIngestStamp(t, spanBody) != expected.String() || strings.Contains(spanBody, "fi.workspace_id") {
 		t.Fatalf("disabled path changed canonical bytes: got=%q want=%q", spanBody, expected.String())
 	}
 
@@ -199,7 +201,7 @@ func TestPropertyCatalogSidecarIsDefaultOffAndNeverChangesCanonicalSpanBytes(t *
 		map[string]struct{}{"33333333-3333-4333-8333-333333333333": {}},
 	)
 	with.drainNow(context.Background())
-	if spanBody != expected.String() || strings.Contains(spanBody, "fi.workspace_id") {
+	if withoutIngestStamp(t, spanBody) != expected.String() || strings.Contains(spanBody, "fi.workspace_id") {
 		t.Fatalf("enabled sidecar changed canonical bytes: got=%q want=%q", spanBody, expected.String())
 	}
 	if stub.calls != 1 || len(stub.rows) != 1 ||
@@ -211,13 +213,13 @@ func TestPropertyCatalogSidecarIsDefaultOffAndNeverChangesCanonicalSpanBytes(t *
 
 func TestPropertyCatalogRunsOnlyAfterSpanSuccessAndCannotChangeSpanHealth(t *testing.T) {
 	statusCode := http.StatusBadRequest
-	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(statusCode)
 	}))
-	defer chServer.Close()
+	defer db.Close()
 
-	writer := newSpanTestWriter(t, chServer.URL, t.TempDir()+"/spans.jsonl")
+	writer := newSpanTestWriter(t, db.URL, t.TempDir()+"/spans.jsonl")
 	stub := &propertyCatalogWriterStub{err: errors.New("catalog queue unavailable")}
 	var logs bytes.Buffer
 	server := New(
@@ -249,15 +251,15 @@ func TestPropertyCatalogRunsOnlyAfterSpanSuccessAndCannotChangeSpanHealth(t *tes
 
 func TestPropertyCatalogSidecarMarksForeignWorkspaceProjectAsDurableGapInput(t *testing.T) {
 	var spanBody string
-	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if insertTable(r) == "spans" {
 			spanBody = string(body)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer chServer.Close()
-	writer := newSpanTestWriter(t, chServer.URL, t.TempDir()+"/spans.jsonl")
+	defer db.Close()
+	writer := newSpanTestWriter(t, db.URL, t.TempDir()+"/spans.jsonl")
 	stub := &propertyCatalogWriterStub{}
 	server := New(Config{}, writer, nil, nil, nil, WithPropertyCatalogWriter(stub))
 	row := map[string]any{
@@ -281,16 +283,16 @@ func TestPropertyCatalogSidecarMarksForeignWorkspaceProjectAsDurableGapInput(t *
 }
 
 // TestServerEnd2End_WritesTraceRow: an OTLP root span through the real converter
-// + curatedwriter must produce a `traces` insert (so trace_dict resolves the
-// trace's project_id / name for evals & annotations) in addition to the spans one.
+// + curatedwriter must produce a `curated_traces` insert (the trace's project_id / name
+// for evals & annotations) in addition to the spans one.
 func TestServerEnd2End_WritesTraceRow(t *testing.T) {
 	var traceBody string
 	var traceSeen int32
 	var mu sync.Mutex
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b := make([]byte, 1<<14)
 		n, _ := r.Body.Read(b)
-		if insertTable(r) == "traces" {
+		if insertTable(r) == "curated_traces" {
 			atomic.AddInt32(&traceSeen, 1)
 			mu.Lock()
 			traceBody = string(b[:n])
@@ -298,10 +300,10 @@ func TestServerEnd2End_WritesTraceRow(t *testing.T) {
 		}
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, _ := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, _ := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -311,7 +313,7 @@ func TestServerEnd2End_WritesTraceRow(t *testing.T) {
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 
-	// curatedwriter over the SAME chwriter (as production: server.New wires it).
+	// curatedwriter over the SAME tdbwriter (as production: server.New wires it).
 	addr := testTCPAddr(t)
 	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1, BatchMaxAge: 50 * time.Millisecond}, w, nil, nil, nil)
 	s.cfg.HTTPAddr = "" // Test only gRPC; never bind the production HTTP port.
@@ -361,10 +363,10 @@ func startServerWithHTTP(t *testing.T) (httpAddr, grpcAddr string, sawCH func() 
 	var seen int32
 	var seenBody string
 	var seenMu sync.Mutex
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b := make([]byte, 1<<14)
 		n, _ := r.Body.Read(b)
-		// Scope to the pinned `spans` insert; the root-span `traces` insert is
+		// Scope to the pinned `spans` insert; the root-span `curated_traces` insert is
 		// covered separately (TestServerEnd2End_WritesTraceRow).
 		if insertTable(r) == "spans" {
 			atomic.AddInt32(&seen, 1)
@@ -375,8 +377,8 @@ func startServerWithHTTP(t *testing.T) (httpAddr, grpcAddr string, sawCH func() 
 		w.WriteHeader(200)
 	}))
 
-	w, err := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, err := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -386,7 +388,7 @@ func startServerWithHTTP(t *testing.T) (httpAddr, grpcAddr string, sawCH func() 
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 
 	httpAddr = testTCPAddr(t)
@@ -420,7 +422,7 @@ func startServerWithHTTP(t *testing.T) (httpAddr, grpcAddr string, sawCH func() 
 		},
 		func() {
 			cancelFn()
-			chSrv.Close()
+			db.Close()
 		}
 }
 
@@ -618,7 +620,7 @@ func TestOTLPHTTPRejectsBadContentType(t *testing.T) {
 }
 
 // stubPricer is the fixture pricer for the WithPricer wiring tests below.
-// Mirrors chexp.Pricer (converter.go's Pricer interface) so it can be passed
+// Mirrors trajectdbexporter.Pricer (converter.go's Pricer interface) so it can be passed
 // straight to WithPricer without an adapter. Guarded by a mutex since it's
 // invoked from the server's request-handling goroutine while the test reads
 // `calls`/`lastOrgID` from the test goroutine.
@@ -649,14 +651,14 @@ func (s *stubPricer) snapshot() (calls int, lastOrgID string) {
 
 // TestNew_WithPricerOption pins the WithPricer wiring at the field level:
 // every other test in this file constructs New(...) with NO options, so only
-// the nil-pricer path (chexp.Pricer(nil), disabling token pricing) is
+// the nil-pricer path (trajectdbexporter.Pricer(nil), disabling token pricing) is
 // otherwise exercised. This confirms the Option accumulator loop in New
 // actually copies a non-nil WithPricer value onto Server.pricer — the same
 // field the gRPC/HTTP handlers read for every ConvertWithIdentities call.
 func TestNew_WithPricerOption(t *testing.T) {
 	p := &stubPricer{cost: 1.23}
 	s := New(Config{}, nil, nil, nil, nil, WithPricer(p))
-	if s.pricer != chexp.Pricer(p) {
+	if s.pricer != trajectdbexporter.Pricer(p) {
 		t.Fatalf("s.pricer = %#v, want the stub pricer instance %#v", s.pricer, p)
 	}
 }
@@ -673,7 +675,7 @@ func TestPricerWiredThroughGRPCExport(t *testing.T) {
 	var chBody string
 	var chSeen int32
 	var mu sync.Mutex
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b := make([]byte, 1<<14)
 		n, _ := r.Body.Read(b)
 		if insertTable(r) == "spans" {
@@ -684,10 +686,10 @@ func TestPricerWiredThroughGRPCExport(t *testing.T) {
 		}
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, err := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, err := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -697,7 +699,7 @@ func TestPricerWiredThroughGRPCExport(t *testing.T) {
 		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
-		t.Fatalf("chwriter.New: %v", err)
+		t.Fatalf("tdbwriter.New: %v", err)
 	}
 
 	stub := &stubPricer{cost: 0.0099}
@@ -837,7 +839,7 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var inserts []ins
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
 		table := ""
 		if i := strings.Index(q, "INSERT INTO "); i >= 0 {
@@ -857,10 +859,10 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, err := chwriter.New(chwriter.Config{
-		URL: chSrv.URL, Database: "default", Table: "spans",
+	w, err := tdbwriter.New(tdbwriter.Config{
+		URL: db.URL, Database: "default", Table: "spans",
 		MaxRetries: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
 		RequestTimeout: 2 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
@@ -872,12 +874,12 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 	s := New(Config{GRPCAddr: "", HTTPAddr: "", BatchMaxRows: 1_000_000, BatchMaxAge: time.Hour}, w, nil, nil, nil)
 
 	// Payload 1: userA / sessX.  Payload 2: userA again (dup) + userB / sessY.
-	r1, ids1, err := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
+	r1, ids1, err := trajectdbexporter.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2a, ids2a, _ := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x02), nil) // dup identity
-	r2b, ids2b, _ := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userB", "sessY", 0x03), nil)
+	r2a, ids2a, _ := trajectdbexporter.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x02), nil) // dup identity
+	r2b, ids2b, _ := trajectdbexporter.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userB", "sessY", 0x03), nil)
 
 	s.enqueue(r1, ids1)
 	s.enqueue(r2a, ids2a)
@@ -892,10 +894,10 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 	var euRows, sessRows int
 	for _, in := range inserts {
 		switch in.table {
-		case "end_users":
+		case "curated_end_users":
 			euCount++
 			euRows = in.rows
-		case "trace_sessions":
+		case "curated_trace_sessions":
 			sessCount++
 			sessRows = in.rows
 		case "spans":
@@ -934,7 +936,7 @@ func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
 	var mu sync.Mutex
 	rowsByTable := map[string]int{}
 	insertsByTable := map[string]int{}
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
 		table := ""
 		if i := strings.Index(q, "INSERT INTO "); i >= 0 {
@@ -955,10 +957,10 @@ func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, err := chwriter.New(chwriter.Config{
-		URL: chSrv.URL, Database: "default", Table: "spans",
+	w, err := tdbwriter.New(tdbwriter.Config{
+		URL: db.URL, Database: "default", Table: "spans",
 		MaxRetries: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
 		RequestTimeout: 2 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
@@ -969,7 +971,7 @@ func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
 
 	// Same trace id (idByte 0x01) in project A, then project B, then A again.
 	for _, proj := range []string{projA, projB, projA} {
-		rows, ids, err := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
+		rows, ids, err := trajectdbexporter.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -979,7 +981,7 @@ func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for _, tbl := range []string{"traces", "end_users", "trace_sessions"} {
+	for _, tbl := range []string{"curated_traces", "curated_end_users", "curated_trace_sessions"} {
 		if insertsByTable[tbl] != 1 {
 			t.Fatalf("expected exactly 1 %s insert (drain-scoped), got %d", tbl, insertsByTable[tbl])
 		}
@@ -993,14 +995,14 @@ func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
 // default GRPCMaxRecvMiB. Regression: ended voice-call spans (full transcript
 // + raw_log) were rejected and silently lost, leaving traces stuck "In progress".
 func TestGRPCAcceptsSpanLargerThanFourMiB(t *testing.T) {
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, _ := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, _ := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,
@@ -1051,14 +1053,14 @@ func TestGRPCAcceptsSpanLargerThanFourMiB(t *testing.T) {
 // from its length prefix, before it is read or leased, with INVALID_ARGUMENT:
 // Some exporters (Python, Java) retry RESOURCE_EXHAUSTED without RetryInfo.
 func TestGRPCOverCapRejectionIsLogged(t *testing.T) {
-	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(200)
 	}))
-	defer chSrv.Close()
+	defer db.Close()
 
-	w, _ := chwriter.New(chwriter.Config{
-		URL:            chSrv.URL,
+	w, _ := tdbwriter.New(tdbwriter.Config{
+		URL:            db.URL,
 		Database:       "default",
 		Table:          "spans",
 		MaxRetries:     1,

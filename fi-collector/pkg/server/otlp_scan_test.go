@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -83,11 +83,11 @@ func countDecoded(td ptrace.Traces) decodedCounts {
 	return c
 }
 
-// rowJSON encodes rows as chwriter does and returns the total and the
+// rowJSON encodes rows as tdbwriter does and returns the total and the
 // largest row.
 func rowJSON(t *testing.T, td ptrace.Traces) (total, largest int64) {
 	t.Helper()
-	rows, _, err := chexp.ConvertWithIdentities(context.Background(), td, nil)
+	rows, _, err := trajectdbexporter.ConvertWithIdentities(context.Background(), td, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestScanCoversDerivedMetadata(t *testing.T) {
 				sp.Attributes().PutStr("metadata", meta)
 			})
 			// A span that derives nothing would pass vacuously.
-			rows, _, err := chexp.ConvertWithIdentities(context.Background(), td, nil)
+			rows, _, err := trajectdbexporter.ConvertWithIdentities(context.Background(), td, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

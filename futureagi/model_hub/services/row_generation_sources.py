@@ -76,40 +76,30 @@ def selected_rows(dataset, columns, ids):
     return result
 
 
-def _metadata(key: str) -> str:
-    return f"metadata.value[indexOf(metadata.key, '{key}')]"
-
-
 def indexed_passages(kb, file_ids: list[str] | None):
-    """Read up to MAX_PASSAGES passages of ``kb``.
+    """Read bounded, tenant-scoped passages from TrajectDB's ``syn`` table."""
+    from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
-    ``file_ids`` limits them to those files. ``None`` reads a knowledge base
-    built from dataset rows: it has no files and its chunks carry row ids.
-    """
-    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
+    clauses = [
+        "organization_id = {org:String}",
+        "eval_id = {kb:String}",
+        "is_deleted = 0",
+        "chunk_text != ''",
+        "vector IS NOT NULL",
+    ]
     params: dict[str, Any] = {"kb": str(kb.id), "org": str(kb.organization_id)}
-    file_filter = ""
     if file_ids is not None:
-        file_filter = f"AND {_metadata('file_id')} IN %(files)s "
-        params["files"] = tuple(file_ids)
-    # Only the four values used are read: the whole metadata arrays also carry
-    # a second copy of the chunk text.
+        clauses.append("file_id IN {files:Array(String)}")
+        params["files"] = [str(value) for value in file_ids]
     query = (
-        f"SELECT {_metadata('organization_id')}, {_metadata('file_id')}, "
-        f"{_metadata('chunk_id')}, {_metadata('chunk_text')} FROM syn FINAL "
-        "WHERE eval_id = %(kb)s AND deleted = 0 "
-        f"AND {_metadata('organization_id')} = %(org)s "
-        f"{file_filter}ORDER BY id LIMIT {MAX_PASSAGES}"
+        "SELECT organization_id, file_id, chunk_id, chunk_text FROM syn WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY id LIMIT {limit:UInt32}"
     )
-    db = ClickHouseVectorDB()
+    params["limit"] = MAX_PASSAGES
+    db = TrajectDBVectorDB()
     try:
-        records = db.execute_read(
-            query,
-            params,
-            settings={"max_result_bytes": MAX_SOURCE_BYTES * 2},
-            max_result_rows=MAX_PASSAGES,
-        )
+        records = db.execute_read(query, params, settings={"max_result_bytes": MAX_SOURCE_BYTES * 2}, max_result_rows=MAX_PASSAGES)
     except Exception as error:
         raise ValidationError(
             "Knowledge-base passages are unavailable. Check indexing and try again."
@@ -119,19 +109,14 @@ def indexed_passages(kb, file_ids: list[str] | None):
     result = []
     for organization_id, file_id, chunk_id, chunk_text in records:
         if (
-            organization_id != str(kb.organization_id)
+            str(organization_id) != str(kb.organization_id)
             or not file_id
-            or (file_ids is not None and file_id not in file_ids)
+            or (file_ids is not None and str(file_id) not in file_ids)
             or not chunk_text
             or not chunk_id
         ):
             raise ValidationError("Knowledge-base passage metadata is invalid.")
-        result.append(
-            {
-                "text": chunk_text,
-                "citation": f"kb:{kb.id}/file:{file_id}/chunk:{chunk_id}",
-            }
-        )
+        result.append({"text": chunk_text, "citation": f"kb:{kb.id}/file:{file_id}/chunk:{chunk_id}"})
     return result
 
 

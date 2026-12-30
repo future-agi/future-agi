@@ -7,8 +7,8 @@ from tfc.temporal import temporal_activity
 from tracer.models.observation_span import ObservationSpan
 from tracer.utils.eval import eval_observation_span_runner
 
-# Moved spans read back and sent to ClickHouse per insert.
-_MIRROR_BATCH = 500
+# Moved spans read back and sent to TrajectDB per insert.
+_STORE_BATCH = 500
 
 
 @temporal_activity(
@@ -17,7 +17,7 @@ _MIRROR_BATCH = 500
     queue="tasks_s",
 )
 def run_evals_on_spans():
-    from tracer.services.clickhouse.v2 import span_writer
+    from tracer.services.trajectdb.writers.spans import store_stored_spans_on_commit
 
     # TODO(tech-debt): This queries by eval_status on the span, which is a denormalized
     # flag that goes stale when eval configs change. A span marked "Completed" will never
@@ -28,7 +28,7 @@ def run_evals_on_spans():
     spans = ObservationSpan.objects.using("default").filter(
         eval_status=StatusType.NOT_STARTED.value, project_version__isnull=False
     )
-    # The spans this pass moved, mirrored to ClickHouse ``spans`` in batches.
+    # The spans this pass moved, sent to TrajectDB in batches.
     taken: list[str] = []
 
     try:
@@ -42,14 +42,14 @@ def run_evals_on_spans():
                     eval_observation_span_runner.delay(span.id, eval_tags)
             elif _take_span(span, StatusType.COMPLETED.value):
                 taken.append(span.pk)
-            if len(taken) >= _MIRROR_BATCH:
-                span_writer.mirror_stored_spans_on_commit(taken)
+            if len(taken) >= _STORE_BATCH:
+                store_stored_spans_on_commit(taken)
                 taken.clear()
 
     except Exception as e:
         logger.exception(f"Error in running evals task on spans: {str(e)}")
     finally:
-        span_writer.mirror_stored_spans_on_commit(taken)
+        store_stored_spans_on_commit(taken)
 
 
 def _take_span(span, eval_status):

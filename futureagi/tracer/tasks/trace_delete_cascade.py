@@ -1,10 +1,10 @@
 from tfc.temporal import temporal_activity
 
-# What is left of a delete that ClickHouse could not answer for is recorded
+# What is left of a delete that TrajectDB could not answer for is recorded
 # nowhere but in its queued retry, so the retry outlasts a long outage: about
 # ten hours, one try every five minutes after the first few (inside the 13
 # hours a job's workflow may run). A try costs one failed read.
-_OUTLAST_CLICKHOUSE = 120
+_OUTLAST_OUTAGE = 120
 
 
 @temporal_activity(max_retries=5, retry_delay=60, time_limit=300, queue="tasks_s")
@@ -14,8 +14,8 @@ def retire_ch_only_dependents_task(
     cutoff: str | None = None,
     span_ids: list[str] | None = None,
 ):
-    """Finish the cascade of a public trace delete that failed after the
-    tombstones and the audit entry were written. The cascade is idempotent; a
+    """Finish the cascade of a public trace delete that failed after the spans
+    were erased and the audit entry was written. The cascade is idempotent; a
     failure raises so the activity is retried. ``cutoff`` is the deletion time
     (ISO 8601): eval results, scores, annotations and comments created after
     it belong to a trace that was sent again, and an Ask run or report made
@@ -45,14 +45,14 @@ def retire_ch_only_dependents_task(
 
 
 @temporal_activity(
-    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+    max_retries=_OUTLAST_OUTAGE, retry_delay=60, time_limit=300, queue="tasks_s"
 )
 def retire_ch_only_session_copies_task(
     project_id: str, trace_ids: list[str], cutoff: str, fenced_at: str
 ):
     """Finish the cascade of a public trace delete that could not ask
-    ClickHouse which sessions the traces were in, or which ids those were
-    merged with, or could not mark the traces' own ClickHouse rows: remove
+    TrajectDB which sessions the traces were in, or which ids those were
+    merged with, or could not mark the traces' own rows there: remove
     what was read from the sessions and mark those rows. A failure raises so
     the activity is retried, and a repeat finds nothing left. It fences
     nothing, so whatever was begun since the delete goes on. An Ask run,
@@ -74,12 +74,12 @@ def retire_ch_only_session_copies_task(
 
 
 @temporal_activity(
-    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+    max_retries=_OUTLAST_OUTAGE, retry_delay=60, time_limit=300, queue="tasks_s"
 )
 def retire_merged_session_copies_task(
     project_id: str, session_ids: list[str], cutoff: str, whole: bool = False
 ):
-    """Finish a Postgres trace or session delete that could not ask ClickHouse
+    """Finish a Postgres trace or session delete that could not ask TrajectDB
     which ids its sessions were merged with: remove what was read from them
     under those ids. A failure raises so the activity is retried, and a
     repeat finds nothing left. ``cutoff`` (ISO 8601) is when the delete, and
@@ -106,11 +106,11 @@ def retire_merged_session_copies_task(
 
 
 @temporal_activity(
-    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+    max_retries=_OUTLAST_OUTAGE, retry_delay=60, time_limit=300, queue="tasks_s"
 )
 def retire_thread_results_task(project_id: str, session_id: str, cutoff: str):
     """Finish a public delete of a whole session that could not remove the eval
-    results stored on the session itself, or ask ClickHouse which ids it was
+    results stored on the session itself, or ask TrajectDB which ids it was
     merged with. A failure raises so the activity is retried, and a repeat
     finds nothing left. ``cutoff`` (ISO 8601) is when the last trace was
     deleted: a result stored since is of a session sent again, and is kept."""
@@ -126,13 +126,12 @@ def retire_thread_results_task(project_id: str, session_id: str, cutoff: str):
 
 
 @temporal_activity(
-    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=3600, queue="tasks_s"
+    max_retries=_OUTLAST_OUTAGE, retry_delay=60, time_limit=3600, queue="tasks_s"
 )
 def retire_session_results_task(project_id: str, session_ids: list[str], cutoff: str):
     """Remove the eval results stored on sessions the app deleted that have no
     Postgres row, and on their traces. Queued by
-    ``tombstone_session_spans_task`` once the tombstones of their spans are
-    written: ``cutoff`` (ISO 8601) is that moment, and what was stored of a
+    ``tombstone_session_spans_task`` once their spans are erased: ``cutoff`` (ISO 8601) is that moment, and what was stored of a
     session since is of one sent again, and is kept. A failure raises so the
     activity is retried, and a repeat finds what is left."""
     from datetime import datetime

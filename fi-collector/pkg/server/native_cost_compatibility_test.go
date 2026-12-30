@@ -32,7 +32,7 @@ func TestNativeCostCoverageDoesNotRejectMixedExport(t *testing.T) {
 					sdk := rs.ScopeSpans().AppendEmpty()
 					sdk.Scope().SetName("unrelated-sdk")
 					sdk.Spans().AppendEmpty().SetName("unrelated")
-					ch, writer := newCHBodies(t)
+					ch, writer := newDBBodies(t)
 					s := New(Config{}, writer, nil, nil, nil)
 					var response ptraceotlp.ExportResponse
 					if transport == "grpc" {

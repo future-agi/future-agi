@@ -18,7 +18,7 @@ import (
 type handoffRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f handoffRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
-	defer r.Body.Close() // synchronous fixture; delayed body ownership is tested in chwriter
+	defer r.Body.Close() // synchronous fixture; delayed body ownership is tested in tdbwriter
 	return f(r)
 }
 
@@ -36,32 +36,30 @@ func (f handoffRootNotifier) EnqueueRoots(roots []traceavailable.Root) error { r
 // failures in either handoff must not suppress the other or replay the source.
 func TestObservedHandoffGapAfterSourceCommit(t *testing.T) {
 	for _, tc := range []struct {
-		name, sourceBody, exception string
-		sourceStatus                int
-		readErr, catalogErr         error
-		notifierErr                 error
-		length                      int64
-		confirmed                   bool
+		name, sourceBody    string
+		sourceStatus        int
+		readErr, catalogErr error
+		notifierErr         error
+		length              int64 // Content-Length; 0 means none was sent
+		confirmed           bool
 	}{
-		{name: "catalog failure", sourceStatus: http.StatusOK, catalogErr: errors.New("spool full"), confirmed: true},
-		{name: "notification failure", sourceStatus: http.StatusOK, notifierErr: errors.New("notification queue full"), confirmed: true},
-		{name: "both handoffs fail", sourceStatus: http.StatusOK, catalogErr: errors.New("spool full"), notifierErr: errors.New("notification queue full"), confirmed: true},
+		{name: "catalog failure", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", catalogErr: errors.New("spool full"), confirmed: true},
+		{name: "notification failure", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", notifierErr: errors.New("notification queue full"), confirmed: true},
+		{name: "both handoffs fail", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", catalogErr: errors.New("spool full"), notifierErr: errors.New("notification queue full"), confirmed: true},
 		{name: "source failure", sourceStatus: http.StatusBadRequest, catalogErr: errors.New("spool full")},
-		{name: "success", sourceStatus: http.StatusOK, confirmed: true},
-		{name: "HTTP200 exception header", sourceStatus: http.StatusOK, exception: "241"},
-		{name: "HTTP200 exception body", sourceStatus: http.StatusOK, sourceBody: "DB::Exception: private-source-value", length: -1},
-		{name: "HTTP200 truncated framing", sourceStatus: http.StatusOK, length: 1},
-		{name: "HTTP200 unexpected EOF", sourceStatus: http.StatusOK, readErr: io.ErrUnexpectedEOF, length: -1},
-		{name: "HTTP200 read error", sourceStatus: http.StatusOK, readErr: errors.New("interrupted response"), length: -1},
+		{name: "success", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", length: 5, confirmed: true},
+		{name: "HTTP200 without a confirmation", sourceStatus: http.StatusOK},
+		{name: "HTTP200 confirming fewer rows", sourceStatus: http.StatusOK, sourceBody: "OK 0\n"},
+		{name: "HTTP200 error body", sourceStatus: http.StatusOK, sourceBody: "Code: 27. private-source-value"},
+		{name: "HTTP200 truncated framing", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", length: 6},
+		{name: "HTTP200 unexpected EOF", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", readErr: io.ErrUnexpectedEOF},
+		{name: "HTTP200 read error", sourceStatus: http.StatusOK, sourceBody: "OK 1\n", readErr: errors.New("interrupted response")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var bodies [][]byte
 			previous := http.DefaultTransport
 			t.Cleanup(func() { http.DefaultTransport = previous })
 			http.DefaultTransport = handoffRoundTripper(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Query().Get("async_insert") != "0" || r.URL.Query().Has("wait_for_async_insert") {
-					t.Error("canonical insert did not explicitly request synchronous execution")
-				}
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
 					t.Fatal(err)
@@ -71,11 +69,11 @@ func TestObservedHandoffGapAfterSourceCommit(t *testing.T) {
 				if tc.readErr != nil {
 					reader = io.MultiReader(reader, handoffReadError{tc.readErr})
 				}
-				response := &http.Response{StatusCode: tc.sourceStatus, Header: make(http.Header), Body: io.NopCloser(reader), ContentLength: tc.length, Request: r}
-				if tc.exception != "" {
-					response.Header.Set("X-ClickHouse-Exception-Code", tc.exception)
+				length := tc.length
+				if length == 0 {
+					length = -1
 				}
-				return response, nil
+				return &http.Response{StatusCode: tc.sourceStatus, Header: make(http.Header), Body: io.NopCloser(reader), ContentLength: length, Request: r}, nil
 			})
 			deadLetter := t.TempDir() + "/spans.jsonl"
 			writer := newSpanTestWriter(t, "https://offline.invalid", deadLetter)
@@ -109,7 +107,7 @@ func TestObservedHandoffGapAfterSourceCommit(t *testing.T) {
 			s.drainNow(context.Background())
 			// A second, empty drain must not repeat either handoff or the insert.
 			s.drainNow(context.Background())
-			if len(bodies) != 1 || !bytes.Equal(bodies[0], expected.Bytes()) {
+			if len(bodies) != 1 || withoutIngestStamp(t, string(bodies[0])) != expected.String() {
 				t.Fatalf("source write replayed or changed: %q", bodies)
 			}
 			if strings.Contains(logs.String(), "private-") {

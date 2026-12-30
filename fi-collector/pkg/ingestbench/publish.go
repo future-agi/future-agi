@@ -101,7 +101,7 @@ type Publication struct {
 	Schedule           ScheduleResult     `json:"schedule"`
 	Backlog            BacklogResult      `json:"collector_backlog"`
 	Recovery           *RecoveryResult    `json:"recovery,omitempty"`
-	DirectReads        []DirectReadResult `json:"direct_clickhouse_reads"`
+	DirectReads        []DirectReadResult `json:"direct_trajectdb_reads"`
 	ApplicationReads   []ProbeResult      `json:"application_reads"`
 	Disclosures        []Disclosure       `json:"disclosures"`
 	DisclosureCaptured int                `json:"disclosure_fields_captured"`
@@ -191,7 +191,7 @@ func headline(r Result, minSustained time.Duration, telemetry *TelemetryCheck) H
 	}
 	for _, p := range r.DirectReads {
 		if p.Errors > 0 {
-			why("direct ClickHouse read %q (%s) recorded %d errors", p.Name, p.Phase, p.Errors)
+			why("direct TrajectDB read %q (%s) recorded %d errors", p.Name, p.Phase, p.Errors)
 		}
 	}
 	if v.DuplicateRows != 0 {
@@ -242,7 +242,7 @@ func headline(r Result, minSustained time.Duration, telemetry *TelemetryCheck) H
 
 func disclosures(r Result, telemetry *TelemetryCheck) []Disclosure {
 	pv, cfg := r.Provenance, r.Config
-	ch, col := pv.ClickHouse, pv.Collector
+	ch, col := pv.TrajectDB, pv.Collector
 	out := []Disclosure{}
 	add := func(field, status, value string) {
 		out = append(out, Disclosure{Number: len(out) + 1, Field: field, Status: status, Value: value})
@@ -262,15 +262,15 @@ func disclosures(r Result, telemetry *TelemetryCheck) []Disclosure {
 	st, val = have(gen != "", gen+" "+pv.Generator.VCSModified, "unknown")
 	add("generator revision", st, strings.TrimSpace(val))
 	st, val = have(ch.Version != "", ch.Version, "unknown")
-	add("ClickHouse version", st, val)
+	add("TrajectDB version", st, val)
 	settings := mapString(ch.SessionInsertSettings) + "; " + mapString(ch.MergeTreeSettings)
 	switch {
 	case len(ch.SessionInsertSettings) > 0 && len(ch.MergeTreeSettings) > 0:
-		add("ClickHouse insert settings (async insert, quorum, fsync, dedup window)", "partial", settings+" (verification user's session and server MergeTree defaults; the writer's own profile is not read)")
+		add("TrajectDB insert settings (async insert, quorum, fsync, dedup window)", "partial", settings+" (verification user's session and server MergeTree defaults; the writer's own profile is not read)")
 	case len(ch.SessionInsertSettings)+len(ch.MergeTreeSettings) > 0:
-		add("ClickHouse insert settings (async insert, quorum, fsync, dedup window)", "partial", settings)
+		add("TrajectDB insert settings (async insert, quorum, fsync, dedup window)", "partial", settings)
 	default:
-		add("ClickHouse insert settings (async insert, quorum, fsync, dedup window)", "not-captured", orUnknown(ch.SettingsError))
+		add("TrajectDB insert settings (async insert, quorum, fsync, dedup window)", "not-captured", orUnknown(ch.SettingsError))
 	}
 	if col.Writer != nil {
 		add("writer mode and retry policy", "captured", fmt.Sprintf("%s; %d retries, backoff %d-%d ms, request timeout %d ms, dead-letter after retries %t",
@@ -298,7 +298,7 @@ func disclosures(r Result, telemetry *TelemetryCheck) []Disclosure {
 		if col.Runtime != nil {
 			runtime = fmt.Sprintf("num_cpu %v, gomaxprocs %v", col.Runtime["num_cpu"], col.Runtime["gomaxprocs"])
 		}
-		add("CPU, RAM, disk type and IOPS of each node", "partial", fmt.Sprintf("ClickHouse server (one node): memory %d bytes, cgroup CPU %s, max_threads %s; collector runtime %s; disk type and IOPS not captured",
+		add("CPU, RAM, disk type and IOPS of each node", "partial", fmt.Sprintf("TrajectDB server (one node): memory %d bytes, cgroup CPU %s, max_threads %s; collector runtime %s; disk type and IOPS not captured",
 			hw.OSMemoryBytes, reportedNumber(hw.CGroupMaxCPU), orUnknown(hw.MaxThreads), runtime))
 	} else {
 		add("CPU, RAM, disk type and IOPS of each node", "not-captured", orUnknown(hw.Error))
@@ -364,7 +364,7 @@ func notMeasured(r Result) []string {
 	}
 	for _, d := range r.DirectReads {
 		if d.Latency.Count == 0 {
-			out = append(out, fmt.Sprintf("Direct ClickHouse %s read latency %s (%s).", d.Name, d.Phase, d.Status))
+			out = append(out, fmt.Sprintf("Direct TrajectDB %s read latency %s (%s).", d.Name, d.Phase, d.Status))
 		}
 	}
 	if r.Lag.FromScheduled.Count == 0 {
@@ -384,7 +384,7 @@ func notMeasured(r Result) []string {
 		out = append(out, "Recovery from a collector or storage fault ("+detail+").")
 	}
 	if !r.Clock.Start.Measured {
-		out = append(out, "Generator-to-ClickHouse clock offset.")
+		out = append(out, "Generator-to-TrajectDB clock offset.")
 	}
 	if len(r.Config.Nodes) == 0 && len(r.Config.Containers) == 0 {
 		out = append(out, "Database and collector CPU and memory utilisation over time (no --nodes or --containers).")

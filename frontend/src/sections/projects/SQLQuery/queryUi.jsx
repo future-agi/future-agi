@@ -3,12 +3,14 @@ import PropTypes from "prop-types";
 import { alpha } from "@mui/material/styles";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { dialectLabel } from "./queryDialect";
 import { META_TEXT_SX } from "./queryUiConfig";
 
 // Visual primitives shared by the workbench panels. They follow the platform:
 // read-only metadata is plain secondary text joined with " · " (never chips,
 // which read as clickable), tab counts are a bare number after the label, and
-// the run state is a tinted dot pill like the Environments StatusPill.
+// the run state is a tinted dot pill like the Environments StatusPill. The one
+// outlined tag is the query language, which tells stored queries apart.
 
 // "4 rows · 3 columns · 37 ms" — falsy parts are dropped.
 export function MetaLine({ parts, icon, sx, ...other }) {
@@ -64,6 +66,28 @@ TabLabel.propTypes = {
   count: PropTypes.number,
   hasMore: PropTypes.bool,
 };
+
+// The language of a stored query, wherever SQL and ATQL queries are listed
+// together. A label, not a control: it takes no focus and has no hover state.
+export function DialectBadge({ dialect }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        ...META_TEXT_SX,
+        flexShrink: 0,
+        px: 0.625,
+        border: 1,
+        borderColor: "divider",
+        borderRadius: 0.5,
+        fontFamily: "monospace",
+      }}
+    >
+      {dialectLabel(dialect)}
+    </Box>
+  );
+}
+DialectBadge.propTypes = { dialect: PropTypes.string };
 
 const STATE_COLOR = {
   succeeded: (t) => t.palette.success.main,

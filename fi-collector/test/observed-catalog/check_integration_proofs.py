@@ -1,7 +1,7 @@
 """Fail unless every required integration test PASSED in a go test -json log.
 
 Required: the fixed list given with --require, plus every
-TestClickHouseTrajectory*, TestLiveTrajectory* and TestClickHouseDeadLetter*
+TestTrajectDBTrajectory*, TestLiveTrajectory* and TestTrajectDBDeadLetter*
 function defined in the *_test.go files of the given package directories, so
 a new trajectory integration test is required without editing the workflow.
 Checking pkg/auth also requires its duplicate-name and replica-lag PostgreSQL
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 AUTO = re.compile(
-    r"^func (TestClickHouseTrajectory\w*|TestLiveTrajectory\w*|TestClickHouseDeadLetter\w*)\(",
+    r"^func (TestTrajectDBTrajectory\w*|TestLiveTrajectory\w*|TestTrajectDBDeadLetter\w*)\(",
     re.M,
 )
 

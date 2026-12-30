@@ -964,11 +964,13 @@ EVAL_STORY = "eval-metric"
 EVAL_STORY_EVAL = ("support", "tone")
 EVAL_STORY_KINDS = ("eval_changed",)
 MONITOR_NAME = "Tone pass rate"
-# The results reach ClickHouse through CDC after the commit: the story waits
-# for this share of them, at most CDC_WAIT seconds, CDC_POLL apart.
-CDC_SHARE = 0.98
-CDC_WAIT = 300
-CDC_POLL = 5
+# The results reach TrajectDB through its Postgres mirror after the commit: the
+# story waits for this share of them, at most MIRROR_WAIT seconds, MIRROR_POLL
+# apart.
+MIRROR_TABLE = "pg_tracer_eval_logger"
+MIRROR_SHARE = 0.98
+MIRROR_WAIT = 300
+MIRROR_POLL = 5
 
 
 def eval_story_id(project_pk):
@@ -1011,37 +1013,29 @@ def _eval_metric(config) -> dict:
     return {"type": "eval_metric", "id": str(config.pk), "output": output}
 
 
-def _cdc_caught_up(config_id: str, written: int) -> int:
-    """How many of the eval's results ClickHouse holds, once it holds
-    CDC_SHARE of ``written`` or CDC_WAIT seconds have passed; -1 when it
-    cannot be read."""
+def _results_mirrored(config_id: str, written: int) -> int:
+    """How many of the eval's results TrajectDB holds, once it holds
+    MIRROR_SHARE of ``written`` or MIRROR_WAIT seconds have passed; -1 when it
+    cannot be read, as where no mirror runs."""
     import time
 
-    from tracer.services.clickhouse.eval_logger_table import (
-        eval_logger_source,
-        eval_logger_version_column,
-    )
-
-    # Each result's newest version, live, as the eval's series reads it: an
-    # earlier run's results, deleted since, are not counted.
-    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
-    version = eval_logger_version_column(table)
+    # An earlier run's results, soft-deleted since, are not counted. The mirror
+    # stores every Postgres column as text.
     sql = (
-        f"SELECT count() FROM (SELECT id, ({live}) AS row_live FROM {table} "
-        "PREWHERE custom_eval_config_id = {config:UUID} "
-        f"ORDER BY {version} DESC LIMIT 1 BY id) WHERE row_live"
+        f"SELECT count() FROM {MIRROR_TABLE} FINAL "
+        "WHERE custom_eval_config_id = {config:String} "
+        "AND lower(deleted) NOT IN ('t', 'true', '1')"
     )
     found = -1
     waited = 0
     try:
-        with spans_module()._client() as client:
-            while True:
-                rows = client.query(sql, parameters={"config": config_id}).result_rows
-                found = int(rows[0][0]) if rows else 0
-                if found >= CDC_SHARE * written or waited >= CDC_WAIT:
-                    return found
-                time.sleep(CDC_POLL)
-                waited += CDC_POLL
+        client = spans_module()._client()
+        while True:
+            found = int(client.query(sql, {"config": config_id}).scalar(0))
+            if found >= MIRROR_SHARE * written or waited >= MIRROR_WAIT:
+                return found
+            time.sleep(MIRROR_POLL)
+            waited += MIRROR_POLL
     except Exception:  # noqa: BLE001 - an unread count leaves the wait out
         return found
 
@@ -1112,7 +1106,7 @@ def _eval_monitor(seed, config) -> None:
 
 def seed_eval_story(seeds, plans=None) -> list[str]:
     """The eval story (``EVAL_STORY``), once the eval results are written
-    and ClickHouse holds them: the explanation run through the stages, its
+    and TrajectDB holds them: the explanation run through the stages, its
     change marked as expected and the monitor; then, over every unit's
     plan (``plans``), its finished re-score with both versions
     (``_insights_demo_rescore``). A line each; a part that fails leaves
@@ -1138,7 +1132,7 @@ def seed_eval_story(seeds, plans=None) -> list[str]:
     ).count()
     if config is None or not written:
         return [f"{name}: not written (no eval results)"]
-    held = _cdc_caught_up(str(config.pk), written)
+    held = _results_mirrored(str(config.pk), written)
     metric = _eval_metric(config)
     label = explanations.metric_label(metric, config.name or "")
     pk = eval_story_id(project.id)

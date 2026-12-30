@@ -509,6 +509,11 @@ _EMBEDDING_STORE = filed(
     why="embedding store reads",
     table="vector store tables named by the caller",
 )
+_ERROR_CENTROIDS = filed(
+    NO_SPAN_TABLE,
+    why="error clustering reads its centroids",
+    table="cluster_centroids",
+)
 _ERROR_EMBEDDINGS = filed(
     NO_SPAN_TABLE,
     why="error clustering reads its own embeddings",
@@ -1259,6 +1264,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.queries.error_clustering": {
+        "ErrorClusteringDB.add_to_existing_cluster": _ERROR_CENTROIDS,
+        "ErrorClusteringDB.get_existing_cluster_centroids": _ERROR_CENTROIDS,
         "ErrorClusteringDB.get_unclustered_embeddings": _ERROR_EMBEDDINGS,
         "ErrorClusteringDB.mark_embeddings_as_clustered": _ERROR_EMBEDDINGS,
     },
@@ -3617,8 +3624,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.grouping.feature_store": {
+        "GroupingFeatureStore._pending_vectors": _GROUPING_STORE,
+        "GroupingFeatureStore._stored_counts": _GROUPING_STORE,
         "GroupingFeatureStore.read_vectors": _GROUPING_STORE,
-        "GroupingFeatureStore.write_and_verify": _GROUPING_STORE,
         "nearest_sql": _GROUPING_STORE,
     },
     "tracer.services.grouping.lsh_narrowing": {

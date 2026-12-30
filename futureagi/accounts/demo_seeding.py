@@ -109,12 +109,9 @@ def seed_pending_demo_data(organization_id):
 
 
 def publish_pending_demo_trace(trace_id):
-    from accounts.user_onboard import _write_demo_trace_to_clickhouse
+    from accounts.user_onboard import _write_demo_trace
     from tracer.models.observation_span import ObservationSpan
-    from tracer.services.clickhouse.v2.trace_writer import dual_write_enabled
 
-    if not dual_write_enabled():
-        return  # Keep the intent if an operator temporarily disables CH writes.
     # Primary: the trace and its spans were seeded moments ago, so a lagging
     # replica may lack some or all of them, and a publication that read them
     # there would publish a partial trace and still mark itself done.
@@ -128,7 +125,7 @@ def publish_pending_demo_trace(trace_id):
             return  # Already published or deleted with its project.
         trace = pending.trace
         spans = list(ObservationSpan.objects.filter(trace=trace))
-        _write_demo_trace_to_clickhouse(trace, spans)
+        _write_demo_trace(trace, spans)
         pending.completed_at = timezone.now()
         pending.save(update_fields=["completed_at"])
 
@@ -138,7 +135,6 @@ def recover_pending_demo_data(batch_size=50):
     import tfc.temporal.background_tasks.activities  # noqa: F401
     from accounts.user_onboard import _enqueue_demo_trace_publication
     from tfc.temporal.drop_in import start_activity
-    from tracer.services.clickhouse.v2.trace_writer import dual_write_enabled
 
     def dispatch_seed(organization_id):
         start_activity(
@@ -150,9 +146,10 @@ def recover_pending_demo_data(batch_size=50):
             dispatch_timeout_seconds=2,
         )
 
-    work = [(DemoSeedRequest, dispatch_seed)]
-    if dual_write_enabled():
-        work.append((DemoTracePublication, _enqueue_demo_trace_publication))
+    work = [
+        (DemoSeedRequest, dispatch_seed),
+        (DemoTracePublication, _enqueue_demo_trace_publication),
+    ]
     for model, dispatch in work:
         ids = list(
             model.objects.filter(completed_at__isnull=True)

@@ -6,22 +6,22 @@ the chart bundles its own datastores). The Standalone install's
 deploy/standalone/bin/bootstrap.py imports these steps and runs them in the
 same order, so every install path prepares the datastores the same way:
 
-  1. wait until Postgres, ClickHouse, Redis and Temporal accept connections
+  1. wait until Postgres, TrajectDB, Redis and Temporal accept connections
   2. createcachetable (a failure other than an authorization refusal is
      logged, not fatal, as in entrypoint.sh)
   3. migrate, then seed_system_evals, then seed_system_personas, then seed_ready_environments (the ready
      environments simulate/ready_environments.json pins, downloaded and
      registered once each; a failure is logged, not fatal)
-  4. ClickHouse native schema (``oss_cdc_install --phase native --apply``)
-  5. the Metrics ClickHouse schema (``schema_install --apply``: packaged files
-     009, 011 and 028-038), only while METRICS_ENABLED is on
-  6. observed-attribute index: its ClickHouse database, users and grants
-  7. the eval-task search attributes on the Temporal namespace
-  8. change data capture as FI_CDC_MODE says
-     (``oss_outbox_cdc.ensure_installed``: capture triggers plus the drain
-     schedules for ``outbox``, both removed for ``peerdb``/``off``)
-  9. register_temporal_schedules
- 10. the first admin from FAGI_ADMIN_EMAIL, FAGI_ADMIN_NAME and
+  4. the TrajectDB schema (tracer/services/trajectdb/schema), which holds the
+     Metrics tables and the observed-attribute index as well
+  5. the eval-task search attributes on the Temporal namespace
+  6. change data capture: the tables, dictionaries and views that
+     ``trajectdb pg-mirror`` fills (tracer/services/trajectdb/cdc_bootstrap.py).
+     The mirror is a process of its own and usually starts after this, so what
+     it still waits for is logged, not fatal. The capture triggers and drain
+     schedules of earlier releases are removed.
+  7. register_temporal_schedules
+  8. the first admin from FAGI_ADMIN_EMAIL, FAGI_ADMIN_NAME and
      FAGI_ADMIN_PASSWORD, when set (the chart's bootstrap.admin). The
      Standalone bootstrap leaves this one to ./bin/install's create_user.
 
@@ -43,7 +43,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import socket
 import time
 from collections.abc import Callable, Mapping
@@ -53,13 +52,9 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-CLICKHOUSE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
-OBSERVED_CATALOG_TABLES = ("observed_attribute_keys", "observed_attribute_values")
-OUTBOX_CDC_MODULE = "tracer.services.clickhouse.oss_outbox_cdc"
-# The published local-only defaults every compose file falls back to. The
-# chart always passes generated passwords instead.
-CATALOG_WRITER_DEFAULT = "oss-observed-writer-local-only"
-CATALOG_READER_DEFAULT = "oss-observed-reader-local-only"
+# Drain schedules of the in-app capture that pg-mirror replaced. Registration
+# only adds and updates, so an upgraded install keeps them until they are deleted.
+RETIRED_SCHEDULES = ("outbox-cdc-drain", "outbox-cdc-reconcile")
 HOSTED_ENV_TYPES = ("prod", "production", "staging")
 ALLOW_UNKNOWN_MIGRATIONS = "FI_ALLOW_UNKNOWN_MIGRATIONS"
 TRUE_ENV_VALUES = frozenset({"1", "true", "yes"})
@@ -108,12 +103,20 @@ def url_endpoint(url: str, default_port: int) -> tuple[str, int] | None:
     return parts.hostname, port or default_port
 
 
+def trajectdb_endpoint() -> tuple[str, int]:
+    url = settings.TRAJECTDB["TRAJECTDB_URL"]
+    found = url_endpoint(url, 443 if url.startswith("https://") else 80)
+    if found is None:
+        raise BootstrapError("TRAJECTDB_URL must be an http:// or https:// URL")
+    return found
+
+
 def datastore_endpoints(env=None) -> list[tuple[str, str, int]]:
     """Every (name, host, port) the bootstrap needs, deduplicated.
 
-    Postgres is checked where Django connects (PGBOUNCER_HOST/PORT) and where
-    the CDC installer connects (PG_HOST/PG_PORT); they are the same unless a
-    pooler sits in front.
+    Postgres is checked where Django connects (PGBOUNCER_HOST/PORT) and at its
+    own address (PG_HOST/PG_PORT), which the mirror uses; they are the same
+    unless a pooler sits in front.
     """
     env = os.environ if env is None else env
     found: list[tuple[str, str, int]] = []
@@ -125,11 +128,7 @@ def datastore_endpoints(env=None) -> list[tuple[str, str, int]]:
     database = settings.DATABASES["default"]
     add("Postgres", str(database.get("HOST") or ""), int(database.get("PORT") or 5432))
     add("Postgres", env.get("PG_HOST"), int(env.get("PG_PORT") or 5432))
-    add(
-        "ClickHouse",
-        env.get("CH_HOST", "clickhouse"),
-        int(env.get("CH_HTTP_PORT") or 8123),
-    )
+    add("TrajectDB", *trajectdb_endpoint())
     redis = url_endpoint(getattr(settings, "REDIS_URL", "") or "", 6379)
     if redis is None:
         redis = (env.get("REDIS_HOST", "redis"), int(env.get("REDIS_PORT") or 6379))
@@ -165,14 +164,6 @@ def wait_tcp(
                 log(f"waiting for {name} at {host}:{port}")
                 announced = now
             sleep(1)
-
-
-def run_cli(main, argv: list[str]) -> int:
-    """Run a module's CLI entry point in this process and return its exit code."""
-    try:
-        return main(argv) or 0
-    except SystemExit as exit_:
-        return exit_.code if isinstance(exit_.code, int) else 1
 
 
 def with_retries(
@@ -339,6 +330,10 @@ def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
     on later boots must run it again while that list is not empty, or those
     steps are never retried. createcachetable is not one: like entrypoint.sh,
     its failure is only logged."""
+    # Migration tracer.0078 applies the whole TrajectDB schema on its own. Here
+    # that is trajectdb_schema's and change_data_capture's work: the mirror's
+    # tables have to exist before the views that share their names.
+    os.environ.setdefault("FI_SKIP_TRAJECTDB_MIGRATION", "1")
     failed: list[str] = []
     try:
         call("createcachetable", log, database="default")
@@ -369,118 +364,87 @@ def ready_environments(log: Callable[[str], None]) -> bool:
     return True
 
 
-def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
-    from tracer.services.clickhouse import oss_cdc_install
+def _schema_client(timeout: float):
+    """The schema applier's connection, with a key that may run DDL."""
+    from tfc.utils.trajectdb_auth import credential_from
+    from tracer.services.trajectdb.apply_schema import TrajectDBHTTP
 
-    log("ClickHouse native schema ...")
+    config = settings.TRAJECTDB
+    credential = credential_from(
+        config["TRAJECTDB_ADMIN_API_KEY"], config["TRAJECTDB_ADMIN_API_KEY_FILE"]
+    ) or credential_from(config["TRAJECTDB_API_KEY"], config["TRAJECTDB_API_KEY_FILE"])
+    return TrajectDBHTTP(
+        config["TRAJECTDB_URL"],
+        api_key=credential() if credential else "",
+        timeout=timeout,
+    )
+
+
+def wait_trajectdb(
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Wait until TrajectDB runs a query. Its port accepts connections earlier."""
+    from tracer.services.trajectdb.client import get_trajectdb_client
+    from tracer.services.trajectdb.errors import (
+        TrajectDbError,
+        TrajectDbPermissionError,
+    )
+
+    deadline = clock() + timeout
+    while True:
+        try:
+            get_trajectdb_client("admin").select_one()
+            return
+        except TrajectDbPermissionError as exc:
+            raise BootstrapError(
+                f"{exc}. Check TRAJECTDB_ADMIN_API_KEY or TRAJECTDB_API_KEY."
+            ) from None
+        except TrajectDbError as exc:
+            if clock() >= deadline:
+                raise BootstrapError(
+                    f"TrajectDB is not serving after {timeout:.0f}s ({exc})"
+                ) from None
+        sleep(1)
+
+
+def trajectdb_schema(log: Callable[[str], None], timeout: int) -> None:
+    """Every schema file except the mirror's, which change_data_capture applies.
+
+    Each file has a receipt, so a rerun applies only what is missing. A file
+    that changed after it was applied is refused."""
+    from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBError
+    from tracer.services.trajectdb.cdc_bootstrap import CDC_SCHEMA_FILE
+
+    log("TrajectDB schema ...")
     started = time.monotonic()
-    if run_cli(
-        oss_cdc_install.main,
-        ["--phase", "native", "--apply", "--timeout", str(timeout)],
-    ):
-        raise BootstrapError(
-            "ClickHouse native schema install failed (see above). Check CH_HOST, "
-            "CH_PORT, CH_HTTP_PORT, CH_DATABASE, ClickHouse table-creation "
-            "permissions and ALTER on spans (to add its columns), or a schema "
-            "mismatch against an existing table."
-        )
-    log(f"ClickHouse native schema done in {time.monotonic() - started:.1f}s")
+    wait_trajectdb(timeout)
+    applier = SchemaApplier(_schema_client(timeout))
+    names = [f.path.name for f in applier.files() if f.path.name != CDC_SCHEMA_FILE]
+    try:
+        applied = applier.apply(selected=names)
+    except TrajectDBError as exc:
+        raise BootstrapError(f"TrajectDB schema install failed: {exc}") from None
+    fresh = [str(item["file"]) for item in applied if item["status"] == "applied"]
+    log(
+        f"TrajectDB schema done in {time.monotonic() - started:.1f}s "
+        f"(applied: {', '.join(fresh) or 'nothing new'})"
+    )
+
+
+# deploy/standalone/bin/bootstrap.py calls the schema steps by these names. The
+# one schema covers all three; they go when that script calls trajectdb_schema.
+clickhouse_native_schema = trajectdb_schema
 
 
 def metrics_schema(log: Callable[[str], None]) -> None:
-    """The ClickHouse schema Metrics reads and writes, while METRICS_ENABLED is
-    on. Each file has a receipt, so a rerun applies only what is missing; with
-    Metrics off this does nothing, and turning it on later applies the files
-    on the next bootstrap. A failure never stops the bootstrap."""
-    # A plain import: see change_data_capture.
-    import tracer.services.derived_metrics.schema_install as schema_install
-
-    log("Metrics schema ...")
-    started = time.monotonic()
-    # Advisory: a failure leaves only Metrics unavailable (its API answers
-    # metric_schema_not_installed); the rest of the install still starts.
-    run_cli(schema_install.main, ["--apply", "--advisory"])
-    log(f"Metrics schema done in {time.monotonic() - started:.1f}s")
+    """Part of trajectdb_schema."""
 
 
-def property_catalog(log: Callable[[str], None], env=None) -> None:
-    """The observed-attribute index: database, schema, users and grants.
-
-    Same statements as scripts/property_catalog_oss/bootstrap_clickhouse.sh,
-    which the Distributed stack runs with clickhouse-client. The ClickHouse
-    user needs CREATE DATABASE and access management (CREATE USER, GRANT)."""
-    import clickhouse_connect
-
-    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
-
-    env = os.environ if env is None else env
-    root = Path(settings.BASE_DIR).parent
-    source = (
-        env.get("FI_CH_DATABASE")
-        or env.get("CH25_DATABASE")
-        or env.get("CH_DATABASE")
-        or "default"
-    )
-    target = env.get("PROPERTY_CATALOG_DATABASE") or "property_catalog"
-    for name, value in (("source", source), ("PROPERTY_CATALOG_DATABASE", target)):
-        if not CLICKHOUSE_IDENTIFIER.fullmatch(value):
-            raise BootstrapError(f"{name} database must be a ClickHouse identifier")
-    if target.lower() in ("system", "information_schema") or target == source:
-        raise BootstrapError("the observed-attribute index needs its own database")
-    writer = env.get("PROPERTY_CATALOG_CONSUMER_PASSWORD") or CATALOG_WRITER_DEFAULT
-    # The same reader password the API connects with.
-    reader = env.get("PROPERTY_CATALOG_CH_PASSWORD") or CATALOG_READER_DEFAULT
-
-    log(f"observed-attribute index in {target} ...")
-    connect = {
-        "host": env.get("CH_HOST", "clickhouse"),
-        "port": int(env.get("CH_HTTP_PORT") or 8123),
-        "username": env.get("CH_USERNAME") or env.get("CH_USER") or "default",
-        "password": env.get("CH_PASSWORD", ""),
-    }
-    admin = clickhouse_connect.get_client(**connect)
-    try:
-        admin.command(f"CREATE DATABASE IF NOT EXISTS `{target}`")
-        catalog = clickhouse_connect.get_client(database=target, **connect)
-        try:
-            schema = root / "tracer/services/clickhouse/v2/observed_catalog/schema.sql"
-            for statement in split_statements(schema.read_text()):
-                catalog.command(statement)
-        finally:
-            catalog.close()
-        # IF NOT EXISTS must not make an incompatible existing index look ready.
-        validation = root / "scripts/property_catalog_oss/validate_clickhouse.sql"
-        rows = admin.query(
-            validation.read_text().strip().rstrip(";"), parameters={"database": target}
-        ).result_rows
-        if [tuple(row) for row in rows] not in ([(1,)], [(True,)]):
-            raise BootstrapError(
-                f"observed-attribute index in {target} is incompatible "
-                "(columns, identity, engine or constraints)"
-            )
-        for user, password, extra in (
-            ("observed_catalog_writer", writer, ""),
-            ("observed_catalog_reader", reader, " SETTINGS readonly=2"),
-        ):
-            identified = "IDENTIFIED WITH sha256_password BY {password:String} HOST ANY"
-            admin.command(
-                f"CREATE USER IF NOT EXISTS {user} {identified}",
-                parameters={"password": password},
-            )
-            admin.command(
-                f"ALTER USER {user} {identified}{extra}",
-                parameters={"password": password},
-            )
-        for table in OBSERVED_CATALOG_TABLES:
-            admin.command(
-                f"GRANT SELECT, INSERT ON `{target}`.{table} TO observed_catalog_writer"
-            )
-            admin.command(
-                f"GRANT SELECT ON `{target}`.{table} TO observed_catalog_reader"
-            )
-    finally:
-        admin.close()
-    log("observed-attribute index done")
+def property_catalog(log: Callable[[str], None]) -> None:
+    """Part of trajectdb_schema."""
 
 
 def register_search_attributes(log: Callable[[str], None]) -> None:
@@ -502,40 +466,67 @@ def register_search_attributes(log: Callable[[str], None]) -> None:
 def change_data_capture(
     log: Callable[[str], None], *, attempts: int, delay: float
 ) -> None:
-    """Make Postgres -> ClickHouse capture match FI_CDC_MODE.
+    """Prepare Postgres and TrajectDB for ``trajectdb pg-mirror``.
 
-    ensure_installed() installs capture and its drain schedules for
-    ``outbox`` and removes what an earlier ``outbox`` run left for
-    ``peerdb``/``off``, so capture never runs without a drain."""
-    # A plain import: `from package import module` turns a missing module
-    # into an ImportError ("cannot import name") without its name.
-    try:
-        import tracer.services.clickhouse.oss_outbox_cdc as oss_outbox_cdc
-    except ModuleNotFoundError as exc:
-        if exc.name != OUTBOX_CDC_MODULE:
-            raise
-        log("this image has no outbox CDC installer; skipping change data capture")
-        return
-    try:
-        mode = oss_outbox_cdc.cdc_mode()
-    except ValueError as exc:
-        raise BootstrapError(str(exc)) from None
+    What the mirror still waits for is logged: on a first install it starts
+    after this. A setting it cannot get past fails the install where a mirror
+    is configured, before the new release takes over."""
+    from django.db import connection, transaction
 
-    def ensure() -> None:
+    from tracer.services.trajectdb.apply_schema import TrajectDBError
+    from tracer.services.trajectdb.cdc_bootstrap import (
+        bootstrap_cdc,
+        retire_outbox_capture,
+    )
+    from tracer.services.trajectdb.client import get_trajectdb_client
+    from tracer.services.trajectdb.consistency import configured_status_url
+    from tracer.services.trajectdb.errors import TrajectDbError
+    from tracer.services.trajectdb.health import PgMirrorHealthClient
+
+    def prepare() -> None:
         try:
-            result = oss_outbox_cdc.ensure_installed()
-        except ValueError as exc:
-            # The installer's own errors say what to do; retrying cannot help.
-            raise BootstrapError(
-                f"change data capture (FI_CDC_MODE={mode}): {exc}"
-            ) from None
+            # The drain goes first: it fails once its tables are gone.
+            if schedules := remove_retired_schedules():
+                log(f"removed retired schedules: {', '.join(schedules)}")
+            with connection.cursor() as cursor:
+                if triggers := retire_outbox_capture(cursor, transaction.atomic):
+                    log(f"removed retired capture triggers: {', '.join(triggers)}")
+                result = bootstrap_cdc(
+                    client=get_trajectdb_client("admin"),
+                    schema=_schema_client(
+                        settings.TRAJECTDB["TRAJECTDB_TIMEOUT_SECONDS"]
+                    ),
+                    cursor=cursor,
+                    mirror=PgMirrorHealthClient(configured_status_url()),
+                )
+        except (TrajectDBError, TrajectDbError):
+            raise  # these name the file or the status, never a credential
         except Exception as exc:
             # Driver messages can carry credentials or row data.
-            raise RuntimeError(f"{type(exc).__name__} from the CDC installer") from None
-        log(f"change data capture: {json.dumps(result, default=str)}")
+            raise RuntimeError(f"{type(exc).__name__} from the CDC bootstrap") from None
+        log(f"change data capture: {json.dumps(result.as_dict())}")
+        if result.blocked and configured_status_url():
+            raise BootstrapError(
+                f"trajectdb pg-mirror cannot run: {'; '.join(result.blocked)}"
+            )
 
-    log(f"change data capture (FI_CDC_MODE={mode}) ...")
-    with_retries("change data capture", ensure, log, attempts=attempts, delay=delay)
+    log("change data capture ...")
+    with_retries("change data capture", prepare, log, attempts=attempts, delay=delay)
+
+
+def remove_retired_schedules() -> list[str]:
+    """Delete RETIRED_SCHEDULES from Temporal and return those that were there."""
+    from tfc.temporal.common.client import get_client
+    from tfc.temporal.schedules.manager import a_delete_schedule, a_list_schedules
+
+    async def run() -> list[str]:
+        client = await get_client()
+        present = set(await a_list_schedules(client)) & set(RETIRED_SCHEDULES)
+        return [
+            name for name in sorted(present) if await a_delete_schedule(client, name)
+        ]
+
+    return asyncio.run(run())
 
 
 def first_admin(log: Callable[[str], None], env=None) -> None:
@@ -576,14 +567,14 @@ def summary(env=None) -> list[str]:
     """What this run is about to prepare. Never a secret's value."""
     env = os.environ if env is None else env
     database = settings.DATABASES["default"]
+    trajectdb_host, trajectdb_port = trajectdb_endpoint()
     lines = [
         f"Future AGI {env.get('FUTURE_AGI_VERSION') or 'unknown version'} "
-        f"(ENV_TYPE={env.get('ENV_TYPE', 'local')}, FI_CDC_MODE="
-        f"{env.get('FI_CDC_MODE', 'peerdb')})",
+        f"(ENV_TYPE={env.get('ENV_TYPE', 'local')})",
         f"Postgres   {database.get('HOST')}:{database.get('PORT')}/{database.get('NAME')}"
         f" as {database.get('USER')}",
-        f"ClickHouse {env.get('CH_HOST', 'clickhouse')}:{env.get('CH_HTTP_PORT', '8123')}"
-        f"/{env.get('CH_DATABASE', 'default')}",
+        f"TrajectDB  {trajectdb_host}:{trajectdb_port}"
+        f"/{settings.TRAJECTDB['TRAJECTDB_DATABASE']}",
         f"Temporal   {env.get('TEMPORAL_HOST', 'localhost:7233')} namespace "
         f"{env.get('TEMPORAL_NAMESPACE', 'default')}",
     ]
@@ -595,7 +586,7 @@ def summary(env=None) -> list[str]:
 
 class Command(BaseCommand):
     help = (
-        "Install or upgrade the database schema, seeds, ClickHouse schema, "
+        "Install or upgrade the database schema, seeds, TrajectDB schema, "
         "change data capture and Temporal schedules (idempotent)."
     )
 
@@ -607,19 +598,12 @@ class Command(BaseCommand):
             help="Seconds to wait for each datastore to accept connections (default 600).",
         )
         parser.add_argument(
-            "--clickhouse-timeout",
+            "--schema-timeout",
             type=int,
             default=600,
-            help="Deadline in seconds for the ClickHouse native schema (default 600).",
-        )
-        parser.add_argument(
-            "--skip-property-catalog",
-            action="store_true",
-            default=os.environ.get("FI_BOOTSTRAP_SKIP_PROPERTY_CATALOG", "").lower()
-            in ("1", "true", "yes", "on"),
             help=(
-                "Do not create the observed-attribute index database and users "
-                "(for a ClickHouse user without CREATE USER; create them yourself)."
+                "Seconds TrajectDB may take to serve, and to run one schema "
+                "statement (default 600)."
             ),
         )
         parser.add_argument(
@@ -635,8 +619,6 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         started = time.monotonic()
-        # Django's historical 0078 migration must never replay the ClickHouse SQL glob.
-        os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")
         if not mutations_authorized():
             raise BootstrapError(
                 f"database changes are not authorized in this process. {authorization_hint()}"
@@ -649,12 +631,7 @@ class Command(BaseCommand):
 
         attempts = max(1, options["temporal_attempts"])
         migrate_and_seed(self.log)
-        clickhouse_native_schema(self.log, options["clickhouse_timeout"])
-        metrics_schema(self.log)
-        if options["skip_property_catalog"]:
-            self.log("observed-attribute index skipped (--skip-property-catalog)")
-        else:
-            property_catalog(self.log)
+        trajectdb_schema(self.log, options["schema_timeout"])
         with_retries(
             "Temporal search attributes",
             lambda: register_search_attributes(self.log),

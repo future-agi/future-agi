@@ -15,7 +15,7 @@ import structlog
 from django.db import close_old_connections
 from PIL import Image
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings.serving_client import (
     get_serving_client,
     serving_available,
@@ -233,7 +233,7 @@ model_manager = ModelManager()
 
 class EmbeddingManager:
     def __init__(self):
-        self.db_client = ClickHouseVectorDB()
+        self.db_client = TrajectDBVectorDB()
         self.input_types = None
 
     def close(self):
@@ -246,20 +246,16 @@ class EmbeddingManager:
     def get_feedback_count(self, eval_id: str, organization_id: str = None, workspace_id: str = None) -> int:
         """Return the number of non-deleted feedback rows for a given eval_id."""
         try:
-            where = ["eval_id = %(eval_id)s", "deleted = 0"]
-            params = {"eval_id": eval_id}
+            where = ["eval_id = {eval_id:String}", "is_deleted = 0"]
+            params = {"eval_id": str(eval_id)}
             if organization_id:
-                where.append(
-                    "arrayElement(metadata.value, indexOf(metadata.key, 'organization_id')) = %(organization_id)s"
-                )
-                params["organization_id"] = organization_id
+                where.append("organization_id = {organization_id:String}")
+                params["organization_id"] = str(organization_id)
             if workspace_id:
-                where.append(
-                    "arrayElement(metadata.value, indexOf(metadata.key, 'workspace_id')) = %(workspace_id)s"
-                )
-                params["workspace_id"] = workspace_id
+                where.append("workspace_id = {workspace_id:String}")
+                params["workspace_id"] = str(workspace_id)
             sql = f"SELECT COUNT(*) FROM feedbacks WHERE {' AND '.join(where)}"
-            result = self.db_client.client.execute(sql, params)
+            result = self.db_client.execute_read(sql, params)
             return result[0][0] if result else 0
         except Exception as e:
             logger.warning("get_feedback_count failed", eval_id=eval_id, error=str(e))
@@ -434,7 +430,7 @@ class EmbeddingManager:
         mark_existing_deleted=True,
     ):
         """
-        Inserts the embedding of a data item into the ClickHouse vector table.
+        Inserts the embedding of a data item into the TrajectDB vector table.
 
         Args:
             data (dict): The data item containing text or content to embed.
@@ -679,7 +675,7 @@ class EmbeddingManager:
         progress_callback=None,
     ):
         if table_name == FEEDBACK_TABLE_NAME:
-            db_client = ClickHouseVectorDB()
+            db_client = TrajectDBVectorDB()
             db_client.create_table(table_name)
             vectors, metadata_list = self.data_formatter(
                 row_dict=metadatas,
@@ -712,7 +708,7 @@ class EmbeddingManager:
             def process_batch(batch):
                 # Per-row commits so partial progress survives mid-batch failures.
                 inserted_ids = []
-                db_client = ClickHouseVectorDB()
+                db_client = TrajectDBVectorDB()
 
                 try:
                     db_client.create_table(table_name)
@@ -806,7 +802,7 @@ class EmbeddingManager:
         """
         try:
             # Create a new connection for this operation
-            db_client = ClickHouseVectorDB()
+            db_client = TrajectDBVectorDB()
             try:
                 db_client.create_table(table_name)
                 new_ids = db_client.bulk_upsert_vectors(
@@ -1406,9 +1402,8 @@ class EmbeddingManager:
         local replica so a re-embed (insert-after-delete) does not race the
         soft-delete and leave the prior rows readable.
         """
-        table_exists = self.db_client.client.execute(
-            f"EXISTS TABLE {table_name}"
-        )[0][0]
+        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
+        table_exists = bool(table_rows and table_rows[0][0])
         if not table_exists:
             logger.info(
                 "vectors_soft_delete_skipped_table_missing",
@@ -1417,26 +1412,10 @@ class EmbeddingManager:
             )
             return
 
-        clauses = [
-            "eval_id = %(eval_id)s",
-            "has(metadata.key, 'organization_id')",
-            "metadata.value[indexOf(metadata.key, 'organization_id')] = %(organization_id)s",
-        ]
-        params: dict[str, str] = {
-            "eval_id": str(eval_id),
-            "organization_id": str(organization_id),
-        }
-        if workspace_id:
-            clauses.append("has(metadata.key, 'workspace_id')")
-            clauses.append(
-                "metadata.value[indexOf(metadata.key, 'workspace_id')] = %(workspace_id)s"
-            )
-            params["workspace_id"] = str(workspace_id)
-        where = " AND ".join(clauses)
-        self.db_client.client.execute(
-            f"ALTER TABLE {table_name} UPDATE deleted = 1 WHERE {where} "
-            "SETTINGS mutations_sync = 2",
-            params,
+        self.db_client.mark_deleted_by_metadata(
+            table_name,
+            {"organization_id": str(organization_id), **({"workspace_id": str(workspace_id)} if workspace_id else {})},
+            eval_id=str(eval_id),
         )
         logger.info(
             "vectors_soft_deleted",
@@ -1465,9 +1444,8 @@ class EmbeddingManager:
             table_name (str): The name of the table holding the chunks
             organization_id (str): The organization that owns the chunks
         """
-        table_exists = self.db_client.client.execute(f"EXISTS TABLE {table_name}")[
-            0
-        ][0]
+        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
+        table_exists = bool(table_rows and table_rows[0][0])
         if not table_exists:
             logger.warning(
                 "kb_soft_delete_table_missing",
@@ -1495,17 +1473,16 @@ class EmbeddingManager:
         record, so the per-file delete never reaches them. Errors propagate
         so the caller can mark the knowledge base as failed.
         """
-        table_exists = self.db_client.client.execute(f"EXISTS TABLE {table_name}")[0][0]
+        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
+        table_exists = bool(table_rows and table_rows[0][0])
         if not table_exists:
             logger.warning("kb_chunks_delete_skipped_no_table", table_name=table_name)
             return
 
-        self.db_client.client.execute(
-            f"ALTER TABLE {table_name} DELETE WHERE eval_id = %(kb_id)s "
-            "AND has(metadata.key, 'organization_id') "
-            "AND metadata.value[indexOf(metadata.key, 'organization_id')] "
-            "= %(organization_id)s",
-            {"kb_id": str(kb_id), "organization_id": str(organization_id)},
+        self.db_client.mark_deleted_by_metadata(
+            table_name,
+            {"organization_id": str(organization_id)},
+            eval_id=str(kb_id),
         )
         logger.info(
             "kb_chunks_deleted",
@@ -1648,7 +1625,7 @@ class EmbeddingManager:
         Perform bulk insertion of embedding vectors and update cell metadata.
 
         Args:
-            table_name: Name of the ClickHouse table
+            table_name: Name of the TrajectDB table
             vectors_data: List of dictionaries with vector data
             unique_key: Key to use for uniqueness constraints
 

@@ -2,7 +2,7 @@
 -- These are the columns used by the collector's key, workspace, project and
 -- subscription queries, NOT a replacement for the platform's Django migrations.
 -- Apply only to the dedicated, empty standalone database. All identities are
--- UUIDs because the ClickHouse span schema stores UUID project/org IDs.
+-- UUIDs because the TrajectDB span schema stores UUID project/org IDs.
 BEGIN;
 
 CREATE TABLE accounts_workspace (

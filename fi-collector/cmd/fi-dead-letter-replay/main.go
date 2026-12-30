@@ -1,11 +1,10 @@
 // Command fi-dead-letter-replay inserts the rows of a dead-letter snapshot
-// that ClickHouse does not have yet. It reads only a rotated snapshot, never
-// the collector's live file; it skips spans ClickHouse already has (tombstoned
-// ones included), because the rollup materialized views on spans would count
-// a re-inserted row twice; it holds rows of traces the user deleted; it
-// refuses rows older than --max-age unless told otherwise; and it never
-// reports usage (rows were billed when the collector drained them). The
-// default is a read-only preview.
+// that TrajectDB does not have yet. It reads only a rotated snapshot, never
+// the collector's live file; it skips spans TrajectDB already has, because the
+// last row to arrive wins there and an old one would replace a newer; it holds
+// rows of traces the user deleted; it refuses rows older than --max-age unless
+// told otherwise; and it never reports usage (rows were billed when the
+// collector drained them). The default is a read-only preview.
 package main
 
 import (
@@ -20,9 +19,11 @@ import (
 	"runtime/debug"
 	"syscall"
 	"time"
+
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
-const usage = `Replay a collector dead-letter snapshot into ClickHouse.
+const usage = `Replay a collector dead-letter snapshot into TrajectDB.
 
   fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl --rotate
   fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl.replay-20261215T101500Z [--apply]
@@ -33,7 +34,7 @@ snapshot. Without --rotate, --file must already be such a snapshot.
 
 Without --apply nothing is written: the run counts the rows it would insert.
 With --apply, rows that are not inserted (older than --max-age, malformed,
-refused by ClickHouse) go to SNAPSHOT.remainder, progress is kept in
+refused by TrajectDB) go to SNAPSHOT.remainder, progress is kept in
 SNAPSHOT.replayed so a rerun resumes, and a fully read snapshot is renamed
 SNAPSHOT.done.
 
@@ -42,25 +43,29 @@ deleted them on purpose. Retention is set per organization (14 days and up),
 so pass a lower --max-age when the rows' organizations keep spans for less.
 Pass --include-older-than-retention only once that is ruled out.
 
-Spans and traces rows of a trace with a tombstoned span (deleted by a user)
-are kept in the remainder, never inserted.
+Spans and curated_traces rows of a trace a user deleted (a row in deleted_traces) are
+kept in the remainder, never inserted. A run stops when that cannot be checked.
 
-ClickHouse: FI_CH_URL, FI_CH_DATABASE, FI_CH_USERNAME, FI_CH_PASSWORD, as for
-the collector. The tool sets GOMEMLIMIT=64MiB unless GOMEMLIMIT is set.
+Snapshots from before the move to TrajectDB can be replayed too: their rows are
+rewritten first. Spans whose payload was in trajectory_items stay in the
+remainder.
+
+TrajectDB: FI_TRAJECTDB_URL, FI_TRAJECTDB_API_KEY or FI_TRAJECTDB_API_KEY_FILE,
+FI_TRAJECTDB_DATABASE, FI_TRAJECTDB_CA_CERT_FILE, as for the collector. The tool
+sets GOMEMLIMIT=64MiB unless GOMEMLIMIT is set.
 `
 
 type options struct {
-	path            string
-	rotate, apply   bool
-	settle          time.Duration
-	batchRows       int
-	batchBytes      int
-	maxLineBytes    int
-	rate            int
-	maxAge          time.Duration
-	includeOld      bool
-	chURL, database string
-	username, pass  string
+	path          string
+	rotate, apply bool
+	settle        time.Duration
+	batchRows     int
+	batchBytes    int
+	maxLineBytes  int
+	rate          int
+	maxAge        time.Duration
+	includeOld    bool
+	db            tdbwriter.Config
 }
 
 func parseOptions(args []string, getenv func(string) string) (options, error) {
@@ -90,19 +95,24 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 		o.maxLineBytes < 1<<10 || o.rate < 0 || o.maxAge <= 0 || o.settle < 0 || o.settle > 5*time.Minute {
 		return o, errors.New("invalid batch, line, rate, age or settle bounds")
 	}
-	o.chURL, o.database = getenv("FI_CH_URL"), getenv("FI_CH_DATABASE")
-	o.username, o.pass = getenv("FI_CH_USERNAME"), getenv("FI_CH_PASSWORD")
-	if o.chURL == "" {
-		return o, errors.New("FI_CH_URL is required")
+	var err error
+	if o.db, err = o.db.WithEnv(getenv); err != nil {
+		return o, err
 	}
-	if o.database == "" {
-		o.database = "default"
+	if o.db.URL == "" {
+		return o, errors.New("FI_TRAJECTDB_URL is required")
 	}
 	return o, nil
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer, log *slog.Logger) error {
 	o, err := parseOptions(args, getenv)
+	if err != nil {
+		return err
+	}
+	// Before the rotation, so a bad setting does not leave a rotated file.
+	o.db.Logger = log
+	client, err := tdbwriter.NewClient(o.db)
 	if err != nil {
 		return err
 	}
@@ -118,11 +128,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 			return ctx.Err()
 		}
 	}
-	ch, err := newClickHouse(o, path+remainderSuffix, log)
-	if err != nil {
-		return err
-	}
-	r := &replayer{opts: o, path: path, ch: ch, now: time.Now, out: out}
+	r := &replayer{opts: o, path: path, db: &trajectDB{client: client}, now: time.Now, out: out}
 	return r.run(ctx)
 }
 

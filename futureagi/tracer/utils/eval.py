@@ -4276,25 +4276,20 @@ def evaluate_observation_span_observe(
 
 
 def _save_eval_status(observation_span, eval_status) -> None:
-    """Save the span's ``eval_status`` and mirror the change to ClickHouse
-    ``spans`` after commit (span_writer). Only the status is written, so a
-    span deleted or edited while its evals ran keeps that change. A span read
-    from ClickHouse is not saved to Postgres (eval_loader), so its stored row
-    does not change and is not sent again."""
-    from tracer.services.clickhouse.v2 import span_writer
+    """Save the span's ``eval_status`` and send the change to TrajectDB after
+    commit. Only the status is written, so a span deleted or edited while its
+    evals ran keeps that change. A span with no Postgres row (eval_loader) is
+    not saved there, so it did not change and is not sent."""
+    from tracer.services.trajectdb.writers.spans import (
+        changed_spans,
+        store_spans_on_commit,
+        stored_spans,
+    )
 
-    mirror = span_writer.span_dual_write_enabled()
-    before = span_writer.stored_span_rows([observation_span.id]) if mirror else []
+    before = stored_spans([observation_span.id])
     observation_span.eval_status = eval_status
     observation_span.save(update_fields=["eval_status", "updated_at"])
-    if mirror:
-        # The status never moves the span's key, so a pre-image that could
-        # not be read only makes the row count as changed.
-        rows = span_writer.changed_span_rows(
-            span_writer.stored_span_rows([observation_span.id]) or [], before or []
-        )
-        if rows:
-            transaction.on_commit(lambda: span_writer.mirror_spans_to_clickhouse(rows))
+    store_spans_on_commit(changed_spans(stored_spans([observation_span.id]), before))
 
 
 @temporal_activity(

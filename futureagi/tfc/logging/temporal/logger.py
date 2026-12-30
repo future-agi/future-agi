@@ -36,6 +36,7 @@ from ..processors import (
     drop_personal_fields,
     drop_user_email,
     redact_clickhouse_query_sql,
+    redact_trajectdb_query_sql,
 )
 from ..sentry import with_sentry_log_fields
 from ..ws_privacy import (
@@ -113,6 +114,7 @@ def configure_temporal_logging():
         drop_user_email,
         scrub_credentials_processor,
         redact_clickhouse_query_sql,
+        redact_trajectdb_query_sql,
         drop_personal_fields,
     ]
 

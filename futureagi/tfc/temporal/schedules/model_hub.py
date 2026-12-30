@@ -10,6 +10,13 @@ from tfc.temporal.schedules.config import ScheduleConfig
 # Note: execute_run_prompt removed - workflows are now triggered directly from API
 MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
+        schedule_id="optimize-trajectdb-vector-tables",
+        activity_name="optimize_vector_tables_task",
+        interval_seconds=3600,
+        queue="tasks_l",
+        description="Compact TrajectDB vector tables and apply TTL cleanup",
+    ),
+    ScheduleConfig(
         schedule_id="reconcile-skills-jobs",
         activity_name="reconcile_skills_jobs",
         interval_seconds=30,

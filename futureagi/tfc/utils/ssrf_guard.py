@@ -963,6 +963,7 @@ _STRIPPED_ENDPOINT_HEADER_PREFIXES = (
     "x-forwarded-",
     "proxy-",
     "x-clickhouse-",
+    "x-trajectdb-",
     "x-envoy-",
 )
 

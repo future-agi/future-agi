@@ -47,10 +47,6 @@ http:
       rule: "Host(`jaeger.__SLOT__.localhost`)"
       entryPoints: [web]
       service: slot-__SLOT_ID__-jaeger
-    slot-__SLOT_ID__-peerdb:
-      rule: "Host(`peerdb.__SLOT__.localhost`)"
-      entryPoints: [web]
-      service: slot-__SLOT_ID__-peerdb
   services:
     slot-__SLOT_ID__-frontend:
       loadBalancer: {servers: [{url: "http://__FRONTEND_NAME__:3000"}]}
@@ -74,5 +70,3 @@ http:
       loadBalancer: {servers: [{url: "http://__EXECUTOR_NAME__:8060"}]}
     slot-__SLOT_ID__-jaeger:
       loadBalancer: {servers: [{url: "http://__OBSERVABILITY_NAME__:16686"}]}
-    slot-__SLOT_ID__-peerdb:
-      loadBalancer: {servers: [{url: "http://__PEERDB_UI_NAME__:3000"}]}

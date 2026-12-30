@@ -21,6 +21,8 @@ BASE_REDIS_DBS = 16
 _WORKER_REDIS_DBS = (1, *range(3, BASE_REDIS_DBS))
 MAX_XDIST_WORKERS = 32
 BASE_CH_DATABASE_VARIABLE = "FI_XDIST_BASE_CH_DATABASE"
+# One TrajectDB server per worker, for example "http://localhost:144{index:02}".
+TRAJECTDB_URL_TEMPLATE_VARIABLE = "FI_XDIST_TRAJECTDB_URL_TEMPLATE"
 _WORKER_ID = re.compile(r"^gw(\d+)$")
 
 
@@ -62,7 +64,8 @@ def _with_redis_db(url: str, db: int) -> str:
 
 
 def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str | None:
-    """Point this xdist worker at its own ClickHouse database and Redis db."""
+    """Point this xdist worker at its own ClickHouse database, Redis db and,
+    when the run provides one per worker, TrajectDB server."""
 
     index = xdist_worker_index(environ)
     if index is None:
@@ -97,4 +100,10 @@ def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str 
     # Legacy Replicated tables use Keeper paths without the database name, so
     # two worker databases would claim the same replica path.
     environ["CH_USE_REPLICATED_ENGINES"] = "false"
+    # A TrajectDB database per worker would not isolate anything: spans, traces
+    # and scores exist only in "default", and custom table names are unique
+    # across databases. Without a template the workers share TRAJECTDB_URL, so
+    # tests must keep to their own project ids and table names.
+    if template := environ.get(TRAJECTDB_URL_TEMPLATE_VARIABLE):
+        environ["TRAJECTDB_URL"] = template.format(index=index)
     return worker

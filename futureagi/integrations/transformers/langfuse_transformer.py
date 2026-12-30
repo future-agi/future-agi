@@ -6,7 +6,6 @@ from decimal import Decimal
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
-from tracer.services.clickhouse.v2 import adapter as _ch_adapter_mod
 from tracer.utils.adapters.base import (
     extract_query,
     flatten_input_messages,
@@ -114,7 +113,8 @@ def _extract_observation_cost(
     return 0, False
 
 
-def _fallback_dimension_value(value: Any) -> str:
+def dimension_value(value: Any) -> str:
+    """An environment or release as text, "" for none, a map or a list."""
     if value is None or isinstance(value, (dict, list, tuple)):
         return ""
     if isinstance(value, bool):
@@ -125,8 +125,6 @@ def _fallback_dimension_value(value: Any) -> str:
         text = str(value)
     return text[:_MAX_DIMENSION_LEN]
 
-
-dimension_value = getattr(_ch_adapter_mod, "dimension_value", _fallback_dimension_value)
 
 # Langfuse observation type -> FutureAGI observation_type
 OBSERVATION_TYPE_MAP = {
@@ -379,7 +377,7 @@ class LangfuseTransformer(BaseTraceTransformer):
                 eval_attrs[COST_KIND_KEY] = "estimated"
 
             # Langfuse environment / release become the hot ``environment`` /
-            # ``release`` span columns (the CH adapter reads these keys first).
+            # ``release`` span columns (writers.adapter reads these keys first).
             # The observation's own environment wins over its trace's.
             # Rendered like the adapter / collector derivation (no ".0" on
             # integral floats, maps/lists skipped, capped at 256 chars).

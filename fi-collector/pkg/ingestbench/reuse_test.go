@@ -40,7 +40,7 @@ func TestReusePreflightFailureSendsNoLoad(t *testing.T) {
 			var sent atomic.Int64
 			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent.Add(1) }))
 			defer collector.Close()
-			c.ClickHouseURL, c.Endpoint = ch.URL, collector.URL
+			c.TrajectDBURL, c.Endpoint = ch.URL, collector.URL
 			r, err := Run(context.Background(), c, Options{})
 			if err == nil || !strings.Contains(err.Error(), "verification preflight") || r.Counters.Attempted != 0 || sent.Load() != 0 {
 				t.Fatalf("preflight error sent load: err=%v attempted=%d requests=%d", err, r.Counters.Attempted, sent.Load())
@@ -67,7 +67,7 @@ func TestReusePreflightRejectsOnlyLaterStoredTraces(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer collector.Close()
-	c.ClickHouseURL, c.Endpoint = ch.URL, collector.URL
+	c.TrajectDBURL, c.Endpoint = ch.URL, collector.URL
 	r, err := Run(context.Background(), c, Options{})
 	if err == nil || !strings.Contains(err.Error(), "already has") || r.Verification.PreexistingRunRows == 0 || r.Counters.Attempted != 0 || sent.Load() != 0 {
 		t.Fatalf("reused later-only namespace: err=%v preexisting=%d attempted=%d requests=%d", err, r.Verification.PreexistingRunRows, r.Counters.Attempted, sent.Load())

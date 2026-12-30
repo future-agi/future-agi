@@ -1,4 +1,9 @@
-"""A bounded expression language compiled to ClickHouse, never executed as Python.
+"""A bounded expression language, compiled once and evaluated per unit.
+
+The text is parsed, checked against a small whitelist and turned into closures
+over the unit's reduced inputs; it never reaches ``eval``. ``numerator`` and
+``denominator`` are the same expressions as SQL text, for display and for a
+statement that needs them.
 
 Aggregates operate on complete cases at the definition's selection unit. Probability
 weights apply once per unit, after each input has independently been reduced.
@@ -8,8 +13,10 @@ from __future__ import annotations
 
 import ast
 import math
+import operator
 import re
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 ALIAS = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
@@ -25,8 +32,92 @@ COMPARE = {
 }
 
 
+# A term's value over the inputs; ``None`` is SQL's NULL.
+_Term = Callable[[Mapping[str, float | None]], float | None]
+
+
 class FormulaError(ValueError):
     """A formula cannot be compiled safely or has an unsupported shape."""
+
+
+_ARITHMETIC = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+_COMPARISONS = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+
+
+def _term(node: ast.AST) -> _Term:
+    """Closure of a node ``compile_formula`` has already accepted.
+
+    NULL follows SQL: arithmetic and comparisons with it are NULL, while AND
+    and OR are decided by the other operand where they can be.
+    """
+    if isinstance(node, ast.Name):
+        name = node.id
+        return lambda inputs: inputs[name]
+    if isinstance(node, ast.Constant):
+        value = float(node.value)  # type: ignore[arg-type]
+        return lambda inputs: value
+    if isinstance(node, ast.BinOp | ast.Compare):
+        compare = isinstance(node, ast.Compare)
+        left = _term(node.left)
+        right = _term(node.comparators[0] if compare else node.right)
+        kind = type(node.ops[0] if compare else node.op)
+        if kind is ast.Div:
+
+            def divide(inputs):
+                a, b = left(inputs), right(inputs)
+                return None if a is None or b is None or b == 0 else a / b
+
+            return divide
+        apply = _COMPARISONS[kind] if compare else _ARITHMETIC[kind]
+
+        def binary(inputs):
+            a, b = left(inputs), right(inputs)
+            return None if a is None or b is None else float(apply(a, b))
+
+        return binary
+    if isinstance(node, ast.BoolOp):
+        operands = [_term(value) for value in node.values]
+        # The value that decides the whole expression whatever else is NULL.
+        decisive = 0.0 if isinstance(node.op, ast.And) else 1.0
+
+        def logical(inputs):
+            unknown = False
+            for operand in operands:
+                value = operand(inputs)
+                if value is None:
+                    unknown = True
+                elif float(value != 0) == decisive:
+                    return decisive
+            return None if unknown else 1.0 - decisive
+
+        return logical
+    assert isinstance(node, ast.UnaryOp)
+    operand, unary = _term(node.operand), type(node.op)
+
+    def single(inputs):
+        value = operand(inputs)
+        if value is None:
+            return None
+        if unary is ast.Not:
+            return float(value == 0)
+        return -value if unary is ast.USub else value
+
+    return single
+
+
+def _indicator_term(term: _Term) -> _Term:
+    def indicator(inputs):
+        value = term(inputs)
+        return None if value is None else float(value != 0)
+
+    return indicator
 
 
 @dataclass(frozen=True)
@@ -41,12 +132,38 @@ class Formula:
     numerator_constant: float | None = None
     denominator_constant: float | None = None
     proportionality: float | None = None
+    # (numerator, denominator) closures over complete inputs.
+    terms: tuple[_Term, _Term] | None = field(default=None, compare=False, repr=False)
 
     @property
     def complete_sql(self) -> str:
         return " AND ".join(
             f"isNotNull(v_{name}) AND isFinite(v_{name})" for name in self.required
         )
+
+    def missing(self, inputs: Mapping[str, float | None]) -> bool:
+        """Whether a required input has no value (a non-finite one is a value)."""
+        return any(inputs.get(name) is None for name in self.required)
+
+    def parts(
+        self, inputs: Mapping[str, float | None]
+    ) -> tuple[float | None, float | None, bool]:
+        """``(n, d, complete)`` of one unit.
+
+        A unit is complete when every required input and both terms are finite.
+        A term is ``None`` where the expression has no value, for example after
+        a division by zero.
+        """
+        for name in self.required:
+            value = inputs.get(name)
+            if value is None or not math.isfinite(value):
+                return None, None, False
+        assert self.terms is not None  # compile_formula always sets it
+        n, d = (term(inputs) for term in self.terms)
+        complete = (
+            n is not None and math.isfinite(n) and d is not None and math.isfinite(d)
+        )
+        return n, d, complete
 
 
 def _indicator(node: ast.AST) -> bool:
@@ -206,17 +323,17 @@ def compile_formula(text: str, aliases: list[str]) -> Formula:
         ):
             return f"({expression(node.left, depth + 1)} {COMPARE[type(node.ops[0])]} {expression(node.comparators[0], depth + 1)})"
         if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And | ast.Or):
-            operator = " AND " if isinstance(node.op, ast.And) else " OR "
+            joiner = " AND " if isinstance(node.op, ast.And) else " OR "
             return (
                 "("
-                + operator.join(expression(value, depth + 1) for value in node.values)
+                + joiner.join(expression(value, depth + 1) for value in node.values)
                 + ")"
             )
         if isinstance(node, ast.UnaryOp) and isinstance(
             node.op, ast.Not | ast.USub | ast.UAdd
         ):
-            operator = {ast.Not: "NOT ", ast.USub: "-", ast.UAdd: "+"}[type(node.op)]
-            return f"({operator}{expression(node.operand, depth + 1)})"
+            sign = {ast.Not: "NOT ", ast.USub: "-", ast.UAdd: "+"}[type(node.op)]
+            return f"({sign}{expression(node.operand, depth + 1)})"
         raise FormulaError(
             "Only input aliases, numbers, + - * /, comparisons and and/or/not are allowed."
         )
@@ -254,6 +371,11 @@ def compile_formula(text: str, aliases: list[str]) -> Formula:
             value = numerator_constant / denominator_constant
             if math.isfinite(value):
                 proportionality = value
+    top = _term(call.args[0])
+    terms = (
+        _indicator_term(top) if kind == "count_if" else top,
+        _term(call.args[1]) if kind == "ratio" else _term(ast.Constant(1.0)),
+    )
     return Formula(
         kind,
         numerator,
@@ -264,4 +386,5 @@ def compile_formula(text: str, aliases: list[str]) -> Formula:
         numerator_constant,
         denominator_constant,
         proportionality,
+        terms,
     )

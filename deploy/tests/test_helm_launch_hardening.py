@@ -92,6 +92,39 @@ def _gateway_limits(docs: list[dict[str, Any]]) -> tuple[Any, Any, Any]:
 
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
+    def test_trajectdb_cutover_manifests_are_pinned_and_legacy_files_absent(self) -> None:
+        source_files = [
+            path
+            for root in (CHART / "templates", CHART / "files")
+            for path in root.rglob("*")
+            if path.is_file() and path.name != "_provider_config.tpl"
+        ]
+        self.assertFalse(
+            any(("click" + "house") in path.name.lower() for path in source_files),
+            "legacy datastore template/config files must not return",
+        )
+        self.assertFalse(
+            any(("peer" + "db") in path.name.lower() for path in source_files),
+            "legacy CDC template/config files must not return",
+        )
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+        )
+        tdb = _by_kind_and_suffix(docs, "StatefulSet", "-trajectdb")
+        tdb_container = tdb["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(tdb_container["image"], "ghcr.io/future-agi/trajectdb:v1.14.2")
+        self.assertEqual(tdb_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+        self.assertEqual(tdb_container["livenessProbe"]["httpGet"]["path"], "/healthz")
+        mirror = _by_kind_and_suffix(docs, "Deployment", "-pg-mirror")
+        self.assertEqual(mirror["spec"]["replicas"], 1)
+        self.assertEqual(mirror["spec"]["strategy"]["type"], "Recreate")
+        mirror_container = mirror["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(mirror_container["image"], "ghcr.io/future-agi/trajectdb:v1.14.2")
+        self.assertEqual(mirror_container["readinessProbe"]["httpGet"]["path"], "/readyz")
+        self.assertIn("--auto-create-publication", mirror_container["args"])
+        self.assertIn("0.0.0.0:8082", mirror_container["args"])
+
     def test_code_executor_network_isolated_by_default(self) -> None:
         docs = _render(
             "-f",
@@ -542,41 +575,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             [["alert_group", "=", "gateway-logs"]],
         )
 
-    def test_clickhouse_and_platform_slo_grafana_alert_rules(self) -> None:
+    def test_trajectdb_and_platform_slo_grafana_alert_rules(self) -> None:
         import json
-
-        ch_path = (
-            REPO
-            / "deploy"
-            / "grafana"
-            / "alerts"
-            / "clickhouse-health-and-backups.json"
-        )
-        ch_data = json.loads(ch_path.read_text(encoding="utf-8"))
-        ch_rules = {rule["uid"]: rule for rule in ch_data["rules"]}
-        self.assertEqual(
-            set(ch_rules),
-            {
-                "clickhouse-memory-saturation",
-                "clickhouse-cpu-throttling",
-                "clickhouse-disk-saturation",
-                "clickhouse-backup-failed",
-                "clickhouse-backup-stale",
-            },
-        )
-        self.assertEqual(ch_rules["clickhouse-backup-stale"]["noDataState"], "Alerting")
-        self.assertIn(
-            "container_memory_working_set_bytes",
-            ch_rules["clickhouse-memory-saturation"]["data"][0]["model"]["expr"],
-        )
-        self.assertIn(
-            "kube_cronjob_status_last_successful_time",
-            ch_rules["clickhouse-backup-stale"]["data"][0]["model"]["expr"],
-        )
-        self.assertEqual(
-            ch_data["notification_policy_route"]["object_matchers"],
-            [["alert_group", "=", "clickhouse-health"]],
-        )
 
         slo_path = REPO / "deploy" / "grafana" / "alerts" / "platform-slos.json"
         slo_data = json.loads(slo_path.read_text(encoding="utf-8"))

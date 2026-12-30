@@ -33,8 +33,8 @@ config:
 postgres:
   existingSecret: ""
   password: ci-password
-clickhouse:
-  existingSecret: futureagi-clickhouse
+trajectdb:
+  existingSecret: futureagi-trajectdb
 redis:
   existingSecret: futureagi-redis
   external:
@@ -107,7 +107,6 @@ serving:
 codeExecutor:
   enabled: true
 bootstrap:
-  propertyCatalog: false
   # Empty: no TTL.
   ttlSecondsAfterFinished: ""
   serviceAccount:

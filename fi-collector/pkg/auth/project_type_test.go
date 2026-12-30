@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
+	tdbexp "github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -206,7 +206,7 @@ func TestProjectTypePublicationRejectsReplacedResult(t *testing.T) {
 // Observe project, the stamp adds project_type "observe", and the converter
 // then links user.id on the spans that carry it.
 func TestOpenRouterHeaderProjectLinksUser(t *testing.T) {
-	body, err := os.ReadFile("../../exporter/clickhouse25exporter/testdata/openrouter/OR5-real-free.json")
+	body, err := os.ReadFile("../../exporter/trajectdbexporter/testdata/openrouter/OR5-real-free.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestOpenRouterHeaderProjectLinksUser(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rows, ids, err := chexp.ConvertWithIdentities(context.Background(), traces, nil)
+			rows, ids, err := tdbexp.ConvertWithIdentities(context.Background(), traces, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // metricsContentType is the Prometheus text exposition format, version 0.0.4.
@@ -66,8 +66,8 @@ func writeAuthMetrics(w io.Writer, a auth.AuthSnapshot) {
 // nil when usage events are disabled: the enabled gauge is then 0 and no usage
 // series is written. snapshots carries the writer's synchronized queue and
 // timing observations when it is available.
-func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time, snapshots ...chwriter.WriterMetrics) {
-	var writerMetrics chwriter.WriterMetrics
+func writeMetrics(w io.Writer, stats tdbwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time, snapshots ...tdbwriter.WriterMetrics) {
+	var writerMetrics tdbwriter.WriterMetrics
 	if len(snapshots) > 0 {
 		writerMetrics = snapshots[0]
 	}
@@ -96,25 +96,25 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 		"Span rows acknowledged to clients and parked for the writer since the process started.",
 		strconv.FormatUint(stats.RowsAccepted, 10))
 	writeMetric(w, "fi_collector_writer_rows_inserted_total", "counter",
-		"Span rows whose insert ClickHouse answered with success since the process started.",
+		"Span rows whose insert TrajectDB answered with success since the process started.",
 		strconv.FormatUint(stats.RowsInserted, 10))
 	writeMetric(w, "fi_collector_writer_rows_dead_lettered_total", "counter",
 		"Span rows written to the dead-letter file since the process started.",
 		strconv.FormatUint(stats.RowsDeadLettered, 10))
 	writeMetric(w, "fi_collector_writer_batches_inserted_total", "counter",
-		"Number of ClickHouse span batches whose insert completed successfully since the process started.",
+		"Number of TrajectDB span batches whose insert completed successfully since the process started.",
 		strconv.FormatUint(stats.BatchesInserted, 10))
 	writeMetric(w, "fi_collector_writer_batches_retried_total", "counter",
-		"Number of ClickHouse span batch retry attempts since the process started.",
+		"Number of TrajectDB span batch retry attempts since the process started.",
 		strconv.FormatUint(stats.BatchesRetried, 10))
 	writeMetric(w, "fi_collector_writer_batches_failed_total", "counter",
-		"Number of ClickHouse span batches that ended without a confirmed insert since the process started.",
+		"Number of TrajectDB span batches that ended without a confirmed insert since the process started.",
 		strconv.FormatUint(stats.BatchesFailed, 10))
 	writeMetric(w, "fi_collector_writer_queue_depth", "gauge",
-		"Span rows accepted by the writer and waiting to begin a ClickHouse flush.",
+		"Span rows accepted by the writer and waiting to begin a TrajectDB flush.",
 		strconv.FormatUint(writerMetrics.QueueDepth, 10))
 	writeMetric(w, "fi_collector_writer_last_batch_flush_duration_seconds", "gauge",
-		"Duration in seconds of the most recent ClickHouse span batch flush.",
+		"Duration in seconds of the most recent TrajectDB span batch flush.",
 		strconv.FormatFloat(writerMetrics.LastBatchFlushDurationSeconds, 'f', -1, 64))
 	writeMetric(w, "fi_collector_writer_ingest_lag_seconds", "gauge",
 		"Age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty.",
@@ -125,6 +125,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_writer_curated_rows_lost_total", "counter",
 		"Curated rows whose insert and dead-letter write both failed since the process started.",
 		strconv.FormatUint(stats.CuratedRowsLost, 10))
+	writeMetric(w, "fi_collector_deleted_trace_lookup_failures_total", "counter",
+		"Lookups of the deleted traces that got no answer since the process started; late spans of a deleted trace are stored again meanwhile.",
+		strconv.FormatUint(stats.DeletedTraceLookupFailures, 10))
 	// Before the usage series: with usage events disabled they are not written.
 	writeAuthMetrics(w, authStats)
 	if usage == nil {
@@ -225,9 +228,9 @@ func writeIngestMetrics(w io.Writer, ingest server.IngestStats) {
 // the writer and usage counters even while /healthz reports the writer
 // unhealthy. A nil writer reports its counters as 0; a nil authStats reports
 // auth disabled.
-func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usageReporter, pii piiReporter) http.HandlerFunc {
+func metricsHandler(writer *tdbwriter.Writer, authStats authReporter, usage usageReporter, pii piiReporter) http.HandlerFunc {
 	return func(rw http.ResponseWriter, _ *http.Request) {
-		var stats chwriter.Stats
+		var stats tdbwriter.Stats
 		if writer != nil {
 			stats = writer.Snapshot()
 		}
@@ -236,7 +239,7 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 			authSnap = authStats.AuthSnapshot()
 		}
 		var body bytes.Buffer
-		var writerMetrics chwriter.WriterMetrics
+		var writerMetrics tdbwriter.WriterMetrics
 		if writer != nil {
 			writerMetrics = writer.MetricsSnapshot()
 		}

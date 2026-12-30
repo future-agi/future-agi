@@ -276,7 +276,7 @@ func validateProbes(r Result) error {
 	}
 	for i, p := range r.DirectReads {
 		if p.Latency.Count != p.Successes || p.FailureLatency.Count != p.Errors || p.CensoredElapsed.Count != p.Censored || p.NonEmpty > p.Successes || p.Rows.Count != p.Successes || (p.PayloadBytes != nil && p.PayloadBytes.Count != p.Successes) {
-			return fmt.Errorf("direct_clickhouse_reads[%d] latency/rows/payload/non_empty_results counts disagree with probe outcomes", i)
+			return fmt.Errorf("direct_trajectdb_reads[%d] latency/rows/payload/non_empty_results counts disagree with probe outcomes", i)
 		}
 	}
 	return nil

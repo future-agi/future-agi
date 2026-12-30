@@ -11,7 +11,7 @@ import (
 
 // Ingest limits. One budget bounds the heap that OTLP requests (plain, gzip
 // and gRPC alike) can hold at once: their bodies while they are read and
-// decoded, the decoded requests, and the converted rows until ClickHouse has
+// decoded, the decoded requests, and the converted rows until TrajectDB has
 // stored them. Without it any API-key holder could send bodies that decode to
 // many times their size (an empty span is 2 bytes of protobuf and over 4 KiB
 // once converted) and exhaust the collector's memory.
@@ -39,10 +39,10 @@ const noLimitBudget = 256 << 20
 // beyond twice the insert buffer for each concurrent insert.
 const fixedAllowance = 32 << 20
 
-// Concurrent ClickHouse inserts of pending rows (Config.InsertConcurrency,
-// FI_INSERT_CONCURRENCY). One insert at a time stored about 500-800
-// attribute-heavy spans a second on Standalone with CPU to spare on both
-// sides (R1, #3598). Each concurrent insert takes two insert buffers
+// Concurrent TrajectDB inserts of pending rows (Config.InsertConcurrency,
+// FI_INSERT_CONCURRENCY). One insert at a time left CPU to spare on both sides
+// of Standalone's former TrajectDB (R1, #3598); not measured again on
+// TrajectDB. Each concurrent insert takes two insert buffers
 // from the budget's allowance, so the default follows the Go memory limit: 3
 // from 512 MiB (Standalone) up and with no limit, 2 from 384 MiB, else 1.
 const (
@@ -62,7 +62,7 @@ func insertConcurrency(memLimit int64) int {
 	return 1
 }
 
-// maxEncodedPerBody is how many JSON bytes a request may write to ClickHouse
+// maxEncodedPerBody is how many JSON bytes a request may write to TrajectDB
 // per byte of the body cap. Rows repeat their resource's attributes, and
 // escaping can grow a string up to six times; ordinary requests write two to
 // three times their size.
@@ -127,7 +127,7 @@ type ingestLimits struct {
 	wire, work int64
 	maxBody    int64         // HTTP body cap, as sent and decompressed
 	maxRecv    int64         // gRPC receive cap
-	maxEncoded int64         // JSON bytes one request may write to ClickHouse
+	maxEncoded int64         // JSON bytes one request may write to TrajectDB
 	insertMax  int64         // a flusher's insert buffer: rows are sent in inserts of about this size
 	inserts    int           // concurrent inserts (flushers), each with its insert buffers
 	maxWait    time.Duration // longest wait of one request for its leases, both pools together

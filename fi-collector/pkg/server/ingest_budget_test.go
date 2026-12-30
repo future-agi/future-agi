@@ -62,16 +62,16 @@ func budgetServer(mib int) *Server {
 }
 
 // flushingServer has an ingest budget of mib MiB and a running flusher that
-// stores rows in a stub ClickHouse, as Run would, without listeners. It
+// stores rows in a stub TrajectDB, as Run would, without listeners. It
 // flushes only when kicked or after age.
-func flushingServer(t *testing.T, mib int, age time.Duration) (*Server, *chBodies) {
+func flushingServer(t *testing.T, mib int, age time.Duration) (*Server, *dbBodies) {
 	t.Helper()
 	return flushingServerConfig(t, Config{BatchMaxRows: 1 << 30, BatchMaxAge: age, IngestBudgetMiB: mib})
 }
 
-func flushingServerConfig(t *testing.T, cfg Config) (*Server, *chBodies) {
+func flushingServerConfig(t *testing.T, cfg Config) (*Server, *dbBodies) {
 	t.Helper()
-	ch, w := newCHBodies(t)
+	ch, w := newDBBodies(t)
 	s := New(cfg, w, nil, nil, nil)
 	s.wg.Add(1)
 	go s.flushLoop()
@@ -245,7 +245,7 @@ func TestOTLPHTTPLeasesFollowTheBodyAndTheRows(t *testing.T) {
 	raw := tracesOfSize(t, "lease-span", 3<<20)
 	for name, gzipped := range map[string]bool{"plain": false, "gzip": true} {
 		t.Run(name, func(t *testing.T) {
-			ch, w := newCHBodies(t)
+			ch, w := newDBBodies(t)
 			probe := &leaseProbe{}
 			s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour}, w, nil, nil, nil, WithPricer(probe))
 			probe.s = s
@@ -287,7 +287,7 @@ func TestOTLPHTTPLeasesFollowTheBodyAndTheRows(t *testing.T) {
 
 // A refused request gives every lease back, whatever refused it.
 func TestOTLPHTTPRefusalsReleaseTheirLeases(t *testing.T) {
-	ch, w := newCHBodies(t)
+	ch, w := newDBBodies(t)
 	s := New(Config{BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour}, w, nil, nil, nil)
 	_ = ch
 	ok := protoBody(t, makeTraces("ok", "41414141-4141-4141-8141-414141414141"))

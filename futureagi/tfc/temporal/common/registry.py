@@ -43,6 +43,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
+    "model_hub.tasks.optimize_vector_tables",
     # Few-shot vector tombstones of cascaded feedback deletes
     "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
@@ -88,7 +89,6 @@ TEMPORAL_ACTIVITY_MODULES = [
     # The change explanation sweeps' activities, next to Insights
     "tfc.temporal.why.activities",
     "tfc.temporal.topics.refit",
-    "tracer.tasks.outbox_cdc",
     "tracer.tasks.attachment_binding",
     "tracer.sql_workbench.tasks",
     "tracer.utils.span",

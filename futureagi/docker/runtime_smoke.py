@@ -50,6 +50,9 @@ MODULES = (
     "zstandard",
     "lz4.frame",
     "psycopg",
+    # The TrajectDB client: transport and project tokens.
+    "urllib3",
+    "jwt",
     "clickhouse_connect",
     "clickhouse_driver",
     "sqlglot",

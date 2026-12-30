@@ -50,15 +50,16 @@ _EMBEDDING = [0.1] * 8
 
 @contextmanager
 def _ch_stub():
-    """ClickHouseVectorDB double whose reads return no rows.
+    """TrajectDB client double whose reads return no rows.
 
     The centroid SELECT is unpacked when it returns anything, so a bare
     MagicMock fails on the unpack rather than on the behaviour under test.
     """
-    db = MagicMock()
-    db.client.execute.return_value = []
-    db.execute_read.return_value = []
-    with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db):
+    client = MagicMock()
+    client.query.return_value.rows = []
+    with patch(
+        "tracer.queries.scan_clustering.get_trajectdb_client", return_value=client
+    ):
         yield
 
 

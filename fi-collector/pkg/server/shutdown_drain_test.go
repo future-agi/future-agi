@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,17 +14,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
-// shutdownCH is a ClickHouse stub that answers every insert at once or, when
+// shutdownDB is a TrajectDB stub that answers every insert at once or, when
 // hung, never answers: each insert waits until its client gives up.
 // requests counts the inserts it has read.
-func shutdownCH(t *testing.T, hang bool, requests *atomic.Int32) string {
+func shutdownDB(t *testing.T, hang bool, requests *atomic.Int32) string {
 	t.Helper()
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
 		requests.Add(1)
 		if hang {
@@ -77,11 +77,11 @@ func deadLetterIDs(t *testing.T, path string) []string {
 	return ids
 }
 
-// The drains at shutdown stop waiting on a hung ClickHouse at
+// The drains at shutdown stop waiting on a hung TrajectDB at
 // ShutdownDrainTimeout: the span rows they hold, pending or in flight, go to
 // the span dead-letter file (or count as lost when it cannot be written), the
 // curated rows to the curated one, and one WARN gives the counts. Against a
-// healthy ClickHouse the final drain inserts as usual.
+// healthy TrajectDB the final drain inserts as usual.
 func TestShutdownDrainDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
@@ -91,16 +91,16 @@ func TestShutdownDrainDeadline(t *testing.T) {
 		curatedDead          uint64
 		deadIDs              []string // sorted ids of the span dead-letter rows
 	}{
-		{name: "healthy ClickHouse", inserted: 2},
-		{name: "hung ClickHouse", hang: true, dead: 2, curatedDead: 2,
+		{name: "healthy TrajectDB", inserted: 2},
+		{name: "hung TrajectDB", hang: true, dead: 2, curatedDead: 2,
 			deadIDs: []string{"secret-span-1", "secret-span-2"}},
-		{name: "hung ClickHouse, drain in flight", hang: true, inFlight: true, dead: 4, curatedDead: 2,
+		{name: "hung TrajectDB, drain in flight", hang: true, inFlight: true, dead: 4, curatedDead: 2,
 			deadIDs: []string{"secret-span-1", "secret-span-1", "secret-span-2", "secret-span-2"}},
-		{name: "hung ClickHouse, dead-letter write fails", hang: true, deadLetterDir: true, lost: 2, curatedDead: 2},
+		{name: "hung TrajectDB, dead-letter write fails", hang: true, deadLetterDir: true, lost: 2, curatedDead: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
-			url := shutdownCH(t, tc.hang, &requests)
+			url := shutdownDB(t, tc.hang, &requests)
 			dlPath := filepath.Join(t.TempDir(), "dl.jsonl")
 			if tc.deadLetterDir {
 				dlPath = t.TempDir()
@@ -108,7 +108,7 @@ func TestShutdownDrainDeadline(t *testing.T) {
 			curatedPath := filepath.Join(filepath.Dir(dlPath), "curated_"+filepath.Base(dlPath))
 			// A request timeout far over the deadline: only the deadline can end
 			// a hung insert in time.
-			writer, err := chwriter.New(chwriter.Config{URL: url, MaxRetries: 1, InitialBackoff: time.Millisecond,
+			writer, err := tdbwriter.New(tdbwriter.Config{URL: url, MaxRetries: 1, InitialBackoff: time.Millisecond,
 				MaxBackoff: time.Millisecond, RequestTimeout: 30 * time.Second, DeadLetterFile: dlPath})
 			if err != nil {
 				t.Fatal(err)
@@ -134,7 +134,7 @@ func TestShutdownDrainDeadline(t *testing.T) {
 			start := time.Now()
 			s.shutdown()
 			if elapsed := time.Since(start); tc.hang && elapsed > timeout+2*time.Second {
-				t.Fatalf("shutdown took %v against a hung ClickHouse, deadline %v", elapsed, timeout)
+				t.Fatalf("shutdown took %v against a hung TrajectDB, deadline %v", elapsed, timeout)
 			}
 
 			st := writer.Snapshot()
@@ -155,7 +155,7 @@ func TestShutdownDrainDeadline(t *testing.T) {
 
 			if !tc.hang {
 				if strings.Contains(logs.String(), "shutdown_drain_deadline") {
-					t.Errorf("deadline logged against a healthy ClickHouse:\n%s", logs.String())
+					t.Errorf("deadline logged against a healthy TrajectDB:\n%s", logs.String())
 				}
 				return
 			}

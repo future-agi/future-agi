@@ -6,9 +6,17 @@ row resolver then replays those candidates against their complete latest
 state.  This prevents a root and its matching child/eval/annotation from
 having to arrive in the same polling slice.
 
-All statements in this module are SELECT-only and execute through the CH25
-read service, whose client forces ``readonly=2``.  Every result is buffered
-under a shared deadline/cap before it is returned.
+All statements in this module are SELECT-only and run on TrajectDB, whose read
+client refuses writes.  Every result is buffered under a shared deadline/cap
+before it is returned.
+
+What TrajectDB does not show, and discovery therefore cannot find:
+
+* A deleted row. A ``ReplacingMergeTree`` hides it on every read, with or
+  without ``FINAL``. Scores and evals that the application soft-deletes are
+  ordinary updates and are found.
+* An older version of a span. A span that moved to another session yields its
+  new session only.
 """
 
 from __future__ import annotations
@@ -17,20 +25,25 @@ import time
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence, Sized
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, TypeVar
 
 from tracer.models.eval_task import RowType
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_query_error,
-    is_clickhouse_query_size_error,
-    is_read_budget_error,
-)
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
     resolved_id_expr,
     survivor_map_subquery,
 )
+from tracer.services.trajectdb.consistency import (
+    MirrorNotReadyError,
+    mirror_target,
+    mirrored_through,
+)
+from tracer.services.trajectdb.errors import (
+    TrajectDbQueryError,
+    is_read_unavailable_error,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
 _MAX_PUBLIC_CANDIDATES = 10_000
 _MAX_QUERY_ATTEMPTS = 128
@@ -38,25 +51,30 @@ _WORKFLOW_MAX_QUERY_ATTEMPTS = 32_768
 _WORKFLOW_MAX_RESULT_BYTES = 128 * 1024 * 1024
 _WORKFLOW_PAGE_SIZE = 1_000
 _SAMPLE_CHUNK = 1_000
-# Three identity IN lists must fit ClickHouse's default 256 KiB parser cap.
+# Bounds one statement: three identity IN lists of this many ids.
 _SPAN_IDENTITY_BATCH_SIZE = 1_000
 _CANDIDATE_ID_BATCH_SIZE = 1_000
 _RELATION_PAGE_SIZE = 200
-# A CDC landing time before 2000-01-01 UTC (epoch microseconds) was never
-# filled in: the row carries the 1970 column zero instead of when it landed.
+# A landing time before 2000-01-01 UTC (epoch microseconds) was never filled in.
 _CDC_UNSET_SYNCED_AT_BEFORE_US = 946_684_800_000_000
+# Rows the mirror copied from a table snapshot instead of from the WAL. It
+# versions a change with the WAL position after its commit, and PostgreSQL
+# aligns those to 8 bytes; a copied row gets such a position minus one.
+_MIRROR_COPIED_ROW = "modulo(_peerdb_version, 8) = 7"
+# When a span row arrived, in epoch nanoseconds. Both writers stamp
+# ``ingested_at_ns``; rows imported from the previous store only have the
+# ``_version`` they arrived with there.
+_SPAN_ARRIVAL = "greatest(_version, ingested_at_ns)"
 _MAX_STATEMENT_TIMEOUT_MS = 30_000
-_READ_SETTINGS = {
-    "max_execution_time": 30,
-    "max_threads": 2,
-    # Parallel primary-key analysis over many parts with large IN sets holds
-    # untracked per-thread memory; one index-analysis thread bounds it.
-    "max_threads_for_indexes": 1,
-    "max_memory_usage": 36 * 1024 * 1024 * 1024,
-    "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
-    "read_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
+_STATEMENT_SIZE_CODE = 456
+
+EVAL_TABLE = mirror_target("tracer_eval_logger")
+SCORE_TABLE = mirror_target("model_hub_score")
+
+# Filter columns answered from the end-user dimension instead of from spans.
+_END_USER_COLUMNS = frozenset(
+    {"end_user_id", "user", "user_id", "user_id_type", "user_id_hash"}
+)
 
 _BatchInput = TypeVar("_BatchInput")
 _BatchResult = TypeVar("_BatchResult", bound=Hashable)
@@ -175,8 +193,13 @@ def discover_continuous_candidates(
     }:
         raise ValueError(f"Unsupported row_type: {row_type!r}")
 
+    analytics = _trajectdb_reader(analytics)
     budget = workflow_budget or _ReadBudget(time.monotonic() + deadline_seconds)
-    attempted_ceiling = ceiling
+    attempted_ceiling = (
+        _mirrored_ceiling(ceiling, minimum_ceiling)
+        if any(_trigger_domains(filters))
+        else ceiling
+    )
     while True:
         try:
             candidates = _discover_continuous_candidate_window(
@@ -205,6 +228,24 @@ def discover_continuous_candidates(
             candidates.public_ids,
             attempted_ceiling,
         )
+
+
+def _mirrored_ceiling(ceiling: datetime, minimum_ceiling: datetime | None) -> datetime:
+    """Lower ``ceiling`` to what the PostgreSQL mirror has applied.
+
+    Evals and scores are dated by their commit, not by their arrival. Behind a
+    late mirror a full window would move the task's watermark past rows that
+    have yet to land, and no later pass would read them. As with an overflow,
+    only a caller that gives a ``minimum_ceiling`` accepts a shorter window.
+    """
+
+    try:
+        covered = mirrored_through(ceiling)
+    except MirrorNotReadyError as exc:
+        raise ContinuousCandidateReadError(str(exc)) from exc
+    if covered < ceiling and (minimum_ceiling is None or covered < minimum_ceiling):
+        raise ContinuousCandidateReadError("postgres mirror is behind the window")
+    return covered
 
 
 def _smaller_candidate_ceiling(
@@ -408,15 +449,66 @@ def sample_public_ids(
     deadline_seconds: float,
     workflow_budget: ContinuousWorkflowReadBudget | None = None,
 ) -> tuple[str, ...]:
-    """Apply the exact ClickHouse cityHash sampling contract to buffered IDs."""
+    """Apply the store's cityHash sampling contract to buffered IDs.
+
+    TrajectDB's ``cityHash64`` is not ClickHouse's, so the ids a rate below 100
+    selects are not those an earlier release selected.
+    """
 
     budget = workflow_budget or _ReadBudget(time.monotonic() + deadline_seconds)
     return _sample_ids(
-        analytics,
+        _trajectdb_reader(analytics),
         tuple(ids),
         salt=salt,
         sampling_rate=sampling_rate,
         budget=budget,
+    )
+
+
+class _TrajectDbReads:
+    """The selectors' reader protocol, answered by TrajectDB.
+
+    TrajectDB takes no settings per statement: ``timeout_ms`` and the server's
+    own limits bound a read, so ``settings`` is ignored.
+    """
+
+    def __init__(self, service: TrajectDbQueryService) -> None:
+        self._service = service
+
+    def execute_ch_query(
+        self, query: str, params: dict[str, Any], *, timeout_ms: int, settings: Any
+    ) -> SimpleNamespace:
+        result = self._service.execute(query, params, timeout_ms=timeout_ms)
+        return SimpleNamespace(data=result.as_dicts())
+
+
+def _trajectdb_reader(analytics: Any) -> Any:
+    """``analytics`` as a TrajectDB reader.
+
+    ``row_resolver`` and ``automation_destinations`` still pass the ClickHouse
+    service. The tables read here do not exist there, so it is replaced; that
+    branch goes when they pass a ``TrajectDbQueryService``.
+    """
+
+    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+
+    if isinstance(analytics, TrajectDbQueryService):
+        return _TrajectDbReads(analytics)
+    if isinstance(analytics, AnalyticsQueryService):
+        return _TrajectDbReads(TrajectDbQueryService())
+    return analytics
+
+
+def _is_statement_size_error(exc: Exception) -> bool:
+    """Whether TrajectDB refused a statement over its 16 MiB limit.
+
+    It sends no error class with it, and the code alone also stands for a bad
+    query parameter.
+    """
+    return (
+        isinstance(exc, TrajectDbQueryError)
+        and exc.code == _STATEMENT_SIZE_CODE
+        and "byte limit" in exc.detail
     )
 
 
@@ -425,19 +517,13 @@ def _execute(
 ) -> list[dict[str, Any]]:
     try:
         result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=budget.timeout_ms(),
-            settings=_READ_SETTINGS,
+            query, params, timeout_ms=budget.timeout_ms(), settings={}
         )
     except ContinuousCandidateReadError:
         raise
     except Exception as exc:
-        if (
-            not isinstance(exc, TimeoutError)
-            and not is_read_budget_error(exc)
-            and not is_clickhouse_query_error(exc)
-        ):
+        # A refused statement is a bug and must surface, never look like load.
+        if not isinstance(exc, TimeoutError) and not is_read_unavailable_error(exc):
             raise
         raise ContinuousCandidateReadError(type(exc).__name__) from exc
     rows = list(result.data)
@@ -465,8 +551,8 @@ def _candidate_pages(
         page_params = {**params, "candidate_limit": _WORKFLOW_PAGE_SIZE}
         keyset = ""
         if after is not None:
-            # A driver-bound one-element tuple renders as ('value'), which
-            # ClickHouse treats as a scalar. Compare scalar keys directly.
+            # A bound one-element tuple renders as ('value'), which is a scalar.
+            # Compare scalar keys directly.
             key_expression = keys[0] if len(keys) == 1 else f"tuple({order_by})"
             page_params["candidate_after"] = after[0] if len(keys) == 1 else after
             keyset = f"WHERE {key_expression} > %(candidate_after)s"
@@ -517,7 +603,7 @@ def _read_candidate_rows(
         }[budget.workflow_row_type]
         projection = ", ".join(key if key == field else f"'' AS {key}" for key in keys)
         # Project outside the physical identity predicates. Reusing an empty
-        # alias inside their SELECT would shadow source columns in ClickHouse.
+        # alias inside their SELECT would shadow the source columns.
         query = f"SELECT DISTINCT {projection} FROM ({query}) AS candidate_relations"
     return [
         row
@@ -540,17 +626,17 @@ def _read_workflow_changed_spans(
         "arrival_floor_ns": _epoch_nanoseconds(floor),
         "arrival_ceiling_ns": _epoch_nanoseconds(ceiling),
     }
-    source = """
+    source = f"""
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
-          AND _version >= %(arrival_floor_ns)s
-          AND _version < %(arrival_ceiling_ns)s
+          AND {_SPAN_ARRIVAL} >= %(arrival_floor_ns)s
+          AND {_SPAN_ARRIVAL} < %(arrival_ceiling_ns)s
     """
     if budget.workflow_row_type != RowType.SESSIONS:
         rows = _read_candidate_rows(
             analytics,
             f"""
-            SELECT trace_id, id,
+            SELECT trace_id, span_id AS id,
                 toString(ifNull(trace_session_id, toUUID(%(nil_uuid)s))) AS session_id
             {source}
             """,
@@ -563,14 +649,13 @@ def _read_workflow_changed_spans(
             for row in rows
         ]
 
-    # A span can move between sessions. Read changed physical identities in
-    # pages, then expand ALL versions of each identity to retain both aliases.
     affected = {}
     for page in _candidate_pages(
         analytics,
-        "SELECT trace_id, id, toUnixTimestamp64Micro(start_time) AS start_us "
+        "SELECT trace_id, span_id AS id, "
+        "toUnixTimestamp64Micro(start_time) AS start_us "
         + source
-        + " GROUP BY trace_id, id, start_us",
+        + " GROUP BY trace_id, span_id, start_us",
         params,
         budget,
         keys=("trace_id", "id", "start_us"),
@@ -601,13 +686,13 @@ def _read_changed_span_identities(
 ) -> tuple[tuple[str, str, int], ...]:
     rows = _execute(
         analytics,
-        """
-        SELECT trace_id, id, toUnixTimestamp64Micro(start_time) AS start_us
+        f"""
+        SELECT trace_id, span_id AS id, toUnixTimestamp64Micro(start_time) AS start_us
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
-          AND _version >= %(arrival_floor_ns)s
-          AND _version < %(arrival_ceiling_ns)s
-        GROUP BY trace_id, id, start_us
+          AND {_SPAN_ARRIVAL} >= %(arrival_floor_ns)s
+          AND {_SPAN_ARRIVAL} < %(arrival_ceiling_ns)s
+        GROUP BY trace_id, span_id, start_us
         LIMIT %(candidate_limit)s
         """,
         {
@@ -664,7 +749,7 @@ def _read_candidate_batches(
         except Exception as exc:
             # Nonstandard/escaped IDs can exceed the cap even in a small batch.
             # Retry only the canonical size error, sharing the original budget.
-            if len(batch) <= 1 or not is_clickhouse_query_size_error(exc):
+            if len(batch) <= 1 or not _is_statement_size_error(exc):
                 raise
             midpoint = len(batch) // 2
             pending.extend((batch[midpoint:], batch[:midpoint]))
@@ -686,13 +771,13 @@ def _expand_changed_span_identity_batch(
         """
         SELECT DISTINCT
             trace_id,
-            id,
+            span_id AS id,
             toString(ifNull(trace_session_id, toUUID(%(nil_uuid)s))) AS session_id
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
           AND trace_id IN %(changed_trace_ids)s
-          AND id IN %(changed_span_ids)s
-        WHERE (trace_id, id, toUnixTimestamp64Micro(start_time))
+          AND span_id IN %(changed_span_ids)s
+        WHERE (trace_id, span_id, toUnixTimestamp64Micro(start_time))
               IN %(changed_span_identities)s
         """,
         {
@@ -722,34 +807,22 @@ def _read_changed_eval_refs(
 ) -> list[tuple[str, str, str]]:
     from tracer.selectors.eval_tasks.row_resolver import project_eval_config_ids
 
-    # Eval results are co-located with CH25 spans, but production may retain
-    # the legacy physical table name while writing there directly. Follow the
-    # authoritative storage selector rather than assuming the empty v2 table.
-    table, _ = eval_logger_source()
-    if table.endswith("_v2"):
-        arrival_column = "_version"
-        arrival_predicate = (
-            "_version >= %(arrival_floor_ns)s AND _version < %(arrival_ceiling_ns)s"
-        )
-        bounds: dict[str, Any] = {
-            "arrival_floor_ns": _epoch_nanoseconds(floor),
-            "arrival_ceiling_ns": _epoch_nanoseconds(ceiling),
-        }
-    else:
-        arrival_column = "_peerdb_synced_at"
-        # A row without a landing time is windowed on its own change time.
-        arrival_predicate = _cdc_arrival_window_sql(arrival_column, "updated_at")
-        bounds = _arrival_window_bounds(floor, ceiling)
-
+    # Evals are written to PostgreSQL and mirrored. The built-in ``scores`` and
+    # ``tracer_eval_logger_v2`` have no writer.
     return _read_candidate_batches(
         project_eval_config_ids(project_id, include_retired=True),
         lambda configs: _read_relation_refs_paged(
             analytics,
             project_id=project_id,
-            table=table,
-            arrival_column=arrival_column,
-            arrival_predicate=arrival_predicate,
-            bounds={**bounds, "relation_config_ids": configs},
+            table=EVAL_TABLE,
+            arrival_column="_peerdb_synced_at",
+            arrival_predicate=_cdc_arrival_window_sql(
+                "_peerdb_synced_at", "updated_at"
+            ),
+            bounds={
+                **_arrival_window_bounds(floor, ceiling),
+                "relation_config_ids": configs,
+            },
             project_predicate="AND custom_eval_config_id IN %(relation_config_ids)s",
             budget=budget,
         ),
@@ -769,11 +842,10 @@ def _read_changed_annotation_refs(
     # Production score rows carry the denormalized tracer project UUID. Scope
     # before LIMIT so unrelated tenants cannot crowd out this task, then map
     # the bounded refs through spans to preserve exact trace/span/session shape.
-    # A row without a landing time is windowed on its own change time.
     return _read_relation_refs_paged(
         analytics,
         project_id=project_id,
-        table="model_hub_score",
+        table=SCORE_TABLE,
         arrival_column="_peerdb_synced_at",
         arrival_predicate=_cdc_arrival_window_sql("_peerdb_synced_at", "updated_at"),
         bounds=_arrival_window_bounds(floor, ceiling),
@@ -804,9 +876,9 @@ def _read_relation_refs_paged(
     after = None
     keys = ("arrival_order", "relation_id", "trace_id", "span_id", "session_id")
     order_by = ", ".join(keys)
-    # An integer key: a bound datetime would lose its microseconds, and a page
-    # of rows sharing one second would then never advance.
-    order_sql = _arrival_order_sql(arrival_column)
+    # Every change of one transaction shares its time, so the other keys must
+    # advance the page. A NULL key would end the paging early.
+    order_sql = f"ifNull({_arrival_order_sql(arrival_column)}, 0)"
     while True:
         keyset = ""
         params: dict[str, Any] = {
@@ -916,7 +988,7 @@ def _expand_relation_ref_batch(
         predicates.append("trace_id IN %(relation_trace_ids)s")
     if span_ids:
         params["relation_span_ids"] = span_ids
-        predicates.append("id IN %(relation_span_ids)s")
+        predicates.append("span_id IN %(relation_span_ids)s")
     if session_ids:
         params["relation_session_ids"] = session_ids
         predicates.append("trace_session_id IN %(relation_session_ids)s")
@@ -927,7 +999,7 @@ def _expand_relation_ref_batch(
         f"""
         SELECT DISTINCT
             trace_id,
-            id,
+            span_id AS id,
             toString(ifNull(trace_session_id, toUUID(%(nil_uuid)s))) AS session_id
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
@@ -951,19 +1023,21 @@ def _read_changed_end_user_ids(
     ceiling: datetime,
     budget: _ReadBudget,
 ) -> tuple[str, ...]:
-    # A live row without hash and metadata is versioned at the epoch, so its
-    # arrival is ``first_seen`` (the write time); other rows keep ``version``.
+    # ``version`` is epoch nanoseconds. A live row without hash and metadata has
+    # version 0, so its arrival is ``first_seen`` (the write time).
+    arrival = "greatest(version, toUnixTimestamp64Nano(first_seen))"
     rows = _read_candidate_rows(
         analytics,
         f"""
         SELECT DISTINCT toString(end_user_id) AS end_user_id
-        FROM end_users
+        FROM curated_end_users
         PREWHERE project_id = toUUID(%(project_id)s)
-        WHERE {_arrival_window_sql("greatest(version, first_seen)")}
+        WHERE {arrival} >= %(arrival_floor_ns)s AND {arrival} < %(arrival_ceiling_ns)s
         """,
         {
             "project_id": project_id,
-            **_arrival_window_bounds(floor, ceiling),
+            "arrival_floor_ns": _epoch_nanoseconds(floor),
+            "arrival_ceiling_ns": _epoch_nanoseconds(ceiling),
             "candidate_limit": _MAX_PUBLIC_CANDIDATES + 1,
         },
         budget,
@@ -989,12 +1063,12 @@ def _read_changed_remap_ids(
     after_version: Any | None = None
     after_old = ""
     after_new = ""
-    # version is DateTime64(6), and one remap build writes thousands of rows
-    # with the same value: page it by integer microseconds, not a datetime.
-    order_sql = _arrival_order_sql("version")
+    # ``version`` is epoch nanoseconds, and one remap build writes thousands of
+    # rows with the same value.
     while True:
         params: dict[str, Any] = {
-            **_arrival_window_bounds(floor, ceiling),
+            "arrival_floor_ns": _epoch_nanoseconds(floor),
+            "arrival_ceiling_ns": _epoch_nanoseconds(ceiling),
             "remap_page_size": _RELATION_PAGE_SIZE,
         }
         keyset = ""
@@ -1006,11 +1080,11 @@ def _read_changed_remap_ids(
                     "remap_after_new": after_new,
                 }
             )
-            keyset = f"""
+            keyset = """
               AND (
-                  {order_sql} > %(remap_after_version)s
+                  version > %(remap_after_version)s
                   OR (
-                      {order_sql} = %(remap_after_version)s
+                      version = %(remap_after_version)s
                       AND (
                           toString(old_id) > %(remap_after_old)s
                           OR (
@@ -1025,11 +1099,11 @@ def _read_changed_remap_ids(
             analytics,
             f"""
             SELECT
-                {order_sql} AS arrival_order,
+                version AS arrival_order,
                 toString(old_id) AS old_id,
                 toString(new_id) AS new_id
             FROM {table} FINAL
-            WHERE {_arrival_window_sql("version")}
+            WHERE version >= %(arrival_floor_ns)s AND version < %(arrival_ceiling_ns)s
               {keyset}
             ORDER BY arrival_order, old_id, new_id
             LIMIT %(remap_page_size)s
@@ -1081,7 +1155,7 @@ def _expand_end_user_id_batch(
         """
         SELECT DISTINCT
             trace_id,
-            id,
+            span_id AS id,
             toString(ifNull(trace_session_id, toUUID(%(nil_uuid)s))) AS session_id
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
@@ -1180,7 +1254,7 @@ def _read_root_id_batch(
     rows = _read_candidate_rows(
         analytics,
         """
-        SELECT DISTINCT id
+        SELECT DISTINCT span_id AS id
         FROM spans
         PREWHERE project_id = toUUID(%(project_id)s)
           AND trace_id IN %(candidate_trace_ids)s
@@ -1282,20 +1356,11 @@ def _has_session_filter(filters: list[dict[str, Any]]) -> bool:
 
 
 def _has_end_user_filter(filters: list[dict[str, Any]]) -> bool:
-    from tracer.services.clickhouse.query_builders.filters import (
-        ClickHouseFilterBuilder,
-    )
-
     for item in filters:
         column_id = str(item.get("column_id") or item.get("columnId") or "")
         config = item.get("filter_config") or item.get("filterConfig") or {}
         col_type = str(config.get("col_type") or config.get("colType") or "").upper()
-        if (
-            column_id == "end_user_id"
-            or column_id in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-        ):
-            return True
-        if col_type == "TRACE_END_USER":
+        if column_id in _END_USER_COLUMNS or col_type == "TRACE_END_USER":
             return True
     return False
 
@@ -1333,18 +1398,15 @@ def _epoch_microseconds(value: datetime) -> int:
 def _arrival_order_sql(arrival_column: str) -> str:
     """The arrival key as an integer that a bound parameter compares exactly.
 
-    clickhouse-driver binds a ``datetime`` parameter in whole seconds, so a
-    DateTime64 arrival column is compared, ordered and paged by its epoch
-    microseconds. ``_version`` already holds integer nanoseconds.
+    The mirror stores every time as text, with and without an offset. This
+    reads both forms; text that is no time gives NULL.
     """
 
-    if arrival_column == "_version":
-        return arrival_column
     return f"toUnixTimestamp64Micro({arrival_column})"
 
 
 def _arrival_window_sql(arrival_column: str) -> str:
-    """``[floor, ceiling)`` on a DateTime64 arrival column, in microseconds."""
+    """``[floor, ceiling)`` on an arrival column, in epoch microseconds."""
 
     order_sql = _arrival_order_sql(arrival_column)
     return (
@@ -1353,22 +1415,27 @@ def _arrival_window_sql(arrival_column: str) -> str:
 
 
 def _cdc_arrival_window_sql(arrival_column: str, fallback_column: str) -> str:
-    """``[floor, ceiling)`` on a CDC landing time, else on the row's own time.
+    """``[floor, ceiling)`` on a mirrored change's time, else on the row's own.
 
-    A CDC row is in the window when its landing time is. A row whose landing
-    time was never filled (the 1970 sentinel, anything before
-    ``_CDC_UNSET_SYNCED_AT_BEFORE_US``) is in the window when
-    ``fallback_column`` is. A row with a real landing time is judged on that
-    time only: landing outside the window keeps it out even when its change
-    time is inside. The whole predicate is parenthesized because callers AND
-    tenant and keyset predicates after it.
+    A row that followed the WAL is in the window when its commit is. It is
+    judged on that time only, so an update that leaves ``fallback_column`` as it
+    was still counts.
+
+    A row the mirror copied from a snapshot is judged on ``fallback_column``.
+    The copy stamps every row with the time it started: after a first copy or a
+    rebuild, the whole table would otherwise look as if it had just changed, and
+    every continuous task would evaluate its history again. The same holds for
+    a row whose time was never filled in.
+
+    The whole predicate is parenthesized because callers AND tenant and keyset
+    predicates after it.
     """
 
     fallback_sql = _arrival_order_sql(fallback_column)
     return (
-        f"(({_arrival_window_sql(arrival_column)}) "
-        f"OR ({_arrival_order_sql(arrival_column)} "
-        f"< {_CDC_UNSET_SYNCED_AT_BEFORE_US} "
+        f"(({_arrival_window_sql(arrival_column)} AND NOT ({_MIRROR_COPIED_ROW})) "
+        f"OR (({_MIRROR_COPIED_ROW} OR ifNull({_arrival_order_sql(arrival_column)}, 0) "
+        f"< {_CDC_UNSET_SYNCED_AT_BEFORE_US}) "
         f"AND {fallback_sql} >= %(arrival_floor_us)s "
         f"AND {fallback_sql} < %(arrival_ceiling_us)s))"
     )

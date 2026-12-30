@@ -1,11 +1,15 @@
-"""Pure F6 ranking and exact-key ClickHouse read tests; no model or CH calls."""
+"""Pure F6 ranking and exact-key TrajectDB read tests; no model or server calls.
+
+``tracer/services/trajectdb/tests/test_clustering_grouping_live.py`` runs the
+statements on a real TrajectDB.
+"""
 
 import hashlib
 import math
 import uuid
+from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import ServerException
 
 from tracer.models.trace_grouping import TraceGroupingFeature
 from tracer.services.grouping import context as grouping_context
@@ -14,7 +18,8 @@ from tracer.services.grouping.context import (
     rank_f6_occurrences,
 )
 from tracer.services.grouping.feature_store import (
-    MAX_QUERY_BYTES,
+    MAX_BUCKETS_PER_FEATURE,
+    PENDING_PER_STATEMENT,
     GroupingFeatureStore,
     nearest_sql,
 )
@@ -26,6 +31,7 @@ from tracer.services.grouping.lsh_narrowing import (
     lsh_narrowing_enabled,
     narrow_candidates_with_lsh,
 )
+from tracer.services.trajectdb.errors import TrajectDbQueryError
 
 
 def _vector(x=1.0, y=0.0):
@@ -62,9 +68,9 @@ class _ReadClient:
         self.rows = rows
         self.calls = []
 
-    def execute_read(self, sql, params, **kwargs):
+    def query(self, sql, params):
         self.calls.append((sql, params))
-        return self.rows, [], 0
+        return SimpleNamespace(rows=self.rows)
 
 
 def _receipt(occurrence_id, view="semantics"):
@@ -78,7 +84,7 @@ def _receipt(occurrence_id, view="semantics"):
 
 def _row(receipt):
     return (
-        uuid.UUID(receipt["occurrence_id"]),
+        receipt["occurrence_id"],
         receipt["view"],
         receipt["source_digest"],
         receipt["feature_digest"],
@@ -103,8 +109,7 @@ def test_exact_key_vector_batch_preserves_receipt_order_and_scope():
     assert len(client.calls) == 1
     sql, params = client.calls[0]
     assert (
-        "tuple(occurrence_id, view, source_digest, feature_digest) IN %(identities)s"
-        in sql
+        "(occurrence_id, view, source_digest, feature_digest) IN %(identities)s" in sql
     )
     assert params["org"] == org_id and params["project"] == project_id
     assert params["limit"] == 3
@@ -128,26 +133,73 @@ def test_exact_key_vector_batch_rejects_missing_ambiguous_or_corrupt_rows(mode):
         )
 
 
+@pytest.mark.parametrize("lost", [None, "vector", "bucket"])
+def test_features_are_ready_only_when_both_tables_return_them(lost):
+    occurrence_id = str(uuid.uuid4())
+    row = {
+        **_receipt(occurrence_id),
+        "text_digest": "c" * 64,
+        "model": "all-MiniLM-L6-v2",
+        "serving_release": "test-release",
+        "vector": _vector(),
+        "index_buckets": [{"table": table, "signature": 0} for table in range(8)],
+    }
+    stored = {"f6_grouping_features": 1, "f6_grouping_buckets": MAX_BUCKETS_PER_FEATURE}
+    if lost == "vector":
+        stored["f6_grouping_features"] = 0
+    if lost == "bucket":
+        stored["f6_grouping_buckets"] -= 1
+    inserted = {}
+
+    class _WriteClient:
+        def insert_rows(self, table, rows):
+            inserted[table] = rows
+
+        def query(self, sql, params):
+            (table,) = (name for name in stored if name in sql)
+            (identity,) = params["identities"]
+            rows = [(*identity, stored[table])] if stored[table] else []
+            return SimpleNamespace(rows=rows)
+
+    scope = {"organization_id": uuid.uuid4(), "project_id": uuid.uuid4()}
+    store = GroupingFeatureStore(_WriteClient())
+    if lost:
+        with pytest.raises(RuntimeError, match="not yet readable"):
+            store.write_and_verify(**scope, rows=[row])
+    else:
+        store.write_and_verify(**scope, rows=[row])
+    assert len(inserted["f6_grouping_features"]) == 1
+    assert len(inserted["f6_grouping_buckets"]) == MAX_BUCKETS_PER_FEATURE
+
+
 def _digest(name):
     return hashlib.sha256(name.encode()).hexdigest()
 
 
 class _NearestClient:
-    """Answers nearest_sql like ClickHouse: per pending id, nearest distinct
-    candidates first, ties by id, at most ``limit``."""
+    """Answers the store's two reads like TrajectDB: the pending vectors, then
+    nearest_sql with, per pending id, the nearest distinct candidates first,
+    ties by id, at most ``limit``."""
 
     def __init__(self, features, error=None):
         self.features = features
         self.error = error
         self.calls = []
 
-    def execute_read(self, sql, params, settings=None):
-        self.calls.append((sql, params, settings))
+    def query(self, sql, params):
+        if "pending" in params:
+            stored = [
+                (digest, *self.features[digest])
+                for digest in params["pending"]
+                if digest in self.features
+            ]
+            return SimpleNamespace(rows=[(d, o, v) for d, o, _, v in stored])
+        self.calls.append((sql, params))
         if self.error:
             raise self.error
         rows = []
-        for pending in params["pending"]:
-            pending_id, _, query = self.features[pending]
+        for index, pending_id in enumerate(params["pending_ids"], start=1):
+            query = params[f"vector_{index}"]
             nearest = {}
             for digest in params["candidates"]:
                 occurrence_id, _, vector = self.features[digest]
@@ -158,7 +210,7 @@ class _NearestClient:
                     )
             ranked = sorted((d, o) for o, d in nearest.items())[: params["limit"]]
             rows.extend((pending_id, o, d) for d, o in ranked)
-        return rows, [], 0
+        return SimpleNamespace(rows=rows)
 
 
 def _cosine(a, b):
@@ -205,14 +257,70 @@ def test_nearest_candidates_are_one_statement_per_view_in_index_order():
         ("seed", "semantics"): ["near", "mid", "edge"],
         ("seed", "task"): ["near", "mid", "edge"],
     }
-    assert [params["view"] for _, params, _ in client.calls] == ["semantics", "task"]
-    for sql, params, settings in client.calls:
+    assert [params["view"] for _, params in client.calls] == ["semantics", "task"]
+    for sql, params in client.calls:
         assert sql == nearest_sql(1)
-        assert settings == {"max_query_size": MAX_QUERY_BYTES}
         assert params["limit"] == 3
         assert sorted(params["candidates"]) == sorted(
             row["feature_digest"] for row in candidates if row["view"] == params["view"]
         )
+
+
+def test_nearest_candidates_split_many_pending_vectors():
+    count = PENDING_PER_STATEMENT + 1
+    features = {
+        _digest(f"o{i:02}"): (
+            f"o{i:02}",
+            "semantics",
+            _vector(math.cos(i / count), math.sin(i / count)),
+        )
+        for i in range(count)
+    }
+    receipts = _receipts(features, {name for name, _, _ in features.values()})
+    client = _NearestClient(features)
+    result = GroupingFeatureStore(client).candidate_occurrences(
+        organization_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        pending=receipts,
+        candidates=receipts,
+        limit=1,
+    )
+    assert [len(params["pending_ids"]) for _, params in client.calls] == [
+        PENDING_PER_STATEMENT,
+        1,
+    ]
+    assert [sql for sql, _ in client.calls] == [
+        nearest_sql(PENDING_PER_STATEMENT),
+        nearest_sql(1),
+    ]
+    assert len(result) == count
+    assert result[("o00", "semantics")] == ["o01"]
+
+
+def test_nearest_candidates_refuse_a_pending_feature_that_is_not_stored():
+    features = _features()
+    client = _NearestClient(features)
+    with pytest.raises(RuntimeError, match="pending grouping vector is missing"):
+        GroupingFeatureStore(client).candidate_occurrences(
+            organization_id=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            pending=[{"view": "semantics", "feature_digest": _digest("lost")}],
+            candidates=_receipts(features, {"near"}),
+            limit=3,
+        )
+    assert client.calls == []
+
+
+def test_nearest_sql_has_no_form_that_trajectdb_reads_differently():
+    sql = nearest_sql(3)
+    assert "WITH (" not in sql  # a scalar CTE is a parse error
+    assert "inf," not in sql  # NULL in TrajectDB
+    # Two arrays in one ARRAY JOIN are a cross product.
+    clauses = [line for line in sql.splitlines() if line.startswith("ARRAY JOIN")]
+    assert clauses == [
+        "ARRAY JOIN arrayZip({pending_ids:Array(String)}, ranked) AS pair",
+        "ARRAY JOIN pair.2 AS nearest",
+    ]
 
 
 def test_nearest_candidates_skip_reads_without_candidates():
@@ -249,8 +357,15 @@ def test_nearest_candidates_reject_unknown_view_or_digest(receipt):
         )
 
 
-def test_nearest_candidates_reject_nonfinite_distance():
-    client = _ReadClient([("seed", "near", float("nan"))])
+@pytest.mark.parametrize("distance", [None, float("nan"), -1, 1e308])
+def test_nearest_candidates_reject_a_missing_distance(distance):
+    class _Client(_NearestClient):
+        def query(self, sql, params):
+            if "pending" in params:
+                return super().query(sql, params)
+            return SimpleNamespace(rows=[("seed", "near", distance)])
+
+    client = _Client({"a" * 64: ("seed", "semantics", _vector())})
     with pytest.raises(RuntimeError, match="distance is invalid"):
         GroupingFeatureStore(client).candidate_occurrences(
             organization_id=uuid.uuid4(),
@@ -263,9 +378,10 @@ def test_nearest_candidates_reject_nonfinite_distance():
 
 def test_nearest_candidates_name_an_oversized_statement():
     client = _NearestClient(
-        {}, error=ServerException("Max query size exceeded at position 9", code=62)
+        {"a" * 64: ("seed", "semantics", _vector())},
+        error=TrajectDbQueryError("SQL query exceeds the limit", status=400, code=456),
     )
-    with pytest.raises(RuntimeError, match="max_query_size"):
+    with pytest.raises(RuntimeError, match="statement size limit"):
         GroupingFeatureStore(client).candidate_occurrences(
             organization_id=uuid.uuid4(),
             project_id=uuid.uuid4(),
@@ -323,7 +439,7 @@ def test_lsh_narrowing_is_off_by_default_and_preserves_exact_candidates(settings
     ]
 
     class _NoQueryClient:
-        def execute_read(self, *args, **kwargs):
+        def query(self, *args, **kwargs):
             raise AssertionError("LSH bucket query must not run while flag is off")
 
     client = _NoQueryClient()
@@ -371,10 +487,12 @@ def test_large_project_narrows_candidates_via_f6_grouping_buckets(settings):
         def __init__(self):
             self.calls = []
 
-        def execute_read(self, sql, params, settings=None):
-            self.calls.append((sql, params, settings))
+        def query(self, sql, params):
+            self.calls.append((sql, params))
             assert sql == lsh_bucket_sql()
-            return [(near_digest,), (ineligible_digest,), (mid_digest,)], [], 0
+            return SimpleNamespace(
+                rows=[(near_digest, 8), (ineligible_digest, 8), (mid_digest, 5)]
+            )
 
     client = _BucketClient()
     pending = [
@@ -425,10 +543,10 @@ def test_huge_project_falls_back_to_full_candidates_when_bucket_hits_below_limit
         def __init__(self):
             self.calls = []
 
-        def execute_read(self, sql, params, settings=None):
+        def query(self, sql, params):
             self.calls.append((sql, params))
             assert sql == lsh_bucket_sql()
-            return [(near_digest,)], [], 0
+            return SimpleNamespace(rows=[(near_digest, 8)])
 
     client = _HugeClient()
     narrowed = narrow_candidates_with_lsh(
@@ -489,10 +607,10 @@ def test_feature_receipt_dict_feeds_lsh_candidate_selection(settings):
         def __init__(self):
             self.calls = []
 
-        def execute_read(self, sql, params, settings=None):
-            self.calls.append((sql, params, settings))
+        def query(self, sql, params):
+            self.calls.append((sql, params))
             assert sql == lsh_bucket_sql()
-            return [(near_digest,), (mid_digest,)], [], 0
+            return SimpleNamespace(rows=[(near_digest, 8), (mid_digest, 5)])
 
     client = _BucketClient()
     selected = _select_candidates_for_retrieval(

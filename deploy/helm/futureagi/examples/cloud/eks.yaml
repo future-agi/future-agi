@@ -1,8 +1,8 @@
 # Amazon EKS: RDS for PostgreSQL, ElastiCache for Redis, S3 with access keys,
-# the AWS Load Balancer Controller (an ALB Ingress) and gp3 volumes. ClickHouse
+# the AWS Load Balancer Controller (an ALB Ingress) and gp3 volumes. TrajectDB
 # and Temporal run in the cluster from their own charts or operators,
 # installed separately:
-#   ClickHouse: the Altinity operator (or ClickHouse's own); the chart speaks
+#   TrajectDB: the Altinity operator (or TrajectDB's own); the chart speaks
 #     plain HTTP (8123) and native (9000) to it, so keep it in the cluster.
 #   Temporal: the temporalio/temporal chart, on RDS or its own database.
 # Replace every example host and create the Secrets first:
@@ -28,10 +28,10 @@ postgres:
   external:
     host: futureagi.cluster-example.us-east-1.rds.amazonaws.com
     sslMode: require
-clickhouse:
+trajectdb:
   mode: external
   external:
-    host: clickhouse-futureagi.clickhouse.svc.cluster.local
+    host: trajectdb-futureagi.trajectdb.svc.cluster.local
 redis:
   mode: external
   external:

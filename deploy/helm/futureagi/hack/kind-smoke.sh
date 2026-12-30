@@ -152,16 +152,13 @@ say "helm test"
 helm test "$release" --namespace "$ns" --logs --timeout 5m
 
 say "the bootstrap job prepared every datastore"
-tables=$(kubectl -n "$ns" exec "statefulset/$release-clickhouse" -- sh -c \
-  'clickhouse-client --password "$CLICKHOUSE_DEFAULT_PASSWORD" -q "EXISTS TABLE default.spans"')
-[ "$tables" = "1" ] || fail "ClickHouse has no spans table"
-triggers=$(kubectl -n "$ns" exec "statefulset/$release-postgres" -- sh -c \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '"'"'fi_cdc_%'"'"'"')
-[ "${triggers:-0}" -gt 0 ] || fail "no outbox CDC capture triggers in Postgres"
-kubectl -n "$ns" exec "statefulset/$release-temporal" -- \
-  temporal schedule list --address 127.0.0.1:7233 | grep outbox-cdc-drain >/dev/null ||
-  fail "the outbox CDC drain schedule is not registered"
-echo "ok   ClickHouse schema, $triggers CDC triggers, Temporal schedules"
+tables=$(kubectl -n "$ns" exec "statefulset/$release-trajectdb" -- sh -c \
+  'trajectdb query --url http://127.0.0.1:4318 --format tsv "SELECT 1 FROM default.spans LIMIT 1"')
+[ -n "$tables" ] || fail "TrajectDB has no spans table"
+mirror_status=$(kubectl -n "$ns" exec "deploy/$release-pg-mirror" -- \
+  wget -qO- http://127.0.0.1:8082/status)
+echo "$mirror_status" | grep -q '"status"' || fail "pg-mirror status endpoint is unavailable"
+echo "ok   TrajectDB schema and pg-mirror status"
 
 say "a second account with manage.py create_user (install notes, step 3)"
 kubectl -n "$ns" exec "deploy/$release-backend" -c backend -- python manage.py create_user \

@@ -12,7 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,8 +25,9 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"google.golang.org/grpc"
@@ -60,7 +60,7 @@ func TestAuthenticatedLoadWorker(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: os.Getenv("FI_AUTH_LOAD_REDIS")})
 	defer rdb.Close()
 	usage := auth.NewUsageEmitter(rdb, nil, log, 1000)
-	writer, err := chwriter.New(chwriter.Config{URL: os.Getenv("FI_AUTH_LOAD_CH"), RequestTimeout: 3 * time.Second, MaxRetries: 1, DeadLetterFile: filepath.Join(dir, "dead.jsonl")})
+	writer, err := tdbwriter.New(tdbwriter.Config{URL: os.Getenv("FI_AUTH_LOAD_TRAJECTDB"), RequestTimeout: 3 * time.Second, MaxRetries: 1, DeadLetterFile: filepath.Join(dir, "dead.jsonl")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestAuthenticatedLoadCalibration(t *testing.T) {
 				// External fixtures never retain insert bodies. Count stamped rows while
 				// reading JSONEachRow; emulate 50ms/insert + roughly 50MB/s storage latency.
 				var stored, badRows atomic.Int64
-				ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				db := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					scan := bufio.NewScanner(r.Body)
 					scan.Buffer(make([]byte, 64<<10), 1<<20)
 					var size int64
@@ -180,14 +180,14 @@ func TestAuthenticatedLoadCalibration(t *testing.T) {
 					time.Sleep(50*time.Millisecond + time.Duration(float64(size)/(50*1024*1024)*float64(time.Second)))
 					w.WriteHeader(200)
 				}))
-				defer ch.Close()
+				defer db.Close()
 				mr := miniredis.RunT(t)
 				exe, err := os.Executable()
 				if err != nil {
 					t.Fatal(err)
 				}
 				child := exec.Command(exe, "-test.run=^TestAuthenticatedLoadWorker$", "-test.timeout=50s")
-				child.Env = append(os.Environ(), "GOMEMLIMIT="+limit, "GOMAXPROCS=2", "FI_AUTH_LOAD_WORKER="+dir, "FI_AUTH_LOAD_CH="+ch.URL, "FI_AUTH_LOAD_REDIS="+mr.Addr())
+				child.Env = append(os.Environ(), "GOMEMLIMIT="+limit, "GOMAXPROCS=2", "FI_AUTH_LOAD_WORKER="+dir, "FI_AUTH_LOAD_TRAJECTDB="+db.URL, "FI_AUTH_LOAD_REDIS="+mr.Addr())
 				var output bytes.Buffer
 				child.Stdout = &output
 				child.Stderr = &output

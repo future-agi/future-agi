@@ -1,4 +1,4 @@
-"""Backfill ``QueueItem.project`` for pre-0116 rows, resolving from ClickHouse.
+"""Backfill ``QueueItem.project`` for pre-0116 rows, resolving from TrajectDB when configured.
 
 Migration 0116 added the denormalized ``project`` FK (schema only). New writes
 stamp it, but rows created before it are NULL and still take the unscoped
@@ -13,7 +13,7 @@ readers, so a backfill over fat voice spans cannot OOM the shared cluster
 (code 241). ``dataset_row`` is never CH-read on the render path (skipped);
 ``call_execution`` has no owning project (left NULL).
 
-Fail-open on ClickHouse: a CH outage during ``migrate`` yields no resolutions
+Fail-open on TrajectDB: a CH outage during ``migrate`` yields no resolutions
 for the affected batch (rows keep the correct-but-unpruned fallback read) and
 must never block the schema deploy. Fail-CLOSED on a wrong stamp: a project is
 written only when it maps to a ``Project`` in the item's own org — a wrong
@@ -25,6 +25,8 @@ each batch commits independently and a re-run resumes past what is already done.
 """
 
 import logging
+import os
+
 
 from django.db import migrations
 
@@ -36,56 +38,50 @@ _BATCH = 500
 _TRACER_KINDS = ("trace", "observation_span", "trace_session")
 
 
-def _resolve_projects_via_ch(span_items, trace_items, session_items):
-    """Return ``{item.id: project_id (str)}`` resolved from ClickHouse.
+def _resolve_projects_via_trajectdb(span_items, trace_items, session_items):
+    """Resolve IDs from TrajectDB only when an endpoint is configured.
 
-    ``*_items`` map a soft source id to the list of QueueItems carrying it.
-    Fail-open: a CH error resolves nothing for the affected kind (its rows stay
-    NULL and are picked up by a later run) rather than aborting the migration.
+    A missing endpoint is a deliberate no-op so PG migrations remain safe in
+    development and during first boot. Results are bounded to the current
+    batch and are later checked against the item's organization.
     """
+    url = os.getenv("TRAJECTDB_URL", "").strip()
+    if not url or not (span_items or trace_items or session_items):
+        return {}
+    from tracer.services.trajectdb.apply_schema import TrajectDBHTTP
+
+    ids = list(span_items) + list(trace_items) + list(session_items)
+    literals = ", ".join("'" + str(v).replace("'", "''") + "'" for v in ids)
+    body = TrajectDBHTTP(url, api_key=os.getenv("TRAJECTDB_API_KEY", "")).execute(
+        "SELECT project_id, trace_id, span_id, session_id FROM spans "
+        f"WHERE trace_id IN ({literals}) OR span_id IN ({literals}) OR session_id IN ({literals})"
+    )
     resolved = {}
-    if span_items or trace_items:
-        try:
-            from tracer.services.clickhouse.v2 import get_reader
+    for line in body.splitlines():
+        cols = line.split("\t")
+        if len(cols) < 4 or cols[0] in {"project_id", "Project"}:
+            continue
+        project_id, trace_id, span_id, session_id = cols[:4]
+        for key in (trace_id, span_id, session_id):
+            if key in span_items or key in trace_items or key in session_items:
+                resolved[key] = project_id
+    return resolved
 
-            with get_reader() as reader:
-                if span_items:
-                    for span_id, scope in reader.scope_by_ids(
-                        list(span_items)
-                    ).items():
-                        if scope.project_id:
-                            for item in span_items.get(str(span_id), []):
-                                resolved[item.id] = scope.project_id
-                if trace_items:
-                    for trace_id, (_root, project_id) in reader.root_ids_by_trace_ids(
-                        list(trace_items)
-                    ).items():
-                        if project_id:
-                            for item in trace_items.get(str(trace_id), []):
-                                resolved[item.id] = project_id
-        except Exception:
-            logger.warning(
-                "queueitem_project_backfill: ClickHouse span/trace resolve failed",
-                exc_info=True,
-            )
-    if session_items:
-        try:
-            from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-                resolve_session_fields,
-            )
 
-            for session_id, fields in resolve_session_fields(
-                list(session_items)
-            ).items():
-                project_id = fields.get("project_id")
-                if project_id:
-                    for item in session_items.get(str(session_id), []):
-                        resolved[item.id] = str(project_id)
-        except Exception:
-            logger.warning(
-                "queueitem_project_backfill: ClickHouse session resolve failed",
-                exc_info=True,
-            )
+def _resolve_projects_via_ch(span_items, trace_items, session_items):
+    """Compatibility name retained for callers, backed by TrajectDB."""
+    try:
+        matches = _resolve_projects_via_trajectdb(span_items, trace_items, session_items)
+    except Exception:
+        logger.warning("queueitem_project_backfill: TrajectDB resolve failed", exc_info=True)
+        return {}
+    resolved = {}
+    for source, items in ((span_items, span_items), (trace_items, trace_items), (session_items, session_items)):
+        for key, queue_items in items.items():
+            project_id = matches.get(key)
+            if project_id:
+                for item in queue_items:
+                    resolved[item.id] = project_id
     return resolved
 
 

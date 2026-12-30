@@ -7,13 +7,15 @@ import {
   ListItemText,
   Typography,
 } from "@mui/material";
+import { dialectLabel, isStandaloneAtql } from "./queryDialect";
 import { META_TEXT_SX } from "./queryUiConfig";
 
-// Vetted example queries from the catalog API. Each is ordinary SQL that the
-// server compiles and scopes like any typed query; using one replaces the
-// editor text (the page offers Undo).
+// Vetted example queries in the editor's current language. The server compiles
+// and scopes each one like any typed query; using one replaces the editor text
+// (the page offers Undo).
 export default function QueryExamples({
   examples,
+  dialect = "sql",
   datasets,
   onUse,
   search = "",
@@ -45,7 +47,8 @@ export default function QueryExamples({
           color: "text.secondary",
         }}
       >
-        Start with vetted SQL. Replaces the editor; Undo is available.
+        Start with vetted {dialectLabel(dialect)}. Replaces the editor; Undo is
+        available.
       </Typography>
       {!matches.length && (
         <Typography role="status" sx={{ p: 2, typography: "s2" }}>
@@ -104,7 +107,13 @@ export default function QueryExamples({
                           fontFamily: "monospace",
                         }}
                       >
-                        {example.datasets?.join(" · ")}
+                        {[
+                          ...(example.datasets || []),
+                          isStandaloneAtql(dialect, example.sql) &&
+                            "diagnostic command",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Box>
                     )}
                   </>
@@ -124,6 +133,7 @@ export default function QueryExamples({
 
 QueryExamples.propTypes = {
   search: PropTypes.string,
+  dialect: PropTypes.oneOf(["sql", "atql"]),
   examples: PropTypes.arrayOf(
     PropTypes.shape({
       id: PropTypes.string.isRequired,

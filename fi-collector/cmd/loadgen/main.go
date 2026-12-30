@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"time"
 
-	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	tdbexp "github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
 // Manifest is the dataset descriptor Tasks 2/3 read to target the seeded rows
@@ -33,7 +33,7 @@ type Manifest struct {
 
 func main() {
 	var (
-		chURL        = flag.String("ch-url", "http://localhost:8123", "ClickHouse HTTP endpoint")
+		chURL        = flag.String("ch-url", "http://localhost:8123", "TrajectDB HTTP endpoint")
 		projectID    = flag.String("project-id", "", "fi.project_id stamped on every span")
 		orgID        = flag.String("org-id", "", "fi.org_id stamped on every span")
 		traces       = flag.Int("traces", 1000, "number of traces to fabricate")
@@ -64,7 +64,7 @@ func main() {
 	// Wire mode (--otlp-endpoint) and in-process CH ingest are mutually
 	// exclusive: exactly one of sender / (w, curated) is set.
 	var (
-		w       *chwriter.Writer
+		w       *tdbwriter.Writer
 		curated *curatedwriter.Writer
 		sender  *otlpSender
 	)
@@ -75,7 +75,7 @@ func main() {
 		}
 		defer sender.Close()
 	} else {
-		w, err = chwriter.New(chwriter.Config{
+		w, err = tdbwriter.New(tdbwriter.Config{
 			URL:            *chURL,
 			Database:       "default",
 			Table:          "spans",
@@ -122,7 +122,7 @@ func main() {
 		// Convert in both modes so the manifest is byte-identical: wire mode
 		// derives ids/counts locally while the collector converts server-side.
 		// Cost is excluded from that byte-identical guarantee — direct mode converts with a nil pricer.
-		rows, ids, err := chexp.ConvertWithIdentities(ctx, batch, nil)
+		rows, ids, err := tdbexp.ConvertWithIdentities(ctx, batch, nil)
 		if err != nil {
 			fatalf("convert: %v", err)
 		}

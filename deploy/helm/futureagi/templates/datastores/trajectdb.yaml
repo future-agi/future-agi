@@ -1,0 +1,194 @@
+{{- if eq .Values.trajectdb.mode "bundled" }}
+{{- $v := .Values.trajectdb -}}
+{{- $ctx := dict "root" . "component" "trajectdb" -}}
+{{- $name := include "futureagi.component" $ctx -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 4318
+      targetPort: http
+    - name: health
+      port: 8081
+      targetPort: health
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "futureagi.datastorePodLabels" $ctx | nindent 8 }}
+      annotations:
+        checksum/secrets: {{ toJson (pick $v "apiKey" "existingSecret" "existingSecretApiKeyKey" "tls" "auth") | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      securityContext:
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $v.bundled.podSecurityContext) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $v.bundled)) "indent" 6) }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: trajectdb
+          image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}
+          command: ["trajectdb", "serve"]
+          args:
+            - --data
+            - /data
+            - --bind
+            - 0.0.0.0:4318
+            - --health-bind
+            - 0.0.0.0:8081
+            - --max-query-memory-mb
+            - {{ $v.bundled.maxQueryMemoryMb | default 2048 | quote }}
+            {{- if not $v.bundled.tls.enabled }}
+            - --allow-insecure-bind
+            {{- else }}
+            - --tls-cert
+            - /run/trajectdb/tls/tls.crt
+            - --tls-key
+            - /run/trajectdb/tls/tls.key
+            {{- if $v.bundled.tls.clientCaKey }}
+            - --tls-client-ca
+            - /run/trajectdb/tls/ca.crt
+            {{- end }}
+            {{- end }}
+            {{- if $v.bundled.auth.enabled }}
+            - --api-keys-file
+            - /run/trajectdb/auth/api-keys
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 4318
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          startupProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml $v.bundled.resources | nindent 12 }}
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "readOnly" false "overrides" $v.bundled.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if $v.bundled.tls.enabled }}
+            - name: tls
+              mountPath: /run/trajectdb/tls
+              readOnly: true
+            {{- end }}
+            {{- if $v.bundled.auth.enabled }}
+            - name: auth
+              mountPath: /run/trajectdb/auth
+              readOnly: true
+            {{- end }}
+      {{- if or $v.bundled.tls.enabled $v.bundled.auth.enabled }}
+      volumes:
+        {{- if $v.bundled.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ required "trajectdb.bundled.tls.existingSecret is required when TLS is enabled" $v.bundled.tls.existingSecret }}
+            items:
+              - key: {{ $v.bundled.tls.certKey }}
+                path: tls.crt
+              - key: {{ $v.bundled.tls.keyKey }}
+                path: tls.key
+              {{- if $v.bundled.tls.clientCaKey }}
+              - key: {{ $v.bundled.tls.clientCaKey }}
+                path: ca.crt
+              {{- end }}
+        {{- end }}
+        {{- if $v.bundled.auth.enabled }}
+        - name: auth
+          secret:
+            secretName: {{ required "trajectdb.bundled.auth.existingSecret is required when auth is enabled" $v.bundled.auth.existingSecret }}
+            items:
+              - key: {{ $v.bundled.auth.apiKeysKey }}
+                path: api-keys
+        {{- end }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "futureagi.selectorLabels" $ctx | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "futureagi.storageClass" (dict "root" . "storageClass" $v.bundled.persistence.storageClass) | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.bundled.persistence.size }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-network" $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 4318
+        - port: 8081
+{{- end }}
+{{- end }}

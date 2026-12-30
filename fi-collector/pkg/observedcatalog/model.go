@@ -19,12 +19,14 @@ import (
 )
 
 const (
-	Format         = "futureagi.observed-attributes"
-	Version        = 1
-	DefaultTopic   = "futureagi.observed-attributes.v1"
-	DefaultGroup   = "futureagi.observed-attributes.consumer.v1"
-	KeyTable       = "observed_attribute_keys"
-	ValueTable     = "observed_attribute_values"
+	Format       = "futureagi.observed-attributes"
+	Version      = 1
+	DefaultTopic = "futureagi.observed-attributes.v1"
+	DefaultGroup = "futureagi.observed-attributes.consumer.v1"
+	// The tables carry a prefix because TrajectDB has a built-in
+	// observed_attribute_keys of its own.
+	KeyTable       = "fi_observed_attribute_keys"
+	ValueTable     = "fi_observed_attribute_values"
 	TimeLayout     = "2006-01-02 15:04:05.000000"
 	MaxRecordBytes = 512 << 10
 	MaxRecordRows  = 1000
@@ -66,7 +68,7 @@ type ValueRow struct {
 	LastSeen              string `json:"last_seen"`
 }
 
-// Batch is shared by extraction, backfill, publication and the ClickHouse sink.
+// Batch is shared by extraction, backfill, publication and the TrajectDB sink.
 // A batch may contain multiple authenticated scopes; every row carries its own.
 type Batch struct {
 	Keys   []KeyRow   `json:"keys"`

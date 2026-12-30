@@ -232,7 +232,7 @@ func (w *Writer) Replay(ctx context.Context, publisher Publisher) (int, error) {
 }
 
 // ReplayMerged publishes up to MaxRecordRows spooled rows at a time as one
-// merged batch, so a direct ClickHouse sink writes each table once per replay
+// merged batch, so a direct TrajectDB sink writes each table once per replay
 // instead of once per record. Merging only combines identical identities by
 // min/max, as the index itself does. Every merged file is retained until the
 // whole batch is acknowledged.

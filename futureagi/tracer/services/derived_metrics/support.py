@@ -5,92 +5,111 @@ explicit iid sample). Certainty rows, probability weights and domain padding
 never supply outcome support. State is constant-sized per existing stratum.
 """
 
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
 from tracer.services.derived_metrics.formula import Formula
 
-# Merge these sufficient statistics only for the explicitly unweighted iid model.
-# Weighted designs must test each frozen stratum before pooling its failure flag.
+# How each statistic merges; the extrema only over cells with a supporting unit.
+# Merge them only for the explicitly unweighted iid model: weighted designs must
+# test each frozen stratum before pooling its failure flag.
 SUPPORT_REDUCERS = {
     "m": "sum",
     "q": "sum",
     "success": "sum",
     "failure": "sum",
-    "n_min": "minIf",
-    "n_max": "maxIf",
-    "d_min": "minIf",
-    "d_max": "maxIf",
-    "n": "sumKahan",
-    "d": "sumKahan",
-    "nn": "sumKahan",
-    "nd": "sumKahan",
-    "abs_nd": "sumKahan",
-    "dd": "sumKahan",
+    "n_min": "min",
+    "n_max": "max",
+    "d_min": "min",
+    "d_max": "max",
+    "n": "sum",
+    "d": "sum",
+    "nn": "sum",
+    "nd": "sum",
+    "abs_nd": "sum",
+    "dd": "sum",
 }
 
 
-def support_aggregates_sql() -> str:
-    """First level: no extra grouping keys, sets, joins or source reads."""
-    fields = [
-        "countIf(support_unit) AS support_m_h",
-        "countIf(support_unit AND d = 1) AS support_q_h",
-        "countIf(support_unit AND d = 1 AND n = 1) AS support_success_h",
-        "countIf(support_unit AND d = 1 AND n = 0) AS support_failure_h",
-    ]
-    for component in ("n", "d"):
-        for bound in ("min", "max"):
-            fields.append(
-                f"{bound}If({component}, support_unit) AS support_{component}_{bound}_h"
-            )
-    for name, expression in (
-        ("n", "n"),
-        ("d", "d"),
-        ("nn", "n*n"),
-        ("nd", "n*d"),
-        ("abs_nd", "abs(n*d)"),
-        ("dd", "d*d"),
-    ):
-        fields.append(f"sumKahanIf({expression}, support_unit) AS support_{name}_h")
-    return ",\n".join(fields)
+def exact_sum(values: Iterable[float]) -> float:
+    """The correctly rounded sum, whatever the order; IEEE rules past overflow."""
+    values = list(values)
+    try:
+        return math.fsum(values)
+    except (OverflowError, ValueError):
+        return float(sum(values))
 
 
-def pooled_support_sql() -> str:
-    """Second level: one support cell for iid units even across arbitrary labels."""
-    return ",\n".join(
-        f"{reducer}(support_{name}_h{', support_m_h > 0' if reducer.endswith('If') else ''}) AS support_{name}"
-        for name, reducer in SUPPORT_REDUCERS.items()
-    )
+def support_statistics(units: Sequence[tuple[float, float]]) -> dict[str, float]:
+    """``support_*`` columns of one cell from its supporting units' ``(n, d)``."""
+    ns, ds = [n for n, _ in units], [d for _, d in units]
+    return {
+        "support_m": len(units),
+        "support_q": sum(1 for d in ds if d == 1),
+        "support_success": sum(1 for n, d in units if d == 1 and n == 1),
+        "support_failure": sum(1 for n, d in units if d == 1 and n == 0),
+        "support_n_min": min(ns, default=0.0),
+        "support_n_max": max(ns, default=0.0),
+        "support_d_min": min(ds, default=0.0),
+        "support_d_max": max(ds, default=0.0),
+        "support_n": exact_sum(ns),
+        "support_d": exact_sum(ds),
+        "support_nn": exact_sum(n * n for n in ns),
+        "support_nd": exact_sum(n * d for n, d in units),
+        "support_abs_nd": exact_sum(abs(n * d) for n, d in units),
+        "support_dd": exact_sum(d * d for d in ds),
+    }
 
 
-def support_failure_sql(formula: Formula, *, suffix: str = "") -> tuple[str, str]:
+def support_failure(formula: Formula, cell: Mapping[str, Any]) -> tuple[bool, bool]:
     """Return (hard failure, absent tail); only the latter can use boundary fallback.
 
-    A proportionality fact may waive a residual check, not design or component
-    checks. Structural rate 0/1 identities have no unknown conditional tail. They
-    still need two complete units and the existing numerical/boundary policy.
+    ``cell`` holds the ``support_*`` columns of one frozen stratum, or the pooled
+    iid sample. A proportionality fact may waive a residual check, not design or
+    component checks. Structural rate 0/1 identities have no unknown conditional
+    tail. They still need two complete units and the existing numerical/boundary
+    policy.
     """
-
-    def col(name):
-        return f"support_{name}{suffix}"
-
-    bad = [f"{col('m')} < 2"]
-    tail = "0"
+    if cell["support_m"] < 2:
+        return True, _missing_tail(formula, cell)
     if formula.rate_eligible:
-        if formula.proportionality not in (0, 1):
-            bad.append(f"{col('q')} < 2")
-            tail = f"{col('success')} = 0 OR {col('failure')} = 0"
-    else:
-        ratio = formula.kind in {"mean", "ratio"}
-        if formula.numerator_constant is None:
-            bad.append(f"{col('n_min')} = {col('n_max')}")
-        if ratio and formula.denominator_constant is None:
-            bad.append(f"{col('d_min')} = {col('d_max')}")
-        if ratio and formula.proportionality is None:
-            # Bind local R, Q and the absolute-moment scale, never pooled R.
-            # Expanded moments can cancel/overflow: that is an abstention, not
-            # evidence for proportionality. Every division is null-protected.
-            bad.append(f"""arrayMap(local_r -> arrayMap((local_q, local_scale) ->
-                ifNull(NOT isFinite(local_r) OR NOT isFinite(local_q)
-                    OR NOT isFinite(local_scale) OR local_q <= 1e-12*local_scale, 1),
-                [{col("nn")} - 2*local_r*{col("nd")} + local_r*local_r*{col("dd")}],
-                [{col("nn")} + 2*abs(local_r)*{col("abs_nd")} + local_r*local_r*{col("dd")}])[1],
-                [{col("n")} / nullIf({col("d")}, 0)])[1]""")
-    return " OR ".join(f"({part})" for part in bad), tail
+        waived = formula.proportionality in (0, 1)
+        return (
+            not waived and cell["support_q"] < 2,
+            _missing_tail(formula, cell),
+        )
+    ratio = formula.kind in {"mean", "ratio"}
+    if (
+        formula.numerator_constant is None
+        and cell["support_n_min"] == cell["support_n_max"]
+    ):
+        return True, False
+    if not ratio:
+        return False, False
+    if (
+        formula.denominator_constant is None
+        and cell["support_d_min"] == cell["support_d_max"]
+    ):
+        return True, False
+    if formula.proportionality is not None:
+        return False, False
+    # Expanded moments can cancel or overflow: that is an abstention, not
+    # evidence for proportionality.
+    if cell["support_d"] == 0:
+        return True, False
+    r = cell["support_n"] / cell["support_d"]
+    nn, nd, dd = cell["support_nn"], cell["support_nd"], cell["support_dd"]
+    residual = nn - 2 * r * nd + r * r * dd
+    scale = nn + 2 * abs(r) * cell["support_abs_nd"] + r * r * dd
+    finite = all(math.isfinite(value) for value in (r, residual, scale))
+    return not finite or residual <= 1e-12 * scale, False
+
+
+def _missing_tail(formula: Formula, cell: Mapping[str, Any]) -> bool:
+    """Whether a proven rate has seen only one of its two outcomes."""
+    return (
+        formula.rate_eligible
+        and formula.proportionality not in (0, 1)
+        and (cell["support_success"] == 0 or cell["support_failure"] == 0)
+    )

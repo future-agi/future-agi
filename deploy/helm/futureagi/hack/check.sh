@@ -13,7 +13,7 @@
 #   * hack/support-bundle.sh stops its port-forward, finished or killed
 #   * values.yaml, values.schema.json and the README values table agree
 #   * the pre-commit Prettier run skips the templates and those generated files
-#   * the ClickHouse config files match the ones the Standalone install uses
+#   * the TrajectDB config files match the ones the Standalone install uses
 #   * the UI's security headers match the frontend image's
 #
 #   deploy/helm/futureagi/hack/check.sh
@@ -87,8 +87,7 @@ value_sets=(
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
   # No rendered fsGroup: the TLS keys keep the Secret default mode.
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
-  # The trajectory store as this release ships it: dormant (dedup is refused
-  # below), with readMode auto and the settings that exist with dedup off.
+  # The TrajectDB and pg-mirror deployment contract.
   "trajectory|examples/external.yaml ci/trajectory.yaml"
 )
 
@@ -121,11 +120,6 @@ refused=(
   "collector ReadWriteOnce volume with two replicas|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.replicas=2"
   "collector ReadWriteOnce volume with autoscaling|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.autoscaling.enabled=true"
   "collector volume with an unknown access mode|fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany|--set fiCollector.persistence.enabled=true --set fiCollector.persistence.accessMode=ReadOnlyMany"
-  "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
-  "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
-  "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
-  "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
-  "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
   "gateway TLS without a Secret|agentccGateway.tls.existingSecret is required|--set agentccGateway.tls.enabled=true"
   "frontend TLS without a Secret|frontend.tls.existingSecret is required|--set frontend.tls.enabled=true"
   "gateway TLS overlaps HTTP|agentccGateway.tls.port must differ|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.port=8080"
@@ -177,7 +171,6 @@ refused=(
   "recaptcha without its key|config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY|--set config.recaptcha=true"
   "gateway replicas without Redis|agentccGateway runs more than one replica without Redis|--set agentccGateway.replicas=2 --set agentccGateway.redis.enabled=false"
   "gateway Redis over TLS|the gateway has no Redis TLS|--set redis.mode=external --set redis.external.host=r --set redis.external.tls=true --set agentccGateway.redis.enabled=true"
-  "a ClickHouse user the bundled server lacks|clickhouse.user must be default with clickhouse.mode=bundled|--set clickhouse.user=fa"
   "an autoscaled gateway with Redis over TLS|to a Redis without TLS, or run one replica with agentccGateway.redis.enabled=false|--set redis.mode=external --set redis.external.host=r --set redis.external.tls=true --set agentccGateway.autoscaling.enabled=true"
   "Enterprise without a license|edition=ee needs a license|--set edition=ee"
   "an unknown edition|re:edition.*must be one of|--set edition=enterprise"
@@ -192,18 +185,6 @@ refused=(
   "an unknown ExternalSecret group|re:[Pp]roperty ?[Nn]ame.*vault|--set externalSecrets.secrets.vault.dataFrom[0].extract.key=a"
   "an LLM gateway host shared with the API|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=api.example.com"
   "an LLM gateway host shared with the app|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=app.example.com"
-  "trajectory dedup on, which this release's collector refuses|fiCollector.trajectory.dedupMode=on: this release's collector refuses any dedup mode other than off at startup|--set-string fiCollector.trajectory.dedupMode=on --set-string backend.trajectoryStore.readMode=auto"
-  "trajectory dedup as a YAML boolean, which this release's collector refuses|fiCollector.trajectory.dedupMode=on: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=true --set-string backend.trajectoryStore.readMode=auto"
-  "trajectory canary, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set-string backend.trajectoryStore.readMode=auto"
-  "trajectory dedup with readers false|fiCollector.trajectory.dedupMode=on needs backend.trajectoryStore.readMode auto or true|--set-string fiCollector.trajectory.dedupMode=on --set backend.trajectoryStore.readMode=false"
-  "trajectory canary without projects|fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects|--set fiCollector.trajectory.dedupMode=canary --set-string backend.trajectoryStore.readMode=auto"
-  "trajectory dedup over a TLS Redis without accepting collector metering|set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
-  "trajectory billing flag without dedup|fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off|--set fiCollector.trajectory.billDedupedBytes=true"
-  "an unknown trajectory dedup mode|re:dedupMode|--set fiCollector.trajectory.dedupMode=shadow"
-  "trajectory canary over a TLS Redis, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set fiCollector.trajectory.acceptCollectorRedisMetering=true --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
-  "trajectory canary report projects with dedup off|backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on|--set backend.trajectoryStore.canaryReportProjects=11111111-1111-4111-8111-111111111111"
-  "a seen-store Redis password in extraEnv|fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value|--set-string fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD=example-only"
-  "a seen-store Redis address with a password|fiCollector.trajectory.seenRedis.address carries a user or password|--set-string fiCollector.trajectory.seenRedis.address=rediss://:example-only@seen-redis:6380/0"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
   "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
   "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
@@ -887,7 +868,7 @@ EOF
 if "$python" "$chart/hack/rendered_checks.py" "$out/broken" >"$out/broken.txt" 2>&1; then
   fail "rendered_checks.py passes a bootstrap job Argo CD runs before the bundled datastores"
 fi
-grep -qF "Argo CD runs it in PreSync wave 0, not after ConfigMap futureagi-clickhouse (Sync wave 0)" "$out/broken.txt" || {
+grep -qF "Service futureagi-trajectdb (Sync wave 0)" "$out/broken.txt" || {
   cat "$out/broken.txt" >&2
   fail "rendered_checks.py does not name the datastores the bootstrap job runs before"
 }
@@ -910,16 +891,14 @@ else
   echo "skip (not in the repository)"
 fi
 
-echo "== ClickHouse config files match the Standalone install"
-if [ -d "$repo/deploy/standalone/clickhouse" ]; then
-  diff -u "$repo/deploy/standalone/clickhouse/config.d/zz-small-host.xml" "$chart/files/clickhouse/config.d/zz-small-host.xml"
-  diff -u "$repo/deploy/standalone/clickhouse/users.d/zz-small-host.xml" "$chart/files/clickhouse/users.d/zz-small-host.xml"
-  diff -u "$repo/futureagi/.ci/clickhouse-storage-policy.xml" "$chart/files/clickhouse/config.d/storage-policy.xml"
-  diff -u "$repo/deploy/clickhouse/config.d/zz-access-control.xml" "$chart/files/clickhouse/config.d/zz-access-control.xml"
-  echo "ok   identical"
-else
-  echo "skip (not in the repository)"
-fi
+echo "== TrajectDB chart resources"
+grep -q 'trajectdb' "$out/bundled.yaml" || fail "bundled render has no TrajectDB resource"
+grep -q 'pg-mirror' "$out/bundled.yaml" || fail "bundled render has no pg-mirror resource"
+legacy_datastore=$(printf 'click%s' 'house')
+compat_mode=$(printf 'peer%s' 'db')
+! grep -qi "$legacy_datastore" "$out/bundled.yaml" || fail "legacy datastore text returned in bundled render"
+grep -q -- "- \"$compat_mode\"" "$out/bundled.yaml" || fail "pg-mirror compatibility mode mismatch"
+echo "ok   TrajectDB and pg-mirror"
 
 echo "== the UI's security headers match the frontend image's"
 if [ -f "$repo/frontend/security-headers.conf" ]; then

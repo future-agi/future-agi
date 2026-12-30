@@ -74,11 +74,11 @@ func TestUnsupportedContractNeverEnqueuedHTTPOrGRPC(t *testing.T) {
 }
 
 func TestCopilotHTTPWritesSingleUsageContribution(t *testing.T) {
-	body, err := os.ReadFile("../../exporter/clickhouse25exporter/testdata/copilot_1_0_98_otlp.json")
+	body, err := os.ReadFile("../../exporter/trajectdbexporter/testdata/copilot_1_0_98_otlp.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, writer := newCHBodies(t)
+	ch, writer := newDBBodies(t)
 	s := New(Config{}, writer, nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/tracer/v1/traces", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -139,7 +139,7 @@ func TestUnqualifiedHTTPExportPreservesSpanEventAttributes(t *testing.T) {
 				custom.Attributes().PutStr("db", "inventory-primary")
 				custom.Attributes().PutInt("attempt", 1)
 			})
-			ch, writer := newCHBodies(t)
+			ch, writer := newDBBodies(t)
 			s := New(Config{}, writer, nil, nil, nil)
 			req := httptest.NewRequest(http.MethodPost, "/tracer/v1/traces", bytes.NewReader(calBody(t, td, isJSON)))
 			req.Header.Set("Content-Type", contentType)
@@ -155,14 +155,11 @@ func TestUnqualifiedHTTPExportPreservesSpanEventAttributes(t *testing.T) {
 			if len(ch.tables["spans"]) != 1 {
 				t.Fatalf("span batches = %d, want 1", len(ch.tables["spans"]))
 			}
-			var row map[string]any
+			var row struct{ Events []map[string]any }
 			if err := json.Unmarshal(bytes.TrimSpace(ch.tables["spans"][0]), &row); err != nil {
 				t.Fatal(err)
 			}
-			var events []map[string]any
-			if err := json.Unmarshal([]byte(row["span_events"].(string)), &events); err != nil {
-				t.Fatal(err)
-			}
+			events := row.Events
 			if len(events) != 2 {
 				t.Fatalf("events len = %d, want 2", len(events))
 			}
@@ -182,9 +179,6 @@ func TestUnqualifiedHTTPExportPreservesSpanEventAttributes(t *testing.T) {
 			}
 			if !reflect.DeepEqual(events[1]["attributes"], wantCustom) {
 				t.Fatalf("custom event attributes = %#v, want %#v", events[1]["attributes"], wantCustom)
-			}
-			if events[0]["dropped_attributes_count"] != float64(0) || events[1]["dropped_attributes_count"] != float64(0) {
-				t.Fatalf("dropped_attributes_count = %v/%v, want 0/0", events[0]["dropped_attributes_count"], events[1]["dropped_attributes_count"])
 			}
 		})
 	}

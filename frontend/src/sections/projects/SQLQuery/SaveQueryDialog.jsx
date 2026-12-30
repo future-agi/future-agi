@@ -14,7 +14,8 @@ import {
   Typography,
 } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
-import { MetaLine } from "./queryUi";
+import { DialectBadge, MetaLine } from "./queryUi";
+import { dialectLabel, isStandaloneAtql } from "./queryDialect";
 import { describeQueryWindow } from "./queryPresentation";
 
 export default function SaveQueryDialog({
@@ -30,10 +31,12 @@ export default function SaveQueryDialog({
   saving,
   error,
   sql,
+  dialect = "sql",
   hours,
   chart,
 }) {
   const visibilityLabelId = useId();
+  const view = chart?.type === "bar" ? "chart view" : "table view";
   return (
     <ModalWrapper
       open={open}
@@ -137,15 +140,23 @@ export default function SaveQueryDialog({
             bgcolor: "background.neutral",
           }}
         >
-          <MetaLine
-            icon="solar:diskette-linear"
-            parts={[
-              "Saves this SQL",
-              describeQueryWindow(hours),
-              chart?.type === "bar" ? "chart view" : "table view",
-            ]}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            gap={1}
             sx={{ mb: 0.75 }}
-          />
+          >
+            <MetaLine
+              icon="solar:diskette-linear"
+              parts={[
+                `Saves this ${dialectLabel(dialect)}`,
+                describeQueryWindow(hours),
+                !isStandaloneAtql(dialect, sql) && view,
+              ]}
+            />
+            <DialectBadge dialect={dialect} />
+          </Stack>
           <Typography
             sx={{
               typography: "s3",
@@ -180,6 +191,7 @@ SaveQueryDialog.propTypes = {
   saving: PropTypes.bool.isRequired,
   error: PropTypes.string,
   sql: PropTypes.string.isRequired,
+  dialect: PropTypes.oneOf(["sql", "atql"]),
   hours: PropTypes.number.isRequired,
   chart: PropTypes.shape({ type: PropTypes.oneOf(["table", "bar"]) })
     .isRequired,

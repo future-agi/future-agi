@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-type clickHouse struct {
+type trajectDB struct {
 	cfg     Config
 	client  *http.Client
 	headers http.Header
@@ -89,7 +89,7 @@ func (c Config) chunkSpans() int64 {
 	return max(size, c.SpansPerTrace)
 }
 
-// readClient is the ClickHouse read client. It has no overall client timeout
+// readClient is the TrajectDB read client. It has no overall client timeout
 // (each query carries its own deadline) and the same proxy/redirect rules as
 // the load client.
 func (c Config) readClient() *http.Client {
@@ -100,18 +100,18 @@ func (c Config) readClient() *http.Client {
 
 var chErrorCode = regexp.MustCompile(`Code: (\d+)\. .*\(([A-Z_]+)\)`)
 
-func (ch clickHouse) query(ctx context.Context, query string, params map[string]string) ([]byte, error) {
+func (ch trajectDB) query(ctx context.Context, query string, params map[string]string) ([]byte, error) {
 	return ch.queryWith(ctx, query, params, ch.cfg.controlLimits())
 }
 
-func (ch clickHouse) queryWith(ctx context.Context, query string, params map[string]string, lim queryLimits) ([]byte, error) {
-	u, _ := url.Parse(ch.cfg.ClickHouseURL)
+func (ch trajectDB) queryWith(ctx context.Context, query string, params map[string]string, lim queryLimits) ([]byte, error) {
+	u, _ := url.Parse(ch.cfg.TrajectDBURL)
 	q := u.Query()
 	q.Set("readonly", "2")
 	q.Set("max_execution_time", strconv.FormatInt(int64(math.Ceil(lim.timeout.Seconds())), 10))
 	q.Set("max_memory_usage", strconv.FormatInt(lim.maxMemory, 10))
 	q.Set("output_format_json_quote_64bit_integers", "0")
-	// Without this ClickHouse may send HTTP 200 before the query finishes and
+	// Without this TrajectDB may send HTTP 200 before the query finishes and
 	// report a later failure inside the body; buffering the (small) result
 	// makes the status code authoritative.
 	q.Set("wait_end_of_query", "1")
@@ -127,15 +127,15 @@ func (ch clickHouse) queryWith(ctx context.Context, query string, params map[str
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewBufferString(query+" FORMAT JSONEachRow"))
 	if err != nil {
-		return nil, fmt.Errorf("create ClickHouse request")
+		return nil, fmt.Errorf("create TrajectDB request")
 	}
 	req.Header = ch.headers.Clone()
 	resp, err := ch.client.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("ClickHouse request timed out after %s (URL/credentials omitted)", lim.timeout+10*time.Second)
+			return nil, fmt.Errorf("TrajectDB request timed out after %s (URL/credentials omitted)", lim.timeout+10*time.Second)
 		}
-		return nil, fmt.Errorf("ClickHouse request failed (URL/credentials omitted)")
+		return nil, fmt.Errorf("TrajectDB request failed (URL/credentials omitted)")
 	}
 	defer resp.Body.Close()
 	body, err := readBounded(resp.Body, lim.maxResponse)
@@ -144,13 +144,13 @@ func (ch clickHouse) queryWith(ctx context.Context, query string, params map[str
 		if m := chErrorCode.FindSubmatch(body); m != nil {
 			detail = fmt.Sprintf(" (code %s %s)", m[1], m[2])
 		}
-		return nil, fmt.Errorf("ClickHouse response failed: HTTP %d%s", resp.StatusCode, detail)
+		return nil, fmt.Errorf("TrajectDB response failed: HTTP %d%s", resp.StatusCode, detail)
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("ClickHouse response timed out after %s while reading", lim.timeout+10*time.Second)
+			return nil, fmt.Errorf("TrajectDB response timed out after %s while reading", lim.timeout+10*time.Second)
 		}
-		return nil, fmt.Errorf("ClickHouse response unreadable or larger than %d bytes", lim.maxResponse)
+		return nil, fmt.Errorf("TrajectDB response unreadable or larger than %d bytes", lim.maxResponse)
 	}
 	return body, nil
 }
@@ -178,15 +178,15 @@ func decodeOne(body []byte, out any) error {
 	return nil
 }
 
-func (ch clickHouse) table() string {
+func (ch trajectDB) table() string {
 	return "`" + ch.cfg.Database + "`.`" + ch.cfg.Table + "`"
 }
 
-func (ch clickHouse) scope() string {
+func (ch trajectDB) scope() string {
 	return " FROM " + ch.table() + " WHERE project_id = {project:UUID} AND attrs_string['benchmark.run_id'] = {run:String}"
 }
 
-func (ch clickHouse) params() map[string]string {
+func (ch trajectDB) params() map[string]string {
 	return map[string]string{"project": ch.cfg.ProjectID, "run": ch.cfg.RunID, "spt": strconv.FormatInt(ch.cfg.SpansPerTrace, 10)}
 }
 
@@ -196,7 +196,7 @@ func (ch clickHouse) params() map[string]string {
 // lower bound (0 or 1), not the total number of old rows. Errors fail closed.
 // This is not an atomic reservation against concurrent executions or a check
 // for inserts still invisible on the chosen read target.
-func (ch clickHouse) preflight(ctx context.Context) (uint64, error) {
+func (ch trajectDB) preflight(ctx context.Context) (uint64, error) {
 	lim := ch.cfg.controlLimits()
 	// A deployment's "break" overflow policy must not turn an incomplete scan
 	// into a successful zero-row result.
@@ -209,7 +209,7 @@ func (ch clickHouse) preflight(ctx context.Context) (uint64, error) {
 		Rows *uint64 `json:"rows"`
 	}
 	if err := decodeOne(body, &row); err != nil || row.Rows == nil {
-		return 0, fmt.Errorf("invalid ClickHouse count response")
+		return 0, fmt.Errorf("invalid TrajectDB count response")
 	}
 	return *row.Rows, nil
 }
@@ -220,7 +220,7 @@ const sentinelRequest = uint64(math.MaxUint64)
 
 // timeline records which sequence numbers were generated in each second of
 // the run. Verification turns it into a start_time window per chunk, which is
-// what lets ClickHouse prune by the toStartOfHour(start_time) primary key
+// what lets TrajectDB prune by the toStartOfHour(start_time) primary key
 // instead of scanning the whole project for every chunk.
 type timeline struct {
 	Start time.Time `json:"start"`
@@ -381,7 +381,7 @@ func (c Config) durableLagOrigin(start time.Time, clock ClockSample) *lagOrigin 
 	return o
 }
 
-// latencyBucketSQL is latencyBucketMicros in ClickHouse SQL, for a
+// latencyBucketSQL is latencyBucketMicros in TrajectDB SQL, for a
 // non-negative Int64 lag_us: exact below 256 us, else 128 sub-buckets per power
 // of two, clamped to the last bucket. The exponent e is floor(log2(lag_us)),
 // taken from log2 and then corrected by one either way with exact shifts, so
@@ -465,7 +465,7 @@ func minTime(a, b time.Time) time.Time {
 func formatCHTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000000") }
 
 type verifier struct {
-	ch       clickHouse
+	ch       trajectDB
 	cfg      Config
 	ledger   *outcomeLedger
 	cp       *verifyCheckpoint
@@ -972,7 +972,7 @@ func (vf *verifier) durableChunk(ctx context.Context, idx int64, spec chunkSpec,
 }
 
 // verifyRun plans and runs the verification of a finished load.
-func verifyRun(ctx context.Context, ch clickHouse, ledger *outcomeLedger, tl *timeline, attempted int64, preexisting uint64, origin *lagOrigin, faults ...FaultResult) Verification {
+func verifyRun(ctx context.Context, ch trajectDB, ledger *outcomeLedger, tl *timeline, attempted int64, preexisting uint64, origin *lagOrigin, faults ...FaultResult) Verification {
 	cp := newCheckpoint(ch.cfg, attempted, ledger, tl)
 	for _, f := range faults {
 		cp.Accum.FaultLoss = append(cp.Accum.FaultLoss, FaultLossWindow{Name: f.Name, EndS: f.EndS})
@@ -1001,7 +1001,7 @@ func ResumeVerification(ctx context.Context, path string, headers http.Header, o
 	if override != nil {
 		override(&cp.Config)
 	}
-	if err := cp.Config.validateURL(cp.Config.ClickHouseURL); err != nil {
+	if err := cp.Config.validateURL(cp.Config.TrajectDBURL); err != nil {
 		return cp.Config, Verification{}, err
 	}
 	if !runIDPattern.MatchString(cp.Config.RunID) || cp.ChunkSpans < 1 || cp.Attempted < 0 || cp.NextChunk < 0 || cp.NextChunk > int64(len(cp.Chunks)) || cp.NextWindow < 0 || cp.NextWindow > int64(len(cp.Windows)) {
@@ -1013,7 +1013,7 @@ func ResumeVerification(ctx context.Context, path string, headers http.Header, o
 	}
 	client := cp.Config.readClient()
 	defer client.CloseIdleConnections()
-	vf := &verifier{ch: clickHouse{cfg: cp.Config, client: client, headers: headers}, cfg: cp.Config, ledger: ledger, cp: &cp, path: path}
+	vf := &verifier{ch: trajectDB{cfg: cp.Config, client: client, headers: headers}, cfg: cp.Config, ledger: ledger, cp: &cp, path: path}
 	if cp.Complete {
 		v := Verification{Complete: true, Method: "chunked-exact-id-per-request-outcome", TotalChunks: int64(len(cp.Chunks)), Chunks: int64(len(cp.Chunks)), ChunkSpans: cp.ChunkSpans, NamespaceWindows: int64(len(cp.Windows)), PreexistingRunRows: cp.Preexisting}
 		vf.fill(&v)

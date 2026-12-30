@@ -713,6 +713,7 @@ def test_the_source_reader_sees_the_rows_it_is_meant_to_guard():
         "DATASET_READ_SETTING_SPECS",
         "EVAL_EXECUTION_SETTING_SPECS",
         "INTERACTIVE_READ_SETTING_SPECS",
+        "TRAJECTDB_SETTING_SPECS",
     }
     interactive = collections["INTERACTIVE_READ_SETTING_SPECS"]
     assert "INTERACTIVE_READ_DEFAULT_WALL_MS" in interactive

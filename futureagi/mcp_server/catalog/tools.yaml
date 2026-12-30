@@ -1488,7 +1488,7 @@ tools:
   # SQL uses the same bounded, authenticated project execution path as the UI.
   - name: run_sql
     group: observability
-    description: Start one read-only project-scoped ClickHouse SELECT or JOIN in a required time window (at most 31 days). Returns a personal job id; poll get_sql_result. No raw tables, settings, writes, external functions, or public result links.
+    description: Start one read-only project-scoped SQL or ATQL query in a required time window (at most 31 days). The optional dialect selects SQL or the closed SQL Workbench ATQL grammar. Returns a personal job id; poll get_sql_result. No raw tables, settings, writes, external functions, or public result links.
     operation: {method: POST, path: "/tracer/sql-query/run/"}
     access: read
     response: {unwrap: null}
@@ -1507,7 +1507,12 @@ tools:
     response: {unwrap: null}
   - name: get_sql_catalog
     group: observability
-    description: List the stable scoped SQL datasets and columns available in a project.
+    description: List the stable scoped SQL datasets and columns plus SQL and ATQL capability metadata available in a project.
     operation: {method: GET, path: "/tracer/sql-query/catalog/"}
     access: read
+    parameters:
+      dialect:
+        type: string
+        enum: [sql, atql]
+        default: sql
     response: {unwrap: null}

@@ -17,7 +17,7 @@ and what its tests prove, not a measured capacity.
 Shipped:
 
 * A real OTLP sender -> collector receiver -> production converter -> batch
-  writer -> independently queried ClickHouse path, over OTLP/HTTP protobuf
+  writer -> independently queried TrajectDB path, over OTLP/HTTP protobuf
   (default), OTLP/HTTP JSON (both optionally gzip) or uncompressed OTLP/gRPC. No
   direct-insert shortcut.
 * A seeded synthetic GenAI workload: distinct texts with lognormal sizes, bounded
@@ -30,10 +30,10 @@ Shipped:
   said: acknowledged-but-missing (data loss) versus rejected-and-missing (expected)
   versus ambiguous, plus rejected-but-persisted (a contract violation). Chunked,
   bounded per query, time-pruned, rechecked and resumable from a checkpoint.
-* Direct ClickHouse read probes (trace by ID, session by ID, attribute filter)
+* Direct TrajectDB read probes (trace by ID, session by ID, attribute filter)
   during load and after settle, separate from authenticated application API probes.
 * Provenance: redacted command line, generator build and host hardware,
-  ClickHouse version/table keys/clusters and server memory/CPU limits, the
+  TrajectDB version/table keys/clusters and server memory/CPU limits, the
   collector's ``/healthz`` build, runtime CPUs and admission limits, and the
   revision of the system under test.
 * Observed byte-budget provenance and pressure samples. A row-count heuristic
@@ -86,7 +86,7 @@ From ``fi-collector``::
     go test -run '^$' -bench BenchmarkBuildRequest ./pkg/ingestbench   # generator cost
 
 The mock integration tests run the real receiver/converter/writer against a small
-in-memory **MOCK ClickHouse HTTP fixture** that emulates only the verification and
+in-memory **MOCK TrajectDB HTTP fixture** that emulates only the verification and
 probe queries. They verify protocol and accounting over every wire path, the
 backpressure and larger-than-budget cases, HTTP 429 with ``Retry-After`` from a throttling
 proxy in front of the collector, the per-request decomposition of missing and
@@ -96,14 +96,14 @@ drops K stored rows and stores J twice, the read-visible sentinel bracket and th
 the falsifiability of the insert lag (a forged ``created_at``, a skewed server
 clock, inserts before the scheduled send, a failing lag query), a 1.4 s collector
 stall at 100 one-span requests/s timed from the actual and the scheduled send, a collector
-restart and a held ClickHouse in the middle of a run (``recovery_test.go``), and
-the publication rules (``publish_test.go``); not ClickHouse SQL, storage,
+restart and a held TrajectDB in the middle of a run (``recovery_test.go``), and
+the publication rules (``publish_test.go``); not TrajectDB SQL, storage,
 throughput or production behaviour. To save the explicitly labelled artifact to a NEW path::
 
     OTLPBENCH_MOCK_RESULT=/path/to/new/mock-result.json \
       go test ./pkg/ingestbench -run TestMockCollectorPipelineAndIndependentLossDetection -count=1
 
-Eight opt-in real ClickHouse tests run the in-process real collector (PostgreSQL
+Eight opt-in real TrajectDB tests run the in-process real collector (PostgreSQL
 authentication bypassed ONLY in this fixture) against an ALREADY provisioned
 isolated v2 schema. They never start/stop containers or create/delete tables, and
 leave their run-tagged rows for inspection. The normal suite skips them::
@@ -116,14 +116,14 @@ leave their run-tagged rows for inspection. The normal suite skips them::
     OTLPBENCH_LIVE_RECOVERY_RESULT=/path/to/new/live-recovery.json \
     OTLPBENCH_LIVE_TAMPER_RESULT=/path/to/new/live-tamper.json \
       go test ./pkg/ingestbench -count=1 -v \
-        -run '^TestLiveClickHouse'
+        -run '^TestLiveTrajectDB'
 
 
-* ``TestLiveClickHouseCollectorPipeline``: 20 spans, multi-chunk verification,
+* ``TestLiveTrajectDBCollectorPipeline``: 20 spans, multi-chunk verification,
   read-visible sentinels, the insert lag of all 20 stored spans, the clock probe,
-  the settings, DDL-hash and storage provenance, and direct ClickHouse reads that
+  the settings, DDL-hash and storage provenance, and direct TrajectDB reads that
   must find the acknowledged data.
-* ``TestLiveClickHouseBackpressureAccounting``: a real collector with a small
+* ``TestLiveTrajectDBBackpressureAccounting``: a real collector with a small
   byte budget and delayed inserts, over HTTP protobuf, HTTP JSON+gzip and
   uncompressed gRPC. HTTP busy responses are 503 with Retry-After. gRPC
   UNAVAILABLE remains **ambiguous** in the receipt because that status can also
@@ -131,29 +131,29 @@ leave their run-tagged rows for inspection. The normal suite skips them::
   Separate requests exceeding the entire work pool must be permanently refused
   (HTTP 413 / gRPC INVALID_ARGUMENT), with no overshoot. Independent exact-ID
   verification distinguishes acknowledged, refused and ambiguous outcomes.
-* ``TestLiveClickHouseVerifierCountsDroppedAndDuplicatedSpans``: a proxy in front
-  of ClickHouse drops 3 rows of acknowledged spans and stores 3 spans twice (the
+* ``TestLiveTrajectDBVerifierCountsDroppedAndDuplicatedSpans``: a proxy in front
+  of TrajectDB drops 3 rows of acknowledged spans and stores 3 spans twice (the
   copy differs only in ``service_name``, an ORDER BY column, so no merge can
   collapse it). The exact-ID SQL must report exactly 3 missing (acknowledged but
   missing: data loss) and 3 duplicate rows despite an unchanged total row count,
   and must not certify the run.
-* ``TestLiveClickHouseLatencyBucketsMatchGo``: the durable lag's server-side SQL
+* ``TestLiveTrajectDBLatencyBucketsMatchGo``: the durable lag's server-side SQL
   bucketing must put every probe value (bucket edges, powers of two, the clamp)
   in the same bucket as the Go histogram.
-* ``TestLiveClickHouseRecovery``: 160 spans per case. The real collector is
+* ``TestLiveTrajectDBRecovery``: 160 spans per case. The real collector is
   restarted gracefully in the middle of the load; separately, every writer request
-  to ClickHouse is held for 1.5 s against a small byte budget. Every acknowledged span
+  to TrajectDB is held for 1.5 s against a small byte budget. Every acknowledged span
   must be found, the backlog must drain and each fault must recover within the
   run (``measured-recovery-complete``).
 
 Optional credentials: ``OTLPBENCH_LIVE_CH_USER`` and ``OTLPBENCH_LIVE_CH_PASSWORD``.
-On a shared, overloaded developer ClickHouse set ``OTLPBENCH_LIVE_SLOW_HOST=1``:
+On a shared, overloaded developer TrajectDB set ``OTLPBENCH_LIVE_SLOW_HOST=1``:
 it only lengthens writer, settle and query timeouts (and verifies the backpressure
 runs in one chunk); every assertion is unchanged. Remote URLs fail closed. A
 passing live test is functional integration evidence, NOT a capacity benchmark.
 
 The ``otlp-benchmark-smoke`` job in ``.github/workflows/fi-collector-ci.yml``
-provisions one disposable, pinned ClickHouse 25.3.14.14 container on the hosted CI
+provisions one disposable, pinned TrajectDB 25.3.14.14 container on the hosted CI
 runner (2 CPUs/2 GiB), applies the actual canonical spans SQL and the existing
 curated-table DDL, runs the configured live tests under ``-race``, requires an explicit
 PASS of each (including the three backpressure and two recovery sub-tests) rather
@@ -166,7 +166,7 @@ Authenticated external-collector smoke
 --------------------------------------
 
 Use a provisioned test project, the real collector's API-key authentication, a
-separate ClickHouse read credential and the same schema the deployment uses.
+separate TrajectDB read credential and the same schema the deployment uses.
 Verification and probe requests enforce ``readonly=2`` plus per-query
 ``max_execution_time`` and ``max_memory_usage`` limits in addition to a client
 deadline. The read account must permit these bounded settings; a stricter profile
@@ -184,7 +184,7 @@ Set variables in your shell or secret manager (do not commit values)::
     export BENCH_CH_URL=http://127.0.0.1:8123
     export BENCH_DATABASE=<dedicated-schema>
     export BENCH_OTLP_HEADERS='{"X-API-Key":"<test-key>","X-Secret-Key":"<test-secret>"}'
-    export BENCH_CH_HEADERS='{"X-ClickHouse-User":"<reader>","X-ClickHouse-Key":"<password>"}'
+    export BENCH_CH_HEADERS='{"X-TrajectDB-User":"<reader>","X-TrajectDB-Key":"<password>"}'
     # Optional: BENCH_ENCODING=protobuf|json|grpc, BENCH_GZIP=1, BENCH_SEED,
     # BENCH_SUT_REVISION, BENCH_VERIFY_CHECKPOINT. Current gRPC has no gzip.
 
@@ -209,7 +209,7 @@ exports and no cleanup/deletion commands.
 Non-loopback hosts require BOTH exact ``--allow-hosts host-a,host-b`` and
 ``--confirm-remote "$BENCH_RUN_ID"``. No wildcard, redirects, environment proxies
 (HTTP or gRPC), URL credentials, credential-like URL parameters or implicit
-production defaults. All OTLP, ``/healthz``, ClickHouse, node-metrics and
+production defaults. All OTLP, ``/healthz``, TrajectDB, node-metrics and
 application-probe URLs are checked. HTTP is only appropriate inside an isolated
 trusted test network; use verified HTTPS for remote credential-bearing requests.
 This is an operator safety gate, not a claim that an allowlisted hostname cannot be
@@ -271,7 +271,7 @@ shared developer VM. Scripts do not provision, resize or restart anything::
 
     bash benchmark/run-profile.sh sustained   # offline plan, 15k/s x 24h
     bash benchmark/run-profile.sh burst       # offline plan, 60k/s x 60s
-    BENCH_DECLARED_FAULTS='clickhouse-stop@30m+60m' \
+    BENCH_DECLARED_FAULTS='trajectdb-stop@30m+60m' \
       bash benchmark/run-profile.sh recovery  # offline plan, 15k/s x 3h with a declared fault
 
 The ``recovery`` profile is for an operator-run disruption of an ISOLATED stack:
@@ -333,7 +333,7 @@ Provide ``--nodes /path/to/nodes.json`` with each physical node exactly once::
     ]
 
 Those ports are illustrative, NOT assumed deployment ports. Configure the actual
-published ports. Authentication is the ClickHouse header environment supplied to
+published ports. Authentication is the TrajectDB header environment supplied to
 the run. Alternatively collect container stats using ``--containers`` with an
 explicit list of test containers. Neither path modifies infrastructure.
 
@@ -444,14 +444,14 @@ measured.
 Verification
 ------------
 
-After the settle window the tool reads ClickHouse independently (read-only, its
+After the settle window the tool reads TrajectDB independently (read-only, its
 own client) and checks EVERY attempted span by BOTH deterministic IDs:
 
 * **Chunks tile the run's trace-ID namespace.** Each chunk is a whole number of
   traces (``--verify-chunk`` spans rounded down to a multiple of spans-per-trace,
   at most 65,536 requests), and carries a ``start_time`` window derived from a
   per-second record of which sequence numbers were generated when (plus 30s
-  maximum span duration and 1 minute of slack). The window lets ClickHouse prune by
+  maximum span duration and 1 minute of slack). The window lets TrajectDB prune by
   the ``toStartOfHour(start_time)`` primary key instead of scanning the whole
   project for every chunk; the trace-ID range alone cannot prune because trace_id
   is not in the primary index.
@@ -494,7 +494,7 @@ own client) and checks EVERY attempted span by BOTH deterministic IDs:
   carries on. ``durable_lag_timeout_seconds`` and ``durable_lag_elapsed_seconds``
   record both;
   ``--verify-query-timeout`` (default: the larger of 30s and one second per 20,000
-  chunk spans, at most 30 minutes; sent to ClickHouse as ``max_execution_time`` and
+  chunk spans, at most 30 minutes; sent to TrajectDB as ``max_execution_time`` and
   enforced by a client deadline 10s later), ``--verify-max-memory`` (default 1 GiB
   per query) and ``--verify-query-retries`` (default 2, exponential backoff).
 * **Resume.** ``--verify-checkpoint new-path`` saves the plan, the outcome ledger and
@@ -534,7 +534,7 @@ Each lag is
 bracketed between the start of the last poll that missed the sentinel and the end
 of the first that saw it, timed from the scheduled send; the upper bound includes
 poll/query delay and neither is a commit timestamp. The insert lag
-(``verification.durable_lag``) is ClickHouse's ``created_at`` minus the scheduled
+(``verification.durable_lag``) is TrajectDB's ``created_at`` minus the scheduled
 send for every stored span, a lower bound on commit latency; ``--durable-lag=false``
 skips its one query per chunk. Unseen sentinels and query failures remain
 visible. Latency histograms have bounded memory (about 31 KiB each): log-linear
@@ -546,12 +546,12 @@ true value); a lower-bound series (the read-visible lower bound, the insert lag,
 censored probe elapsed times) reads lower edges (never above the true value).
 Exact definitions: ``METHODOLOGY.rst``.
 
-Direct ClickHouse reads
+Direct TrajectDB reads
 -----------------------
 
 Separately from application API probes, the tool times three fixed read-only
 queries against the logical spans table, shaped like the product's reads and
-recorded verbatim in the result (``direct_clickhouse_reads``):
+recorded verbatim in the result (``direct_trajectdb_reads``):
 
 * ``trace-by-id``: all spans of one trace of an acknowledged request, reading
   their ``input``/``output`` payload columns as a trace view does.
@@ -648,7 +648,7 @@ stream. ``provenance`` records:
   benchmark binary, plus ``--generator-revision``.
 * ``generator_host``: OS, kernel, architecture, CPU model, logical CPUs,
   GOMAXPROCS and memory of the LOAD GENERATOR host (not the collector).
-* ``clickhouse``: version, timezone, uptime, the spans table's engine, sorting,
+* ``trajectdb``: version, timezone, uptime, the spans table's engine, sorting,
   primary and partition keys, ``system.clusters`` shard/replica counts, the
   declared topology, and ``server_hardware``: the memory (``OSMemoryTotal``),
   cgroup CPU and memory limits and ``max_threads`` that the server answering the
@@ -659,7 +659,7 @@ stream. ``provenance`` records:
   limits (or the declared budget), and the budget check.
 * ``system_under_test``: the revision, its source, and whether a declared
   ``--revision`` agrees with what the collector reports (a conflict is a warning).
-* ``clickhouse`` also records the verification user's insert-related session
+* ``trajectdb`` also records the verification user's insert-related session
   settings, the server's MergeTree fsync and deduplication defaults, the SHA-256
   of the table DDL and the table's active-part storage before the load and after
   verification (table-wide, including other data); ``collector.writer`` is the
@@ -691,7 +691,7 @@ cadence, serial bounded queries) and 1s cumulative-counter samples (with in-flig
 spans and requests) go to the stream. Every stream line has a schema version, run ID and kind.
 Do not commit unreviewed artifacts: URLs, queries, project names and
 machine/container labels can identify a private deployment even though credential
-headers are excluded. Per-node optional queries collect ClickHouse
+headers are excluded. Per-node optional queries collect TrajectDB
 ``system.asynchronous_metrics``, ``system.metrics``, ``system.disks`` and active
 ``system.parts`` by table; Docker stats record named container CPU%, memory,
 network and cumulative block I/O with Docker's displayed units.

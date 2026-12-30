@@ -16,7 +16,7 @@
 # hands out when they are not localhost.
 postgres:
   mode: bundled
-clickhouse:
+trajectdb:
   mode: bundled
 redis:
   mode: bundled

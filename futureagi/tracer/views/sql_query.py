@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.http import HttpResponse
+from django.conf import settings
 from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework.decorators import action
@@ -15,6 +16,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 from tracer.serializers.sql_query import (
     SQLCatalogSerializer,
+    SQLCatalogQuerySerializer,
     SQLEstimateSerializer,
     SQLExecutionSerializer,
     SQLExportSerializer,
@@ -49,7 +51,7 @@ from tracer.sql_workbench.runner import (
 )
 
 # Optional saved-query settings a PATCH changes only when the body names them.
-SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours"})
+SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours", "dialect"})
 
 
 class SQLViewMixin:
@@ -113,7 +115,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
 
     @action(detail=False, methods=["get"])
     @validated_request(
-        query_serializer=SQLProjectSerializer, responses={200: SQLCatalogSerializer}
+        query_serializer=SQLCatalogQuerySerializer, responses={200: SQLCatalogSerializer}
     )
     def catalog(self, request):
         actor = self.actor()
@@ -135,6 +137,14 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
                     reason,
                     service.eval_results_unavailable_reason(project),
                 ),
+                "dialects": ["sql", "atql"],
+                "atql": {
+                    "enabled": True,
+                    "single_node_commands": bool(getattr(settings, "SQL_WORKBENCH_TRAJECTDB_SINGLE_NODE", False)),
+                    "predicates": ["TRAJECTORY", "MATCHES", "SIMILAR_TO"],
+                    "functions": ["SEARCH_TEXT", "ANY_ATTR_CONTAINS", "BM25_SCORE", "COSINE_DISTANCE", "L2_DISTANCE", "DOT_PRODUCT", "RRF", "PASS_AT_K", "PASS_POW_K", "MERKLE_LCA", "MERKLE_PREFIX_SHARE"],
+                    "commands": ["SHOW TREE", "DIFF TRAJECTORIES", "CLUSTER FAILURES", "CLUSTER SPANS", "CLUSTER TRACES", "ANALYZE VOICE"],
+                },
                 # Vetted examples: ordinary SQL, compiled and scoped like any query.
                 "examples": list(examples()),
                 "max_rows": MAX_RESULT_ROWS,
@@ -185,6 +195,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
             # Saved/dashboard runs have always created a fresh personal
             # execution, even if the editor just ran this same definition.
             reuse=False,
+            dialect=saved.dialect,
         )
         return self.execution_response(
             {**service.snapshot(job), "reused": False}, status=202

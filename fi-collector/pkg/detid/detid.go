@@ -1,5 +1,5 @@
 // Package detid is the GO MIRROR of
-// futureagi/tracer/services/clickhouse/v2/deterministic_id.py — the pure
+// futureagi/tracer/services/trajectdb/v2/deterministic_id.py — the pure
 // UUIDv5 surrogate-id functions for the CURATED `end_users` / `trace_sessions`
 // dimensions (CH-derived-dimensions, DESIGN §3).
 //

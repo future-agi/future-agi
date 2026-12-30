@@ -29,7 +29,7 @@ from tracer.utils.pii_scrubber import PIIScrubError
 
 
 class _FallbackSpanIdCheckUnavailable(Exception):
-    """ClickHouse could not be asked which span ids another project holds."""
+    """It could not be asked which span ids another project holds."""
 
 
 SpanIdCheckUnavailable: type[Exception] = getattr(

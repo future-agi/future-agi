@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/internal/tdbtest"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -105,7 +106,7 @@ func (n *routeNotifier) EnqueueRoots([]traceavailable.Root) error {
 	return nil
 }
 
-// routeServer is a server on a ClickHouse stub that accepts every insert.
+// routeServer is a server on a TrajectDB stub that accepts every insert.
 type routeServer struct {
 	*Server
 	events *routeUsage
@@ -120,11 +121,11 @@ func newRouteServer(t *testing.T, router *routeFake, opts ...Option) *routeServe
 	return s
 }
 
-// newServerOn is a server on a ClickHouse stub, built through New with
+// newServerOn is a server on a TrajectDB stub, built through New with
 // authenticator and opts as a caller would.
 func newServerOn(t *testing.T, authenticator *auth.Authenticator, opts ...Option) *routeServer {
 	t.Helper()
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	t.Cleanup(ch.Close)
 	writer := newSpanTestWriter(t, ch.URL, t.TempDir()+"/dl.jsonl")
 	t.Cleanup(func() { _ = writer.Close() })
@@ -532,7 +533,7 @@ func TestUsageCountsRoutedSpansOnce(t *testing.T) {
 }
 
 func TestServerWithoutARouterDropsSandboxKeysAndServesOthers(t *testing.T) {
-	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	ch := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer ch.Close()
 	writer := newSpanTestWriter(t, ch.URL, t.TempDir()+"/dl.jsonl")
 	defer writer.Close()

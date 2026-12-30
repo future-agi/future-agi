@@ -46,7 +46,7 @@ from tfc.utils.base_model import BaseModel
 
 logger = structlog.get_logger(__name__)
 
-# ClickHouse row versions are (fencing_epoch << 32) | row_sequence in a UInt64,
+# TrajectDB row versions are (fencing_epoch << 32) | row_sequence in a UInt64,
 # so both halves must fit in 32 bits. Exhaustion fails closed; nothing wraps.
 MAX_FENCING_EPOCH = 2**32 - 1
 MAX_ROW_SEQUENCE = 2**32 - 1
@@ -133,7 +133,7 @@ def _require_code(value: str, label: str) -> str:
 
 
 def row_version(fencing_epoch: int, row_sequence: int) -> int:
-    """The ClickHouse ``_version`` for a staged row; fails closed out of range."""
+    """The TrajectDB ``_version`` for a staged row; fails closed out of range."""
 
     if not 1 <= fencing_epoch <= MAX_FENCING_EPOCH:
         raise MetricLedgerExhausted("fencing epoch is outside the 32-bit range")
@@ -1074,7 +1074,7 @@ class MetricRefreshAttempt(models.Model):
     aborted_at = models.DateTimeField(null=True, blank=True)
     # The ledger is private and retention-bounded.
     expires_at = models.DateTimeField()
-    # When a closed attempt that no reader can reach had its ClickHouse rows
+    # When a closed attempt that no reader can reach had its TrajectDB rows
     # deleted, ahead of this row's own ledger retention (collect_history).
     rows_collected_at = models.DateTimeField(null=True, blank=True)
 
@@ -1186,7 +1186,7 @@ class MetricRefreshAttempt(models.Model):
         """Allocate the next generation and record a durable attempt.
 
         Runs under the project row lock and pins the committed head as the
-        parent manifest. Nothing may be written to ClickHouse before the
+        parent manifest. Nothing may be written to TrajectDB before the
         attempt's dirty-key ledger is sealed.
         """
 
@@ -1397,6 +1397,18 @@ class MetricRefreshAttempt(models.Model):
             )
         return digest
 
+    def refuse_range_compaction(self) -> None:
+        """Checkpoints are frozen in batches only; no server-side copy exists.
+
+        An attempt an older worker prepared as a range copy has no batch receipt
+        for its rows, so it can only be aborted.
+        """
+        if (
+            self.source_ceilings.get("range_compaction")
+            or self.compaction_ranges.exists()
+        ):
+            raise MetricStateConflict("range checkpoints are no longer supported")
+
     @classmethod
     def transition(
         cls,
@@ -1422,16 +1434,7 @@ class MetricRefreshAttempt(models.Model):
             )
         if to_state not in cls.TRANSITIONS.get(from_state, ()):
             raise ValueError("unsupported attempt transition")
-        attempt = cls.objects.get(id=attempt_id)
-        if (
-            attempt.source_ceilings.get("range_compaction")
-            or attempt.compaction_ranges.exists()
-        ):
-            from tracer.services.derived_metrics.compaction_ranges import (
-                validate_registry,
-            )
-
-            validate_registry(attempt, verified=to_state == cls.State.VERIFIED)
+        cls.objects.get(id=attempt_id).refuse_range_compaction()
         condition = Q(
             id=attempt_id, state=from_state, fencing_epoch=epoch, lease_token=token
         )
@@ -1549,7 +1552,7 @@ class MetricAttemptLedgerChunk(models.Model):
 
     Holds old and new keys (bucket, group, scope, stratum), vanished keys,
     source-membership preimages and cleanup intent. Written once before any
-    ClickHouse write and never rewritten. Private and never logged.
+    TrajectDB write and never rewritten. Private and never logged.
     """
 
     class Part(models.TextChoices):
@@ -1784,6 +1787,9 @@ class MetricAttemptBatch(models.Model):
 
 class MetricCompactionRange(models.Model):
     """Private immutable key bounds and versioned receipts, never row payloads.
+
+    Nothing plans a range any more (``refuse_range_compaction``): the table only
+    keeps what older workers recorded until its attempts are collected.
 
     All changes use fenced transitions. Submission history is append-only in the
     existing metric_submission outbox, which survives removal of this private row.
@@ -2204,21 +2210,7 @@ class MetricReadManifest(models.Model):
             for field in MetricProjectRefresh.MONOTONE_FIELDS:
                 if field in cursors and cursors[field] < getattr(refresh, field):
                     raise MetricStateConflict(f"{field} cannot move backwards")
-            if (
-                attempt.source_ceilings.get("range_compaction")
-                or attempt.compaction_ranges.exists()
-            ):
-                from tracer.services.derived_metrics.compaction_ranges import (
-                    visibility_receipts as range_receipts,
-                )
-
-                expected_ranges = range_receipts(attempt)
-                if (visibility_receipts or {}).get("ranges") != expected_ranges:
-                    raise MetricLedgerConflict(
-                        "checkpoint range visibility envelope changed"
-                    )
-                if parent is None or parent.revoked_at is not None:
-                    raise MetricStateConflict("checkpoint source was revoked")
+            attempt.refuse_range_compaction()
             # A01 evidence is opt-in and is never inherited by scalar work.
             # Bind it inside the SAME existing lifecycle/publication transaction.
             visibility_receipts = dict(visibility_receipts or {})

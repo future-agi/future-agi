@@ -9,18 +9,20 @@ seed their edit list from different ones.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import structlog
 
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
-from tracer.services.trace_tags import _saved_trace_tags, read_collector_trace_tags
+from tracer.services.trace_tags import _saved_trace_tags
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.writers.adapter import trace_key
+from tracer.services.trajectdb.writers.tags import ENTITY_TRACE, parse_ingested_tags
+from tracer.services.trajectdb.writers.traces import live_trace_rows
 
 logger = structlog.get_logger(__name__)
+
+_READ_TIMEOUT_SECONDS = 5.0
 
 
 def _names(value: Any) -> set[str]:
@@ -33,38 +35,42 @@ def _names(value: Any) -> set[str]:
     return names
 
 
-def _span_names(reader: Any, project_id: str, span_ids: Iterable[str]) -> set[str]:
-    """The ingested ClickHouse tag names of the project's spans, read raw (no
-    saved-tags overlay)."""
-    ids = list(span_ids)
-    if not ids:
-        return set()
-    rows = reader.list_by_ids(
-        ids,
-        project_id=project_id,
-        columns=["tags"],
-        include_heavy=False,
-        dedup_via_limit_by=True,
+def _span_names(project_id: str, where: str, value: str) -> set[str]:
+    """The ingested tag names of the project's spans that match ``where``,
+    without the saved tags."""
+    rows = (
+        get_trajectdb_client()
+        .query(
+            "SELECT tags FROM spans WHERE project_id = {project_id:String}"
+            f" AND notEmpty(tags) AND {where}",
+            {"project_id": project_id, "value": value},
+            timeout_seconds=_READ_TIMEOUT_SECONDS,
+        )
+        .rows
     )
-    return {name for row in rows for name in _names(row.get("tags"))}
+    return {name for (tags,) in rows for name in _names(tags)}
 
 
 def _traces_row_names(project_id: str, trace_id: str) -> set[str]:
-    tags = read_collector_trace_tags(
-        V2AnalyticsQueryService(), trace_id=trace_id, project_id=project_id
+    rows = live_trace_rows(
+        [project_id],
+        [trace_id],
+        columns=("tags",),
+        timeout_seconds=_READ_TIMEOUT_SECONDS,
     )
-    return _names(tags)
+    return {name for row in rows for name in _names(row["tags"])}
 
 
 def _root_span_names(project_id: str, trace_id: str) -> set[str]:
-    with get_reader() as reader:
-        roots = reader.all_root_ids_by_trace_ids([trace_id], project_id=project_id)
-        return _span_names(reader, project_id, [span_id for span_id, _ in roots])
+    return _span_names(
+        project_id,
+        "trace_id = {value:String} AND ifNull(parent_span_id, '') = ''",
+        trace_key(trace_id),
+    )
 
 
 def _own_span_names(project_id: str, span_id: str) -> set[str]:
-    with get_reader() as reader:
-        return _span_names(reader, project_id, [span_id])
+    return _span_names(project_id, "span_id = {value:String}", span_id)
 
 
 def current_tag_names(
@@ -73,9 +79,9 @@ def current_tag_names(
     """The names of the entity's effective tags in one project.
 
     The saved row's names when one exists. Otherwise the union of
-    ``postgres_tags`` (the Postgres row the caller holds) and the ClickHouse
-    ingested tags: the ``traces`` row and the root spans for a trace, the span
-    itself for a span. A failed saved-row read gives the empty set; a failed
+    ``postgres_tags`` (the Postgres row the caller holds) and the ingested tags
+    in TrajectDB: the ``curated_traces`` row and the root spans for a trace, the
+    span itself for a span. A failed saved-row read gives the empty set; a failed
     ingested source adds nothing. Never raises."""
     project_id, entity_id = str(project_id), str(entity_id)
     try:

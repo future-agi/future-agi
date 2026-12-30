@@ -7,7 +7,7 @@ from typing import Any
 
 from .catalog import CATALOG, ISOLATABLE_INFRA
 
-STATE_COUPLED_GROUPS = frozenset(("simulation", "collector", "peerdb"))
+STATE_COUPLED_GROUPS = frozenset(("simulation", "collector", "trajectdb"))
 
 REGISTRY_VERSION = 1
 
@@ -31,7 +31,7 @@ class StateIdentity:
 
     slot: int
     postgres_database: str
-    clickhouse_database: str
+    trajectdb_database: str
     temporal_namespace: str
     rabbitmq_vhost: str
     minio_bucket: str
@@ -45,7 +45,7 @@ class StateIdentity:
         return cls(
             slot=slot,
             postgres_database=f"futureagi_slot_{padded}",
-            clickhouse_database=f"futureagi_slot_{padded}",
+            trajectdb_database="default",
             temporal_namespace=f"futureagi-slot-{padded}",
             rabbitmq_vhost=f"futureagi-slot-{padded}",
             minio_bucket=f"futureagi-slot-{padded}",
@@ -60,7 +60,7 @@ class StateIdentity:
         return cls(
             slot=int(value["slot"]),
             postgres_database=str(value["postgres_database"]),
-            clickhouse_database=str(value["clickhouse_database"]),
+            trajectdb_database=str(value.get("trajectdb_database", "default")),
             temporal_namespace=str(value["temporal_namespace"]),
             rabbitmq_vhost=str(value["rabbitmq_vhost"]),
             minio_bucket=str(value["minio_bucket"]),

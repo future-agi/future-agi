@@ -7,291 +7,264 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
-	"regexp"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/future-agi/future-agi/fi-collector/exporter/trajectdbexporter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
 
-const maxResponseBytes = 512 << 20
-
-var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-var parameterEscaper = strings.NewReplacer(
-	"\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r",
-	"\x00", "\\0", "\b", "\\b", "\f", "\\f",
+const (
+	maxResponseBytes  = 512 << 20
+	sourceReadTimeout = 35 * time.Second
+	sourceEnvPrefix   = "FI_OBSERVED_BACKFILL_"
 )
 
-// sourceReader has no write method. It uses a separate read-only identity from
-// the catalog consumer; the target database is never passed to this client.
-type sourceReader struct {
-	url, database, username, password string
-	client                            *http.Client
-	// trajectory caches a source that has the trajectory pointer columns.
-	trajectory sourceSchema
-	// contentUnavailable counts trajectory rows whose promoted attribute
-	// could not be rebuilt (their items are gone).
-	contentUnavailable int
-}
-
-func newSourceReader(origin, database, username, password string) (*sourceReader, error) {
-	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, errors.New("source URL must be a bare http(s) origin without credentials")
+// sourceConfigFromEnv is where the spans are read: the collector's own
+// FI_TRAJECTDB_* settings, with any FI_OBSERVED_BACKFILL_TRAJECTDB_* one laid
+// over them, e.g. a key that may only read. A URL of its own takes none of the
+// collector's settings, so the collector's key is never sent to another server.
+func sourceConfigFromEnv(getenv func(string) string) (tdbwriter.Config, error) {
+	own, err := tdbwriter.Config{}.WithEnv(func(key string) string {
+		return getenv(sourceEnvPrefix + strings.TrimPrefix(key, "FI_"))
+	})
+	if err != nil {
+		return own, errors.New("invalid " + sourceEnvPrefix + "TRAJECTDB_* setting")
 	}
-	if !identifier.MatchString(database) || username == "" {
-		return nil, errors.New("source database identifier and read-only username are required")
-	}
-	return &sourceReader{url: origin, database: database, username: username, password: password, client: &http.Client{
-		Timeout:       35 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
-}
-
-func (s *sourceReader) selectRows(ctx context.Context, sql string, params url.Values) ([]map[string]any, error) {
-	if !strings.HasPrefix(sql, "SELECT ") || strings.Contains(sql, ";") {
-		return nil, errors.New("backfill source supports one SELECT only")
-	}
-	u, _ := url.Parse(s.url)
-	q := url.Values{
-		"database": {s.database}, "readonly": {"1"},
-		"max_execution_time": {"30"}, "max_threads": {"1"},
-		"max_memory_usage": {"536870912"}, "max_bytes_to_read": {"1073741824"},
-		"max_result_bytes": {fmt.Sprint(maxResponseBytes)}, "max_result_rows": {"100000"},
-		"result_overflow_mode": {"throw"}, "read_overflow_mode": {"throw"},
-		"timeout_overflow_mode": {"throw"}, "output_format_json_quote_64bit_integers": {"1"},
-		"wait_end_of_query": {"1"},
-	}
-	for key, values := range params {
-		if !strings.HasPrefix(key, "param_") || len(values) != 1 {
-			return nil, errors.New("invalid source parameter")
+	if own.URL == "" {
+		shared, err := tdbwriter.Config{}.WithEnv(getenv)
+		if err != nil {
+			return shared, err
 		}
-		// HTTP parameters use ClickHouse escaped-text decoding in addition to
-		// URL decoding. URL escaping alone changes literal backslash sequences.
-		q.Set(key, parameterEscaper.Replace(values[0]))
+		if own.APIKey != "" || own.APIKeyFile != "" {
+			shared.APIKey, shared.APIKeyFile = own.APIKey, own.APIKeyFile
+		}
+		if own.CACertFile != "" {
+			shared.CACertFile = own.CACertFile
+		}
+		if own.Database != "" {
+			shared.Database = own.Database
+		}
+		shared.AllowInsecureHTTP = shared.AllowInsecureHTTP || own.AllowInsecureHTTP
+		own = shared
 	}
-	u.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(sql+" FORMAT JSONEachRow"))
+	if own.URL == "" {
+		return own, errors.New("FI_TRAJECTDB_URL or " + sourceEnvPrefix + "TRAJECTDB_URL is required")
+	}
+	return own, nil
+}
+
+// sourceReader only reads: it sends no statement but the SELECT below.
+type sourceReader struct {
+	url, database string
+	client        *tdbwriter.Client
+}
+
+func newSourceReader(cfg tdbwriter.Config) (*sourceReader, error) {
+	if cfg.Database == "" {
+		cfg.Database = "default"
+	}
+	cfg.RequestTimeout = sourceReadTimeout
+	client, err := tdbwriter.NewClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(s.username, s.password)
-	response, err := s.client.Do(req)
+	return &sourceReader{url: cfg.URL, database: cfg.Database, client: client}, nil
+}
+
+// spanKey is a span's identity within its project.
+type spanKey struct{ Trace, Span string }
+
+func (k spanKey) after(other spanKey) bool {
+	if k.Trace != other.Trace {
+		return k.Trace > other.Trace
+	}
+	return k.Span > other.Span
+}
+
+func rowKey(row map[string]any) spanKey {
+	trace, _ := row["trace_id"].(string)
+	span, _ := row["id"].(string)
+	return spanKey{Trace: trace, Span: span}
+}
+
+// pageQuery reads the next spans of one hour. TrajectDB answers with the latest
+// version of each span and leaves deleted ones out.
+const pageQuery = `SELECT project_id, org_id, trace_id, span_id, start_ns, model, attributes, attributes_extra, resource_attrs
+FROM spans
+WHERE project_id = {project:String} AND start_ns >= {start:Int64} AND start_ns < {end:Int64}
+  AND (trace_id, span_id) > ({trace:String}, {span:String})
+ORDER BY trace_id, span_id LIMIT {limit:UInt32}
+FORMAT JSONEachRow`
+
+// page returns up to size spans of project that started in hour, after the
+// given one, as the rows the live extractor takes. A span that cannot be read
+// exactly fails the page.
+func (s *sourceReader) page(ctx context.Context, project string, hour time.Time, after spanKey, size int) ([]map[string]any, error) {
+	body, err := s.client.Query(ctx, pageQuery, map[string]string{
+		"project": project,
+		"start":   strconv.FormatInt(hour.UnixNano(), 10), "end": strconv.FormatInt(hour.Add(time.Hour).UnixNano(), 10),
+		"trace": tdbwriter.StringValue(after.Trace), "span": tdbwriter.StringValue(after.Span),
+		"limit": strconv.Itoa(size),
+	}, maxResponseBytes)
 	if err != nil {
-		return nil, errors.New("source SELECT transport failed")
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err != nil || len(body) > maxResponseBytes {
-		return nil, errors.New("source SELECT response is incomplete or exceeds byte limit")
-	}
-	if response.StatusCode != http.StatusOK || response.Header.Get("X-ClickHouse-Exception-Code") != "" {
-		// ClickHouse errors can include source values. Do not echo them to logs.
-		return nil, fmt.Errorf("source SELECT failed (HTTP %d); inspect server logs", response.StatusCode)
+		return nil, sourceFailure(err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var rows []map[string]any
-	for {
-		var row map[string]any
-		if err := decoder.Decode(&row); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
+	for previous := after; ; {
+		var stored storedSpan
+		if err := decoder.Decode(&stored); errors.Is(err, io.EOF) {
+			return rows, nil
+		} else if err != nil {
 			return nil, errors.New("source SELECT returned malformed or truncated JSON")
 		}
-		if row == nil || len(rows) >= 100000 {
-			return nil, errors.New("invalid source row count")
+		if len(rows) == size {
+			return nil, errors.New("source page exceeded the requested size")
 		}
+		row, err := stored.row()
+		if err != nil {
+			return nil, err
+		}
+		key := rowKey(row)
+		if !key.after(previous) {
+			return nil, errors.New("source page is not strictly ordered")
+		}
+		previous = key
 		rows = append(rows, row)
 	}
-	return rows, nil
 }
 
-// physicalKey matches the source's ReplacingMergeTree identity within an hour.
-// A trace/span ID alone is not a physical identity.
-type physicalKey struct{ Observation, Service, Trace, Span string }
-
-func rowKey(row map[string]any) (physicalKey, error) {
-	var key physicalKey
-	fields := []struct {
-		name string
-		dest *string
-	}{
-		{"observation_type", &key.Observation}, {"service_name", &key.Service},
-		{"trace_id", &key.Trace}, {"id", &key.Span},
+// sourceFailure is err without the server's text, which can quote source
+// values, and without the endpoint.
+func sourceFailure(err error) error {
+	var refused *tdbwriter.StatusError
+	switch {
+	case tdbwriter.TableMissing(err):
+		return errors.New("source TrajectDB has no spans table; apply its schema")
+	case errors.As(err, &refused):
+		return fmt.Errorf("source SELECT failed (HTTP %d, class %q); inspect the server's logs", refused.Status, refused.Class)
 	}
-	for _, field := range fields {
-		value, ok := row[field.name].(string)
-		if !ok {
-			return key, fmt.Errorf("source identity field %s is not a string", field.name)
-		}
-		*field.dest = value
-	}
-	if key.Trace == "" || key.Span == "" {
-		return key, errors.New("source trace/span identity is empty")
-	}
-	return key, nil
+	return errors.New("source SELECT failed or its response was incomplete or over 512 MiB; if it repeats, lower --page-size")
 }
 
-func (k physicalKey) after(other physicalKey) bool {
-	left := [4]string{k.Observation, k.Service, k.Trace, k.Span}
-	right := [4]string{other.Observation, other.Service, other.Trace, other.Span}
-	for i := range left {
-		if left[i] != right[i] {
-			return left[i] > right[i]
-		}
-	}
-	return false
+// storedSpan is a span as TrajectDB returns it. The attributes column holds the
+// span's string, number and boolean attributes with their types, and also the
+// resource's attributes, the scalars of attributes_extra and the columns the
+// table adds to TrajectDB's own.
+type storedSpan struct {
+	ProjectID     string         `json:"project_id"`
+	OrgID         *string        `json:"org_id"`
+	TraceID       string         `json:"trace_id"`
+	SpanID        string         `json:"span_id"`
+	StartNs       json.Number    `json:"start_ns"`
+	Model         *string        `json:"model"`
+	Attributes    map[string]any `json:"attributes"`
+	Extra         *string        `json:"attributes_extra"`
+	ResourceAttrs *string        `json:"resource_attrs"`
 }
 
-func hourParams(project string, hour time.Time) url.Values {
-	return url.Values{
-		"param_project": {project}, "param_start": {hour.UTC().Format("2006-01-02 15:04:05.000000")},
-		"param_end": {hour.Add(time.Hour).UTC().Format("2006-01-02 15:04:05.000000")},
+// stampedNames are the columns the collector fills that an attribute may share a
+// name with, so a value under one of them is most likely the column's.
+var stampedNames = map[string]bool{"service_name": true, "environment": true, "release": true}
+
+// row is the span as the collector wrote it, as far as the observed catalog
+// reads it. Two attributes cannot be told from something else and are left out:
+// one with a name in stampedNames, and one that equals a resource attribute.
+func (s storedSpan) row() (map[string]any, error) {
+	if s.TraceID == "" || s.SpanID == "" {
+		return nil, errors.New("source span has no trace or span id")
 	}
-}
-
-const sourceWhere = ` project_id = {project:UUID}
- AND start_time >= {start:DateTime64(6, 'UTC')}
- AND start_time < {end:DateTime64(6, 'UTC')}`
-
-func (s *sourceReader) identityPage(ctx context.Context, project string, hour time.Time, after physicalKey, size int) ([]physicalKey, error) {
-	params := hourParams(project, hour)
-	params.Set("param_observation", after.Observation)
-	params.Set("param_service", after.Service)
-	params.Set("param_trace", after.Trace)
-	params.Set("param_span", after.Span)
-	params.Set("param_limit", fmt.Sprint(size))
-	rows, err := s.selectRows(ctx, `SELECT observation_type, service_name, trace_id, id FROM spans PREWHERE`+sourceWhere+`
- WHERE tuple(toString(observation_type), toString(service_name), trace_id, id)
- > tuple({observation:String}, {service:String}, {trace:String}, {span:String})
- GROUP BY observation_type, service_name, trace_id, id
- ORDER BY observation_type, service_name, trace_id, id LIMIT {limit:UInt32}`, params)
+	startNs, err := s.StartNs.Int64()
+	if err != nil || startNs <= 0 {
+		return nil, errors.New("invalid source timestamp")
+	}
+	if s.Attributes == nil {
+		return nil, errors.New("source span has no attributes map")
+	}
+	extra, err := jsonObject(s.Extra)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) > size {
-		return nil, errors.New("identity page exceeded requested size")
+	resource, err := jsonObject(s.ResourceAttrs)
+	if err != nil {
+		return nil, err
 	}
-	keys := make([]physicalKey, 0, len(rows))
-	previous := after
-	for _, row := range rows {
-		key, err := rowKey(row)
-		if err != nil {
-			return nil, err
-		}
-		if !key.after(previous) {
-			return nil, errors.New("source identity page is not strictly ordered")
-		}
-		keys = append(keys, key)
-		previous = key
+	texts, numbers, booleans := map[string]string{}, map[string]float64{}, map[string]uint8{}
+	overflow := make(map[string]any, len(extra))
+	for name, value := range extra {
+		overflow[name] = value
 	}
-	return keys, nil
+	for name, value := range s.Attributes {
+		if trajectdbexporter.ReservedName(name) || stampedNames[name] {
+			continue
+		}
+		if _, ok := extra[name]; ok {
+			continue
+		}
+		if sent, ok := resource[name]; ok && sameValue(sent, value) {
+			continue
+		}
+		switch value := value.(type) {
+		case string:
+			texts[name] = value
+		case bool:
+			booleans[name] = 0
+			if value {
+				booleans[name] = 1
+			}
+		case json.Number:
+			number, err := value.Float64()
+			if err != nil {
+				return nil, errors.New("source attribute is not a finite number")
+			}
+			numbers[name] = number
+		default: // an array or object, from a writer that sends no attributes_extra
+			overflow[name] = value
+		}
+	}
+	row := map[string]any{
+		"project_id": s.ProjectID, "org_id": "", "trace_id": s.TraceID, "id": s.SpanID,
+		"start_time":   time.Unix(0, startNs).UTC().Format(observedcatalog.TimeLayout),
+		"attrs_string": texts, "attrs_number": numbers, "attrs_bool": booleans, "attributes_extra": overflow,
+	}
+	if s.OrgID != nil {
+		row["org_id"] = *s.OrgID
+	}
+	if s.Model != nil {
+		row["model"] = *s.Model
+	}
+	return row, nil
 }
 
-func (s *sourceReader) payloadPage(ctx context.Context, project string, hour time.Time, keys []physicalKey) ([]map[string]any, error) {
-	if len(keys) == 0 {
+func sameValue(a, b any) bool {
+	left, isNumber := a.(json.Number)
+	right, alsoNumber := b.(json.Number)
+	if isNumber && alsoNumber {
+		x, errX := left.Float64()
+		y, errY := right.Float64()
+		return errX == nil && errY == nil && x == y
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// jsonObject reads a column that holds a JSON object as text, empty for none.
+func jsonObject(text *string) (map[string]any, error) {
+	if text == nil || *text == "" {
 		return nil, nil
 	}
-	params := hourParams(project, hour)
-	conditions := make([]string, 0, len(keys))
-	for i, key := range keys {
-		prefix := fmt.Sprintf("k%d", i)
-		conditions = append(conditions, fmt.Sprintf("tuple({%so:String}, {%ss:String}, {%st:String}, {%si:String})", prefix, prefix, prefix, prefix))
-		for suffix, value := range map[string]string{"o": key.Observation, "s": key.Service, "t": key.Trace, "i": key.Span} {
-			params.Set("param_"+prefix+suffix, value)
-		}
+	decoder := json.NewDecoder(strings.NewReader(*text))
+	decoder.UseNumber()
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil || object == nil {
+		return nil, errors.New("invalid source JSON object")
 	}
-	schema, err := s.schema(ctx)
-	if err != nil {
-		return nil, err
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing text after a source JSON object")
 	}
-	// Without the trajectory pointer columns the SELECT is unchanged.
-	columns := ""
-	if schema.pointers {
-		columns = ", " + strings.Join(trajectoryColumns, ", ")
-	}
-	rows, err := s.selectRows(ctx, `SELECT project_id, org_id, observation_type, service_name, trace_id, id,
- start_time, attrs_string, attrs_number, attrs_bool,
- attributes_extra, model, _version, is_deleted`+columns+`
- FROM spans PREWHERE`+sourceWhere+`
- AND tuple(toString(observation_type), toString(service_name), trace_id, id) IN (`+strings.Join(conditions, ",")+`)`, params)
-	if err != nil {
-		return nil, err
-	}
-	latest, err := latestRows(rows, keys)
-	if err != nil {
-		return nil, err
-	}
-	logical, unavailable, err := s.logicalRows(ctx, project, latest, schema)
-	if err != nil {
-		return nil, err
-	}
-	s.contentUnavailable += unavailable
-	return logical, nil
-}
-
-// Resolve all versions before applying tombstones or the caller's time range.
-// Equal-version conflicting payloads are an error, not an arbitrary argMax win.
-func latestRows(rows []map[string]any, keys []physicalKey) ([]map[string]any, error) {
-	type versioned struct {
-		version  uint64
-		row      map[string]any
-		encoded  []byte
-		conflict bool
-	}
-	selected := make(map[physicalKey]versioned, len(keys))
-	want := make(map[physicalKey]bool, len(keys))
-	for _, key := range keys {
-		want[key] = true
-	}
-	for _, row := range rows {
-		key, err := rowKey(row)
-		if err != nil {
-			return nil, err
-		}
-		if !want[key] {
-			return nil, errors.New("payload SELECT returned an unrequested source identity")
-		}
-		var version uint64
-		switch value := row["_version"].(type) {
-		case string:
-			version, err = strconv.ParseUint(value, 10, 64)
-		case json.Number:
-			version, err = strconv.ParseUint(value.String(), 10, 64)
-		default:
-			err = errors.New("missing source version")
-		}
-		if err != nil {
-			return nil, errors.New("invalid source version")
-		}
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			return nil, errors.New("invalid source payload")
-		}
-		old, exists := selected[key]
-		if exists && old.version == version && !bytes.Equal(old.encoded, encoded) {
-			old.conflict = true
-			selected[key] = old
-		}
-		if !exists || version > old.version {
-			selected[key] = versioned{version: version, row: row, encoded: encoded}
-		}
-	}
-	out := make([]map[string]any, 0, len(keys))
-	for _, key := range keys {
-		value, ok := selected[key]
-		if !ok {
-			return nil, errors.New("source identity disappeared between reads; retry page")
-		}
-		if value.conflict {
-			return nil, errors.New("conflicting source payloads at the latest version; backfill not advanced")
-		}
-		out = append(out, value.row)
-	}
-	return out, nil
+	return object, nil
 }

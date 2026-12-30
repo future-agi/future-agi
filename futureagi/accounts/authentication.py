@@ -2240,29 +2240,14 @@ class CacheUnavailable(APIException):
 
 
 class TraceContentUnavailable(APIException):
-    """A trajectory-store read that cannot be answered exactly right now
-    (a retryable ``TrajectoryHydrationUnavailable``): never a preview, never
-    a 500. Sent with ``Retry-After``."""
+    """TrajectDB is unreachable, busy, or did not answer in time: never a 500.
+    Sent with ``Retry-After``."""
 
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     default_detail = "Trace data is temporarily unavailable. Please retry."
     default_code = "service_unavailable"
     # Seconds; DRF's handler sends it as ``Retry-After``.
-    wait: int | None = None
-
-
-class TraceContentUnsupported(APIException):
-    """A trajectory-store read that cannot be answered exactly at all (a
-    deterministic ``TrajectoryHydrationUnavailable``: a filter, sort or
-    attribute with no exact form over compacted trace content, or content
-    that is gone). No ``Retry-After``: the same request fails the same way."""
-
-    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = (
-        "This request cannot be answered exactly for this trace data. "
-        "Retrying will not help."
-    )
-    default_code = "trace_content_unsupported"
+    wait: int = 5
 
 
 def _database_unavailable_metadata(exc):
@@ -2334,34 +2319,16 @@ def _error_response(exc, context):
     from rest_framework.views import exception_handler
 
     from tfc.ee_gating import FeatureUnavailable
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
+    from tracer.services.trajectdb.errors import is_read_unavailable_error
 
-    if isinstance(exc, TrajectoryContentUnavailable):
-        # The full content is gone (lost items, checksum mismatch, kill
-        # switch): a preview is never served in its place, and retrying the
-        # same request cannot help.
-        logger.warning(
-            "api_trajectory_content_unavailable",
-            surface=exc.surface,
-            span_count=len(exc.span_ids),
-        )
-        exc = TraceContentUnsupported()
-    elif isinstance(exc, TrajectoryHydrationUnavailable):
-        logger.warning(
-            "api_trajectory_read_unavailable",
-            error_code=exc.code,
-            retryable=exc.retryable,
-        )
-        retry_after = exc.retry_after_s
-        if retry_after is not None:
-            exc = TraceContentUnavailable()
+    if is_read_unavailable_error(exc):
+        # The class only: a server message can quote the statement.
+        logger.warning("api_trajectdb_unavailable", error_class=type(exc).__name__)
+        retry_after = getattr(exc, "retry_after_seconds", None)
+        exc = TraceContentUnavailable()
+        if retry_after:
             # DRF sends ``wait`` as the Retry-After header.
-            exc.wait = retry_after
-        else:
-            exc = TraceContentUnsupported()
+            exc.wait = max(1, round(retry_after))
     elif isinstance(exc, (OperationalError, InterfaceError)):
         logger.warning(
             "api_database_unavailable", **_database_unavailable_metadata(exc)

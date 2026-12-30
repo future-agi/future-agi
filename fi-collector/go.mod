@@ -1,4 +1,4 @@
-// fi-collector — OTLP→ClickHouse 25.3 typed-Map translator.
+// fi-collector — OTLP→TrajectDB 25.3 typed-Map translator.
 //
 // Purpose: replace the row-EXPANDING `spans_mv` (the OOM source) by doing the
 // attribute-split work in this Go process BEFORE the row reaches CH. The

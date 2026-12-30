@@ -80,7 +80,7 @@ DATABASE_FOR_PROJECT_VERSION_IDS = _replica_if_opted_in("feature:project_version
 # Identified via Sentry (7-day window): 28,051 calls/week, ~1012ms p95 on
 # the PG SELECT, ~4,032 seconds of total PG time per week — the single
 # highest-impact unrouted endpoint at the time of measurement. Pure-PG
-# list with .only(...) field restriction; ClickHouse handles the volume
+# list with .only(...) field restriction; TrajectDB handles the volume
 # enrichment downstream. The accompanying ProjectVersion count aggregate
 # in the same view should use the same alias so both queries land
 # together; we re-use this constant for it.

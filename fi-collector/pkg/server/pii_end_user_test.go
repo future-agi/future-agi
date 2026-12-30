@@ -23,7 +23,7 @@ func (keys piiTestIDKeys) SignerForProject(id string) piiscrub.IDTokenSigner { r
 
 // Read the JSONEachRow bodies sent by the actual batch writers, not the
 // pre-conversion pdata.
-func piiWrittenRows(t *testing.T, ch *chBodies, table string) []map[string]any {
+func piiWrittenRows(t *testing.T, ch *dbBodies, table string) []map[string]any {
 	t.Helper()
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
@@ -40,7 +40,7 @@ func piiWrittenRows(t *testing.T, ch *chBodies, table string) []map[string]any {
 	return rows
 }
 
-func piiWrittenByProject(t *testing.T, ch *chBodies, table string) map[string]map[string]any {
+func piiWrittenByProject(t *testing.T, ch *dbBodies, table string) map[string]map[string]any {
 	t.Helper()
 	expected := map[string]bool{
 		piiOnProject:     true,
@@ -74,7 +74,7 @@ func piiIdentityTrace() (ptrace.Traces, pcommon.Map) {
 
 func piiWriteIdentities(t *testing.T, td ptrace.Traces, keys piiscrub.IDTokenKeySource) ([]map[string]any, []map[string]any) {
 	t.Helper()
-	ch, writer := newCHBodies(t)
+	ch, writer := newDBBodies(t)
 	s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
 		s.writer, s.curated = writer, curatedwriter.New(writer)
 		s.pii.cfg.IDKeys = keys
@@ -83,7 +83,7 @@ func piiWriteIdentities(t *testing.T, td ptrace.Traces, keys piiscrub.IDTokenKey
 		t.Fatal("identity export rejected spans")
 	}
 	s.drainNow(t.Context())
-	return piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+	return piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 }
 
 func piiWriteIdentity(t *testing.T, keys piiTestIDKeys, set func(pcommon.Map)) (map[string]any, map[string]any) {
@@ -211,7 +211,7 @@ func TestPIIStructuredIdentityRows(t *testing.T) {
 		want[detid.EndUserID(piiOnProject, calOrg, id.AsString(), "").String()] = id.AsString()
 	}
 	spans, users := piiWriteIdentities(t, td, source)
-	for table, batch := range map[string][]map[string]any{"spans": spans, "end_users": users} {
+	for table, batch := range map[string][]map[string]any{"spans": spans, "curated_end_users": users} {
 		seen := map[string]bool{}
 		for _, row := range batch {
 			id, _ := row["end_user_id"].(string)
@@ -337,7 +337,7 @@ func TestPIIOversizedStructuredIDDropsIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ch, writer := newCHBodies(t)
+		ch, writer := newDBBodies(t)
 		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
 			s.writer, s.curated = writer, curatedwriter.New(writer)
 			s.pii.cfg.IDKeys = keys
@@ -346,7 +346,7 @@ func TestPIIOversizedStructuredIDDropsIdentity(t *testing.T) {
 			t.Fatal("an oversized ID must not reject its span")
 		}
 		s.drainNow(t.Context())
-		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 		if len(spans) != 2 || len(users) != 0 {
 			t.Fatalf("wrote %d spans and %d end users, want 2 and 0", len(spans), len(users))
 		}
@@ -381,7 +381,7 @@ func TestPIIDeepStructuredIDDropsKeyedIdentity(t *testing.T) {
 		for i, email := range []string{"first@example.org", "second@example.org"} {
 			ss.At(i).Attributes().PutStr("user.id", email)
 		}
-		ch, writer := newCHBodies(t)
+		ch, writer := newDBBodies(t)
 		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
 			s.writer, s.curated = writer, curatedwriter.New(writer)
 			s.pii.cfg.IDKeys = keys
@@ -404,7 +404,7 @@ func TestPIIDeepStructuredIDDropsKeyedIdentity(t *testing.T) {
 			t.Fatal("a refused structured ID must not reject its span")
 		}
 		s.drainNow(t.Context())
-		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 		if len(spans) != 2 {
 			t.Fatalf("wrote %d spans, want 2", len(spans))
 		}
@@ -458,7 +458,7 @@ func TestPIIStructuredIDLeafRefusalDropsKeyedIdentity(t *testing.T) {
 			id.AppendEmpty().SetStr("member")
 			id.AppendEmpty().SetEmptyBytes().FromRaw([]byte{leaf})
 		}
-		ch, writer := newCHBodies(t)
+		ch, writer := newDBBodies(t)
 		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
 			s.writer, s.curated = writer, curatedwriter.New(writer)
 			s.pii.cfg.IDKeys = keys
@@ -467,7 +467,7 @@ func TestPIIStructuredIDLeafRefusalDropsKeyedIdentity(t *testing.T) {
 			t.Fatal("a refused ID leaf must not reject its span")
 		}
 		s.drainNow(t.Context())
-		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 		if len(spans) != 2 {
 			t.Fatalf("wrote %d spans, want 2", len(spans))
 		}
@@ -512,7 +512,7 @@ func TestPIIStartupOptionKeysWriters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ch, writer := newCHBodies(t)
+		ch, writer := newDBBodies(t)
 		// The startup option is the server's only scrub option.
 		s := New(Config{}, nil, piiTestAuth(t, &piiTestResolver{}), NoopUsageEmitter{}, NoopMetering{}, opt)
 		s.writer, s.curated = writer, curatedwriter.New(writer)
@@ -532,7 +532,7 @@ func TestPIIStartupOptionKeysWriters(t *testing.T) {
 			key := sha256.Sum256([]byte("tracer.span-row.id-token.v1:" + piiOnProject + secret))
 			want = "<EMAIL_ADDRESS:" + piiscrub.NewIDTokenSigner(key)(email) + ">"
 		}
-		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 		if len(spans) != 1 || len(users) != 1 {
 			t.Fatalf("wrote %d spans and %d end users, want one each", len(spans), len(users))
 		}
@@ -566,7 +566,7 @@ func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
 					a.PutStr("user.metadata", metadata)
 					a.PutStr("user.metadata.contact.name", phone)
 				}
-				ch, writer := newCHBodies(t)
+				ch, writer := newDBBodies(t)
 				s, resp := piiAcceptedExport(t, transport, td, func(s *Server) {
 					s.writer, s.curated = writer, curatedwriter.New(writer)
 					if mode == "keyed" {
@@ -578,7 +578,7 @@ func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
 				}
 				s.drainNow(t.Context())
 				spans := piiWrittenByProject(t, ch, "spans")
-				users := piiWrittenByProject(t, ch, "end_users")
+				users := piiWrittenByProject(t, ch, "curated_end_users")
 				for project, row := range spans {
 					id, hash, meta, flat := email, phone, metadata, phone
 					user := users[project]
@@ -693,7 +693,7 @@ func TestPIIEndUserIdentityGRPC(t *testing.T) {
 	rs := td.ResourceSpans().At(0)
 	rs.Resource().Attributes().PutStr("project_type", "observe")
 	rs.ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("user.id", "grpc-user")
-	ch, writer := newCHBodies(t)
+	ch, writer := newDBBodies(t)
 	s, resp := piiAcceptedExport(t, "grpc", td, func(s *Server) {
 		s.writer, s.curated = writer, curatedwriter.New(writer)
 	})
@@ -701,7 +701,7 @@ func TestPIIEndUserIdentityGRPC(t *testing.T) {
 		t.Fatalf("rejected spans = %d", resp.PartialSuccess().RejectedSpans())
 	}
 	s.drainNow(t.Context())
-	spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+	spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "curated_end_users")
 	if len(spans) != 1 || len(users) != 1 {
 		t.Fatalf("wrote %d spans and %d end users, want one each", len(spans), len(users))
 	}

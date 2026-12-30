@@ -28,7 +28,7 @@ type Provenance struct {
 	CommandLine []string       `json:"command_line"`
 	Generator   GeneratorBuild `json:"generator_build"`
 	Host        HostInfo       `json:"generator_host"`
-	ClickHouse  ClickHouseInfo `json:"clickhouse"`
+	TrajectDB   TrajectDBInfo  `json:"trajectdb"`
 	Collector   CollectorInfo  `json:"collector"`
 	SUT         SUTInfo        `json:"system_under_test"`
 }
@@ -62,17 +62,17 @@ type ClusterInfo struct {
 	Replicas uint64 `json:"replicas"`
 }
 
-type ClickHouseInfo struct {
-	Version          string             `json:"version,omitempty"`
-	Timezone         string             `json:"timezone,omitempty"`
-	UptimeSeconds    uint64             `json:"uptime_seconds,omitempty"`
-	TableEngine      string             `json:"table_engine,omitempty"`
-	SortingKey       string             `json:"sorting_key,omitempty"`
-	PrimaryKey       string             `json:"primary_key,omitempty"`
-	PartitionKey     string             `json:"partition_key,omitempty"`
-	Clusters         []ClusterInfo      `json:"clusters"`
-	DeclaredTopology string             `json:"declared_topology"`
-	Hardware         ClickHouseHardware `json:"server_hardware"`
+type TrajectDBInfo struct {
+	Version          string            `json:"version,omitempty"`
+	Timezone         string            `json:"timezone,omitempty"`
+	UptimeSeconds    uint64            `json:"uptime_seconds,omitempty"`
+	TableEngine      string            `json:"table_engine,omitempty"`
+	SortingKey       string            `json:"sorting_key,omitempty"`
+	PrimaryKey       string            `json:"primary_key,omitempty"`
+	PartitionKey     string            `json:"partition_key,omitempty"`
+	Clusters         []ClusterInfo     `json:"clusters"`
+	DeclaredTopology string            `json:"declared_topology"`
+	Hardware         TrajectDBHardware `json:"server_hardware"`
 	// CreateTableSHA256 identifies the table DDL (create_table_query).
 	CreateTableSHA256 string `json:"create_table_query_sha256,omitempty"`
 	// SessionInsertSettings are insert-related settings of the VERIFICATION
@@ -106,7 +106,7 @@ type TableStorage struct {
 const tableStorageQuery = "SELECT sum(rows) AS rows, sum(bytes_on_disk) AS bytes, sum(data_uncompressed_bytes) AS uncompressed, count() AS parts" +
 	" FROM system.parts WHERE database = {db:String} AND table = {table:String} AND active"
 
-func tableStorage(ctx context.Context, ch clickHouse) TableStorage {
+func tableStorage(ctx context.Context, ch trajectDB) TableStorage {
 	t := TableStorage{Scope: "active parts of the whole table on the queried server, including data of other runs"}
 	body, err := ch.query(ctx, tableStorageQuery, map[string]string{"db": ch.cfg.Database, "table": ch.cfg.Table})
 	if err != nil {
@@ -136,7 +136,7 @@ const mergeTreeSettingsQuery = "SELECT name, value FROM system.merge_tree_settin
 var errInvalidSettings = errors.New("invalid or empty settings response")
 
 // nameValues reads a name/value listing.
-func nameValues(ctx context.Context, ch clickHouse, query string) (map[string]string, error) {
+func nameValues(ctx context.Context, ch trajectDB, query string) (map[string]string, error) {
 	body, err := ch.query(ctx, query, nil)
 	if err != nil {
 		return nil, err
@@ -163,10 +163,10 @@ func nameValues(ctx context.Context, ch clickHouse, query string) (map[string]st
 	return out, nil
 }
 
-// ClickHouseHardware is what the ClickHouse server reports about the machine
+// TrajectDBHardware is what the TrajectDB server reports about the machine
 // (or container) it runs on. Zero values are omitted: they mean the server did
 // not report the metric (for example no cgroup limit), never a measured zero.
-type ClickHouseHardware struct {
+type TrajectDBHardware struct {
 	Scope             string  `json:"scope"`
 	OSMemoryBytes     uint64  `json:"os_memory_total_bytes,omitempty"`
 	CGroupMaxCPU      float64 `json:"cgroup_max_cpu,omitempty"`
@@ -175,16 +175,16 @@ type ClickHouseHardware struct {
 	Error             string  `json:"error,omitempty"`
 }
 
-// clickHouseHardwareQuery reads the server's own view of its memory and CPU
+// trajectDBHardwareQuery reads the server's own view of its memory and CPU
 // limits from system tables (read-only).
-const clickHouseHardwareQuery = "SELECT (SELECT value FROM system.settings WHERE name = 'max_threads') AS max_threads," +
+const trajectDBHardwareQuery = "SELECT (SELECT value FROM system.settings WHERE name = 'max_threads') AS max_threads," +
 	" sumIf(value, metric = 'OSMemoryTotal') AS os_memory_total, sumIf(value, metric = 'CGroupMaxCPU') AS cgroup_max_cpu," +
 	" sumIf(value, metric = 'CGroupMemoryTotal') AS cgroup_memory_total" +
 	" FROM system.asynchronous_metrics WHERE metric IN ('OSMemoryTotal', 'CGroupMaxCPU', 'CGroupMemoryTotal')"
 
-func clickHouseHardware(ctx context.Context, ch clickHouse) ClickHouseHardware {
-	h := ClickHouseHardware{Scope: "the ClickHouse server answering the verification connection (one node of a cluster)"}
-	body, err := ch.query(ctx, clickHouseHardwareQuery, nil)
+func trajectDBHardware(ctx context.Context, ch trajectDB) TrajectDBHardware {
+	h := TrajectDBHardware{Scope: "the TrajectDB server answering the verification connection (one node of a cluster)"}
+	body, err := ch.query(ctx, trajectDBHardwareQuery, nil)
 	if err != nil {
 		h.Error = err.Error()
 		return h
@@ -313,7 +313,7 @@ func generatorBuild(declared string) GeneratorBuild {
 	return g
 }
 
-// hostInfo describes the GENERATOR host, never the collector or ClickHouse.
+// hostInfo describes the GENERATOR host, never the collector or TrajectDB.
 func hostInfo(ctx context.Context) HostInfo {
 	h := HostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, LogicalCPUs: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), Scope: "load-generator-host-not-collector"}
 	var uts unix.Utsname
@@ -367,10 +367,10 @@ func sysctl(ctx context.Context, name string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// clickHouseInfo reads version, table definition and cluster layout. All
+// trajectDBInfo reads version, table definition and cluster layout. All
 // queries are read-only system-table reads.
-func clickHouseInfo(ctx context.Context, ch clickHouse) ClickHouseInfo {
-	info := ClickHouseInfo{DeclaredTopology: ch.cfg.Topology, Clusters: []ClusterInfo{}}
+func trajectDBInfo(ctx context.Context, ch trajectDB) TrajectDBInfo {
+	info := TrajectDBInfo{DeclaredTopology: ch.cfg.Topology, Clusters: []ClusterInfo{}}
 	body, err := ch.query(ctx, "SELECT version() AS version, timezone() AS timezone, uptime() AS uptime", nil)
 	if err != nil {
 		info.Error = err.Error()
@@ -386,7 +386,7 @@ func clickHouseInfo(ctx context.Context, ch clickHouse) ClickHouseInfo {
 		return info
 	}
 	info.Version, info.Timezone, info.UptimeSeconds = server.Version, server.Timezone, server.Uptime
-	info.Hardware = clickHouseHardware(ctx, ch)
+	info.Hardware = trajectDBHardware(ctx, ch)
 	if settings, err := nameValues(ctx, ch, sessionInsertSettingsQuery); err == nil {
 		info.SessionInsertSettings = settings
 	} else {

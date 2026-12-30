@@ -11,14 +11,11 @@ from tracer.models.sql_query import SQLExecution
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
 
 from .access import Actor, authorize
-from .catalog import (
-    CatalogUnavailable,
-    EvalConfigLimitExceeded,
-    additional_table_filters,
-)
+from .catalog import CatalogUnavailable, EvalConfigLimitExceeded
+from .atql_compiler import compile_atql, preflight_ownership
 from .compiler import UnsafeQuery, compile_query
-from .errors import clickhouse_code, user_message
-from .runner import QueryCancelled, QueryDeadlineExpired, QueryUnavailable, run
+from .errors import user_message
+from .runner import QueryCancelled, QueryDeadlineExpired, QueryUnavailable, project_token, run
 from .service import (
     EXECUTION_SECONDS,
     confirm_stopped,
@@ -55,15 +52,27 @@ def execute_sql(job_id):
     actor = Actor(job.created_by_id, job.organization_id, job.workspace_id)
     try:
         project = authorize(actor, job.project_id)
-        scope = query_scope(actor, project, job.start, job.end, job.sql)
-        sql = compile_query(job.sql, scope)
+        scope = query_scope(actor, project, job.start, job.end, job.sql, job.dialect)
+        if job.dialect == "atql":
+            compiled = compile_atql(job.sql, scope)
+            sql, tier = compiled.statement, compiled.tier
+            if tier == 2:
+                from tracer.services.trajectdb import get_trajectdb_client
+                preflight_ownership(
+                    get_trajectdb_client("sql_workbench"),
+                    compiled,
+                    scope,
+                    project_token(job.project_id),
+                )
+        else:
+            sql, tier = compile_query(job.sql, scope), 1
         # Admission may have preceded a membership/catalog/store change. Such
         # a job can still run under current access, but cannot populate the
         # original admission key with a result produced under different scope.
         cache_key = job.cache_key
         if cache_key and (
             not result_cache_seconds()
-            or result_cache_key(actor, project, scope, job.sql) != cache_key
+            or result_cache_key(actor, project, scope, job.sql, job.dialect) != cache_key
         ):
             cache_key = ""
 
@@ -81,16 +90,14 @@ def execute_sql(job_id):
                 raise QueryDeadlineExpired()
             return False
 
-        result = run(
-            sql, job.id, cancelled, table_filters=additional_table_filters(scope)
-        )
+        result = run(sql, job.id, cancelled, project_id=job.project_id, dialect=job.dialect, tier=tier)
         # Revocation during execution must not publish a previously admitted result.
         project = authorize(actor, job.project_id)
         if cache_key:
-            completed_scope = query_scope(actor, project, job.start, job.end, job.sql)
+            completed_scope = query_scope(actor, project, job.start, job.end, job.sql, job.dialect)
             if (
                 not result_cache_seconds()
-                or result_cache_key(actor, project, completed_scope, job.sql)
+                or result_cache_key(actor, project, completed_scope, job.sql, job.dialect)
                 != cache_key
             ):
                 cache_key = ""
@@ -122,7 +129,7 @@ def execute_sql(job_id):
     except Exception as exc:
         # Driver exceptions may contain physical schema, SQL and literal values.
         # Do not return or log that text. Job ids provide safe audit correlation.
-        # Typed workbench errors carry reviewed text; a ClickHouse failure is
+        # Typed workbench errors carry reviewed text; a TrajectDB failure is
         # classified by its integer code alone, naming at most an identifier
         # the user typed (job.sql, never the compiled query).
         message = (
@@ -141,7 +148,7 @@ def execute_sql(job_id):
             extra={
                 "query_id": str(job.id),
                 "error_type": type(exc).__name__,
-                "clickhouse_code": clickhouse_code(exc),
+                "error_code": getattr(exc, "code", None),
             },
         )
         SQLExecution.objects.filter(id=job_id, state="running").update(

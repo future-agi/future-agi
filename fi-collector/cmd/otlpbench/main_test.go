@@ -148,13 +148,13 @@ func TestCLIVerifyNeedsACheckpointAndNeverOverwrites(t *testing.T) {
 func TestCLIPublishWritesBothFormatsAndNeverOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	plan := filepath.Join(dir, "plan.json")
-	args := append(append([]string{}, dryArgs...), "--out", plan, "--declare-fault", "clickhouse-stop@1s+2s")
+	args := append(append([]string{}, dryArgs...), "--out", plan, "--declare-fault", "trajectdb-stop@1s+2s")
 	if err := command(context.Background(), args, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var r ingestbench.Result
 	b, _ := os.ReadFile(plan)
-	if err := json.Unmarshal(b, &r); err != nil || len(r.Config.DeclaredFaults) != 1 || r.Config.DeclaredFaults[0].Name != "clickhouse-stop" {
+	if err := json.Unmarshal(b, &r); err != nil || len(r.Config.DeclaredFaults) != 1 || r.Config.DeclaredFaults[0].Name != "trajectdb-stop" {
 		t.Fatalf("declared fault not recorded: %v %+v", err, r.Config.DeclaredFaults)
 	}
 	md, js := filepath.Join(dir, "report.md"), filepath.Join(dir, "report.json")

@@ -4530,109 +4530,53 @@ def _enqueue_demo_trace_publication(trace_id):
 
     import tfc.temporal.background_tasks.activities  # noqa: F401
     from tfc.temporal.drop_in import start_activity
-    from tracer.services.clickhouse.v2.trace_writer import dual_write_enabled
 
-    if dual_write_enabled():
-        start_activity(
-            "publish_demo_trace_activity",
-            args=(trace_id,),
-            queue="default",
-            task_id=f"publish-demo-trace-{trace_id}",
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            dispatch_timeout_seconds=2,
+    start_activity(
+        "publish_demo_trace_activity",
+        args=(trace_id,),
+        queue="default",
+        task_id=f"publish-demo-trace-{trace_id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        dispatch_timeout_seconds=2,
+    )
+
+
+def _write_demo_trace(trace, spans):
+    """Write a committed demo trace to TrajectDB. Raises when it cannot; writing
+    it again after a lost answer changes nothing."""
+    from time import time_ns
+
+    from tracer.services.trajectdb.client import get_trajectdb_client
+    from tracer.services.trajectdb.writers.adapter import trace_row
+    from tracer.services.trajectdb.writers.dimensions import (
+        CuratedSession,
+        session_row,
+    )
+    from tracer.services.trajectdb.writers.spans import span_fields, write_spans
+    from tracer.services.trajectdb.writers.traces import insert_trace_rows
+
+    insert_trace_rows([trace_row(trace, version_ns=time_ns())])
+    # session_id is a soft reference: a trace can outlive its PG session.
+    # Keep that ID on the trace and spans without fabricating a session row.
+    try:
+        session = trace.session
+    except TraceSession.DoesNotExist:
+        session = None
+        transaction.on_commit(
+            lambda: logger.info(
+                "demo_trace_session_missing",
+                trace_id=str(trace.id),
+                session_id=str(trace.session_id),
+            )
         )
-
-
-def _write_demo_trace_to_clickhouse(trace, spans):
-    """Publish demo telemetry after commit when the legacy span CDC is disabled."""
-    from clickhouse_connect import get_client
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-    from tracer.services.clickhouse.v2.adapter import (
-        CH_INSERT_COLUMNS,
-        adapt,
-        row_to_tuple,
-    )
-    from tracer.services.clickhouse.v2.curated_writer import (
-        _TRACE_SESSION_COLUMNS,
-        trace_session_to_row,
-    )
-    from tracer.services.clickhouse.v2.trace_writer import (
-        _TRACE_COLUMNS,
-        _trace_to_row,
-        dual_write_enabled,
-    )
-
-    if not dual_write_enabled():
-        return
-
-    rows = [
-        row_to_tuple(adapt({**span.__dict__, "trace_session_id": trace.session_id}))
+    if session is not None:
+        row = session_row(
+            CuratedSession(session.project_id, session.id, session.name),
+            version_ns=time_ns(),
+            first_seen=session.created_at,
+        )
+        get_trajectdb_client().insert_rows("curated_trace_sessions", [row])
+    write_spans(
+        {**span_fields(span, trace.session_id), "trace_name": trace.name}
         for span in spans
-    ]
-    config = get_v2_config()
-    with get_client(
-        host=config["host"],
-        port=config["http_port"],
-        username=config["user"],
-        password=config["password"] or "",
-        database=config["database"],
-    ) as client:
-        client.insert(
-            "traces",
-            [_trace_to_row(trace)],
-            column_names=list(_TRACE_COLUMNS),
-            settings={"async_insert": 0},
-        )
-        # session_id is a soft reference: a trace can outlive its PG session.
-        # Keep that ID on the trace and spans without fabricating a session row.
-        try:
-            session = trace.session
-        except TraceSession.DoesNotExist:
-            session = None
-            transaction.on_commit(
-                lambda: logger.info(
-                    "demo_trace_session_missing",
-                    trace_id=str(trace.id),
-                    session_id=str(trace.session_id),
-                )
-            )
-        if session is not None:
-            client.insert(
-                "trace_sessions",
-                [trace_session_to_row(session)],
-                column_names=list(_TRACE_SESSION_COLUMNS),
-                settings={"async_insert": 0},
-            )
-        # Publication is serialized by its pending-row lock. Re-inserting saved
-        # spans after a lost acknowledgement would double additive MV metrics,
-        # even though ReplacingMergeTree deduplicates the source rows under FINAL.
-        published_ids = {
-            row[0]
-            for row in client.query(
-                "SELECT id FROM spans FINAL "
-                "WHERE project_id = {project:UUID} AND trace_id = {trace:String}",
-                parameters={"project": str(trace.project_id), "trace": str(trace.id)},
-            ).result_rows
-        }
-        id_column = CH_INSERT_COLUMNS.index("id")
-        rows = [row for row in rows if row[id_column] not in published_ids]
-        if not rows:
-            return
-        # trace_name normally uses a cached dictionary. A brand-new trace can
-        # miss that cache at insert time and permanently store a blank name.
-        # We already have the authoritative name; make every demo span agree.
-        span_columns = [*CH_INSERT_COLUMNS, "trace_name"]
-        # clickhouse-connect's automatic type lookup excludes materialized
-        # columns even with the setting enabled, so supply server-reported types.
-        span_types = {
-            column["name"]: column["type"]
-            for column in client.query("DESCRIBE TABLE spans").named_results()
-        }
-        client.insert(
-            "spans",
-            [(*row, trace.name or "") for row in rows],
-            column_names=span_columns,
-            column_type_names=[span_types[column] for column in span_columns],
-            settings={"insert_allow_materialized_columns": 1, "async_insert": 0},
-        )
+    )
