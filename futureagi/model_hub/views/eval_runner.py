@@ -3097,7 +3097,7 @@ class EvaluationRunner:
     def update_config_list_values(self, config, row=None):
         # Prompt-template fields hold {{var}} placeholders resolved later by
         # the evaluator via the user's mapping — not column UUIDs/names.
-        PROMPT_KEYS = {"rule_prompt", "criteria", "instructions"}
+        PROMPT_KEYS = {"rule_prompt", "system_prompt", "criteria", "instructions"}
         if config:
             config = config.copy()
             for key, value in config.items():

@@ -194,6 +194,7 @@ try:
     from model_hub.services.experiment_eval_pins import (
         PIN_UNSET,
         _with_default_reason_column,
+        binding_model,
         pinned_config,
         prepare_experiment_eval,
         resolve_eval_entries,
@@ -205,6 +206,9 @@ except ImportError:
         cfg = dict(config or {})
         cfg.setdefault("reason_column", True)
         return cfg
+
+    def binding_model(requested, template, pin):
+        return requested or ModelChoices.TURING_LARGE.value
 
     def pinned_config(config, pin):
         return dict(config or {})
@@ -4424,7 +4428,9 @@ class AddExperimentEvalView(APIView):
                     status=StatusType.EXPERIMENT_EVALUATION.value,
                     source_id=experiment.id,
                     user=request.user,
-                    model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+                    model=binding_model(
+                        validated_data.get("model"), selected_template, pin
+                    ),
                     composite_weight_overrides=validated_data.get(
                         "composite_weight_overrides"
                     ),

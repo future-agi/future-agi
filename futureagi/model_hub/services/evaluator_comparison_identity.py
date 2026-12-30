@@ -10,6 +10,10 @@ from django.db.models import Count
 from evaluations.run_settings import run_settings
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Column
+from model_hub.services.evaluator_effective_settings import (
+    InheritedSettings,
+    effective_settings,
+)
 from model_hub.services.experiment_run_writes import RunWriteError, _digest
 from model_hub.services.persisted_run_comparison import _bindings
 
@@ -78,15 +82,33 @@ def _named(value, labels):
     return value
 
 
-def _identity(metric, version, labels):
+def _is_pinned(metric, version):
+    return metric.pinned_version_id == version.id and not version.deleted
+
+
+def _identity(metric, version, labels, inherited=None):
+    """What makes two bindings one evaluator, however each of them was saved.
+
+    ``inherited`` is what ``version`` gives a binding that names no setting; pass
+    it to compare many bindings of one version without reading it again.
+    """
     from model_hub.services.native_run_binding import native_evaluator_definition
 
+    pinned = _is_pinned(metric, version)
+    if inherited is None:
+        inherited = InheritedSettings(metric.template, version, pinned=pinned)
     # Compare run settings, not credentials or references held in credential
     # fields. Copies preserve the original objects and local integrity hashes.
     metric = copy(metric)
     metric.config = run_settings(metric.config)
     if columns := labels.get(metric.dataset_id):
         metric.config = _named(metric.config, columns)
+    # The wizard, the drawer and the API each save one evaluator their own way:
+    # compare what runs, not what was sent. Only this copy is rewritten.
+    settings = effective_settings(metric, inherited)
+    metric.config = settings.config
+    metric.model = settings.model
+    metric.error_localizer = settings.error_localizer
     metric.template = copy(metric.template)
     metric.template.config = run_settings(metric.template.config)
     version = copy(version)
@@ -104,7 +126,7 @@ def _identity(metric, version, labels):
         "definition_hash": native_evaluator_definition(metric, version),
         "settings_hash": _digest(metric.config),
         "model_hash": _digest(metric.model),
-        "explicit_pin": metric.pinned_version_id == version.id and not version.deleted,
+        "explicit_pin": pinned,
     }
 
 
@@ -151,8 +173,9 @@ def with_comparison_identity(pin, metric, version, dataset):
     source binding, resolved at admission. No row-order joins, mutable read-time
     inference, or acceptance of snapshot metrics by external writers. A binding
     without a match keeps its local key and cannot align with a source metric.
-    Every execution-affecting field still participates in equality; a dataset
-    column counts by its name, because each experiment copies the columns.
+    Every execution-affecting field still participates in equality, as it runs
+    and not as it was sent; a dataset column counts by its name, because each
+    experiment copies the columns.
     The writer must finalize the complete set before persisting any of these pins.
     """
     from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
@@ -179,7 +202,17 @@ def with_comparison_identity(pin, metric, version, dataset):
         if _eval_name(source) == _eval_name(metric)
     ]
     labels = _column_labels([metric, *candidates])
-    identity = _identity(metric, version, labels)
+    inherited: dict = {}
+
+    def identity_of(binding):
+        pinned = _is_pinned(binding, version)
+        if pinned not in inherited:
+            inherited[pinned] = InheritedSettings(
+                metric.template, version, pinned=pinned
+            )
+        return _identity(binding, version, labels, inherited[pinned])
+
+    identity = identity_of(metric)
     key = _recorded_key(identity, dataset)
     if key is not None:
         return {**pin, "comparison": {"metric_id": key, "identity": identity}}
@@ -195,7 +228,7 @@ def with_comparison_identity(pin, metric, version, dataset):
         if (
             resolved is not None
             and resolved.id == version.id
-            and _identity(source, resolved, labels) == identity
+            and identity_of(source) == identity
         ):
             key = str(source.id)
             break
