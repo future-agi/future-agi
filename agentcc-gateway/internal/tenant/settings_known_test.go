@@ -495,6 +495,14 @@ func TestAControlPlaneThatDoesNotAnswerForOne(t *testing.T) {
 	app.predates = true
 	app.orgs = map[string]string{orgID(1): `{}`, orgID(2): `{}`}
 	s, _ := runningGateway(t, app)
+	time.Sleep(110 * time.Millisecond) // a twelfth of the interval after the load
+	loads := app.loads.Load()
+	for n := 3; n <= 5; n++ {
+		s.MeetOrg(orgID(n), time.Now())
+	}
+	// No sync runs yet: the load that this question asks for is still to come.
+	wantReady(t, s, "at first", map[string]bool{orgID(3): false})
+	start := time.Now()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -502,13 +510,6 @@ func TestAControlPlaneThatDoesNotAnswerForOne(t *testing.T) {
 		StartPeriodicSync(ctx, 1200*time.Millisecond, app.URL, "", s, nil)
 	}()
 	defer func() { cancel(); <-done }()
-	time.Sleep(110 * time.Millisecond) // a twelfth of the interval after the load
-	loads := app.loads.Load()
-	for n := 3; n <= 5; n++ {
-		s.MeetOrg(orgID(n), time.Now())
-	}
-	start := time.Now()
-	wantReady(t, s, "at first", map[string]bool{orgID(3): false})
 	eventually(t, "the early load", func() bool {
 		return s.SettingsReady(orgID(3)) && s.SettingsReady(orgID(4)) && s.SettingsReady(orgID(5))
 	})

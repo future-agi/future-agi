@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -108,6 +109,12 @@ func TestFairUseRefusalGivesTheMinuteBack(t *testing.T) {
 					return nil, d
 				}
 				return func() { cc.Dispatched = true; leave(); release() }, nil
+			}
+			if store == "redis" {
+				// Redis counts by the calendar minute: keep all calls inside one.
+				if s := time.Now().Unix() % 60; s >= 55 {
+					time.Sleep(time.Duration(61-s) * time.Second)
+				}
 			}
 			release, d1 := admit("a")
 			if d1 != nil {
