@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.example_order import EXAMPLE_ORDER
 from model_hub.services.run_metadata_public import (
     RESERVED_METADATA_KEYS,
 )
@@ -124,7 +125,7 @@ def build_example_lookup(dataset_version_id: UUID | str) -> ExampleLookup:
             deleted=False,
         )
         .select_related("legacy_row")
-        .order_by("legacy_row__order", "created_at", "id")
+        .order_by(*EXAMPLE_ORDER)
         .values_list("example_id", "legacy_row_id", "external_id")
     )
     by_example_id: dict[str, str] = {}
