@@ -104,6 +104,10 @@ func anthropicTerminalEvent(name string, data []byte) bool {
 // genaiTerminalEvent reports whether a GenAI SSE chunk carries a terminal
 // finish reason or prompt block reason.
 func genaiTerminalEvent(data []byte) bool {
+	// Most chunks of a stream have neither, and are not read as JSON for it.
+	if !bytes.Contains(data, []byte(`"finishReason"`)) && !bytes.Contains(data, []byte(`"blockReason"`)) {
+		return false
+	}
 	var chunk struct {
 		Candidates []struct {
 			FinishReason string `json:"finishReason"`

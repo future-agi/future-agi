@@ -704,7 +704,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			answer.read(ev)
 			ttft.Write(ev.Raw)
-			if upstreamErr == nil {
+			if upstreamErr == nil && !usage.Counted() { // only an estimate needs them
 				outputChars += genaiEventOutputChars(ev.Data())
 			}
 			var out []byte

@@ -1,6 +1,9 @@
 package genaifmt
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Gemini repeats usageMetadata as the response grows; the last one is billable.
 const geminiStream = `data: {"candidates":[{"content":{"parts":[{"text":"He"}]}}],"modelVersion":"gemini-2.0-flash","usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":1,"totalTokenCount":10}}
@@ -12,35 +15,46 @@ func TestStreamUsageScanner(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(geminiStream))
 
-	prompt, completion, _, ok := s.Usage()
-	if !ok {
-		t.Fatal("no usage found in a stream that reports it")
-	}
-	if prompt != 9 {
-		t.Errorf("prompt = %d, want 9", prompt)
-	}
-	// Thinking tokens bill as output, so the last chunk is 48+12.
-	if completion != 60 {
-		t.Errorf("completion = %d, want 60 (48 candidates + 12 thoughts)", completion)
+	// Thinking tokens bill as output, so the last event is 48+12.
+	if u := s.UsageEvidence(); u == nil || u.PromptTokens != 9 || u.CompletionTokens != 60 {
+		t.Errorf("usage = %+v, want 9 and 60 (48 candidates + 12 thoughts)", u)
 	}
 	if got := s.Model(); got != "gemini-2.0-flash" {
 		t.Errorf("model = %q, want gemini-2.0-flash", got)
 	}
 }
 
-func TestStreamUsageScannerAcrossChunkBoundaries(t *testing.T) {
-	var s StreamUsageScanner
-	for i := 0; i < len(geminiStream); i += 11 {
-		end := i + 11
-		if end > len(geminiStream) {
-			end = len(geminiStream)
-		}
-		s.Write([]byte(geminiStream[i:end]))
+// The last counts stay as they are, whatever comes after them.
+func TestStreamUsageScannerKeepsTheLastCounts(t *testing.T) {
+	picture := `data: {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("A", 40<<10)
+	for name, after := range map[string][]string{
+		"many small events":            strings.SplitAfter(strings.Repeat(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`+"\n\n", 1000), "\n\n"),
+		"a large event":                {picture + `"}}]}}]}` + "\n\n"},
+		"a large event that breaks":    {picture},
+		"counts that are not complete": {`data: {"candidates":[],"usageMetadata":{"promptTokenCount":70,"candidatesTok`},
+		"an event that is no JSON":     {`data: "usageMetadata" {"promptTokenCount":70}` + "\n\n"},
+		"empty counts":                 {`data: {"usageMetadata":{}}` + "\n\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s StreamUsageScanner
+			for _, event := range append(strings.SplitAfter(geminiStream, "\n\n"), after...) {
+				s.Write([]byte(event))
+			}
+			if u := s.UsageEvidence(); u == nil || u.PromptTokens != 9 || u.CompletionTokens != 60 || s.Model() != "gemini-2.0-flash" {
+				t.Errorf("usage = %+v of %q, want 9 and 60 of gemini-2.0-flash", u, s.Model())
+			}
+		})
 	}
+}
 
-	prompt, completion, _, ok := s.Usage()
-	if !ok || prompt != 9 || completion != 60 {
-		t.Errorf("prompt=%d completion=%d ok=%v, want 9/60/true", prompt, completion, ok)
+// The counts of a large event itself are read, and the last model that an event names.
+func TestStreamUsageScannerReadsALargeEvent(t *testing.T) {
+	var s StreamUsageScanner
+	s.Write([]byte(geminiStream))
+	s.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"inlineData":{"data":"` + strings.Repeat("A", 40<<10) +
+		`"}}]},"finishReason":"STOP"}],"modelVersion": "gemini-2.0-flash-001","usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":1290,"totalTokenCount":1299}}` + "\n\n"))
+	if u := s.UsageEvidence(); u == nil || u.PromptTokens != 9 || u.CompletionTokens != 1290 || u.Media != nil || s.Model() != "gemini-2.0-flash-001" {
+		t.Errorf("usage = %+v of %q, want 9 and 1290 of gemini-2.0-flash-001", u, s.Model())
 	}
 }
 
@@ -48,7 +62,7 @@ func TestStreamUsageScannerNoUsage(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}` + "\n\n"))
 
-	if _, _, _, ok := s.Usage(); ok {
-		t.Error("reported usage for a stream that carried none — cost must skip, not bill zero")
+	if u := s.UsageEvidence(); u != nil {
+		t.Errorf("reported %+v for a stream that carried none — cost must skip, not bill zero", u)
 	}
 }

@@ -2,66 +2,75 @@ package genaifmt
 
 import (
 	"bytes"
-)
+	"iter"
 
-// Gemini repeats usageMetadata as the response grows and the final chunk
-// carries the complete counts, so only the tail is worth keeping.
-const maxUsageScanBytes = 16 << 10
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // StreamUsageScanner collects token counts from a relayed SSE stream without
 // buffering it. Priced at zero, a stream would be logged as if that were its
 // real cost — worse than not billing it.
 type StreamUsageScanner struct {
-	tail  []byte
-	media bool // an event had inline data or a file, such as an image
+	usage    *models.Usage // the readings so far, merged
+	terminal bool          // an event closed generation (TerminalReading)
+	media    bool          // an event had inline data or a file, such as an image
+	model    string
+	named    []byte // model as it stands in an event
 }
 
-// Write feeds a relayed chunk, a whole event, to the scanner.
-func (s *StreamUsageScanner) Write(chunk []byte) {
-	s.media = s.media || holdsMedia(chunk)
-	// The rest of a large event would stay in the memory behind the tail.
-	s.tail = append(s.tail, chunk[max(len(chunk)-maxUsageScanBytes, 0):]...)
-	if len(s.tail) > maxUsageScanBytes {
-		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
+// Write feeds one relayed event to the scanner, whole or as far as it arrived. The
+// counts are read here and kept as numbers, never the event.
+func (s *StreamUsageScanner) Write(event []byte) {
+	s.media = s.media || holdsMedia(event)
+	// Gemini names the model in each event, and its name rarely changes.
+	otherModel := bytes.Contains(event, []byte(`"modelVersion"`)) && (s.model == "" || !bytes.Contains(event, s.named))
+	reading := holdsReading(event)
+	if !otherModel && !reading {
+		return // a picture is not read as JSON for nothing
+	}
+	for line := range sseDataLines(event) {
+		if otherModel {
+			if model := ExtractModelVersion(line); model != "" {
+				s.model, s.named = model, []byte(`"`+model+`"`)
+			}
+		}
+		if reading {
+			var usage *models.Usage
+			usage, s.terminal = readingEvidence(line, s.terminal)
+			s.usage = models.MergeUsage(s.usage, usage)
+		}
 	}
 }
 
-// Usage returns the last counts reported — Gemini revises usageMetadata upward
-// as it goes, so the final reading is the billable one.
-func (s *StreamUsageScanner) Usage() (promptTokens, completionTokens, cachedTokens int, ok bool) {
-	lines := sseDataLines(s.tail)
-	for i := len(lines) - 1; i >= 0; i-- {
-		p, c, _, cached := ExtractUsageMetadata(lines[i])
-		if p > 0 || c > 0 {
-			return p, c, cached, true
+// holdsReading reports whether event has a field that readingEvidence reads. Quotes
+// inside a JSON text are escaped, so a model that writes the word does not match.
+func holdsReading(event []byte) bool {
+	for _, key := range []string{`"usageMetadata"`, `"finishReason"`, `"blockReason"`} {
+		if bytes.Contains(event, []byte(key)) {
+			return true
 		}
 	}
-	return 0, 0, 0, false
+	return false
 }
 
-// Model returns the model named by the most recent chunk, if any.
-func (s *StreamUsageScanner) Model() string {
-	lines := sseDataLines(s.tail)
-	for i := len(lines) - 1; i >= 0; i-- {
-		if m := ExtractModelVersion(lines[i]); m != "" {
-			return m
-		}
-	}
-	return ""
-}
+// Counted reports whether an event reported counts, so that UsageEvidence has some.
+func (s *StreamUsageScanner) Counted() bool { return s.usage != nil }
 
-// A retained window begins mid-stream, so a partial head line is expected and
-// is dropped by the JSON parse.
-func sseDataLines(buf []byte) [][]byte {
-	var out [][]byte
-	for _, line := range bytes.Split(buf, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if bytes.HasPrefix(line, []byte("data:")) {
-			line = bytes.TrimSpace(line[len("data:"):])
-		}
-		if len(line) > 0 && line[0] == '{' {
-			out = append(out, line)
+// Model returns the model named by the most recent event that names one, if any.
+func (s *StreamUsageScanner) Model() string { return s.model }
+
+// sseDataLines yields the JSON objects of an event, one for each line that has one. A
+// line that the stream broke off is dropped by the JSON parse.
+func sseDataLines(event []byte) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		for line := range bytes.Lines(event) {
+			line = bytes.TrimSpace(line)
+			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+				line = bytes.TrimSpace(data)
+			}
+			if len(line) > 0 && line[0] == '{' && !yield(line) {
+				return
+			}
 		}
 	}
-	return out
 }
