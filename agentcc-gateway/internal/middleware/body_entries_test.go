@@ -446,6 +446,12 @@ type entriesCall struct {
 }
 
 func entriesHandler(t *testing.T, limit int64) (send func(r *http.Request) *entriesCall, budget func() *bodyBudgetTracker) {
+	return roomHandler(t, limit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		return RoomForEntries(w, r, "/v1/chat/completions", func() CallerChecks { return NoChecks }, body)
+	})
+}
+
+func roomHandler(t *testing.T, limit int64, hasRoom func(http.ResponseWriter, *http.Request, []byte) bool) (send func(r *http.Request) *entriesCall, budget func() *bodyBudgetTracker) {
 	before := bodyBudgetWait
 	bodyBudgetWait = time.Minute
 	t.Cleanup(func() { bodyBudgetWait = before })
@@ -458,7 +464,7 @@ func entriesHandler(t *testing.T, limit int64) (send func(r *http.Request) *entr
 		}
 		body, err := io.ReadAll(r.Body)
 		close(call.in)
-		if err != nil || !RoomForEntries(w, r, "/v1/chat/completions", func() CallerChecks { return NoChecks }, body) {
+		if err != nil || !hasRoom(w, r, body) {
 			return
 		}
 		<-call.end
@@ -666,4 +672,102 @@ func TestOnlyOneBodyGetsTheRestForItsEntries(t *testing.T) {
 	if started != 1 || len(b.waiting) != 2 {
 		t.Errorf("%d bodies started and %d wait, want 1 and 2", started, len(b.waiting))
 	}
+}
+
+// The texts in the options of a request get their room beside its body: of two requests
+// that hold their bodies and need most of the room, one waits for the end of the other.
+func TestOptionTextsWaitForRoom(t *testing.T) {
+	texts := budgetTexts(entriesLimit*3/4, ReadingChecks)
+	asks := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	send, budget := roomHandler(t, entriesLimit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		<-asks[body[0]-'0']
+		return hasRoomForTexts(w, r, ReadingChecks, texts, body)
+	})
+	first := send(entriesRequest(strings.Repeat("0", entriesLimit/4)))
+	second := send(entriesRequest(strings.Repeat("1", entriesLimit/4)))
+	close(asks[0])
+	for end := time.Now().Add(5 * time.Second); heldBy(budget()) < entriesLimit*7/8; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d bytes are held, want the room of the first request's texts too", heldBy(budget()))
+		}
+	}
+	close(asks[1])
+	untilWaiting(t, budget(), 1)
+	close(second.end)
+	close(first.end)
+	first.wants(t, http.StatusOK)
+	second.wants(t, http.StatusOK)
+	if held := heldBy(budget()); held != 0 {
+		t.Errorf("%d bytes are still held after the last answer", held)
+	}
+}
+
+// A request with too many texts for a check hears how many are possible.
+func TestTooManyOptionTextsAreRefused(t *testing.T) {
+	possible := budgetTexts(2*(entriesLimit+entriesLimit/4), ReadingChecks)
+	for name, tc := range map[string]struct {
+		checks CallerChecks
+		texts  int64
+		status int
+	}{
+		"as many as are possible": {ReadingChecks, possible, http.StatusOK},
+		"more":                    {ReadingChecks, possible + possible/100, http.StatusRequestEntityTooLarge},
+		"more without a check":    {NoChecks, possible + possible/100, http.StatusOK},
+	} {
+		send, _ := roomHandler(t, entriesLimit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+			return hasRoomForTexts(w, r, tc.checks, tc.texts, body)
+		})
+		call := send(entriesRequest(strings.Repeat("a", entriesLimit/4)))
+		close(call.end)
+		got := call.wants(t, tc.status)
+		if tc.status != http.StatusOK && (!strings.Contains(got, `"too_many_entries"`) || !strings.Contains(got, fmt.Sprintf("at most %d are possible", possible))) {
+			t.Errorf("%s: the answer is %s, want one that names %d", name, got, possible)
+		}
+	}
+}
+
+// A caller whose policy hides errors gets these two as they are.
+func TestRefusalsForRoomAreTheGatewaysOwn(t *testing.T) {
+	for _, refusal := range []*models.APIError{errTooManyEntries("too many"), errInFlightBodyExceeded(t.Context())} {
+		shown := refusal.InspectedLimitRefusal()
+		if shown == nil || shown.Status != refusal.Status || shown.Code != refusal.Code || shown.Message != refusal.Message || shown.RetryAfterSec != refusal.RetryAfterSec {
+			t.Errorf("%s is shown as %+v", refusal.Code, shown)
+		}
+	}
+}
+
+// Two requests that both hold their bodies when they ask for the room of their texts do not
+// wait for each other.
+func TestRequestsThatWaitForOptionTextsDoNotBlockEachOther(t *testing.T) {
+	both := make(chan struct{})
+	var asked atomic.Int64
+	send, _ := roomHandler(t, entriesLimit, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if asked.Add(1) == 2 {
+			close(both)
+		}
+		<-both
+		return hasRoomForTexts(w, r, RewritingChecks, budgetTexts(2*entriesLimit, RewritingChecks), body)
+	})
+	var calls []*entriesCall
+	for range 2 {
+		call := send(entriesRequest(strings.Repeat("a", entriesLimit/4)))
+		close(call.end)
+		calls = append(calls, call)
+	}
+	for _, call := range calls {
+		call.wants(t, http.StatusOK)
+	}
+}
+
+func hasRoomForTexts(w http.ResponseWriter, r *http.Request, checks CallerChecks, texts int64, body []byte) bool {
+	refusal := RoomForOptionTexts(r.Context(), checks, texts, int64(len(body)))
+	if refusal != nil {
+		models.WriteError(w, refusal)
+	}
+	return refusal == nil
+}
+
+// budgetTexts is how many texts fit into the memory that room bytes of bodies stand for.
+func budgetTexts(room int64, checks CallerChecks) int64 {
+	return room * plannedPerByte / optionTexts[checks]
 }

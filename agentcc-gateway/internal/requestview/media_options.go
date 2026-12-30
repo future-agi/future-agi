@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -21,89 +18,188 @@ var textOptions = map[string]bool{
 	"instructions": true, "negative_prompt": true, "hotwords": true, "keywords": true, "keyterms": true, "reference_text": true, "ref_text": true,
 }
 
-// mediaOptionFields is the free texts in the options of a picture or speech request
-// (freeTexts), for the checks.
+// optionText is a free text in the options of a request.
+type optionText struct {
+	kind       textKind
+	at         string // names where it is
+	text       string
+	start, end int // where it is in the option's value, unless it is fixed
+}
+
+// textKind is what the checks have to know of a text.
+type textKind struct {
+	role   string
+	sample bool // Field.Sample
+	fixed  bool // it cannot be rewritten: a name, or what besideSample says
+}
+
+// inOption is what is known of a value in an option.
+type inOption struct {
+	all    bool // it is read, whatever it holds (textOptions)
+	system bool // it is in instructions
+	itself bool // it is the value of the option, and not a part of it
+}
+
+func optionNamed(name string) inOption {
+	return inOption{all: textOptions[strings.ToLower(name)], system: name == "instructions"}
+}
+
+// mediaOptionFields is the free texts in the options of a picture or speech request, for
+// the checks.
 func mediaOptionFields(options models.MediaOptions) []Field {
 	var fields []Field
 	for _, name := range options.Names() {
-		fields = freeName(fields, "a name", name)
-		var value any
-		dec := json.NewDecoder(bytes.NewReader(options[name]))
-		dec.UseNumber()
-		if dec.Decode(&value) == nil {
-			whole := &Whole{Write: func() { options[name] = marshal(value) }}
-			fields = freeTexts(fields, whole, name, name, textOptions[strings.ToLower(name)], value, func(rewritten any) { value = rewritten })
-		}
+		var edits []textEdit
+		whole := &Whole{Write: func() { options[name], edits = withTexts(options[name], edits), nil }}
+		eachText(name, options[name], func(t optionText) {
+			field := t.field()
+			if !t.kind.fixed {
+				start, end := t.start, t.end // Set keeps no more of t
+				field.Whole, field.Set = whole, func(text string) { edits = append(edits, textEdit{start, end, text}) }
+			}
+			fields = append(fields, field)
+		})
 	}
 	return fields
+}
+
+func (t optionText) field() Field {
+	return Field{Role: t.kind.role, At: t.at, Text: t.text, Option: true, Sample: t.kind.sample}
+}
+
+// OptionTexts is how many texts of options the checks read. Each of them becomes a message
+// for them.
+func OptionTexts(options models.MediaOptions) (texts int64) {
+	for name, value := range options {
+		eachText(name, value, func(optionText) { texts++ })
+	}
+	return texts
+}
+
+// withOptions gives f a way to go through its texts without making messages of them: main,
+// and those in options.
+func (f *Fields) withOptions(main *string, options *models.MediaOptions) *Fields {
+	f.each = func(read func(role, text string)) {
+		read("user", *main)
+		for name, value := range *options {
+			eachText(name, value, func(t optionText) { read(fieldRole(t.field()), t.text) })
+		}
+	}
+	return f
+}
+
+// textEdit puts text in the place of the string at value[start:end].
+type textEdit struct {
+	start, end int
+	text       string
+}
+
+// withTexts is value with edits made, which are in order.
+func withTexts(value json.RawMessage, edits []textEdit) json.RawMessage {
+	size, from := len(value), 0
+	for _, e := range edits {
+		size += len(e.text)
+	}
+	out := make([]byte, 0, size)
+	for _, e := range edits {
+		out = appendJSONString(append(out, value[from:e.start]...), e.text)
+		from = e.end
+	}
+	return append(out, value[from:]...)
 }
 
 // formOptionFields is mediaOptionFields for a form.
 func formOptionFields(options models.FormOptions) []Field {
 	var fields []Field
 	for _, name := range options.Names() {
-		fields = freeName(fields, "a name", name)
+		if isFreeName(name) {
+			fields = append(fields, nameText("a name", name).field())
+		}
 		option, _, _ := strings.Cut(name, "[")
+		in := optionNamed(option)
+		in.itself = true
 		for i, value := range options[name] {
-			fields = freeTexts(fields, nil, name, option, textOptions[strings.ToLower(option)], value, func(rewritten any) { options[name][i] = rewritten.(string) })
+			freeText(name, in, []byte(value), func(t optionText) {
+				field := t.field()
+				if !t.kind.fixed {
+					field.Set = func(text string) { options[name][i] = text }
+				}
+				fields = append(fields, field)
+			})
 		}
 	}
 	return fields
 }
 
-// freeTexts adds the texts in value, the option at at with this name. A setting, such as
-// "webp" or "1024x1024", says nothing, and is none of them unless all is read, as it is in
-// one of textOptions. set puts another text in the place of value, in whole when that is
-// given.
-func freeTexts(fields []Field, whole *Whole, at, name string, all bool, value any, set func(any)) []Field {
-	switch value := value.(type) {
-	case string:
-		if !all && (isSetting(value) || isMedia(value)) {
-			return fields
+// eachText calls read for the free texts in an option, and for the names in it that say
+// more than a name does.
+func eachText(option string, value json.RawMessage, read func(optionText)) {
+	if isFreeName(option) {
+		read(nameText("a name", option))
+	}
+	name := func(in inOption, decoded []byte) inOption {
+		name := string(decoded)
+		if in.all || isFreeName(name) {
+			read(nameText("a name in "+option, name))
 		}
-		role := "user"
-		if name == "instructions" {
-			role = "system"
-		}
-		sample := !all && isSample(value)
-		if sample {
-			if beside := besideSample(value); beside != "" {
-				fields = append(fields, Field{At: at, Text: beside, Option: true})
-			}
-		}
-		// An identifier of a user has numbers of persons in it by chance too, each time the
-		// same. The field user, which it takes the place of, is not read at all.
-		return append(fields, Field{Role: role, At: at, Text: value, Option: true, Sample: sample || at == "safety_identifier", Set: func(text string) { set(text) }, Whole: whole})
-	case []any:
-		for i := range value {
-			fields = freeTexts(fields, whole, fmt.Sprintf("%s[%d]", at, i), name, all, value[i], func(v any) { value[i] = v })
-		}
-	case map[string]any:
-		for _, key := range slices.Sorted(maps.Keys(value)) {
-			if all {
-				fields = append(fields, Field{At: "a name in " + at, Text: key, Option: true})
-			} else {
-				fields = freeName(fields, "a name in "+at, key)
-			}
-			fields = freeTexts(fields, whole, at+"."+key, key, all || textOptions[strings.ToLower(key)], value[key], func(v any) { value[key] = v })
+		of := optionNamed(name)
+		of.all = of.all || in.all
+		return of
+	}
+	in := optionNamed(option)
+	in.itself = bytes.HasPrefix(bytes.TrimLeft(value, " \t\r\n"), []byte{'"'})
+	models.WalkTexts(value, in, name, func(in inOption, decoded []byte, start, end int) {
+		freeText(option, in, decoded, func(t optionText) {
+			t.start, t.end = start, end
+			read(t)
+		})
+	})
+}
+
+func nameText(at, name string) optionText {
+	return optionText{kind: textKind{role: "user", fixed: true}, at: at, text: name}
+}
+
+// freeText calls read with the text decoded in an option. A setting, such as "webp" or
+// "1024x1024", says nothing, and is none unless all is read.
+func freeText(option string, in inOption, decoded []byte, read func(optionText)) {
+	if !in.all && len(decoded) <= longestSetting && isSetting(string(decoded)) {
+		return
+	}
+	text := string(decoded)
+	if !in.all && isMedia(text) {
+		return
+	}
+	kind := textKind{role: "user", sample: !in.all && isSample(text)}
+	if in.system {
+		kind.role = "system"
+	}
+	if kind.sample {
+		if beside := besideSample(text); beside != "" {
+			read(nameText(option, beside))
 		}
 	}
-	return fields
+	// An identifier of a user, as in the field user, has numbers of persons in it by chance
+	// too, each time the same.
+	kind.sample = kind.sample || in.itself && option == "safety_identifier"
+	read(optionText{kind: kind, at: option, text: text})
 }
 
 var words = regexp.MustCompile(`^[A-Za-z]+(?:_[A-Za-z]+)*[0-9]{0,3}$`)
 
-// freeName adds the name of an option, or of a value in one, when it is more than a
+// isFreeName reports whether the name of an option, or of a value in one, is more than a
 // setting or words such as silence_duration_ms. In a form it has the names of the values
 // too: chunking_strategy[type].
-func freeName(fields []Field, at, name string) []Field {
-	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("[].", r) }) {
+func isFreeName(name string) bool {
+	for part := range strings.FieldsFuncSeq(name, func(r rune) bool { return strings.ContainsRune("[].", r) }) {
 		if !words.MatchString(part) && !isSetting(part) {
-			return append(fields, Field{At: at, Text: name, Option: true})
+			return true
 		}
 	}
-	return fields
+	return false
 }
+
+const longestSetting = 16
 
 var setting = regexp.MustCompile(`^[A-Za-z0-9_.:/+-]{0,16}$`)
 

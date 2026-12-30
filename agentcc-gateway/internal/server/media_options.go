@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
 
 // optionsFor makes the options of a picture or speech call ready for p, before a check
@@ -37,6 +40,18 @@ func optionsFor(p providers.Provider, call models.MediaCall, options models.Medi
 // which is what the recorded cost has. An svg is written by a second model, and a gif has 9
 // pictures or more.
 var pictureFormats = []string{"png", "jpeg", "webp"}
+
+// keepOptions is optionsFor for the request r with body. It gets the room for the texts that
+// the caller's checks read in what is left of the options, or says why the request has to be
+// refused (routeRefusal).
+func (h *Handlers) keepOptions(ctx context.Context, r *http.Request, body []byte, p providers.Provider, call models.MediaCall, options *models.MediaOptions, leftOut *[]string) *models.APIError {
+	*options = optionsFor(p, call, *options, leftOut)
+	checks := checksOfCaller(h.engine)(r)
+	if checks == middleware.NoChecks {
+		return nil
+	}
+	return middleware.RoomForOptionTexts(ctx, checks, requestview.OptionTexts(*options), int64(len(body)))
+}
 
 // mediaOptionsOf is what p says of the options of a call (openai.Provider.MediaOptions). A
 // provider of another API takes none.

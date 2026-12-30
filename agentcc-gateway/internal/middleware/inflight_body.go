@@ -298,19 +298,49 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		writeGateError(w, r, errTooManyEntries(message))
 		return false
 	}
-	if room.ofBatch {
-		return true
-	}
-	if _, ok := room.add(r.Context(), more, held, nil); !ok {
-		writeInFlightBodyExceeded(w, r)
+	if refusal := room.hold(r.Context(), more); refusal != nil {
+		writeGateError(w, r, refusal)
 		return false
 	}
-	room.charged.Add(more)
 	return true
 }
 
+// hold gets more for a request that is in memory, or says why it has to be refused.
+func (room *bodyRoom) hold(ctx context.Context, more int64) *models.APIError {
+	if more <= room.small || room.ofBatch {
+		return nil
+	}
+	if _, ok := room.add(ctx, more, room.charged.Load(), nil); !ok {
+		return errInFlightBodyExceeded(ctx)
+	}
+	room.charged.Add(more)
+	return nil
+}
+
+// RoomForOptionTexts gets the room that checks need for texts, those in the options of a
+// picture or speech request whose body has size bytes, or says why the request has to be
+// refused. A request holds at most the room that one can have.
+func RoomForOptionTexts(ctx context.Context, checks CallerChecks, texts, size int64) *models.APIError {
+	room, _ := ctx.Value(bodyRoomKey{}).(*bodyRoom)
+	if room == nil {
+		return nil
+	}
+	each := optionTexts[checks]
+	more := texts*each/plannedPerByte - size // the bytes of a text count already
+	if more <= room.small {
+		return nil
+	}
+	most := room.tracker.mostOfOneRequest()
+	if (size+more)/2 > most {
+		possible := 2 * most * plannedPerByte / each
+		slog.WarnContext(ctx, "request has too many texts in its options", "texts", texts, "possible", possible, "body_bytes", size, "expected_memory_bytes", texts*each)
+		return errTooManyEntries(fmt.Sprintf("The options of the request have too many texts: %d, and at most %d are possible", texts, possible))
+	}
+	return room.hold(ctx, min(more, most-room.charged.Load()))
+}
+
 func errTooManyEntries(message string) *models.APIError {
-	return &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}
+	return (&models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}).MarkLimitRefusal()
 }
 
 // bodyWait is the context value of a request whose body does not wait as others do.
@@ -341,17 +371,20 @@ func WithBodyAlreadyRead(ctx context.Context) context.Context {
 }
 
 func writeInFlightBodyExceeded(w http.ResponseWriter, r *http.Request) {
-	if r.Context().Err() != nil {
-		writeGateError(w, r, models.ErrEndedBeforeCall(r.Context()))
-		return
+	writeGateError(w, r, errInFlightBodyExceeded(r.Context()))
+}
+
+func errInFlightBodyExceeded(ctx context.Context) *models.APIError {
+	if ctx.Err() != nil {
+		return models.ErrEndedBeforeCall(ctx)
 	}
-	writeGateError(w, r, &models.APIError{
-		Status:     http.StatusServiceUnavailable,
-		Type:       models.ErrTypeServer,
-		Code:       "server_overloaded",
-		Message:    "Gateway in-flight request body limit exceeded; please retry after backoff",
-		RetryAfter: "1",
-	})
+	return (&models.APIError{
+		Status:        http.StatusServiceUnavailable,
+		Type:          models.ErrTypeServer,
+		Code:          "server_overloaded",
+		Message:       "Gateway in-flight request body limit exceeded; please retry after backoff",
+		RetryAfterSec: 1,
+	}).MarkLimitRefusal()
 }
 
 // AnsweredBodyWithoutRoom answers a request whose chunked body found no room, and
