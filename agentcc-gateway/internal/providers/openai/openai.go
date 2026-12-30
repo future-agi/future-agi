@@ -231,6 +231,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if p.openAIAPI {
+		reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
+	}
 	if asksForMore(req) && p.isAt("groq", groqHost) {
 		reqCopy.N = nil
 	}
@@ -536,6 +539,10 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
+	if p.thinksOutsideOutput() {
+		result.Usage.CountThinkingAsOutput(true)
+	}
+
 	if len(result.Choices) == 0 {
 		if errStatus, ok := embeddedErrorStatus(result.Extra); ok {
 			return nil, p.chatProviderError(actualModel, errStatus, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
@@ -686,6 +693,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
 		var end common.StreamEnd
+		var thinking *streamedThinking
+		if p.thinksOutsideOutput() {
+			thinking = newStreamedThinking(req)
+		}
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -735,6 +746,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				continue
 			}
 			end.Sees(&chunk)
+			if thinking != nil {
+				thinking.count(&chunk)
+			}
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true

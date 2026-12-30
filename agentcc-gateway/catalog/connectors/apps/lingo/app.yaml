@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lingo
+version: 1.0.0
+name: Lingo
+description: Lingo.dev MCP Server - World-class i18n implementation with ICU MessageFormat.
+vendor:
+  name: Lingo
+  domains:
+  - lingo.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://lingo.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lingo.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

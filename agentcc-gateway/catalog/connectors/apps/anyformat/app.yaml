@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: anyformat
+version: 1.0.0
+name: anyformat
+description: 'Agentic document processing platform: build workflows that turn documents into structured data.'
+vendor:
+  name: anyformat
+  domains:
+  - anyformat.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.anyformat.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.anyformat.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

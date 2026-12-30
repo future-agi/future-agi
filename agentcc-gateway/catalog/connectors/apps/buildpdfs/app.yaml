@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: buildpdfs
+version: 1.0.0
+name: BuildPDFs
+description: 'Make designed, print-ready multi-page PDFs from a prompt: ebooks, workbooks, proposals, reports.'
+vendor:
+  name: BuildPDFs
+  domains:
+  - buildpdfs.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://buildpdfs.com/integrations
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://buildpdfs.com/integrations
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

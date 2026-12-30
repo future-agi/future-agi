@@ -30,6 +30,7 @@ type bedrockStreamState struct {
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	inputs                    common.CallInputs
 	begun                     bool // the model has begun, if only to think, which gives no chunk
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
@@ -331,6 +332,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			if !ok {
 				tcIdx = 0
 			}
+			s.inputs.Reads(tcIdx, inputJSONDelta.PartialJSON)
 			return &models.StreamChunk{
 				ID:      s.messageID,
 				Object:  "chat.completion.chunk",
@@ -351,23 +353,20 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		if event.Message != nil {
 			return nil, false, nil
 		}
-		var block struct {
-			Type string `json:"type"`
-			ID   string `json:"id,omitempty"`
-			Name string `json:"name,omitempty"`
-		}
 		var payload struct {
 			ContentBlock struct {
-				Type string `json:"type"`
-				ID   string `json:"id,omitempty"`
-				Name string `json:"name,omitempty"`
+				Type  string          `json:"type"`
+				ID    string          `json:"id,omitempty"`
+				Name  string          `json:"name,omitempty"`
+				Input json.RawMessage `json:"input,omitempty"`
 			} `json:"content_block"`
 		}
 		json.Unmarshal(data, &payload)
-		block = payload.ContentBlock
+		block := payload.ContentBlock
 		if block.Type == "tool_use" {
 			idx := s.toolCallIndex
 			s.toolCallIndex++
+			s.inputs.BeginsWith(block.Input)
 			s.blockIndexToToolCallIndex[event.Index] = idx
 			return &models.StreamChunk{
 				ID:      s.messageID,
@@ -402,7 +401,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			Model:   s.model,
 			Created: s.created,
 			Choices: []models.StreamChoice{
-				{Index: 0, FinishReason: &finishReason},
+				{Index: 0, Delta: models.Delta{ToolCalls: s.inputs.Empty(finishReason)}, FinishReason: &finishReason},
 			},
 		}
 		// message_delta carries the output count, and may repeat the input

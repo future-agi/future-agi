@@ -273,3 +273,75 @@ func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
 		t.Error("the next call counts as one that waits")
 	}
 }
+
+func TestStreamTimeLeft(t *testing.T) {
+	left := func(t *testing.T, ctx context.Context, want time.Duration) {
+		t.Helper()
+		if got, limited := StreamTimeLeft(ctx); !limited || got != want {
+			t.Errorf("%v left (limited %t), want %v", got, limited, want)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		if got, limited := StreamTimeLeft(context.Background()); limited {
+			t.Errorf("a call without a limit has %v left", got)
+		}
+		whole, cancel := context.WithTimeout(context.Background(), 5*limit)
+		defer cancel()
+		left(t, whole, 5*limit)
+		ctx, after := newStream(t, whole)
+		after(10 * time.Second)
+		left(t, ctx, 50*time.Second)
+		StreamStarted(ctx)
+		arrive(ctx, 1, 20*time.Second)
+		after(10 * time.Second)
+		left(t, ctx, limit) // nothing waits, and the next wait has the whole limit
+		StreamWait(ctx)
+		after(25 * time.Second)
+		left(t, ctx, 35*time.Second)
+		StreamGot(ctx, true)
+		inner, end := WithStreamLimit(ctx, 5*time.Second)
+		defer end()
+		left(t, inner, 5*time.Second)
+		after(5*limit - 95*time.Second)
+		left(t, ctx, 30*time.Second) // of the whole call
+	})
+}
+
+func TestStreamLimitGoesOnWhenItMay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		more, pause time.Duration
+		parent      time.Duration
+		ends        time.Duration
+		asked       int
+	}{
+		{name: "it may", more: 4 * limit, ends: 5 * limit, asked: 1},
+		{name: "it may not", ends: limit, asked: 1},
+		{name: "after a wait of the gateway's own", more: limit, pause: 30 * time.Second, ends: 2*limit + 30*time.Second, asked: 1},
+		{name: "never past its parent", more: 4 * limit, parent: 2 * limit, ends: 2 * limit, asked: 1},
+		{name: "not asked when its parent ends first", more: 4 * limit, parent: limit, ends: limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				parent := t.Context()
+				if tc.parent > 0 {
+					ctx, cancel := context.WithTimeout(parent, tc.parent)
+					defer cancel()
+					parent = ctx
+				}
+				asked, began := 0, time.Now()
+				ctx, cancel := WithStreamLimitGoOn(parent, limit, func() time.Duration { asked++; return tc.more })
+				defer cancel()
+				if tc.pause > 0 {
+					goOn := StreamPaused(ctx)
+					time.Sleep(tc.pause)
+					goOn()
+				}
+				<-ctx.Done()
+				if took := time.Since(began); took != tc.ends || asked != tc.asked || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					t.Errorf("ended with %v after %v, asked %d times, want %v and %d", ctx.Err(), took, asked, tc.ends, tc.asked)
+				}
+			})
+		})
+	}
+}

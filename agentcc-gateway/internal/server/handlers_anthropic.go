@@ -1233,7 +1233,8 @@ func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID 
 		wantThinkingDrop = intent.FirstHadThinkingDrop
 	}
 	changed := setReasoningEffort(req, level)
-	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+	setTranslationDrop(rc, "thinking_unsupported", wantThinkingDrop)
+	setTranslationDrop(rc, effortDrop, intent.SentEffort && level == "")
 	return changed
 }
 
@@ -1267,17 +1268,21 @@ func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
 	return true
 }
 
-func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {
-	has := slices.Contains(rc.TranslationDrops, "thinking_unsupported")
+// effortDrop names an output_config.effort that the model is not sent. Only an attempt sets
+// it: a stored answer is served without one and can be a fallback model's.
+const effortDrop = "effort_unsupported"
+
+func setTranslationDrop(rc *models.RequestContext, name string, want bool) {
+	has := slices.Contains(rc.TranslationDrops, name)
 	if want == has {
 		return
 	}
 	if want {
-		rc.TranslationDrops = append(rc.TranslationDrops, "thinking_unsupported")
+		rc.TranslationDrops = append(rc.TranslationDrops, name)
 	} else {
 		out := make([]string, 0, len(rc.TranslationDrops))
 		for _, d := range rc.TranslationDrops {
-			if d != "thinking_unsupported" {
+			if d != name {
 				out = append(out, d)
 			}
 		}
@@ -1446,6 +1451,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return

@@ -13,6 +13,9 @@ fingerprint to record after re-checking a text:
     python3 futureagi/omega_hub/official_seed.py <exported omega dir>
 
 It also says when `seeds/npm-packages.json`, what npm has of Omega, is not the list of that tree.
+It exits with an error when a seed is stale or missing, when a seed has no entry in that tree, or
+when the package list differs. `.github/workflows/omega-hub-seeds-ci.yml` runs it on the commit in
+`writtenFrom`.
 """
 
 from __future__ import annotations
@@ -138,12 +141,34 @@ def report(omega_dir: Path) -> dict[str, dict]:
     return out
 
 
+def problems(omega_dir: Path, rows: dict[str, dict]) -> list[str]:
+    """What the seeds and the exported tree do not agree on, a line for each kind."""
+    unmatched = {
+        "stale (read the code again, then update the text and codeSha256)": [
+            entry_id for entry_id, row in rows.items() if row["seed"] == "stale"
+        ],
+        "missing (write a disclosure from the entry's code)": [
+            entry_id for entry_id, row in rows.items() if row["seed"] == "missing"
+        ],
+        "without an entry in this commit": sorted(load()["entries"].keys() - rows),
+    }
+    out = [
+        f"{SEED_FILE.name}: {what}: {', '.join(ids)}"
+        for what, ids in unmatched.items()
+        if ids
+    ]
+    if changed := npm_difference(omega_dir):
+        out.append(
+            f"{NPM_FILE.name} is not the list of this commit: {', '.join(changed)}"
+        )
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: python3 official_seed.py <exported omega dir>")
     tree = Path(sys.argv[1]).resolve()
-    sys.stdout.write(json.dumps(report(tree), indent=2) + "\n")
-    if changed := npm_difference(tree):
-        sys.exit(
-            f"{NPM_FILE.name} is not the list of this commit: {', '.join(changed)}"
-        )
+    entries = report(tree)
+    sys.stdout.write(json.dumps(entries, indent=2) + "\n")
+    if found := problems(tree, entries):
+        sys.exit("\n".join(found))

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: providers
+version: 1.0.0
+name: Providers
+description: 'Verified cloud storage provider facts: prices, storage, encryption. Dated and source-cited.'
+vendor:
+  name: Providers
+  domains:
+  - securecloudstorage.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://securecloudstorage.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://securecloudstorage.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

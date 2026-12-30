@@ -598,7 +598,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var cr2 converseResponse
@@ -658,7 +658,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+			errs <- p.refusal(resp, respBody)
 			return
 		}
 		models.MarkStreamAccepted(ctx)
@@ -725,6 +725,7 @@ type converseStreamState struct {
 	created                int64
 	toolCallIndex          int
 	blockIndexToToolCallIx map[int]int
+	inputs                 common.CallInputs
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -770,6 +771,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 		}
 		idx := s.toolCallIndex
 		s.toolCallIndex++
+		s.inputs.Begins()
 		s.blockIndexToToolCallIx[e.ContentBlockIndex] = idx
 		return &models.StreamChunk{
 			ID:      s.messageID,
@@ -810,6 +812,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 			if !ok {
 				idx = 0
 			}
+			s.inputs.Reads(idx, e.Delta.ToolUse.Input)
 			return &models.StreamChunk{
 				ID:      s.messageID,
 				Object:  "chat.completion.chunk",
@@ -834,7 +837,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 			Object:  "chat.completion.chunk",
 			Model:   s.model,
 			Created: s.created,
-			Choices: []models.StreamChoice{{Index: 0, FinishReason: &reason}},
+			Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{ToolCalls: s.inputs.Empty(reason)}, FinishReason: &reason}},
 		}, false, nil
 
 	case "metadata":

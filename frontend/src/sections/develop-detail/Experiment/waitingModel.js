@@ -4,10 +4,7 @@ import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { fmtTimeRelative } from "src/sections/common/format/fmt";
 import { runFlagsOf } from "src/sections/common/RunSources/snippets/lines";
 import { catalogEntry } from "src/sections/common/RunSources/catalog";
-import {
-  connectLang,
-  specOf,
-} from "src/sections/common/Connect/connectSteps";
+import { connectLang, specOf } from "src/sections/common/Connect/connectSteps";
 import {
   CI_FILE,
   ciPathOfYaml,
@@ -22,10 +19,12 @@ import {
   SDK_UPLOAD_NEEDS_CLI_LINE,
   sdkCommandsAvailable,
   sdkWaitingRunCommands,
+  sdkWaitingShortCommand,
 } from "./sdkRunner";
 
-// Never revive the generated upload runner or CI workflow. Created local
-// framework runs use the shared SDK command composer with their existing id.
+// Created local framework runs use the shared command composer with their
+// existing id: `fagi eval run … --run-id <id>`, or the short SDK script. The
+// full script's lines ride along for the panel's closed standalone section.
 
 /**
  * What a local run shows where its SDK command would be, while the command
@@ -73,13 +72,15 @@ export function waitTitleOf(wait, arrival) {
 
 /**
  * How a created run waits, by mode and kind (options-truth L1 G2):
- *   local   → `#4A waits for your terminal` (SDK command for a created framework run;
- *             while the runner is unreleased, no command and `unavailable`)
+ *   local   → `#4A waits for your terminal` (`command`: the short way for a
+ *             created framework run, `standalone`: the full script's lines;
+ *             while the commands are held, neither, and `unavailable`)
  *   ci      → `#4A waits for the CI job` (no workflow, dataset integration FE-0)
  *   sandbox → `Starting sandbox · <repo@branch or image>` (no command)
  *   remote  → null (nothing to wait for)
  *   upload  → `#4A waits for results` (no command)
- * @returns {{mode, title, as, simulate, command, unavailable?, lang}|null}
+ * @returns {{mode, title, as, simulate, command, way?, install?, fileName?,
+ *   standalone?, unavailable?, lang}|null}
  */
 export function waitingOf(run = {}, draft = null, opts = {}) {
   const cfg = draft?.config ?? run?.config ?? {};
@@ -128,12 +129,16 @@ export function waitingOf(run = {}, draft = null, opts = {}) {
     { ...opts, entryId: draft?.entryId, lang: draft?.lang },
   );
   const open = sdkCommandsAvailable();
+  const shown = open ? sdk : null;
   return {
     mode: "local",
     title: `${label} waits for your terminal`,
     ...waitPart("local"),
-    command: open ? sdk?.command ?? null : null,
-    resumeCommand: open ? sdk?.resumeCommand ?? null : null,
+    command: shown?.command ?? null,
+    way: shown?.way ?? null,
+    install: shown?.install ?? null,
+    fileName: shown?.fileName ?? null,
+    standalone: shown?.standalone ?? null,
     scriptLang: sdk?.lang ?? null,
     unavailable: !open && sdk ? SDK_RUNNER_UNAVAILABLE : null,
     lang: "bash",
@@ -168,7 +173,7 @@ export function launchedHowLine(drafts = []) {
     return "The sandbox starts each run itself; each row lands here as it finishes and is scored.";
   if (only === "local")
     return sdkCommandsAvailable()
-      ? "Run the script below on your machine; each row lands here as it finishes and is scored."
+      ? "Run the command below on your machine; each row lands here as it finishes and is scored."
       : `Run script: ${SDK_RUNNER_UNAVAILABLE} Each row lands here as it finishes and is scored.`;
   return "Start each run as shown below; each row lands here as it finishes and is scored.";
 }
@@ -274,14 +279,15 @@ export function commandArgsOf(run = {}) {
 }
 
 /**
- * The SDK command for a created local framework run, never a generated
- * runner; null while the runner is unreleased (sdkCommandsAvailable).
+ * How a created local framework run is started: the short command, and the
+ * full script's lines under `standalone`; null while the commands are held
+ * (sdkCommandsAvailable).
  */
 export function terminalRunOf(run = {}, opts = {}) {
   return sdkCommandsAvailable() ? sdkRunOf(run, opts) : null;
 }
 
-/** The script line terminalRunOf prints once the door is open (pure). */
+/** What terminalRunOf prints once the door is open (pure). */
 function sdkRunOf(run = {}, opts = {}) {
   const cfg = run.config ?? {};
   const runId = run.run_id ?? run.id;
@@ -293,12 +299,23 @@ function sdkRunOf(run = {}, opts = {}) {
   )
     return null;
   const lang = connectLang(entry, opts.lang ?? cfg.framework?.language);
-  const lines = sdkWaitingRunCommands({
+  const full = sdkWaitingRunCommands({
     target: specOf(entry, lang),
     runId,
     lang,
   });
-  return { command: lines.run, resumeCommand: lines.resume, lang };
+  return {
+    ...sdkWaitingShortCommand({
+      lang,
+      runId,
+      datasetId: opts.datasetId ?? run.dataset_id,
+      experimentId: opts.experimentId ?? run.experiment_id,
+      tries: cfg.limits?.tries ?? run.trials,
+      rowIds: run.row_ids,
+    }),
+    lang,
+    standalone: { command: full.run, resumeCommand: full.resume },
+  };
 }
 
 /**

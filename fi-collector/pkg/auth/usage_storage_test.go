@@ -213,11 +213,11 @@ func TestEmitStorageBatchOneTransactionPerJob(t *testing.T) {
 		}
 	}
 	// One transaction carries every event; the ingest byte counter follows in
-	// its own pipeline (a second one where EXPIRE NX is unsupported).
+	// its own pipeline.
 	if eventPipelines.Load() != 1 || singles.Load() != 0 {
 		t.Fatalf("round trips: %d event pipelines, %d single commands; want one transaction", eventPipelines.Load(), singles.Load())
 	}
-	if p := pipelines.Load(); p < 2 || p > 3 {
+	if p := pipelines.Load(); p != 2 {
 		t.Fatalf("pipelines %d; want the transaction plus the counter flush", p)
 	}
 	if got := len(streamFields(t, rdb)); got != 5 {
@@ -596,6 +596,21 @@ func ingestCounterNow(t *testing.T, mr *miniredis.Miniredis, orgID string) (stri
 	return v, true
 }
 
+// countedByAnotherPod leaves the claim of an event that another pod wrote, and
+// the marker of its bytes, which that pod counted this month.
+func countedByAnotherPod(t *testing.T, rdb *redis.Client, claim *BilledClaim, orgID, dedupKey string) {
+	t.Helper()
+	ctx := context.Background()
+	claimKey := claim.key(orgID, billingEventID(dedupKey))
+	counterKey := ObserveIngestKey(orgID, time.Now())
+	if err := rdb.Set(ctx, claimKey, counterKey, time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Set(ctx, ingestSlotKey(counterKey, "counted:"+claimKey), "another-pod", time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestEmitIngestionClaimedCountsIngestBytesOnce: a claimed dev-path event
 // whose claim is first and whose XADD returned its entry id adds its payload
 // bytes to the org's monthly ingest byte counter once, on the key
@@ -649,12 +664,10 @@ func TestEmitIngestionClaimedDuplicateClaimNotCounted(t *testing.T) {
 		if got := len(streamFields(t, rdb)); got != 2 {
 			t.Fatalf("events %d, want both written", got)
 		}
-		// Another pod's claim on a fresh org: nothing counted at all.
+		// Another pod's event on a fresh org: nothing counted at all.
 		const otherOrg = "00000000-0000-4000-8000-0000000000b1"
 		setTracingMode(t, rdb, otherOrg, "storage")
-		if err := rdb.Set(context.Background(), claim.key(otherOrg, billingEventID("trace-other-pod")), "1", time.Hour).Err(); err != nil {
-			t.Fatal(err)
-		}
+		countedByAnotherPod(t, rdb, claim, otherOrg, "trace-other-pod")
 		u.EmitIngestionClaimed(otherOrg, 1, 3, 10_000, "trace-other-pod", claim)
 		if v, ok := ingestCounterNow(t, mr, otherOrg); ok {
 			t.Fatalf("a claim held by another pod counted %q bytes", v)
@@ -697,8 +710,8 @@ func TestEmitIngestionClaimedDuplicateClaimNotCounted(t *testing.T) {
 // TestEmitIngestionClaimedRefusedWriteNotCounted: MULTI/EXEC does not roll
 // back, so a claim can be set while its XADD fails. Such an event was not
 // written: it adds nothing to the ingest byte counter (and is a claimed
-// loss), with or without the buffered worker. An unclaimed event keeps dev's
-// behaviour and counts its bytes whatever its write's outcome.
+// loss), with or without the buffered worker. An unclaimed event that was not
+// written counts nothing either.
 func TestEmitIngestionClaimedRefusedWriteNotCounted(t *testing.T) {
 	claim := testClaim()
 	t.Run("unbuffered", func(t *testing.T) {
@@ -716,8 +729,8 @@ func TestEmitIngestionClaimedRefusedWriteNotCounted(t *testing.T) {
 			t.Fatalf("usage snapshot=%+v, want claimed_failed_unbuffered=1", s)
 		}
 		u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-unclaimed")
-		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "2000" {
-			t.Fatalf("unclaimed refused write: counter %q, want 2000 as on dev", v)
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
+			t.Fatalf("a refused unclaimed write counted %q bytes", v)
 		}
 	})
 	t.Run("buffered", func(t *testing.T) {
@@ -811,10 +824,8 @@ func TestBufferedUnclaimedCountsBesideDuplicateClaim(t *testing.T) {
 	var logs bytes.Buffer
 	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
 	claim := testClaim()
-	// Another pod already holds the claim.
-	if err := rdb.Set(context.Background(), claim.key(goldenOrg, billingEventID("trace-dup")), "1", time.Hour).Err(); err != nil {
-		t.Fatal(err)
-	}
+	// Another pod already wrote and counted the event.
+	countedByAnotherPod(t, rdb, claim, goldenOrg, "trace-dup")
 	// The worker is inside its first entry, so both join that batch.
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
 	u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-plain")

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cnpj
+version: 1.0.0
+name: cnpj.ai
+description: Empresas, sócios e conexões por CNPJ. Brazilian company data, ownership and corporate networks.
+vendor:
+  name: cnpj.ai
+  domains:
+  - cnpj.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://cnpj.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cnpj.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

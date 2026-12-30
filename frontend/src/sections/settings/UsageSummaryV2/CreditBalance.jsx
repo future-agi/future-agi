@@ -26,7 +26,7 @@ export default function CreditBalance({ summary }) {
       mt={0.75}
       data-testid="usage-credit-balance"
     >
-      AI Gateway credits:{" "}
+      Credit balance:{" "}
       <Link
         href={`${paths.dashboard.settings.billing}#${CREDITS_ANCHOR}`}
         underline="hover"

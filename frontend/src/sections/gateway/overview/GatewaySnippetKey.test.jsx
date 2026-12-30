@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import GatewaySnippetKey from "./GatewaySnippetKey";
 import { GATEWAY_VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
@@ -110,12 +110,12 @@ describe("Overview inline key", () => {
     state.organization = "org-a";
   });
 
-  const renderSnippet = () =>
-    render(
-      <GatewaySnippetKey gatewayId="default">
-        {() => <pre data-testid="request">curl example</pre>}
-      </GatewaySnippetKey>,
-    );
+  const snippet = () => (
+    <GatewaySnippetKey gatewayId="default">
+      {() => <pre data-testid="request">curl example</pre>}
+    </GatewaySnippetKey>
+  );
+  const renderSnippet = () => render(snippet());
 
   it.each([
     ["an organization Viewer", { orgLevel: 1, wsRole: "workspace_viewer" }],
@@ -149,16 +149,7 @@ describe("Overview inline key", () => {
       { orgLevel: 8, wsRole: "workspace_viewer" },
     ],
     ["an Owner", { orgLevel: 15, wsRole: "Owner" }],
-    ["a Member with no workspace role", { orgLevel: 3, wsRole: null }],
-    [
-      "a Member whose workspace role is not confirmed",
-      { orgLevel: 3, wsRole: "workspace_viewer", wsReady: false },
-    ],
-    ["an organization that is not ready", { orgLevel: 1, orgReady: false }],
-    [
-      "an organization level that is not known",
-      { orgLevel: null, wsRole: "workspace_viewer" },
-    ],
+    ["an Admin while the workspace loads", { orgLevel: 8, wsReady: false }],
   ])("offers Create a key for %s", async (_, access) => {
     const user = userEvent.setup();
     Object.assign(state, access);
@@ -168,33 +159,78 @@ describe("Overview inline key", () => {
     expect(screen.getByText("synthetic-new-key")).toBeInTheDocument();
   });
 
-  it("closes the dialog when the role turns out to be read-only", async () => {
+  const createButton = () =>
+    screen.getByRole("button", { name: "Create a key" });
+  const createDialog = () =>
+    screen.queryByRole("button", { name: "Finish creation" });
+
+  it.each([
+    ["the organization loads", { orgReady: false }],
+    ["the organization level loads", { orgLevel: null }],
+    ["the workspace role loads", { wsReady: false }],
+  ])("keeps Create a key disabled while %s", async (_, loading) => {
     const user = userEvent.setup();
-    state.orgLevel = null;
-    const view = () => (
-      <GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>
-    );
-    const { rerender } = render(view());
-    await user.click(screen.getByRole("button", { name: "Create a key" }));
-    expect(
-      screen.getByRole("button", { name: "Finish creation" }),
-    ).toBeInTheDocument();
-    state.orgLevel = 1;
-    rerender(view());
-    expect(
-      screen.queryByRole("button", { name: "Finish creation" }),
-    ).toBeNull();
-    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
+    Object.assign(state, loading);
+    const { rerender } = renderSnippet();
+    expect(createButton()).toBeDisabled();
+    expect(screen.queryByText(GATEWAY_VIEWER_KEY_REASON)).toBeNull();
+    expect(screen.getByTestId("request")).toHaveTextContent("curl example");
+    // The disabled button takes no pointer events, so userEvent refuses it.
+    fireEvent.click(createButton());
+    expect(createDialog()).toBeNull();
+
+    Object.assign(state, { orgLevel: 3, orgReady: true, wsReady: true });
+    rerender(snippet());
+    expect(createDialog()).toBeNull();
+    expect(createButton()).toBeEnabled();
+    await createKey(user);
+    expect(screen.getByText("synthetic-new-key")).toBeInTheDocument();
   });
 
-  it("lets a Viewer forget a key that is already shown", async () => {
+  it("disables Create a key for a Member without a workspace role", () => {
+    state.wsRole = null;
+    renderSnippet();
+    expect(createButton()).toBeDisabled();
+    expect(screen.queryByText(GATEWAY_VIEWER_KEY_REASON)).toBeNull();
+    fireEvent.click(createButton());
+    expect(createDialog()).toBeNull();
+  });
+
+  it("closes an open dialog only when a new check finds a Viewer", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderSnippet();
+    await user.click(createButton());
+    const dialog = createDialog();
+    expect(dialog).toBeInTheDocument();
+
+    state.wsReady = false;
+    rerender(snippet());
+    expect(createDialog()).toBe(dialog);
+    expect(createButton()).toBeDisabled();
+
+    state.wsRole = "workspace_viewer";
+    state.wsReady = true;
+    rerender(snippet());
+    expect(createDialog()).toBeNull();
+    expect(createButton()).toBeDisabled();
+
+    // Another check does not bring the closed dialog back.
+    state.wsReady = false;
+    rerender(snippet());
+    expect(createDialog()).toBeNull();
+  });
+
+  it.each([
+    ["a Viewer", { orgLevel: 1 }],
+    ["a Member while the workspace role loads", { wsReady: false }],
+  ])("lets %s forget a key that is already shown", async (_, access) => {
     const user = userEvent.setup();
     const view = () => (
       <GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>
     );
     const { rerender } = render(view());
     await createKey(user);
-    state.orgLevel = 1;
+    Object.assign(state, access);
     rerender(view());
     expect(screen.getByText("synthetic-new-key")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Forget key" }));

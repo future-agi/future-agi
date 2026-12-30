@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: foliohook-pdf
+version: 1.0.0
+name: Foliohook PDF
+description: Markdown or invoice/report templates + JSON to branded PDFs. Renderer never fetches URLs.
+vendor:
+  name: Foliohook PDF
+  domains:
+  - foliohook.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.foliohook.com/docs/ai-agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.foliohook.com/docs/ai-agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: companiesdaily-sec-filings
+version: 1.0.0
+name: Companies Daily – SEC filings of US companies
+description: 'SEC EDGAR data on US companies, daily: 8-K events, bankruptcies, late filings, Form D, XBRL.'
+vendor:
+  name: Companies Daily – SEC filings of US companies
+  domains:
+  - companiesdaily.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://companiesdaily.com/for-agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://companiesdaily.com/for-agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

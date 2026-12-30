@@ -21,6 +21,9 @@ from rest_framework.test import APIClient
 from accounts import omega_admission
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
     AuthToken,
@@ -289,6 +292,36 @@ class TestBrowserSession:
         assert response.status_code == 401
         assert code_of(response) == "omega_reauthentication_required"
 
+    @pytest.mark.parametrize(
+        "origin", [OAUTH_GOOGLE_ORIGIN, OAUTH_GITHUB_ORIGIN, OAUTH_MICROSOFT_ORIGIN]
+    )
+    def test_a_recent_oauth_sign_in_is_accepted_without_a_step_up(
+        self, client, user, workspace, signer, rollout, origin
+    ):
+        token, row = browser_token(user, checked_at=None, auth_origin=origin)
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 200, response.content
+        assert "auth_time" not in claims_of(response.json()["accessToken"])
+        row.refresh_from_db()
+        assert row.interactive_auth_at is None
+
+    def test_an_old_oauth_sign_in_is_refused(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, row = browser_token(
+            user, checked_at=None, auth_origin=OAUTH_GOOGLE_ORIGIN
+        )
+        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
+            created_at=timezone.now() - timedelta(hours=12, minutes=1)
+        )
+        response = exchange(
+            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code == 401
+        assert code_of(response) == "omega_reauthentication_required"
+
     def test_max_age_is_configurable(
         self, client, user, workspace, signer, rollout, monkeypatch
     ):
@@ -308,7 +341,7 @@ class TestBrowserSession:
     def test_a_refreshed_session_from_issue_tokens_is_refused(
         self, client, user, workspace, signer, rollout
     ):
-        # issue_tokens without interactive=True is what refresh, SSO and invite paths use.
+        # issue_tokens without interactive=True is what the refresh and SSO paths use.
         access = issue_tokens(user)["access"]
         response = exchange(
             client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {access}"

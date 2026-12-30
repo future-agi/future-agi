@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: together
+version: 1.0.0
+name: 'Overlay: Together'
+description: A pair's composite Sun, Moon and Venus signs and Tandem name from two birthdays. Nothing stored.
+vendor:
+  name: 'Overlay: Together'
+  domains:
+  - overlayastro.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://overlayastro.com/together/assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://overlayastro.com/together/assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

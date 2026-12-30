@@ -185,7 +185,7 @@ describe("BillingPageV2 when a part can't be read", () => {
     mocks.credits = { creditsError: true, retryCredits };
     renderPage();
     expect(
-      await screen.findByText("AI Gateway credits couldn't be loaded"),
+      await screen.findByText("Your credit balance couldn't be loaded"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retryCredits).toHaveBeenCalled();

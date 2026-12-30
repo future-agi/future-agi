@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: localrank42
+version: 1.0.0
+name: localrank42
+description: Which local businesses ChatGPT, Claude, Gemini and Grok recommend, by city and trade.
+vendor:
+  name: localrank42
+  domains:
+  - localrank42.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://localrank42.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://localrank42.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: divinci
+version: 1.0.0
+name: Divinci AI
+description: 'Release management and QA for custom AI assistants: RAG, releases, scored QA, signed TrustBench runs'
+vendor:
+  name: Divinci AI
+  domains:
+  - divinci.app
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://divinci.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://divinci.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

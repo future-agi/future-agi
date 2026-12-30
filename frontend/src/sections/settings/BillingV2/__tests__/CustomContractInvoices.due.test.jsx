@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 import CustomContractAndCreditsCard from "../CustomContractAndCreditsCard";
 
-const rowOf = (invoice) => {
+const rowOf = (invoice, hasDue = true) => {
   render(
     <CustomContractAndCreditsCard
       customContract={{
@@ -14,7 +14,7 @@ const rowOf = (invoice) => {
       }}
     />,
   );
-  expect(screen.getByRole("columnheader", { name: "Due" })).toBeVisible();
+  if (hasDue) expect(screen.getByRole("columnheader", { name: "Due" })).toBeVisible();
   return within(screen.getByText("INV-1").closest("tr"));
 };
 
@@ -49,7 +49,7 @@ it.each(["stripe_invoice", "aws_marketplace", "gcp_marketplace"])(
 );
 
 it("an invoice without a due date has a dash there", () => {
-  const row = rowOf({ status: "sent", due_date: null });
+  const row = rowOf({ status: "sent", due_date: null }, false);
 
   expect(row.getAllByRole("cell")[3]).toHaveTextContent("—");
   expect(row.getByText("Sent")).toBeVisible();

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crypto-swap
+version: 1.0.0
+name: Chainflip Broker as a Service
+description: 'Native cross-chain swaps: Bitcoin, Ethereum, Solana, Polkadot, Tron, Arbitrum. Quote, swap, track.'
+vendor:
+  name: Chainflip Broker as a Service
+  domains:
+  - chainflip-broker.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://chainflip-broker.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chainflip-broker.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

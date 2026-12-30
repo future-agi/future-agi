@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: factbook
+version: 1.0.0
+name: Diplomatica Factbook
+description: Cited facts on 261 countries and territories, the open successor to the CIA World Factbook.
+vendor:
+  name: Diplomatica Factbook
+  domains:
+  - diplomatica.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://diplomatica.io/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://diplomatica.io/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

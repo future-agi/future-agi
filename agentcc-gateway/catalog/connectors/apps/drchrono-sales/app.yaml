@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: drchrono-sales
+version: 1.0.0
+name: DrChrono
+description: Book a live DrChrono EHR demo with the DrChrono sales team.
+vendor:
+  name: DrChrono
+  domains:
+  - everhealth.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.drchrono.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.drchrono.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

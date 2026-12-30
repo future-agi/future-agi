@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: docuwriter
+version: 1.0.0
+name: Docuwriter
+description: Generate, search, and manage codebase documentation on DocuWriter.ai. 72 tools incl. Autopilot.
+vendor:
+  name: Docuwriter
+  domains:
+  - docuwriter.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.docuwriter.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.docuwriter.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

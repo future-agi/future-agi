@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: percia
+version: 1.0.0
+name: Percia
+description: Watch cameras and video with AI vision and get alerts in Slack, Discord, Telegram or a webhook.
+vendor:
+  name: Percia
+  domains:
+  - percia.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.percia.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.percia.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

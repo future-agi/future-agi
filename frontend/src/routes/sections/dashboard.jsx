@@ -270,6 +270,9 @@ const GatewayFallbacks = lazyWithRetry(
 const GatewayIntegrations = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayIntegrations"),
 );
+const GatewayManagedMcp = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayManagedMcp"),
+);
 const GatewayPolicies = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayPolicies"),
 );
@@ -2415,6 +2418,7 @@ export const dashboardRoutes = (
             { path: "providers/:tab", element: <GatewayProviders /> },
             { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "connectors", element: <GatewayIntegrations /> },
+            { path: "connectors/:appId", element: <GatewayManagedMcp /> },
             { path: "integrations", element: <ConnectorCatalogAlias /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },

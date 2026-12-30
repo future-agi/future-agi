@@ -309,7 +309,7 @@ def test_change_password_updates_hash_retires_old_sessions_and_mints_new_pair():
     }
     assert user.password != old_hash
     user.save.assert_called_once_with(update_fields=["password"])
-    issue_tokens.assert_called_once_with(user, accept_invites=False)
+    issue_tokens.assert_called_once_with(user, accept_invites=False, interactive=True)
     assert invalidate_challenges.call_count == 2
     clear_limits.assert_called_once_with(user)
     on_commit.assert_called_once()

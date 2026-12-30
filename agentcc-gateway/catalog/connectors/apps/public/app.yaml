@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: public
+version: 1.0.0
+name: DrawWise
+description: Western big-game draw odds, rut and season timing, water access and campgrounds, from agency data.
+vendor:
+  name: DrawWise
+  domains:
+  - drawwise.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.drawwise.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.drawwise.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

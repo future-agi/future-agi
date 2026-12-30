@@ -65,7 +65,7 @@ func TestSpeechTranscriptRequestTextChecks(t *testing.T) {
 func assertTranscriptVerdict(t *testing.T, check guardrails.Guardrail, text string, blocked bool) {
 	t.Helper()
 	final := `{"type":"transcript","text":"` + text + `","is_final":true}`
-	f := newSpeechFixture(t, "cartesia", "post", "static", "block", []string{final},
+	f := newSpeechFixture(t, "cartesia", "post", "static", "block", []string{final, `{"type":"flush_done","request_id":"r"}`},
 		func(_ *config.GuardrailsConfig, checks map[string]guardrails.Guardrail) {
 			checks["speech-test"] = check
 		})

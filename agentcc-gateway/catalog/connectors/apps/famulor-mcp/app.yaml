@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: famulor-mcp
+version: 1.0.0
+name: Famulor
+description: Manage AI assistants, history, calls, campaigns, contacts, knowledge, messaging, and automations.
+vendor:
+  name: Famulor
+  domains:
+  - famulor.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.famulor.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.famulor.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

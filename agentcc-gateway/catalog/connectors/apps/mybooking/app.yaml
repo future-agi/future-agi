@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mybooking
+version: 1.0.0
+name: MyBooking.ai
+description: Run hotels, apartments, job offers and real-estate listings in MyBooking.ai from your AI assistant.
+vendor:
+  name: MyBooking.ai
+  domains:
+  - mybooking.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.mybooking.ai/en/ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.mybooking.ai/en/ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

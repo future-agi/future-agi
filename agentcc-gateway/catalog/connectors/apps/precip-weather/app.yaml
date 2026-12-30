@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: precip-weather
+version: 1.0.0
+name: Precip
+description: Weather history, nowcasts, forecasts, and soil data for saved locations or any US or Canada point.
+vendor:
+  name: Precip
+  domains:
+  - precip.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://api-docs.precip.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://api-docs.precip.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

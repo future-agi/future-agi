@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: strikebaygolf-second-opinion
+version: 1.0.0
+name: Golf Simulator Second Opinion
+description: Does a golf launch monitor fit your room and budget? Room fit, 3-year cost, the catch. US prices.
+vendor:
+  name: Golf Simulator Second Opinion
+  domains:
+  - strikebaygolf.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://strikebaygolf.com/second-opinion
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://strikebaygolf.com/second-opinion
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: course-creator
+version: 1.0.0
+name: AI COURSE
+description: Create structured courses, lessons, and educational images for any topic, level, and language.
+vendor:
+  name: AI COURSE
+  domains:
+  - aiee.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aicourse.aiee.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aicourse.aiee.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: toffu-microsoft-ads
+version: 1.0.0
+name: Microsoft Ads MCP by Toffu
+description: 'Microsoft Advertising (Bing Ads) MCP: campaign, ad group and keyword performance, staged edits.'
+vendor:
+  name: Microsoft Ads MCP by Toffu
+  domains:
+  - toffu.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://toffu.ai/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://toffu.ai/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

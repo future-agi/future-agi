@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: book-please
+version: 1.0.0
+name: Book, Please
+description: Create podcast-branded book links that send listeners to their local bookstore or retailer.
+vendor:
+  name: Book, Please
+  domains:
+  - bookplease.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bookplease.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bookplease.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

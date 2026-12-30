@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: portfolio
+version: 1.0.0
+name: Fergus O'Reilly
+description: Search and read Fergus O'Reilly's writing, profile, projects and experience. Read-only, no key.
+vendor:
+  name: Fergus O'Reilly
+  domains:
+  - fergusoreilly.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://fergusoreilly.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fergusoreilly.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

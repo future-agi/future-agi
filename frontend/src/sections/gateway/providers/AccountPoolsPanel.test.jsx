@@ -334,6 +334,41 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     );
   });
 
+  it("supports the prefix-sticky strategy and fallback policy for an admin", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    expect(fallbackToggle).toBeChecked();
+    expect(fallbackToggle).toBeEnabled();
+    await userEvent.click(fallbackToggle);
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { fallback_to_byok: false },
+        expect.anything(),
+      ),
+    );
+
+    const strategySelect = screen.getByRole("combobox", {
+      name: /Balancing strategy/i,
+    });
+    await waitFor(() =>
+      expect(strategySelect).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    await userEvent.click(strategySelect);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Prefix-sticky" }),
+    );
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        "/agentcc/account-pools/policy",
+        { strategy: "prefix_sticky" },
+        expect.anything(),
+      ),
+    );
+  });
+
   it("preserves scope and label when an admin reconnects a personal account", async () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     api.get.mockImplementation((url) =>

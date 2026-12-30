@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: editlock
+version: 1.0.0
+name: Editlock
+description: Read client feedback on your videos, reply, set review status and create share links.
+vendor:
+  name: Editlock
+  domains:
+  - editlock.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://editlock.io/ai-connector/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://editlock.io/ai-connector/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -216,12 +216,20 @@ export const useRemovePick = () =>
     [reviewKeys.picks(), hubKeys.picks()],
   );
 
-export const usePublisherAction = () =>
-  useReviewMutation(
+// Refused: the publisher or its entries changed after the list was read.
+export const usePublisherAction = () => {
+  const client = useQueryClient();
+  return useReviewMutation(
     ({ handle, action, ...data }) =>
       hubPost(R.publisherAction(handle, action), data),
     [reviewAll, publicAll],
+    (error) => {
+      if (error?.status === 409) {
+        client.invalidateQueries({ queryKey: reviewAll });
+      }
+    },
   );
+};
 
 export const useAddBlock = () =>
   useReviewMutation(

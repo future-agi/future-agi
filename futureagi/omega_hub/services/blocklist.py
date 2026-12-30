@@ -75,20 +75,13 @@ def _active_on(files: Iterable[tuple]) -> QuerySet[BlockedDigest]:
     )
 
 
-def _forgotten(rows: list[BlockedDigest]) -> list[BlockedDigest]:
-    """Those of the blocks that say nothing against the files any more: a suspension made them, it
-    has ended, and the entry only stayed removed because it could not come back then. One that a
-    maintainer left on purpose still counts, one where nobody wrote that down, and every block on an
-    entry whose publisher is suspended now, whoever had it before."""
-    free = Entry.objects.filter(
-        pk__in={row.entry_id for row in rows if row.entry_id},
-        publisher__suspended_at__isnull=True,
-    )
+def left_undecided(entry_ids: Iterable) -> dict[str, str]:
+    """Those of the entries that a suspension removed which has ended, and that only stayed removed
+    because they could not come back then: the publisher that was suspended, by the entry's key. Not
+    one that a maintainer left on purpose, and not one where nobody wrote that down."""
     removals = {
         entry: removal
-        for entry, removal in audit.latest(
-            "entry.removed", free.values_list("pk", flat=True)
-        ).items()
+        for entry, removal in audit.latest("entry.removed", entry_ids).items()
         if (removal.data or {}).get("suspended")
     }
     left = audit.latest("entry.left_removed", removals)
@@ -96,16 +89,29 @@ def _forgotten(rows: list[BlockedDigest]) -> list[BlockedDigest]:
         {str(removal.data["suspended"]) for removal in removals.values()}
     )
 
-    def forgotten(entry: str, removal: AuditEvent) -> bool:
+    def undecided(entry: str, removal: AuditEvent) -> bool:
         if entry in left and left[entry].at >= removal.at:
             return False
         after = ends.get(str(removal.data["suspended"]), [])
         end = next((row for row in after if row.at >= removal.at), None)
         return end is not None and "leftOnPurpose" in (end.data or {})
 
-    entries = {
-        entry for entry, removal in removals.items() if forgotten(entry, removal)
+    return {
+        entry: str(removal.data["suspended"])
+        for entry, removal in removals.items()
+        if undecided(entry, removal)
     }
+
+
+def _forgotten(rows: list[BlockedDigest]) -> list[BlockedDigest]:
+    """Those of the blocks that say nothing against the files any more, because their entry was left
+    undecided. Every block on an entry whose publisher is suspended now counts, whoever had it
+    before."""
+    free = Entry.objects.filter(
+        pk__in={row.entry_id for row in rows if row.entry_id},
+        publisher__suspended_at__isnull=True,
+    )
+    entries = left_undecided(free.values_list("pk", flat=True))
     return [row for row in rows if str(row.entry_id) in entries]
 
 
@@ -118,11 +124,14 @@ def _others_with_the_files_of(entries: list[Entry]) -> list[BlockedDigest]:
 
 
 def freed_by(entries: list[Entry]) -> list[str]:
-    """The removed entries that nothing holds back any more once these are restored."""
-    rows = _others_with_the_files_of(entries)
-    keys = {row.entry_id for row in rows}
-    found = Entry.objects.select_related("publisher").filter(pk__in=keys)
-    return sorted(entry.ref for entry in found)
+    """The removed entries that nothing holds back any more once the blocks of these are gone or
+    forgotten."""
+    if not entries:
+        return []
+    keys = {row.entry_id for row in _others_with_the_files_of(entries)}
+    found = list(Entry.objects.select_related("publisher").filter(pk__in=keys))
+    free = blocked_besides(found) - blocked_besides([*entries, *found])
+    return sorted(entry.ref for entry in found if entry.pk in free)
 
 
 def lift_entries(entries: list[Entry], user) -> list[BlockedDigest]:

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eusend
+version: 1.0.0
+name: Eusend
+description: Send transactional email and manage domains, audiences, and broadcasts from any MCP client.
+vendor:
+  name: Eusend
+  domains:
+  - eusend.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://eusend.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eusend.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

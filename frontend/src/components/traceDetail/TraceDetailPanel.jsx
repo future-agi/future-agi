@@ -13,6 +13,7 @@ import {
 } from "src/sections/projects/LLMTracing/formatters";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
+import PartialTraceNotice from "./PartialTraceNotice";
 import ContentSkeleton from "src/components/content-skeleton";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 
@@ -67,6 +68,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
 
   const { data, isLoading } = useGetTraceDetail(open ? traceId : null, {
     projectId,
+    acceptPartial: true,
   });
 
   const spans = data?.observation_spans;
@@ -240,6 +242,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
         )}
       </Stack>
 
+      <PartialTraceNotice trace={data} traceId={traceId} />
       <CaptureCoverageNotice coverage={data?.capture_coverage} />
 
       {/* Search bar */}

@@ -31,6 +31,7 @@ import { paths } from "src/routes/paths";
 import { useWatch } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { canonicalEntries, copyToClipboard } from "src/utils/utils";
 import { fDateTimeLocal } from "src/utils/format-time";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
@@ -1151,7 +1152,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           params: pin,
           signal,
         });
-        const traceResult = data?.result;
+        const traceResult = requireAllSpans(data?.result);
 
         const spans = traceResult?.observation_spans;
         const traceInfo = traceResult?.trace || {};
@@ -1201,7 +1202,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                 endpoints.project.getTrace(firstTraceId),
                 { params: pin, signal },
               );
-              const tResult = tResp.data?.result || {};
+              const tResult = requireAllSpans(tResp.data?.result) || {};
               firstTraceSpans = sortSpansForMapping(
                 flattenSpanTree(tResult.observation_spans || []),
               );

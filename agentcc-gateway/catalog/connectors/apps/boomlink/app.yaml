@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: boomlink
+version: 1.0.0
+name: Boomlink
+description: Build and host working websites from ChatGPT or Claude, with templates and a built-in database.
+vendor:
+  name: Boomlink
+  domains:
+  - boomlink.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://boomlink.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://boomlink.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

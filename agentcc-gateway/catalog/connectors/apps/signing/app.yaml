@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: signing
+version: 1.0.0
+name: CodeB
+description: Signing requests, 18+ age checks with EUDI wallets, meetings, cards. People sign in CodeB Wallet.
+vendor:
+  name: CodeB
+  domains:
+  - codeb.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://phone.codeb.io/ai-agents.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://phone.codeb.io/ai-agents.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

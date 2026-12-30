@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cloud-cli
+version: 1.0.0
+name: CloudCLI
+description: Manage CloudCLI cloud dev environments and run Claude Code, Codex or OpenCode sessions in them.
+vendor:
+  name: CloudCLI
+  domains:
+  - cloudcli.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cloudcli.ai/docs/mcp-servers/connect-cloudcli-to-ai-clients
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

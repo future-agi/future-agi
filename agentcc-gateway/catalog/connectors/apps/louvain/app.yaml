@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: louvain
+version: 1.0.0
+name: Louvain
+description: Cited answers from your company's mail, chat, documents and meetings, scoped to what you may read.
+vendor:
+  name: Louvain
+  domains:
+  - louvain.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://louvain.ai/docs/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://louvain.ai/docs/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

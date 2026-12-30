@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: checkmx
+version: 1.0.0
+name: CheckMX
+description: Verify emails and review cold email campaigns, mailboxes, replies and deliverability in CheckMX.
+vendor:
+  name: CheckMX
+  domains:
+  - checkmx.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://checkmx.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://checkmx.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

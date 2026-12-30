@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: firstuse
+version: 1.0.0
+name: First Use
+description: Checks web pages on a real iPhone with an AI visitor, and voice agents with an AI caller.
+vendor:
+  name: First Use
+  domains:
+  - firstuse.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://firstuse.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://firstuse.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

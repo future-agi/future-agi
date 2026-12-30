@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cattalog
+version: 1.0.0
+name: Cattalog
+description: Build print-ready PDF catalogs from templates and spreadsheet data.
+vendor:
+  name: Cattalog
+  domains:
+  - cattalog.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://cattalog.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cattalog.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

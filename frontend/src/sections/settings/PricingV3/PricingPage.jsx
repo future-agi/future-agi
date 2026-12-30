@@ -140,6 +140,11 @@ import {
 } from "./pricingV2Catalog";
 import SecurityPackEnds from "./SecurityPackEnds";
 import SingleSignOnNotice from "./SingleSignOnNotice";
+import {
+  CREDIT_BILLED_DIMENSIONS,
+  buildUsageRateTable,
+} from "./usageRates";
+import { billingUnit } from "../billingUnits";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
 
@@ -298,11 +303,13 @@ function TierCard({
   tier,
   pricingV2,
   isCurrent,
+  isOlderPlan = false,
   onUpgrade,
   isWaiting = false,
   signupCreditEligible = true,
 }) {
   const isFree = tier.key === "free" || tier.key === "developer";
+  const teamQuote = resolvePlanIntervalQuote(catalogPlansByKey(pricingV2).team);
 
   return (
     <Section
@@ -350,7 +357,9 @@ function TierCard({
           disabled={isWaiting}
           onClick={() => onUpgrade(tier.key)}
         >
-          Upgrade to PAYG
+          {teamQuote.monthlyMinUsd > 0 && !isOlderPlan
+            ? "Upgrade to Team"
+            : "Upgrade to PAYG"}
         </Button>
       )}
       {isCurrent && (
@@ -368,6 +377,7 @@ TierCard.propTypes = {
     display_name: PropTypes.string,
   }).isRequired,
   isCurrent: PropTypes.bool,
+  isOlderPlan: PropTypes.bool,
   onUpgrade: PropTypes.func.isRequired,
   isWaiting: PropTypes.bool,
   pricingV2: PropTypes.object,
@@ -999,6 +1009,7 @@ function securityPackPlans(pricingV2) {
   };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function resolveMatrixPlans(plansData, { isAnnual = false } = {}) {
   const hasV2 = hasV2MatrixPlans(plansData);
   if (hasV2) {
@@ -1033,10 +1044,6 @@ export function resolveMatrixPlans(plansData, { isAnnual = false } = {}) {
   }));
 }
 
-// Usage billed in credits on the invoice, so the rate tables have no
-// per-unit row for it.
-const CREDIT_BILLED_DIMENSIONS = new Set(["rl_environment_model_usd"]);
-
 const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
   sandboxes_deployments: [
     "sandbox_vcpu_hours",
@@ -1048,6 +1055,7 @@ const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
   evals: ["eval_code_checks", "eval_judge_runs"],
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatCatalogUnitPrice(price) {
   const num = Number(price);
   if (!Number.isFinite(num)) return "$0.00";
@@ -1077,7 +1085,12 @@ const gatewayMarkup = (pricing) =>
     maximumFractionDigits: 2,
   })}% markup`;
 
-export function buildPlatformSummaryRateRows(pricing) {
+// eslint-disable-next-line react-refresh/only-export-components
+export function buildPlatformSummaryRateRows(
+  pricing,
+  { isOlderPlan = false } = {},
+) {
+  if (isOlderPlan) return [];
   if (!pricing || typeof pricing !== "object") {
     return PLATFORM_RATE_CARD_ROWS;
   }
@@ -1122,9 +1135,14 @@ export function buildPlatformSummaryRateRows(pricing) {
   });
 }
 
-export function buildCatalogUsageRateRows(pricing) {
+// eslint-disable-next-line react-refresh/only-export-components
+export function buildCatalogUsageRateRows(
+  pricing,
+  { isOlderPlan = false } = {},
+) {
+  const platformRows = isOlderPlan ? [] : PLATFORM_RATE_CARD_ROWS;
   if (!pricing || typeof pricing !== "object") {
-    return PLATFORM_RATE_CARD_ROWS;
+    return platformRows;
   }
   const catalogRows = [];
   const presentDimKeys = new Set();
@@ -1158,15 +1176,15 @@ export function buildCatalogUsageRateRows(pricing) {
         : "";
     const rateLabel =
       paidTiers.length === 1
-        ? `${formattedUnitPrice} / ${unit}${perMillionHint}`
-        : `From ${formattedUnitPrice} / ${unit}${perMillionHint}`;
+        ? `${formattedUnitPrice} / ${billingUnit(unit, 1)}${perMillionHint}`
+        : `From ${formattedUnitPrice} / ${billingUnit(unit, 1)}${perMillionHint}`;
     let allowanceLabel = "Metered per unit";
     if (freeTier?.up_to) {
-      allowanceLabel = `First ${formatCompact(freeTier.up_to)} ${unit} free`;
+      allowanceLabel = `First ${Number(freeTier.up_to).toLocaleString("en-US")} ${billingUnit(unit)} free`;
     } else if (freeAllowance > 0) {
       allowanceLabel = dim?.free_pool
-        ? `First ${formatCompact(freeAllowance)} ${unit} free (shared pool)`
-        : `First ${formatCompact(freeAllowance)} ${unit} free`;
+        ? `First ${Number(freeAllowance).toLocaleString("en-US")} ${billingUnit(unit)} free (shared pool)`
+        : `First ${Number(freeAllowance).toLocaleString("en-US")} ${billingUnit(unit)} free`;
     }
     catalogRows.push({
       key: `catalog-${dimKey}`,
@@ -1181,12 +1199,12 @@ export function buildCatalogUsageRateRows(pricing) {
     });
   }
   if (catalogRows.length === 0) {
-    return PLATFORM_RATE_CARD_ROWS;
+    return platformRows;
   }
   const coveredSurfaces = new Set(
     catalogRows.map((r) => String(r.surface || "").toLowerCase()),
   );
-  const supplement = buildPlatformSummaryRateRows(pricing).filter((row) => {
+  const supplement = buildPlatformSummaryRateRows(pricing, { isOlderPlan }).filter((row) => {
     const surfaceCovered = coveredSurfaces.has(
       String(row.surface || "").toLowerCase(),
     );
@@ -2357,12 +2375,24 @@ export default function PricingPage() {
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
   const storageNote = storageBillingNote(data?.pricing?.storage);
 
+  // A legacy add-on remains on its own catalog even if the reply also carries
+  // V2 tiers. Do not put V2 Team/Business cards or matrix columns beside it.
+  const hasV2Tiers = tiers.some((t) => V2_PLAN_KEYS.includes(t?.key));
+  const isOlderPlan =
+    Boolean(legacyAddonKey) ||
+    (!hasV2Tiers && ["payg", ...LEGACY_ADDON_KEYS].includes(currentPlan));
+  const visibleTiers = isOlderPlan
+    ? tiers.filter((tier) => !V2_PLAN_KEYS.includes(tier?.key))
+    : tiers;
   // Build plan data map for feature matrix (overlay live pricing_v2 catalog if present)
   const plansData = {};
-  [...tiers, ...addons].forEach((p) => {
+  [...visibleTiers, ...addons].forEach((p) => {
     plansData[p.key] = p;
   });
-  const rawCatalogPlans = data?.pricing_v2?.plans;
+  const rawCatalogPlans = isOlderPlan ? null : data?.pricing_v2?.plans;
+  const rateOptions = { plan: PLAN_ALIAS_MAP[planKey] || planKey, isOlderPlan };
+  const rateTable = buildUsageRateTable(data?.pricing, rateOptions);
+  const platformRows = buildPlatformSummaryRateRows(data?.pricing, rateOptions);
   if (Array.isArray(rawCatalogPlans)) {
     rawCatalogPlans.forEach((p) => {
       if (p?.key) {
@@ -2378,7 +2408,6 @@ export default function PricingPage() {
   }
 
   const catalogPlans = catalogPlansByKey(data?.pricing_v2);
-  const hasV2Tiers = tiers.some((t) => V2_PLAN_KEYS.includes(t?.key));
   const currentPlanRank = Number(catalogPlans[v2PlanKey]?.rank);
   // A V2 plan billed yearly shows its yearly price from the catalog; a
   // monthly fee would misstate it.
@@ -2398,7 +2427,7 @@ export default function PricingPage() {
   // add-on ends on Pay-as-you-go, not on Developer.
   const isOnV2Plan = hasV2Tiers && statusPlanIsV2 && !legacyAddonKey;
   const planIsEnding = isOnV2Plan && data?.pending_cancel === true;
-  const pageDescription = hasV2Tiers
+  const pageDescription = hasV2Tiers && !isOlderPlan
     ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
     : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
 
@@ -2695,7 +2724,7 @@ export default function PricingPage() {
             <Typography variant="subtitle1" fontWeight={600}>
               Choose your tier
             </Typography>
-            {annualLabel && (
+            {annualLabel && !isOlderPlan && (
               <Box data-testid="annual-billing-toggle" textAlign="right">
                 <FormControlLabel
                   sx={{ mr: 0 }}
@@ -2732,7 +2761,7 @@ export default function PricingPage() {
             )}
           </Stack>
           <Stack direction={{ xs: "column", md: "row" }} spacing={2} mb={4}>
-            {tiers.map((tier) => {
+            {visibleTiers.map((tier) => {
               // Honor explicit V2 is_current when present (e.g. expired Enterprise
               // must not falsely mark Pay-as-you-go as the current plan).
               const isActiveTier =
@@ -2762,7 +2791,7 @@ export default function PricingPage() {
                     key={tier.key}
                     tier={tier}
                     plan={catalogPlan}
-                    pricingV2={data?.pricing_v2}
+                    pricingV2={isOlderPlan ? null : data?.pricing_v2}
                     isCurrent={isActiveTier}
                     yearlyChange={
                       isActiveTier && !isPlanUnread(data)
@@ -2790,6 +2819,7 @@ export default function PricingPage() {
                   tier={tier}
                   pricingV2={data?.pricing_v2}
                   isCurrent={isActiveTier}
+                  isOlderPlan={isOlderPlan}
                   onUpgrade={handleUpgrade}
                   isWaiting={arePlansLocked}
                   signupCreditEligible={data?.signup_credit_eligible !== false}
@@ -2843,8 +2873,8 @@ export default function PricingPage() {
                 <AddonCard
                   key={addon.key}
                   addon={addon}
-                  plans={tiers}
-                  pricingV2={data?.pricing_v2}
+                  plans={visibleTiers}
+                  pricingV2={isOlderPlan ? null : data?.pricing_v2}
                   isCurrent={isAddonCurrent}
                   isIncluded={isIncluded}
                   currentPlan={planInForce}
@@ -2863,7 +2893,7 @@ export default function PricingPage() {
           {packs.length > 0 && (
             <ErrorBoundary fallback={PACKS_NOT_LOADED}>
               <React.Suspense fallback={null}>
-                <PackCards packs={packs} plans={tiers} />
+                <PackCards packs={packs} plans={visibleTiers} />
               </React.Suspense>
             </ErrorBoundary>
           )}
@@ -2879,10 +2909,15 @@ export default function PricingPage() {
           </Typography>
           <FeatureMatrix
             plansData={plansData}
-            pricingV2={data?.pricing_v2}
+            pricingV2={isOlderPlan ? null : data?.pricing_v2}
             isAnnual={isAnnual}
           />
+        </>
+      )}
 
+      {/* Usage rates remain visible when a sales contract locks plan changes. */}
+      {!isCustomPricing && (
+        <>
           {/* Usage-based pricing */}
           <Divider sx={{ my: 3 }} />
           <Stack
@@ -2904,10 +2939,17 @@ export default function PricingPage() {
             </Button>
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
-            All plans include free usage allowances. Direct AI Gateway model
-            calls pass through at {gatewayMarkup(data?.pricing)}; RL
-            Environments &amp; Simulate bill active sandbox compute + model
-            credits + Evals.
+            {isOlderPlan
+              ? "The rates of your current plan."
+              : "All plans include free usage allowances. Direct AI Gateway model calls pass through at "}
+            {!isOlderPlan && (
+              <>
+                {gatewayMarkup(data?.pricing)}; RL Environments &amp; Simulate
+                bill active sandbox compute + model credits + Evals.
+              </>
+            )}
+            {customContract &&
+              " Prices agreed in your contract come before the rates below."}
           </Typography>
           {storageNote && (
             <Typography
@@ -2920,7 +2962,8 @@ export default function PricingPage() {
             </Typography>
           )}
 
-          <TableContainer
+          {platformRows.length > 0 && (
+            <TableContainer
             component={Paper}
             variant="outlined"
             sx={{
@@ -2941,7 +2984,7 @@ export default function PricingPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {buildPlatformSummaryRateRows(data?.pricing).map((row) => (
+                {platformRows.map((row) => (
                   <TableRow key={row.key}>
                     <TableCell sx={{ fontWeight: 600 }}>
                       {row.surface}
@@ -2958,7 +3001,8 @@ export default function PricingPage() {
                 ))}
               </TableBody>
             </Table>
-          </TableContainer>
+            </TableContainer>
+          )}
 
           {data?.pricing && (
             <TableContainer
@@ -2968,6 +3012,7 @@ export default function PricingPage() {
                 borderRadius: 2,
                 "& td, & th": { borderBottomStyle: "solid" },
               }}
+              data-testid="usage-rate-table"
             >
               <Table size="small">
                 <TableHead>
@@ -3000,81 +3045,69 @@ export default function PricingPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {canonicalEntries(data.pricing)
-                    .filter(
-                      ([dimKey]) =>
-                        !CREDIT_BILLED_DIMENSIONS.has(
-                          String(dimKey || "").toLowerCase(),
-                        ),
-                    )
-                    .map(([dimKey, pricing]) => {
-                      const isSingleTier = pricing.tiers.length === 1;
-                      return pricing.tiers.map((tier, i) => (
-                        <TableRow key={`${dimKey}-${i}`}>
-                          {i === 0 ? (
-                            <TableCell
-                              rowSpan={pricing.tiers.length}
-                              sx={{
-                                fontWeight: 600,
-                                verticalAlign: "top",
-                                borderRight: "1px solid",
-                                borderRightColor: "divider",
-                              }}
-                            >
-                              {pricing.display_name}
-                            </TableCell>
-                          ) : null}
+                  {rateTable.meters.map((meter) =>
+                    meter.rows.map((row, i) => (
+                      <TableRow key={`${meter.key}-${row.range}`}>
+                        {i === 0 ? (
                           <TableCell
+                            rowSpan={meter.rows.length}
                             sx={{
-                              borderLeft: "1px solid",
-                              borderLeftColor: "divider",
+                              fontWeight: 600,
+                              verticalAlign: "top",
+                              borderRight: "1px solid",
+                              borderRightColor: "divider",
                             }}
                           >
-                            {isSingleTier
-                              ? "Flat rate (non-tiered)"
-                              : tier.price_per_unit === 0
-                                ? `First ${formatCompact(tier.up_to || 0)} ${pricing.display_unit} (free)`
-                                : tier.up_to
-                                  ? `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)} – ${formatCompact(tier.up_to)} ${pricing.display_unit}`
-                                  : `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)}+ ${pricing.display_unit}`}
+                            {meter.name}
                           </TableCell>
-                          <TableCell
-                            sx={{
-                              borderLeft: "1px solid",
-                              borderLeftColor: "divider",
-                            }}
-                          >
-                            <Stack
-                              direction="row"
-                              justifyContent="space-between"
-                              alignItems="center"
+                        ) : null}
+                        <TableCell
+                          sx={{
+                            borderLeft: "1px solid",
+                            borderLeftColor: "divider",
+                          }}
+                        >
+                          {row.range}
+                        </TableCell>
+                        <TableCell
+                          sx={{
+                            borderLeft: "1px solid",
+                            borderLeftColor: "divider",
+                          }}
+                        >
+                          {row.isFree ? (
+                            <Chip
+                              label="Free"
+                              size="small"
+                              color="success"
+                              variant="outlined"
+                            />
+                          ) : (
+                            <Typography
+                              variant="body2"
+                              fontWeight={500}
+                              sx={{ fontVariantNumeric: "tabular-nums" }}
                             >
-                              {tier.price_per_unit === 0 ? (
-                                <Chip
-                                  label="Free"
-                                  size="small"
-                                  color="success"
-                                  variant="outlined"
-                                />
-                              ) : (
-                                <Typography variant="body2" fontWeight={500}>
-                                  {fCurrency(tier.price_per_unit, true)}
-                                </Typography>
-                              )}
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                              >
-                                per {rateUnit(dimKey, pricing)}
-                              </Typography>
-                            </Stack>
-                          </TableCell>
-                        </TableRow>
-                      ));
-                    })}
+                              {row.price}
+                            </Typography>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )),
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>
+          )}
+          {rateTable.included.length > 0 && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              mt={1.5}
+              data-testid="included-usage"
+            >
+              {`Included at no extra charge: ${joinWithAnd(rateTable.included)}.`}
+            </Typography>
           )}
         </>
       )}
@@ -3090,7 +3123,11 @@ export default function PricingPage() {
             : upgradeDialog.plan || "Paid")
         }`}
         actionButton={
-          upgradeDialog.isLower ? "Confirm switch" : "Confirm upgrade"
+          planIsEnding
+            ? "Switch and keep paying"
+            : upgradeDialog.isLower
+              ? "Confirm switch"
+              : "Confirm upgrade"
         }
         color="primary"
         onClickAction={handleUpgradeConfirm}
@@ -3103,6 +3140,20 @@ export default function PricingPage() {
         }
       >
         <DialogContent sx={{ px: 0 }}>
+          {planIsEnding && (
+            <Alert
+              severity="warning"
+              sx={{ mb: 1.5 }}
+              data-testid="upgrade-takes-back-cancel"
+            >
+              You cancelled your plan. This change takes the cancellation back,
+              and you go on paying for the new plan
+              {previewState.data?.next_renewal_date
+                ? `, which renews on ${previewState.data.next_renewal_date}`
+                : ""}
+              .
+            </Alert>
+          )}
           {previewState.loading ? (
             <Stack spacing={1.5} py={1}>
               <Skeleton variant="rounded" height={48} />
@@ -3316,7 +3367,7 @@ export default function PricingPage() {
               </TableRow>
             </TableHead>
             <TableBody data-testid="usage-rates-drawer-body">
-              {buildCatalogUsageRateRows(data?.pricing).map((row) => (
+              {buildCatalogUsageRateRows(data?.pricing, rateOptions).map((row) => (
                 <TableRow key={row.key}>
                   <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
                   <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
@@ -3468,7 +3519,9 @@ export default function PricingPage() {
                     staying={rightsThatStay}
                   />
                 ) : (
-                  "Your add-on will remain active until the end of the current billing period"
+                  isWarmPoolAddonKey(addonDialog.plan)
+                    ? "The reserved sandboxes are removed immediately. Unused time is credited on your next invoice."
+                    : "Your add-on will remain active until the end of the current billing period"
                 )}
               </Typography>
             </Box>

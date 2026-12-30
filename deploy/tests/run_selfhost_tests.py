@@ -6,18 +6,19 @@ tests". So this runs every file that holds such functions, and every file
 ELSEWHERE does not name: a new test file runs here until another workflow does.
 
   python -m pip install -r deploy/tests/selfhost-requirements.txt
-  python deploy/tests/run_selfhost_tests.py          # needs bash, helm, docker compose
+  python deploy/tests/run_selfhost_tests.py          # needs bash, helm, docker compose, pwsh
   python deploy/tests/run_selfhost_tests.py --list   # only the file names
 
-It fails when a test fails and when a file ends without a test that ran (every
-one skipped, or none found).
+It fails when a test fails, when a file ends without a test that ran (every one
+skipped, or none found) and when a file skipped more tests than it ran: then
+the machine lacks something these tests need, PowerShell or Docker for example.
 """
 
 from __future__ import annotations
 
 import ast
 import sys
-from collections import Counter
+from collections import defaultdict
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -27,6 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # What the other workflows run. Their patterns do not reach into update_e2e/.
 ELSEWHERE = {
+    ".github/workflows/code-executor-image-ci.yml": (
+        "test_code_executor_hardened_image.py",
+        "test_code_executor_image_live.py",
+    ),
     ".github/workflows/fi-collector-ci.yml": (
         "test_install_startup_wait.py",
         "test_observed_catalog_*.py",
@@ -40,6 +45,7 @@ ELSEWHERE = {
         "test_image_size_budget.py",
         "test_image_standards.py",
     ),
+    ".github/workflows/secret-scan.yml": ("test_bruno_credentials.py",),
     ".github/workflows/standalone-ci.yml": (
         "test_e2e_telemetry_env.py",
         "test_production_setup.py",
@@ -57,12 +63,6 @@ ELSEWHERE = {
         "update_e2e/test_release_metadata.py",
     ),
 }
-# Not run by any workflow, and why.
-NOT_RUN = {
-    "test_bruno_credentials.py": "needs gitleaks, and one request file it reads is gone",
-    "test_code_executor_hardened_image.py": "builds an image",
-    "test_code_executor_image_live.py": "needs a built code-executor image",
-}
 
 
 def passed_over_by_unittest(path: Path) -> bool:
@@ -79,26 +79,35 @@ def selected(tests: Path) -> list[Path]:
     return [
         path
         for path in sorted(tests.rglob("test_*.py"))
-        if path.name not in NOT_RUN
-        and (
-            passed_over_by_unittest(path)
-            or not any(
-                fnmatch(path.relative_to(tests).as_posix(), pattern)
-                for pattern in patterns
-            )
+        if passed_over_by_unittest(path)
+        or not any(
+            fnmatch(path.relative_to(tests).as_posix(), pattern) for pattern in patterns
         )
     ]
 
 
 class Ran:
-    """Counts, for each file, the tests that ran: neither skipped nor stopped in setup."""
+    """Which tests of each file ran (neither skipped nor stopped in setup) and which
+    were skipped. By name: a test with subtests reports more than once."""
 
     def __init__(self) -> None:
-        self.files: Counter[str] = Counter()
+        self.ran: defaultdict[str, set[str]] = defaultdict(set)
+        self.skipped: defaultdict[str, set[str]] = defaultdict(set)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        if report.when == "call" and not report.skipped:
-            self.files[report.nodeid.split("::")[0]] += 1
+        file = report.nodeid.split("::")[0]
+        if report.skipped:
+            self.skipped[file].add(report.nodeid)
+        elif report.when == "call":
+            self.ran[file].add(report.nodeid)
+
+    def complaint(self, file: str) -> str:
+        ran, skipped = self.ran[file], self.skipped[file] - self.ran[file]
+        if not ran:
+            return "no test of this file ran"
+        if len(skipped) > len(ran):
+            return f"{len(skipped)} tests of this file were skipped, only {len(ran)} ran"
+        return ""
 
 
 def run(root: Path, files: list[Path]) -> int:
@@ -108,10 +117,10 @@ def run(root: Path, files: list[Path]) -> int:
         [f"--rootdir={root}", "-ra", "-p", "no:cacheprovider", *map(str, files)],
         plugins=[ran],
     )
-    silent = [name for name in names if not ran.files[name]]
-    for name in silent:
-        print(f"::error file={name}::no test of this file ran")
-    return int(status) or int(bool(silent) or not files)
+    complaints = {name: said for name in names if (said := ran.complaint(name))}
+    for name, said in complaints.items():
+        print(f"::error file={name}::{said}")
+    return int(status) or int(bool(complaints) or not files)
 
 
 if __name__ == "__main__":

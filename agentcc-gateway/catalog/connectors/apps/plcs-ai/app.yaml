@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: plcs-ai
+version: 1.0.0
+name: PLCs.ai
+description: Query Allen-Bradley and Siemens PLC projects, live tag values, and analyses in plain English.
+vendor:
+  name: PLCs.ai
+  domains:
+  - plcs.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.plcs.ai/developer/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.plcs.ai/developer/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

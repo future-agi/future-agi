@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lazee-jobs
+version: 1.0.0
+name: lazee.dev Jobs
+description: Search open tech jobs from company career pages by role, level, country, workplace and pay.
+vendor:
+  name: lazee.dev Jobs
+  domains:
+  - lazee.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://lazee.dev/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lazee.dev/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

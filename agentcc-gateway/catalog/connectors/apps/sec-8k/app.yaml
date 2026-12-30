@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sec-8k
+version: 1.0.0
+name: x402diff package checks and SEC data
+description: npm/PyPI and token safety checks, SEC 8-K/insider feeds, recalls, US rule deadlines; x402 USDC
+vendor:
+  name: x402diff package checks and SEC data
+  domains:
+  - x402diff.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://api.x402diff.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://api.x402diff.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

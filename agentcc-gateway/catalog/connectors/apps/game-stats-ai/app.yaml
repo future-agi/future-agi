@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: game-stats-ai
+version: 1.0.0
+name: Game Stats AI
+description: Ask Claude, ChatGPT, or any MCP client about your game's players, retention, revenue, and win rates.
+vendor:
+  name: Game Stats AI
+  domains:
+  - gamestats.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://gamestats.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gamestats.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

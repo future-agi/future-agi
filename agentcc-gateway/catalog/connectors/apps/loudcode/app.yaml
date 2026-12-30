@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: loudcode
+version: 1.0.0
+name: Loudcode
+description: Turn what you just built into build in public posts for X, in your voice. Drafts, queue, metrics.
+vendor:
+  name: Loudcode
+  domains:
+  - loudcode.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://loudcode.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://loudcode.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

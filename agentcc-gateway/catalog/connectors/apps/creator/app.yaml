@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creator
+version: 1.0.0
+name: Flurra
+description: Manage creator workspaces, scripts, video projects, content plans and performance with Flurra.
+vendor:
+  name: Flurra
+  domains:
+  - flurra.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.flurra.io/connectors
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.flurra.io/connectors
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

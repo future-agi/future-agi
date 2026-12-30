@@ -3,14 +3,20 @@
 from typing import Any
 
 import pytest
+from jinja2 import TemplateSyntaxError, UndefinedError
+from jinja2.sandbox import SecurityError
 
 from agent_playground.services.engine.utils import conditions, json_path
 from agent_playground.services.engine.utils.conditions import (
     branch_ports,
     config_errors,
     evaluate,
+    extract_template_references,
+    render_template_operand,
     select_branch,
 )
+from model_hub.utils.bounded_template_render import NonSerializableContextError
+from model_hub.utils.prompt_sandbox import PromptRenderLimitError
 
 
 @pytest.mark.unit
@@ -550,3 +556,194 @@ def test_jinja2_templating_is_sandboxed_and_validates_syntax() -> None:
     }
     with pytest.raises(ValueError, match="Invalid Jinja2 template"):
         select_branch(unsafe, {"A.x": "hello"})
+
+
+_JINJA_INPUTS: dict[str, Any] = {
+    "A.tags": [1, 2, 3],
+    "A.role": "admin",
+    "A.meta": {"k": None},
+    "A.zero": 0,
+    "A.off": False,
+    "A.empty": [],
+    "q": "hi",
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{ A.tags | length }}", "3"),
+        ("{{ A.role | upper }}-{{ q }}", "ADMIN-hi"),
+        ("{% if A.role == 'admin' %}yes{% else %}no{% endif %}", "yes"),
+        ("{% for t in A.tags if t > 1 %}{{ t }},{% endfor %}", "2,3,"),
+        ("{{ A.meta }}", "{'k': None}"),
+        ("{{ A.tags[0], q }}", "(1, 'hi')"),
+        ("{{ {'a': {'b': q}} }}", "{'a': {'b': 'hi'}}"),
+        ("[{{ missing }}|{{ A.missing }}|{{ A.meta.k.z }}]", "[||]"),
+        ("{{ missing | default('none') }}", "none"),
+        ("{% if missing is defined %}a{% else %}b{% endif %}", "b"),
+        ("{% if missing %}a{% else %}b{% endif %}", "b"),
+        ("{{ A.role.__class__ }}", ""),
+        ("{{ A.zero }}{{ A.off }}{{ A.empty }}", "0False[]"),
+        ("a {{- q -}} b", "ahib"),
+        ("a {{- q }} b", "ahi b"),
+        ("a {{ q -}} b", "a hib"),
+        ("a {{+ q }} b", "a hi b"),
+        ("{{- q -}}", "hi"),
+        ("{ {{- q }}", "{hi"),
+        ("{\n{%- if q %}x{% endif %} { {#- c #}", "{x {"),
+        ("{{ q }} {{ A.role }}", "hi admin"),
+        ("a\n{{ q }}\n", "a\nhi"),
+        ("a\n{{- q }}\n{{ A.role -}}\nb\n\n", "ahi\nadminb\n"),
+        ("{# {{ q }} #}{% raw %}{{ q }}{% endraw %}", "{{ q }}"),
+        ("{{ q }}", "hi"),
+        ("{{ q }}\n", "hi"),
+        ("{{ q }}\n\n", "hi\n"),
+        ("plain", "plain"),
+    ],
+)
+def test_jinja2_operand_renders(template: str, expected: str) -> None:
+    assert render_template_operand(template, _JINJA_INPUTS, "jinja2") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{ q }}", "{{ ( q ) | default }}"),
+        ("{{- q }}", "{{- ( q ) | default }}"),
+        ("{{ q -}}", "{{ ( q ) | default -}}"),
+        ("{{- q -}}", "{{- ( q ) | default -}}"),
+        ("a\n{{ q }}\n", "a\n{{ ( q ) | default }}\n"),
+        ("{{ q }}\n\n", "{{ ( q ) | default }}\n\n"),
+        ("{{ a }} {{ b }}", "{{ ( a ) | default }} {{ ( b ) | default }}"),
+        ("{ {{- q }}", "{ {{- ( q ) | default }}"),
+        ("plain", "plain"),
+        ("plain\n", "plain\n"),
+        ("{{ }}", "{{ }}"),
+    ],
+)
+def test_default_filter_keeps_delimiters_and_newlines(
+    template: str, expected: str
+) -> None:
+    assert conditions._print_missing_as_empty(template) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("inputs", [{"self": 1, "q": "hi"}, {"self.x": 1, "q": "hi"}])
+def test_jinja2_operand_allows_an_input_named_self(inputs: dict[str, Any]) -> None:
+    assert render_template_operand("{{ q }}", inputs, "jinja2") == "hi"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param(
+            "{% for a in range(1000) %}{% for b in range(1000) %}"
+            "{% for c in range(1000) %}{% endfor %}{% endfor %}{% endfor %}x",
+            id="nested-loops",
+        ),
+        pytest.param("{% for a in range(99999) %}{% endfor %}x", id="long-range"),
+        pytest.param("{{ 'a' * 2000000 }}", id="string-multiplication"),
+        pytest.param("{{ (A.role * 2000000) | length }}", id="input-multiplication"),
+        pytest.param("{{ missing.name }}", id="attribute-of-missing"),
+        pytest.param("{{ A.role.__class__.__mro__ }}", id="dunder-chain"),
+        pytest.param("{{ 1 / 0 }}", id="runtime-error"),
+        pytest.param("{{ q | ", id="syntax-error"),
+        pytest.param("{{ }}", id="empty-expression"),
+        pytest.param("{{ q ) }}", id="unbalanced"),
+    ],
+)
+def test_jinja2_operand_that_cannot_render_is_a_value_error(template: str) -> None:
+    with pytest.raises(ValueError, match="Invalid Jinja2 template") as exc:
+        render_template_operand(template, _JINJA_INPUTS, "jinja2")
+    assert "characters" not in str(exc.value)
+
+
+@pytest.mark.unit
+def test_jinja2_operand_refuses_an_input_that_is_not_json() -> None:
+    with pytest.raises(ValueError, match="unsupported input type object"):
+        render_template_operand("{{ q }}", {"q": object()}, "jinja2")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error",
+    [
+        PromptRenderLimitError(),
+        SecurityError("refused"),
+        TemplateSyntaxError("refused", 1),
+        UndefinedError("refused"),
+        NonSerializableContextError("Refused"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_jinja2_operand_never_renders_in_process(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    in_process: list[Any] = []
+
+    def _fail(*args: Any, **kwargs: Any) -> str:
+        raise error
+
+    monkeypatch.setattr(
+        "model_hub.utils.bounded_template_render.render_jinja_bounded", _fail
+    )
+    for name in ("from_string", "compile"):
+        monkeypatch.setattr(
+            conditions._JINJA_ENV, name, lambda *args, **kwargs: in_process.append(args)
+        )
+
+    with pytest.raises(ValueError, match="Invalid Jinja2 template") as exc:
+        render_template_operand("{{ q }}", _JINJA_INPUTS, "jinja2")
+
+    assert exc.value.__cause__ is error
+    assert in_process == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{ 'a' | probe }}",
+        "{{ ('a' | probe) * 2 }}",
+        "{{ 'a' ~ ('b' | probe) }}",
+        "{% if 'a' | probe %}x{% endif %}",
+        "{% set x = 'a' | probe %}{{ x }}",
+        "{% autoescape 'a' | probe %}x{% endautoescape %}",
+    ],
+)
+def test_validation_does_not_compute_the_template(
+    monkeypatch: pytest.MonkeyPatch, template: str
+) -> None:
+    computed: list[Any] = []
+
+    def _probe(value: Any) -> Any:
+        computed.append(value)
+        return value
+
+    monkeypatch.setitem(conditions._JINJA_ENV.filters, "probe", _probe)
+    config = _one_row(
+        {"template_format": "jinja2", "left": template, "operator": "is_not_empty"}
+    )
+
+    assert config_errors(config, strict=True) == []
+    assert conditions.config_references(config) == []
+    assert computed == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{% for A in A.items %}{{ A }}{% endfor %}", ["A", "A.items"]),
+        ("{% set x = A.v %}{{ x }}{{ B.w }}", ["A.v", "B.w"]),
+        ("{% autoescape true %}{{ A.v }}{% endautoescape %}", ["A.v"]),
+        ("{% macro m(x) %}{{ x }}{% endmacro %}{{ m(A.v) }}", ["A.v"]),
+        ("{{ 'a' * 3 }}{{ range(3) | list }}{{ A.v }}", ["A.v"]),
+    ],
+)
+def test_jinja2_references(template: str, expected: list[str]) -> None:
+    assert extract_template_references(template, "jinja2") == expected

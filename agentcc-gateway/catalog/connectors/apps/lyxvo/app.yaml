@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lyxvo
+version: 1.0.0
+name: Lyxvo AI
+description: Build, edit and publish full stack websites with accounts and a database. Needs a Lyxvo Pro plan.
+vendor:
+  name: Lyxvo AI
+  domains:
+  - lyxvo.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://lyxvo.ai/docs/api/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lyxvo.ai/docs/api/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

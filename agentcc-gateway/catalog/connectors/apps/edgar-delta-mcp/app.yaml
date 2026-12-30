@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: edgar-delta-mcp
+version: 1.0.0
+name: EDGAR-Delta SEC 8-K & Exhibit 10.1 MCP
+description: Structured SEC 8-K cyber breaches (Item 1.05), Exhibit 10.1 contracts, 4.02 restatements & 13D.
+vendor:
+  name: EDGAR-Delta SEC 8-K & Exhibit 10.1 MCP
+  domains:
+  - samsbench.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://github.com/samsbench/edgar-delta
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/samsbench/edgar-delta
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cloudpepper
+version: 1.0.0
+name: CloudPepper
+description: Manage CloudPepper servers, Odoo instances, backups, and deployments over MCP.
+vendor:
+  name: CloudPepper
+  domains:
+  - cloudpepper.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cloudpepper.io/docs/api-and-mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cloudpepper.io/docs/api-and-mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

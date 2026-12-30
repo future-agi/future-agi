@@ -131,13 +131,16 @@ describe("the statement on Billing", () => {
     ).toHaveTextContent("$7.50");
     expect(
       screen.getByTestId("invoice-family-vendor_passthrough"),
-    ).toHaveTextContent("billed at cost");
+    ).toHaveTextContent("Billed at upstream cost (0% markup)");
     expect(screen.getByText("Credits applied")).toBeInTheDocument();
-    expect(screen.getByText("-$2")).toBeInTheDocument();
-    expect(screen.queryByText(/^sandbox_vcpu_hours/)).toBeNull();
+    expect(screen.getByText("-$2.00")).toBeInTheDocument();
+    expect(screen.getByTestId("invoice-total-inv-1")).toHaveTextContent(
+      "Total$12.50",
+    );
+    expect(screen.queryByText(/^Sandbox Compute/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Show Compute lines" }));
-    expect(screen.getByText(/^sandbox_vcpu_hours/)).toBeInTheDocument();
-    expect(screen.getByText(/^deployment_vcpu_hours/)).toBeInTheDocument();
+    expect(screen.getByText(/^Sandbox Compute/)).toBeInTheDocument();
+    expect(screen.getByText(/^Deployment Compute/)).toBeInTheDocument();
   });
 });

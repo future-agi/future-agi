@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: owlray
+version: 1.0.0
+name: OwlRay
+description: Let your own AI agent produce a sourced OwlRay brief from public records.
+vendor:
+  name: OwlRay
+  domains:
+  - owlray.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://github.com/CodeCarversDev/owlray-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/CodeCarversDev/owlray-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

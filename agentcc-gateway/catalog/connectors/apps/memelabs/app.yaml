@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: memelabs
+version: 1.0.0
+name: Meme Labs Meme MCP Server
+description: 'Meme MCP server: find meme formats, check each text box''s word limits, and render memes and GIFs.'
+vendor:
+  name: Meme Labs Meme MCP Server
+  domains:
+  - memelabs.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.memelabs.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.memelabs.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

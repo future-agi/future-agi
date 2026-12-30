@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sandboxes
+version: 1.0.0
+name: Quiet Robot Sandboxes
+description: 'Firecracker microVM sandboxes for AI agents: run code, pause, snapshot, rewind, share previews.'
+vendor:
+  name: Quiet Robot Sandboxes
+  domains:
+  - quietrobot.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.quietrobot.ai/sandboxes
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.quietrobot.ai/sandboxes
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

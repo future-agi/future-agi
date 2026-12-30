@@ -1,6 +1,6 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "src/utils/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import localWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import openjpegWasmUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 import openjpegFallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
@@ -550,5 +550,124 @@ describe("PdfPreviewDrawer text preview replay blocking", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe("PdfPreviewDrawer document addresses", () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  let openWindow;
+  let clickLink;
+  let saved;
+
+  // Clicks "Download file" in the header and waits for the download to end.
+  const download = () =>
+    act(async () => {
+      fireEvent.click(screen.getByTitle("Download file"));
+    });
+
+  beforeEach(() => {
+    saved = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    openWindow = vi.spyOn(window, "open").mockReturnValue(null);
+    clickLink = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function recordSavedFile() {
+        saved.push({ href: this.href, download: this.download });
+      });
+    URL.createObjectURL = vi.fn(() => "blob:https://app.test/copy");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  afterEach(() => {
+    openWindow.mockRestore();
+    clickLink.mockRestore();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    vi.unstubAllGlobals();
+  });
+
+  describe.each([
+    // eslint-disable-next-line no-script-url -- refusal case
+    "javascript:alert(1)",
+    // eslint-disable-next-line no-script-url -- refusal case
+    "JaVaScRiPt:alert(1)//x.pdf",
+    "  javascript:alert(1)",
+    "java\nscript:alert(1)",
+    "vbscript:msgbox(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "//files.example.test/report.pdf",
+    "report.pdf",
+  ])("with the address %j", (address) => {
+    it.each(["pdf", "txt", "png", "docx"])(
+      "shows the error state for a %s and loads, saves and opens nothing",
+      async (type) => {
+        preview.url = address;
+        preview.type = type;
+        preview.isPublic = true;
+        render(<PdfPreviewDrawer />);
+        expect(
+          screen.getByText("Unable to preview this document"),
+        ).toBeVisible();
+        expect(viewer.props).toBeNull();
+        expect(screen.queryByAltText("ordinary.pdf")).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Load external content" }),
+        ).toBeNull();
+
+        expect(screen.getByTitle("Download file")).toBeDisabled();
+        await download();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(saved).toEqual([]);
+        expect(openWindow).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it.each([
+    "https://files.example.test/report.pdf?version=7",
+    "http://localhost:9000/bucket/documents/ds-1/3f0c9a",
+    "/media/report.pdf",
+  ])("opens %s in a new tab when it cannot be fetched", async (address) => {
+    preview.url = address;
+    render(<PdfPreviewDrawer />);
+    expect(viewer.props.file).toBe(address);
+    await download();
+    expect(globalThis.fetch).toHaveBeenCalledWith(address);
+    expect(saved).toEqual([]);
+    expect(openWindow).toHaveBeenCalledOnce();
+    expect(openWindow).toHaveBeenCalledWith(
+      address,
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("saves a fetched document under its name", async () => {
+    const blob = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+    globalThis.fetch.mockResolvedValue({ blob: async () => blob });
+    preview.url = "https://files.example.test/report.pdf";
+    render(<PdfPreviewDrawer />);
+    await download();
+    expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
+    expect(saved).toEqual([
+      { href: "blob:https://app.test/copy", download: "ordinary.pdf" },
+    ]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(
+      "blob:https://app.test/copy",
+    );
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("saves a blob: document directly and keeps it open", async () => {
+    render(<PdfPreviewDrawer />);
+    await download();
+    expect(saved).toEqual([{ href: preview.url, download: "ordinary.pdf" }]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(openWindow).not.toHaveBeenCalled();
   });
 });

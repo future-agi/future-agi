@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: multiplist
+version: 1.0.0
+name: Multiplist
+description: 'Portable AI Memory Vault & Workspace: extract decisions, frameworks, and insights with citations.'
+vendor:
+  name: Multiplist
+  domains:
+  - multiplist.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://multiplist.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://multiplist.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

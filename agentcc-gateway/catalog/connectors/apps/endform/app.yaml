@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: endform
+version: 1.0.0
+name: Endform
+description: Find failing, flaky, and slow Playwright tests on Endform and keep your suite healthy as it grows.
+vendor:
+  name: Endform
+  domains:
+  - endform.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://endform.dev/docs/surfaces/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://endform.dev/docs/surfaces/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
