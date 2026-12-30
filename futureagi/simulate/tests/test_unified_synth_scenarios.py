@@ -3375,6 +3375,76 @@ def test_source_upload_versioned_build_indexes_multipage_and_pdf_from_per_scenar
             job3, [stripped_index_entry], forged_pdf_files
         )
 
+    # 7. P1-2: Re-running _index_scenario_media_artifacts_from_files on an already-indexed
+    #    job performs ZERO S3 re-uploads (single sha256__in dedupe query), and
+    #    record_authoring(..., pre_indexed_documents=...) performs ZERO S3 uploads!
+    dedupe_uploads: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: dedupe_uploads.append((key, content_type)),
+    )
+    reindexed = harness_releases._index_scenario_media_artifacts_from_files(
+        job, [stripped_index_entry], tree
+    )
+    assert dedupe_uploads == []
+    assert len(reindexed[0]["media_pages"]) == 3
+    assert reindexed[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    job4 = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    recorded_pre = record_authoring(
+        job4,
+        archive_bytes,
+        origin="chat",
+        pre_indexed_documents=reindexed,
+    )
+    assert recorded_pre is not None
+    assert dedupe_uploads == []
+    row4 = HostedHarnessScenario.no_workspace_objects.get(
+        job=job4, scenario_key=scenario_key
+    )
+    assert len(row4.materialization_spec["media_pages"]) == 3
+    assert row4.materialization_spec["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+
+def test_harness_result_receipt_serializer_accepts_optional_gating_on_evaluations() -> None:
+    """Cross-repo check: ALK Wave-3 Evaluation.gating (bool) validates and persists on receipts."""
+    from simulate.serializers.hosted_harness import (
+        HarnessCheckpointEvaluationSerializer,
+        HarnessMetricEvaluationSerializer,
+    )
+
+    chk_ser = HarnessCheckpointEvaluationSerializer(
+        data={
+            "name": "diagnostic:asr_error_rate.v1",
+            "kind": "checkpoint",
+            "passed": False,
+            "reason": "wer=0.839",
+            "gating": False,
+        }
+    )
+    assert chk_ser.is_valid(), chk_ser.errors
+    assert chk_ser.validated_data["gating"] is False
+
+    metric_ser = HarnessMetricEvaluationSerializer(
+        data={
+            "name": "asr_error_rate.v1_score",
+            "kind": "metric",
+            "score": 0.161,
+            "gating": False,
+        }
+    )
+    assert metric_ser.is_valid(), metric_ser.errors
+    assert metric_ser.validated_data["gating"] is False
+
+    # Omitting gating remains valid and does not inject a default key
+    legacy_ser = HarnessCheckpointEvaluationSerializer(
+        data={"name": "spoken_entities.v1", "kind": "checkpoint", "passed": True}
+    )
+    assert legacy_ser.is_valid(), legacy_ser.errors
+    assert "gating" not in legacy_ser.validated_data
+
+
 
 
 

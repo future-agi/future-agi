@@ -1270,6 +1270,7 @@ def record_authoring(
     proved_since: datetime | None = None,
     prepare_payload: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     consumes_extend_marker: bool = False,
+    pre_indexed_documents: list[dict[str, Any]] | None = None,
 ) -> RecordedVersions | None:
     """Version an environment head's authoring archive and make it the default pair.
 
@@ -1332,23 +1333,40 @@ def record_authoring(
     contract = pieces.contract
     documents = pieces.scenarios
     suite_fields = dict(pieces.suite_fields)
-    from simulate.services.harness_releases import (
-        _index_scenario_media_artifacts_from_files,
-    )
-
-    try:
-        enriched_documents = _index_scenario_media_artifacts_from_files(
-            job, documents, split.suite
-        )
-    except Exception:  # noqa: BLE001 - media indexing must not block version recording
-        logger.exception(
-            "could not index versioned suite scenario media job=%s origin=%s",
-            job.id,
-            origin,
-        )
-    else:
-        if enriched_documents is not documents:
-            documents = enriched_documents
+    if pre_indexed_documents is not None:
+        pre_by_key = {
+            str(item.get("scenario_key") or item.get("key") or "").strip(): item
+            for item in pre_indexed_documents
+            if isinstance(item, Mapping)
+        }
+        merged_docs: list[dict[str, Any]] = []
+        media_changed = False
+        for doc in documents:
+            if not isinstance(doc, Mapping):
+                merged_docs.append(doc)
+                continue
+            sc_key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
+            pre_doc = pre_by_key.get(sc_key)
+            if pre_doc is None:
+                merged_docs.append(doc)
+                continue
+            updated_doc = dict(doc)
+            for media_field in (
+                "media_artifact_id",
+                "media_kind",
+                "media_mime",
+                "media_pages",
+                "pdf_artifact_id",
+            ):
+                if pre_doc.get(media_field):
+                    updated_doc[media_field] = pre_doc[media_field]
+            if updated_doc != doc:
+                media_changed = True
+                merged_docs.append(updated_doc)
+            else:
+                merged_docs.append(doc)
+        if media_changed:
+            documents = merged_docs
             suite_docs = dict(suite_fields.get("documents") or {})
             suite_docs["scenarios"] = documents
             if isinstance(suite_docs.get("stage_outputs"), list):
@@ -1359,6 +1377,34 @@ def record_authoring(
                     for one in suite_docs["stage_outputs"]
                 ]
             suite_fields["documents"] = suite_docs
+    else:
+        from simulate.services.harness_releases import (
+            _index_scenario_media_artifacts_from_files,
+        )
+
+        try:
+            enriched_documents = _index_scenario_media_artifacts_from_files(
+                job, documents, split.suite
+            )
+        except Exception:  # noqa: BLE001 - media indexing must not block version recording
+            logger.exception(
+                "could not index versioned suite scenario media job=%s origin=%s",
+                job.id,
+                origin,
+            )
+        else:
+            if enriched_documents is not documents:
+                documents = enriched_documents
+                suite_docs = dict(suite_fields.get("documents") or {})
+                suite_docs["scenarios"] = documents
+                if isinstance(suite_docs.get("stage_outputs"), list):
+                    suite_docs["stage_outputs"] = [
+                        {**one, "data": documents}
+                        if isinstance(one, Mapping) and one.get("kind") == "scenarios"
+                        else one
+                        for one in suite_docs["stage_outputs"]
+                    ]
+                suite_fields["documents"] = suite_docs
 
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(

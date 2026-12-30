@@ -3912,6 +3912,25 @@ def promote_conversation_checkpoint(
 
     refuse_invented(environment, archive, command)
 
+    # Index any scenario media artifacts (images, pages, PDFs) BEFORE acquiring the
+    # row lock below so no S3 uploads happen while holding SELECT ... FOR UPDATE.
+    if isinstance(suite, list) and suite:
+        from simulate.services.hosted_harness_gateway import (
+            _index_authoring_scenario_media,
+        )
+
+        try:
+            suite = _index_authoring_scenario_media(
+                environment, suite, archive_body=archive
+            )
+            if "scenarios" in outputs and isinstance(outputs["scenarios"], dict):
+                outputs["scenarios"] = {**outputs["scenarios"], "data": suite}
+        except Exception:  # noqa: BLE001 - media indexing must not block checkpoint save
+            logger.exception(
+                "could not index conversation checkpoint scenario media job=%s",
+                environment.id,
+            )
+
     observed_revision = environment_authoring_revision(environment)
     stale_revision = None
     draft_conflict = None
@@ -4020,6 +4039,7 @@ def promote_conversation_checkpoint(
                     archive,
                     origin="chat",
                     prepare_payload=lambda payload: _authored_payload(payload, archive),
+                    pre_indexed_documents=suite if isinstance(suite, list) else None,
                 )
                 if recorded is None:
                     raise HostedHarnessError(

@@ -3668,7 +3668,7 @@ def _merge_scenario_json_media_from_files(
             continue
         try:
             parsed = json.loads(raw_json.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             merged_docs.append(doc)
             continue
         if not isinstance(parsed, Mapping):
@@ -3861,6 +3861,60 @@ def _index_scenario_media_artifacts_from_files(
     if not needs_files:
         return docs
 
+    candidate_shas: set[str] = set()
+    for doc in working_docs:
+        if not isinstance(doc, Mapping):
+            continue
+        raw_mp = doc.get("media_path")
+        if isinstance(raw_mp, str) and raw_mp.strip():
+            try:
+                c_path = _canonical_scenario_media_path(doc)
+            except HostedHarnessError:
+                c_path = ""
+            if c_path and c_path in normalized_archive:
+                candidate_shas.add(
+                    hashlib.sha256(normalized_archive[c_path]).hexdigest()
+                )
+        raw_pgs = doc.get("media_pages")
+        if isinstance(raw_pgs, list):
+            for pg in raw_pgs[:_MAX_SCENARIO_MEDIA_PAGES]:
+                if (
+                    isinstance(pg, Mapping)
+                    and isinstance(pg.get("media_path"), str)
+                    and pg["media_path"].strip()
+                ):
+                    try:
+                        c_path = _canonical_scenario_media_path_for(
+                            doc, pg["media_path"], image_only=True
+                        )
+                    except HostedHarnessError:
+                        c_path = ""
+                    if c_path and c_path in normalized_archive:
+                        candidate_shas.add(
+                            hashlib.sha256(normalized_archive[c_path]).hexdigest()
+                        )
+        raw_pp = _doc_pdf_path(doc)
+        if raw_pp:
+            try:
+                c_path = _canonical_scenario_media_path_for(doc, raw_pp, pdf_only=True)
+            except HostedHarnessError:
+                c_path = ""
+            if c_path and c_path in normalized_archive:
+                candidate_shas.add(
+                    hashlib.sha256(normalized_archive[c_path]).hexdigest()
+                )
+
+    existing_by_sha_kind: set[tuple[str, str]] = (
+        {
+            (str(sha).lower(), str(kind).strip().lower())
+            for sha, kind in HostedHarnessArtifact.no_workspace_objects.filter(
+                job=job,
+                sha256__in=candidate_shas,
+            ).values_list("sha256", "kind")
+        }
+        if candidate_shas
+        else set()
+    )
     uploaded_shas: set[str] = set()
 
     def _upload_and_register(
@@ -3872,14 +3926,17 @@ def _index_scenario_media_artifacts_from_files(
         scenario_key_val: str | None,
     ) -> str:
         sha256_hex = hashlib.sha256(media_bytes).hexdigest()
-        if sha256_hex not in uploaded_shas:
-            artifact_kind = (
-                "scenario_pdf"
-                if media_kind == "pdf"
-                else "scenario_audio"
-                if media_kind == "audio"
-                else "scenario_image"
-            )
+        artifact_kind = (
+            "scenario_pdf"
+            if media_kind == "pdf"
+            else "scenario_audio"
+            if media_kind == "audio"
+            else "scenario_image"
+        )
+        if (
+            sha256_hex not in uploaded_shas
+            and (sha256_hex, artifact_kind) not in existing_by_sha_kind
+        ):
             object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
             put_private(object_key, media_bytes, media_mime)
             HostedHarnessArtifact.no_workspace_objects.update_or_create(
@@ -3894,6 +3951,7 @@ def _index_scenario_media_artifacts_from_files(
                 },
             )
             uploaded_shas.add(sha256_hex)
+            existing_by_sha_kind.add((sha256_hex, artifact_kind))
         return sha256_hex
 
     enriched_docs: list[dict[str, Any]] = []

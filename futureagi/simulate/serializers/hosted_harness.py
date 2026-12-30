@@ -119,6 +119,7 @@ class HarnessMetricEvaluationSerializer(serializers.Serializer):
     )
     reason = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     grading_error = serializers.BooleanField(required=False)
+    gating = serializers.BooleanField(required=False)
 
 
 class HarnessCheckpointEvaluationSerializer(serializers.Serializer):
@@ -127,6 +128,7 @@ class HarnessCheckpointEvaluationSerializer(serializers.Serializer):
     passed = serializers.BooleanField()
     reason = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     grading_error = serializers.BooleanField(required=False)
+    gating = serializers.BooleanField(required=False)
 
 
 class HarnessTargetUsageSerializer(serializers.Serializer):

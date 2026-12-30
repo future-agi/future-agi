@@ -1794,5 +1794,98 @@ def test_build_visual_evidence_source_upload_backfills_multipage_and_pdf_with_te
     assert ev_foreign is not None
     assert "pdf_url" not in ev_foreign["corpus_episode"]
 
+    # P1-1: Add a scenario-key-matched PDF on env_job (`gst_invoice_s2#pdf`) to verify that
+    # cross-version mismatches AND missing media_artifact_id suppress scenario-key PDF fallback!
+    v2_pdf_sha = "67" * 32
+    v2_pdf_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{v2_pdf_sha}.pdf"
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=v2_pdf_sha,
+        kind="scenario_pdf",
+        size=4096,
+        content_type="application/pdf",
+        object_key=v2_pdf_key,
+        scenario_key="gst_invoice_s2#pdf",
+    )
+
+    # Case A: older episode with NO media_artifact_id fails CLOSED (no pages, no pdf_url).
+    call_missing_digest = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_invoice_s2",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "score": 0.8,
+                    "passed": True,
+                }
+            },
+        },
+    )
+    ev_missing = browser_surface.build_visual_evidence(call_missing_digest)
+    assert ev_missing is not None
+    assert "media_pages" not in ev_missing["corpus_episode"]
+    assert "pdf_url" not in ev_missing["corpus_episode"]
+
+    # Case B: older episode with different primary media_artifact_id suppresses scenario-key PDF fallback!
+    ev_old_with_key_pdf = browser_surface.build_visual_evidence(call_older_version)
+    assert ev_old_with_key_pdf is not None
+    assert "pdf_url" not in ev_old_with_key_pdf["corpus_episode"]
+
+    # Case C: same-cover v2 edit (same p1_sha, but episode carries v1 page-2 digest absent from
+    # current scenario's media_pages) MUST NOT backfill current PDF or fall back to scenario-key PDF!
+    v1_p2_sha = "68" * 32
+    v1_p2_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{v1_p2_sha}.png"
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=v1_p2_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=v1_p2_key,
+        scenario_key="gst_invoice_s2#page:2",
+    )
+    call_same_cover_v1_pages = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_invoice_s2",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "media_pages": [
+                        {
+                            "page_number": 1,
+                            "media_artifact_id": f"sha256:{p1_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                        {
+                            "page_number": 2,
+                            "media_artifact_id": f"sha256:{v1_p2_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                    ],
+                    "score": 0.7,
+                    "passed": False,
+                }
+            },
+        },
+    )
+    ev_same_cover_mismatch = browser_surface.build_visual_evidence(
+        call_same_cover_v1_pages
+    )
+    assert ev_same_cover_mismatch is not None
+    assert "pdf_url" not in ev_same_cover_mismatch["corpus_episode"]
+    assert "pdf_artifact_id" not in ev_same_cover_mismatch["corpus_episode"]
+    assert [p["artifact_id"] for p in ev_same_cover_mismatch["corpus_episode"]["media_pages"]] == [
+        f"sha256:{p1_sha}",
+        f"sha256:{v1_p2_sha}",
+    ]
+
+
 
 

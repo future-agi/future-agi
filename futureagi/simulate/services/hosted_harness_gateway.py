@@ -19293,7 +19293,7 @@ def _index_authoring_scenario_media(
         elif row.get("kind") == "scenario_pdf":
             base_sk = raw_sk[: -len("#pdf")] if raw_sk.endswith("#pdf") else raw_sk
             if base_sk:
-                existing_pdf_by_key.setdefault(base_sk, row)
+                existing_pdf_by_key[base_sk] = row
         else:
             existing_by_key.setdefault(raw_sk, row)
 
