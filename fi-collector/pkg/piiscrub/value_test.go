@@ -281,7 +281,7 @@ func TestScrubValueUnchangedJSONStringIsByteIdentical(t *testing.T) {
 			t.Errorf("scrub(%q) = %q, want the text unchanged", in, got)
 		}
 		if s.calls[scanned] != 1 || s.calls[in] != 0 {
-			t.Errorf("scrub(%q) scanned %q, want the decoded text once", in, s.calls)
+			t.Errorf("scrub(%q) scanned %v, want the decoded text once", in, s.calls)
 		}
 	}
 	if got := valueScrubTestString(t, newValueTestScanner(), `""`); got != `""` {
@@ -302,7 +302,7 @@ func TestScrubValueInvalidJSONStringIsScannedAsText(t *testing.T) {
 			t.Errorf("scrub(%q) = %q, want %q", in, got, want)
 		}
 		if s.calls[in] != 1 || len(s.calls) != 1 {
-			t.Errorf("scrub(%q) scanned %q, want the text as sent once", in, s.calls)
+			t.Errorf("scrub(%q) scanned %v, want the text as sent once", in, s.calls)
 		}
 	}
 }
