@@ -925,13 +925,14 @@ type MCPAdminServerStatus struct {
 }
 
 type MCPAdminStatus struct {
-	Enabled    bool                    `json:"enabled"`
-	OrgEnabled bool                    `json:"org_enabled"`
-	Servers    []*MCPAdminServerStatus `json:"servers"`
-	Sessions   int                     `json:"sessions"`
-	Tools      int                     `json:"tools"`
-	Resources  int                     `json:"resources"`
-	Prompts    int                     `json:"prompts"`
+	Enabled       bool                    `json:"enabled"`
+	OrgEnabled    bool                    `json:"org_enabled"`
+	AccessDefault string                  `json:"access_default"`
+	Servers       []*MCPAdminServerStatus `json:"servers"`
+	Sessions      int                     `json:"sessions"`
+	Tools         int                     `json:"tools"`
+	Resources     int                     `json:"resources"`
+	Prompts       int                     `json:"prompts"`
 }
 
 type MCPToolPrice struct {

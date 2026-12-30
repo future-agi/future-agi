@@ -27,6 +27,7 @@ import { monoSeriesColors } from "src/theme/data-colors";
 import { TOP_SERIES, colorsForNames } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
 import { categoryLabel } from "../logs/enforcement";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -249,6 +250,7 @@ function buildBreakdownBarOptions(theme, categories) {
     },
     tooltip: {
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: { formatter: (val) => (val != null ? val.toLocaleString() : "0") },
     },
     grid: {

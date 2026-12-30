@@ -24,6 +24,10 @@ import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
 import { TOP_SERIES, colorsForNames, withPaletteRest } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
+import {
+  chartText,
+  escapedTooltip,
+} from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -187,8 +191,11 @@ function buildBarChartOptions(
       },
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: {
+        ...escapedTooltip.y,
         formatter: (val, opts) => barTooltip(val, groups[opts?.dataPointIndex]),
       },
     },
@@ -271,11 +278,16 @@ function buildDonutChartOptions(
       itemMargin: { horizontal: 10, vertical: 6 },
       labels: { colors: theme.palette.text.secondary },
       formatter: (seriesName) =>
-        seriesName.length > 20 ? `${seriesName.slice(0, 20)}…` : seriesName,
+        chartText(
+          seriesName.length > 20 ? `${seriesName.slice(0, 20)}…` : seriesName,
+        ),
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: {
+        ...escapedTooltip.y,
         formatter: (val) => formatChartCost(val),
       },
     },

@@ -82,6 +82,7 @@ class ManagedModelsStatusResultSerializer(serializers.Serializer):
         help_text="This organization has enabled managed models on its usage balance."
     )
     balance_usd = serializers.FloatField(allow_null=True)
+    allow_data_collection = serializers.BooleanField(required=False)
 
 
 class ManagedModelsStatusResponseSerializer(serializers.Serializer):

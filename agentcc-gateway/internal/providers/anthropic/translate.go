@@ -1002,13 +1002,22 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 		if errResp.Error.Type == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
+		codeExtra := strings.Contains(strings.ToLower(errResp.Error.Message), "extra usage") && status == http.StatusBadRequest
+		if codeExtra {
+			code = "anthropic_oauth_extra_usage_required"
+		}
 		return &models.APIError{
 			Status:         mapAnthropicStatus(status, errResp.Error.Type),
 			Type:           mapAnthropicErrorType(errResp.Error.Type),
 			Code:           code,
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
-			DetailCode:     anthropicfmt.DetailCode(body),
+			DetailCode: func() string {
+				if codeExtra {
+					return "anthropic_oauth_extra_usage_required"
+				}
+				return anthropicfmt.DetailCode(body)
+			}(),
 		}
 	}
 

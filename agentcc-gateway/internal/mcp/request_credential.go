@@ -11,10 +11,11 @@ import (
 // HTTP and SSE receive a transport capability, never a reusable bearer.
 // AuthConfig's public fields remain inputs for ordinary legacy clients only.
 type requestCredential struct {
-	bearerHeaders http.Header
-	legacy        AuthConfig
-	authorize     func(context.Context) error
-	check         func(context.Context) error
+	bearerHeaders     http.Header
+	legacy            AuthConfig
+	authorize         func(context.Context) error
+	check             func(context.Context) error
+	disableKeepAlives bool
 }
 
 func (c *requestCredential) verify(ctx context.Context) error {
@@ -48,10 +49,18 @@ func (*requestCredential) GoString() string { return "[sealed request credential
 // that exact grant's lifetime/epoch; GuardClientAuth adds the entry admission.
 // Copying the headers prevents a caller from replacing the pinned credential.
 func PinnedClientAuth(headers http.Header, check func(context.Context) error) AuthConfig {
+	return governedClientAuth(headers, check, true)
+}
+
+func GovernedClientAuth(headers http.Header, check func(context.Context) error, disableKeepAlives bool) AuthConfig {
+	return governedClientAuth(headers, check, disableKeepAlives)
+}
+
+func governedClientAuth(headers http.Header, check func(context.Context) error, disableKeepAlives bool) AuthConfig {
 	if check == nil {
 		check = func(context.Context) error { return CredentialUnavailable() }
 	}
-	return AuthConfig{requestCredential: &requestCredential{bearerHeaders: headers.Clone(), check: check}}
+	return AuthConfig{requestCredential: &requestCredential{bearerHeaders: headers.Clone(), check: check, disableKeepAlives: disableKeepAlives}}
 }
 
 // GuardClientAuth seals all authentication inputs behind authorize. Tenancy
@@ -81,9 +90,11 @@ func installRequestCredential(client *http.Client, auth AuthConfig) {
 			// credentials so a replay cannot reuse an already-attached bearer. MCP
 			// streams remain long-lived; protocol reconnects re-enter this boundary.
 			transport = transport.Clone()
-			transport.DisableKeepAlives = true
-			transport.ForceAttemptHTTP2 = false
-			transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+			transport.DisableKeepAlives = sealed.disableKeepAlives
+			if sealed.disableKeepAlives {
+				transport.ForceAttemptHTTP2 = false
+				transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+			}
 			client.Transport = transport
 		}
 		client.Transport = credentialTransport{next: client.Transport, sealed: sealed}

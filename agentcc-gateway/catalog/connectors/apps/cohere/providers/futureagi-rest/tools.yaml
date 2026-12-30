@@ -1,0 +1,36 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.cohere.com
+serverSource: https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/main/cohere-openapi.yaml
+tools:
+- name: list_models
+  title: List Cohere models
+  description: List available Cohere chat, embed, and rerank models.
+  operation:
+    method: GET
+    path: /v1/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      page_size: Models per page.
+- name: rerank_documents
+  title: Rerank documents
+  description: Rerank candidate passages by semantic relevance to a query.
+  operation:
+    method: POST
+    path: /v2/rerank
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      body: Rerank request payload with model, query, and documents.
+    required:
+    - body

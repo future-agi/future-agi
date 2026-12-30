@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,7 +25,8 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models import AIModel, AnnotationTask
 from model_hub.models.choices import (
     AnnotationTypeChoices,
@@ -34,6 +36,8 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
@@ -231,6 +235,56 @@ def annotation(db, organization, workspace, dataset, user, annotation_label):
     annotation.assigned_users.add(user)
     annotation.labels.add(annotation_label)
     return annotation
+
+
+@contextmanager
+def _annotation_delete_client(user, organization, workspace, org_level, ws_level=None):
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=Level.LEVEL_TO_ORG_STRING.get(org_level, OrganizationRoles.MEMBER),
+        level=org_level,
+        is_active=True,
+    )
+    if ws_level is not None:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=user,
+            workspace=workspace,
+            role=Level.to_ws_role(ws_level),
+            level=ws_level,
+            is_active=True,
+            organization_membership=org_membership,
+        )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(workspace)
+    try:
+        yield client
+    finally:
+        client.stop_workspace_injection()
+
+
+def _add_generated_annotation_data(annotation, annotation_label, row):
+    generated_column = Column.objects.create(
+        name="Delete authorization column",
+        dataset=annotation.dataset,
+        data_type=DataTypeChoices.FLOAT.value,
+        source=SourceChoices.ANNOTATION_LABEL.value,
+        source_id=f"{annotation.id}-sourceid-{annotation_label.id}",
+    )
+    annotation.columns.add(generated_column)
+    dataset = annotation.dataset
+    dataset.column_order = [*dataset.column_order, str(generated_column.id)]
+    dataset.column_config[str(generated_column.id)] = {"is_visible": True}
+    dataset.save(update_fields=["column_order", "column_config"])
+    generated_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=generated_column,
+        value=None,
+        feedback_info={"annotation": {"annotation_id": str(annotation.id)}},
+    )
+    return generated_column, generated_cell
 
 
 # ==================== AnnotationsLabelsViewSet Tests ====================
@@ -695,6 +749,108 @@ class TestAnnotationsViewSet:
         response = auth_client.delete(f"/model-hub/annotations/{annotation.id}/")
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_unrelated_workspace_member_cannot_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.deleted is False
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_workspace_viewer_cannot_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.VIEWER,
+            ws_level=Level.WORKSPACE_VIEWER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.deleted is False
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_assigned_annotator_can_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        annotation.assigned_users.add(other_user)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
+    def test_workspace_admin_can_delete_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_ADMIN,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
+    def test_org_admin_can_delete_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.ADMIN,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
     def test_bulk_destroy_annotations(self, auth_client, annotation):
         """Test bulk deleting annotations."""
         payload = {"annotation_ids": [str(annotation.id)]}
@@ -710,6 +866,65 @@ class TestAnnotationsViewSet:
             "deleted_count"
         )
         assert deleted_count == 1
+
+    def test_bulk_destroy_all_refused(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.post(
+                "/model-hub/annotations/bulk_destroy/",
+                {"annotation_ids": [str(annotation.id)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+
+    def test_bulk_destroy_mixed_authorization(
+        self, annotation, annotation_label, other_user, organization, workspace
+    ):
+        assigned_annotation = Annotations.objects.create(
+            name="Assigned bulk annotation",
+            organization=organization,
+            workspace=workspace,
+            dataset=annotation.dataset,
+            responses=1,
+        )
+        assigned_annotation.assigned_users.add(other_user)
+        assigned_annotation.labels.add(annotation_label)
+
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.post(
+                "/model-hub/annotations/bulk_destroy/",
+                {
+                    "annotation_ids": [
+                        str(annotation.id),
+                        str(assigned_annotation.id),
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_count"] == 1
+        annotation.refresh_from_db()
+        assigned_annotation.refresh_from_db()
+        assert annotation.deleted is False
+        assert assigned_annotation.deleted is True
 
     def test_bulk_destroy_empty_ids(self, auth_client):
         """Test bulk destroy with empty ids list."""

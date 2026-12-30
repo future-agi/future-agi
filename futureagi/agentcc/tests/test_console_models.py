@@ -538,3 +538,39 @@ def test_known_provider_names_preserves_deepseek_and_unions_validation_set():
 
     assert result["sources"]["byok"]["providers"] == ["deepseek"]
     assert [r["provider"] for r in result["models"]] == ["deepseek"]
+
+
+def test_console_models_treats_missing_membership_level_as_member_for_byos():
+    """A user without a persisted membership level must still see BYOS models."""
+    org = SimpleNamespace(id="org-byos-membership")
+    user = SimpleNamespace(pk=7, get_membership_level=lambda _org: None)
+    client = MagicMock()
+    client.get_org_credits.return_value = {"balance_usd": 0, "markup_percent": 0}
+    client.get_catalog.return_value = {"available": False, "models": []}
+    client.account_pools_request.return_value = (
+        200,
+        {"models": [{"id": "openai/gpt-6.2-sol", "provider": "openai"}]},
+    )
+
+    with (
+        patch(
+            "agentcc.services.console_models.get_gateway_client",
+            return_value=client,
+        ),
+        patch(
+            "agentcc.services.console_models._org_settings",
+            return_value=(False, {}),
+        ),
+        patch(
+            "agentcc.services.console_models._usable_org_providers",
+            return_value=({}, set()),
+        ),
+        patch("agentcc.services.console_models.cache.get", return_value=None),
+        patch("agentcc.services.console_models.cache.set"),
+    ):
+        result = list_console_models(org, user=user)
+
+    assert [row["model"] for row in result["models"]] == ["openai/gpt-6.2-sol"]
+    assert result["models"][0]["billing_mode"] == "byos"
+    headers = client.account_pools_request.call_args.kwargs["headers"]
+    assert headers["X-Account-Pool-Role"] == "member"

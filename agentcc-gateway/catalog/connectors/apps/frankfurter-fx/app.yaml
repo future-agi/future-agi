@@ -1,6 +1,6 @@
 schema: connector-manifest/v1#app
 id: frankfurter-fx
-version: 1.0.0
+version: 2.0.0
 name: Frankfurter FX
 description: Query live and historical European Central Bank foreign exchange currency rates.
 vendor:
@@ -17,7 +17,7 @@ tags:
 - currency
 - rates
 docsUrl: https://frankfurter.dev/
-defaultProvider: managed
+defaultProvider: futureagi-rest
 lifecycle:
   status: active
 sources:

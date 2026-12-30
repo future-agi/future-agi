@@ -20,8 +20,11 @@ import ConnectedAccountTestResult from "./ConnectedAccountTestResult";
 import {
   CONNECTED_ACCOUNTS_MANAGE_PATH,
   DEFAULT_TEST_PROMPT,
+  TEST_PROMPT_HELP,
+  TEST_PROMPT_MAX,
   connectedPlaygroundUrl,
   groupConnectedModels,
+  testPromptLength,
   useConnectedTestRun,
 } from "./hooks/useConnectedAccountModels";
 
@@ -68,7 +71,11 @@ export default function ConnectedAccountTestDialog({
   }, [open, options, modelKey, initialModelKey]);
 
   const selected = options.find((m) => m.id === modelKey) || null;
-  const canRun = Boolean(selected && prompt.trim() && !running);
+  const promptLength = testPromptLength(prompt);
+  const promptTooLong = promptLength > TEST_PROMPT_MAX;
+  const canRun = Boolean(
+    selected && prompt.trim() && !promptTooLong && !running,
+  );
 
   const handleRun = () => {
     if (!canRun) return;
@@ -162,9 +169,11 @@ export default function ConnectedAccountTestDialog({
             maxRows={8}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            error={promptTooLong}
+            helperText={`${promptLength} / ${TEST_PROMPT_MAX} · ${TEST_PROMPT_HELP}`}
             inputProps={{
               "data-testid": "connected-test-prompt",
-              maxLength: 8000,
+              maxLength: TEST_PROMPT_MAX,
             }}
           />
           <ConnectedAccountTestResult result={result} />
