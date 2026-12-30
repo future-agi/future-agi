@@ -364,6 +364,7 @@ type CreateAccountRequest struct {
 	Label             string              `json:"label"`
 	AuthType          AuthType            `json:"auth_type"`
 	Scope             Scope               `json:"scope"`
+	OwnerUserID       string              `json:"owner_user_id,omitempty"`
 	APIKey            string              `json:"api_key,omitempty"`
 	AccessToken       string              `json:"access_token,omitempty"`
 	RefreshToken      string              `json:"refresh_token,omitempty"`

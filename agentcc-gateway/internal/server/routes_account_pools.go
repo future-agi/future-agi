@@ -1251,9 +1251,11 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if err != nil {
 		status := explicitStatus
 		var hdrs http.Header
+		if snap := rc.SnapshotUpstreamHeaders(); len(snap) > 0 {
+			hdrs = snap
+		}
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) && apiErr != nil {
-			hdrs = apiErr.UpstreamHeaders
 			if status == 0 {
 				if apiErr.UpstreamStatus > 0 {
 					status = apiErr.UpstreamStatus
@@ -1261,17 +1263,25 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 					status = apiErr.Status
 				}
 			}
-			if hdrs == nil {
-				hdrs = make(http.Header)
+			if len(apiErr.UpstreamHeaders) > 0 {
+				if hdrs == nil {
+					hdrs = make(http.Header, len(apiErr.UpstreamHeaders))
+				}
+				for k, vals := range apiErr.UpstreamHeaders {
+					hdrs[k] = append([]string(nil), vals...)
+				}
 			}
 			if apiErr.RetryAfter != "" {
+				if hdrs == nil {
+					hdrs = make(http.Header)
+				}
 				hdrs.Set("Retry-After", apiErr.RetryAfter)
 			} else if apiErr.RetryAfterSec > 0 {
+				if hdrs == nil {
+					hdrs = make(http.Header)
+				}
 				hdrs.Set("Retry-After", strconv.Itoa(apiErr.RetryAfterSec))
 			}
-		}
-		if hdrs == nil {
-			hdrs = rc.SnapshotUpstreamHeaders()
 		}
 		if hdrs == nil {
 			hdrs = make(http.Header)

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 
 const (
 	codexOriginatorHeader = "codex_cli_rs"
+	codexUserAgentHeader  = "codex_cli_rs/0.104.0"
+	codexModelsURL        = "https://chatgpt.com/backend-api/codex/models?client_version=0.104.0"
 )
 
 // IsCodexOAuthAccount reports whether acct/creds represent an OpenAI Codex OAuth
@@ -473,6 +476,9 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 
 	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, payload.Model, ctxErr
+		}
 		return nil, payload.Model, &models.APIError{
 			Status:  http.StatusBadGateway,
 			Code:    "codex_upstream_unreachable",
@@ -1152,8 +1158,17 @@ func normalizeCodexResponsesPayload(reqBody []byte) ([]byte, error) {
 	if raw, ok := payload["instructions"]; !ok || strings.TrimSpace(extractMessagePlainText(raw)) == "" {
 		payload["instructions"], _ = json.Marshal("You are a helpful assistant.")
 	}
-	delete(payload, "temperature")
-	delete(payload, "max_output_tokens")
+	for _, unsupported := range []string{
+		"temperature",
+		"top_p",
+		"max_output_tokens",
+		"max_tokens",
+		"conversation",
+		"prompt",
+		"previous_response_id",
+	} {
+		delete(payload, unsupported)
+	}
 	return json.Marshal(payload)
 }
 
@@ -1165,9 +1180,16 @@ func applyCodexUpstreamHeaders(req *http.Request, accountID string) {
 	}
 }
 
-func aggregateCodexResponsesSSE(body []byte) []byte {
-	if len(bytes.TrimSpace(body)) == 0 || !bytes.Contains(body, []byte("data:")) {
-		return body
+func aggregateCodexResponsesSSE(body []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return nil, codexStreamCutShort()
+	}
+	if trimmed[0] == '{' && !bytes.Contains(body, []byte("data:")) {
+		return trimmed, nil
+	}
+	if !bytes.Contains(body, []byte("data:")) {
+		return nil, codexStreamCutShort()
 	}
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		line = bytes.TrimSpace(line)
@@ -1181,12 +1203,30 @@ func aggregateCodexResponsesSSE(body []byte) []byte {
 		var ev struct {
 			Type     string          `json:"type"`
 			Response json.RawMessage `json:"response"`
+			Error    *codexSSEError  `json:"error"`
 		}
-		if json.Unmarshal(data, &ev) == nil && ev.Type == "response.completed" && len(ev.Response) > 0 {
-			return ev.Response
+		if json.Unmarshal(data, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "response.completed":
+			if len(ev.Response) > 0 {
+				return ev.Response, nil
+			}
+		case "response.failed", "error":
+			evErr := ev.Error
+			if evErr == nil && len(ev.Response) > 0 {
+				var failedResp struct {
+					Error *codexSSEError `json:"error"`
+				}
+				if json.Unmarshal(ev.Response, &failedResp) == nil {
+					evErr = failedResp.Error
+				}
+			}
+			return nil, sanitizeCodexStreamError(evErr)
 		}
 	}
-	return body
+	return nil, codexStreamCutShort()
 }
 
 type codexHTTPErrorDetail struct {
@@ -1319,6 +1359,9 @@ func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []by
 	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
 	resp, err := common.DoStream(p.httpClient, req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
 		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
 	}
 	defer resp.Body.Close()
@@ -1330,7 +1373,16 @@ func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []by
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, resp.StatusCode, parseCodexHTTPError(resp.StatusCode, resp.Header, respBody, p.accessToken)
 	}
-	return aggregateCodexResponsesSSE(respBody), resp.StatusCode, nil
+	agg, aggErr := aggregateCodexResponsesSSE(respBody)
+	if aggErr != nil {
+		status := http.StatusBadGateway
+		var apiErr *models.APIError
+		if errors.As(aggErr, &apiErr) && apiErr != nil && apiErr.Status > 0 {
+			status = apiErr.Status
+		}
+		return nil, status, aggErr
+	}
+	return agg, resp.StatusCode, nil
 }
 
 func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error) {
@@ -1351,6 +1403,9 @@ func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []by
 	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
 	resp, err := common.DoStream(p.httpClient, req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
 		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
 	}
 	models.ObserveUpstreamHeaders(ctx, resp.Header)

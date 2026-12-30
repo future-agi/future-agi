@@ -847,7 +847,12 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
-	if scope == ScopePersonal && strings.TrimSpace(caller.UserID) == "" {
+	reqOwner := strings.TrimSpace(req.OwnerUserID)
+	callerUser := strings.TrimSpace(caller.UserID)
+	if reqOwner != "" && reqOwner != callerUser && (callerUser != "" || scope == ScopePersonal) {
+		return nil, ErrForbidden
+	}
+	if scope == ScopePersonal && callerUser == "" {
 		return nil, fmt.Errorf("%w: personal scope requires an authenticated user identity", ErrInvalidInput)
 	}
 	if req.Priority < 0 {
@@ -2470,12 +2475,20 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		}
 		ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, "https://chatgpt.com/backend-api/codex/models", nil)
+		modelsURL := codexModelsURL
+		if m.providerBaseOverrides != nil {
+			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["openai-codex"]), "/"); ov != "" {
+				modelsURL = ov + "/backend-api/codex/models?client_version=0.104.0"
+			}
+		}
+		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, modelsURL, nil)
 		if reqErr != nil {
 			return codexFallbackModels(), true, reqErr
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("originator", codexOriginatorHeader)
+		req.Header.Set("User-Agent", codexUserAgentHeader)
 		if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
 			req.Header.Set("ChatGPT-Account-Id", id)
 		} else if id := strings.TrimSpace(creds.ChatGPTAccountID); id != "" {

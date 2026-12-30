@@ -28,6 +28,8 @@ type accountQuotaState struct {
 	representativeWindow     string
 	planType                 string
 	overageStatus            string
+	usageSource              string
+	usageSyncedAt            time.Time
 	dailyTokensUsed          int64
 	dailyResetDay            string // YYYY-MM-DD (UTC)
 	monthlyUSDUsed           float64
@@ -536,6 +538,8 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 		RepresentativeWindow:     cp.representativeWindow,
 		PlanType:                 cp.planType,
 		OverageStatus:            cp.overageStatus,
+		UsageSource:              cp.usageSource,
+		UsageSyncedAt:            timePtr(cp.usageSyncedAt),
 		Windows:                  cloneQuotaWindows(cp.windows),
 		RPMResetAt:               timePtr(cp.rpmResetAt),
 		TPMResetAt:               timePtr(cp.tpmResetAt),
@@ -600,82 +604,96 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 	}
 
 	for _, spec := range []struct {
-		name, used, reset, limit string
-		isFraction               bool
+		name, used, reset, resetAfter, limit, status, windowMin string
+		defaultWindowSec                                        int64
+		isFraction                                              bool
 	}{
-		{"5h", "anthropic-ratelimit-unified-5h-utilization", "anthropic-ratelimit-unified-5h-reset", "anthropic-ratelimit-unified-5h-limit", true},
-		{"7d", "anthropic-ratelimit-unified-7d-utilization", "anthropic-ratelimit-unified-7d-reset", "anthropic-ratelimit-unified-7d-limit", true},
-		{"primary", "x-codex-primary-used-percent", "x-codex-primary-reset-at", "x-codex-primary-limit", false},
-		{"secondary", "x-codex-secondary-used-percent", "x-codex-secondary-reset-at", "x-codex-secondary-limit", false},
+		{
+			name: "5h", used: "anthropic-ratelimit-unified-5h-utilization",
+			reset: "anthropic-ratelimit-unified-5h-reset", limit: "anthropic-ratelimit-unified-5h-limit",
+			status: "anthropic-ratelimit-unified-5h-status", defaultWindowSec: 18000, isFraction: true,
+		},
+		{
+			name: "7d", used: "anthropic-ratelimit-unified-7d-utilization",
+			reset: "anthropic-ratelimit-unified-7d-reset", limit: "anthropic-ratelimit-unified-7d-limit",
+			status: "anthropic-ratelimit-unified-7d-status", defaultWindowSec: 604800, isFraction: true,
+		},
+		{
+			name: "primary", used: "x-codex-primary-used-percent",
+			reset: "x-codex-primary-reset-at", resetAfter: "x-codex-primary-reset-after-seconds",
+			limit: "x-codex-primary-limit", windowMin: "x-codex-primary-window-minutes", isFraction: false,
+		},
+		{
+			name: "secondary", used: "x-codex-secondary-used-percent",
+			reset: "x-codex-secondary-reset-at", resetAfter: "x-codex-secondary-reset-after-seconds",
+			limit: "x-codex-secondary-limit", windowMin: "x-codex-secondary-window-minutes", isFraction: false,
+		},
 	} {
+		w := st.windows[spec.name]
+		updated := false
 		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
 			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
 				if spec.isFraction && !strings.Contains(raw, "%") && pct <= 1.5 {
 					pct *= 100
 				}
-				w := st.windows[spec.name]
-				w.WindowSeconds = map[string]int64{"5h": 18000, "7d": 604800, "primary": 0, "secondary": 0}[spec.name]
-				w.Name = spec.name
 				w.UsedPct = clampPct(pct)
 				w.RemainingPct = round2(100 - clampPct(pct))
-				if t, ok := parseResetHeader(h.Get(spec.reset), now); ok {
-					w.ResetsAt = &t
-					if t.After(now) {
-						w.ResetAfterSec = int64(t.Sub(now).Seconds())
-					}
+				updated = true
+			}
+		}
+		if spec.reset != "" {
+			if t, ok := parseResetHeader(h.Get(spec.reset), now); ok {
+				w.ResetsAt = &t
+				if t.After(now) {
+					w.ResetAfterSec = int64(t.Sub(now).Seconds())
 				}
-				w.LimitName = strings.TrimSpace(h.Get(spec.limit))
-				st.windows[spec.name] = w
+				updated = true
 			}
 		}
-	}
-	for _, spec := range []struct {
-		name, status, reset         string
-		statusAliases, resetAliases []string
-		seconds                     int64
-	}{
-		{"5h", "x-codex-5h-status", "x-codex-5h-reset-after-seconds", []string{"x-codex-5h-status", "x-codex-primary-5h-status"}, []string{"x-codex-5h-reset-after-seconds", "x-codex-primary-5h-reset-after-seconds"}, 18000},
-		{"7d", "x-codex-7d-status", "x-codex-7d-reset-after-seconds", []string{"x-codex-7d-status", "x-codex-secondary-7d-status"}, []string{"x-codex-7d-reset-after-seconds", "x-codex-secondary-7d-reset-after-seconds"}, 604800},
-		{"representative", "x-codex-representative-claim", "", []string{"x-codex-representative-claim", "x-codex-primary-representative-claim"}, nil, 0},
-		{"overage", "x-codex-overage-status", "", []string{"x-codex-overage-status", "x-codex-primary-overage-status"}, nil, 0},
-	} {
-		status := ""
-		for _, key := range spec.statusAliases {
-			if status = strings.TrimSpace(h.Get(key)); status != "" {
-				break
+		if spec.resetAfter != "" {
+			if secs, ok := parseHeaderInt64(h, spec.resetAfter); ok && secs >= 0 {
+				w.ResetAfterSec = secs
+				if w.ResetsAt == nil && secs > 0 {
+					t := now.Add(time.Duration(secs) * time.Second)
+					w.ResetsAt = &t
+				}
+				updated = true
 			}
 		}
-		if status != "" {
-			w := st.windows[spec.name]
-			w.Name, w.Status = spec.name, status
-			if w.WindowSeconds == 0 {
-				w.WindowSeconds = spec.seconds
+		if spec.limit != "" {
+			if lim := strings.TrimSpace(h.Get(spec.limit)); lim != "" {
+				w.LimitName = lim
+				updated = true
+			}
+		}
+		if spec.status != "" {
+			if status := strings.TrimSpace(h.Get(spec.status)); status != "" {
+				w.Status = status
+				updated = true
+			}
+		}
+		if spec.windowMin != "" {
+			if mins, ok := parseHeaderInt64(h, spec.windowMin); ok && mins > 0 {
+				w.WindowSeconds = mins * 60
+				updated = true
+			}
+		}
+		if updated {
+			w.Name = spec.name
+			if w.WindowSeconds == 0 && spec.defaultWindowSec > 0 {
+				w.WindowSeconds = spec.defaultWindowSec
 			}
 			st.windows[spec.name] = w
 		}
-		if len(spec.resetAliases) > 0 {
-			for _, key := range spec.resetAliases {
-				if secs, ok := parseHeaderInt64(h, key); ok {
-					w := st.windows[spec.name]
-					w.Name, w.ResetAfterSec = spec.name, secs
-					if secs > 0 {
-						t := now.Add(time.Duration(secs) * time.Second)
-						w.ResetsAt = &t
-					}
-					st.windows[spec.name] = w
-					break
-				}
-			}
-		}
 	}
-	if v := firstNonEmptyHeader(h, "x-codex-representative-claim", "x-codex-primary-representative-claim"); v != "" {
+	if v := strings.TrimSpace(h.Get("anthropic-ratelimit-unified-representative-claim")); v != "" {
 		st.representativeWindow = v
+	}
+	if v := strings.TrimSpace(h.Get("anthropic-ratelimit-unified-overage-status")); v != "" {
+		st.overageStatus = v
 	}
 	if v := strings.TrimSpace(h.Get("x-codex-plan-type")); v != "" {
 		st.planType = v
-	}
-	if v := firstNonEmptyHeader(h, "x-codex-overage-status", "x-codex-primary-overage-status"); v != "" {
-		st.overageStatus = v
 	}
 	// Anthropic anthropic-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-limit"); ok {
@@ -729,13 +747,50 @@ func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time
 	return minDuration(d, maxCooldownDuration)
 }
 
-func firstNonEmptyHeader(h http.Header, keys ...string) string {
-	for _, key := range keys {
-		if v := strings.TrimSpace(h.Get(key)); v != "" {
-			return v
-		}
+// UsageProbeUpdate carries parsed rate-limit windows and metadata returned by
+// an active upstream usage probe so QuotaTracker can persist them across calls.
+type UsageProbeUpdate struct {
+	Windows       []QuotaWindow
+	PlanType      string
+	OverageStatus string
+	Source        string
+	SyncedAt      time.Time
+}
+
+// ApplyUsageProbe merges live usage probe windows and metadata into the
+// account's quota state so subsequent GET /{id}/usage and snapshot reads
+// reflect the refreshed values.
+func (q *QuotaTracker) ApplyUsageProbe(accountID string, upd UsageProbeUpdate) {
+	if accountID == "" {
+		return
 	}
-	return ""
+	now := upd.SyncedAt.UTC()
+	if now.IsZero() {
+		now = q.now().UTC()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st := q.getOrCreateLocked(accountID, now)
+	if st.windows == nil {
+		st.windows = make(map[string]QuotaWindow)
+	}
+	for _, w := range upd.Windows {
+		if strings.TrimSpace(w.Name) == "" {
+			continue
+		}
+		st.windows[w.Name] = w
+	}
+	if upd.PlanType != "" {
+		st.planType = upd.PlanType
+	}
+	if upd.OverageStatus != "" {
+		st.overageStatus = upd.OverageStatus
+	}
+	if upd.Source != "" {
+		st.usageSource = upd.Source
+	}
+	st.usageSyncedAt = now
+	st.lastUpdatedAt = now
 }
 
 func parseHeaderInt64(h http.Header, key string) (int64, bool) {
