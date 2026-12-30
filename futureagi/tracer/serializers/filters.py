@@ -1,7 +1,7 @@
 import json
 import math
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 from rest_framework import serializers
 
@@ -320,7 +320,7 @@ EVAL_TASK_DATASET_SOURCE_PROPERTIES = {
 EVAL_TASK_STORED_FILTERS_SCHEMA = {
     **EVAL_TASK_FILTERS_SCHEMA,
     "properties": {
-        **EVAL_TASK_FILTERS_SCHEMA["properties"],
+        **cast(dict[str, Any], EVAL_TASK_FILTERS_SCHEMA["properties"]),
         **EVAL_TASK_DATASET_SOURCE_PROPERTIES,
     },
 }
