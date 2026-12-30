@@ -2,7 +2,7 @@
   "schema": "connector-gateway-servers/v1",
   "bundle": {
     "version": "2026.12.29.0",
-    "sha256": "3554962c3b6e3d0b30d8db83ff15e8a925fb16b337a49911d34b5ea361267971"
+    "sha256": "7cacefe28868771821f8a11e28d0b6afbbca882386bb6029fbda221c528e9bdd"
   },
   "servers": [
     {
@@ -4889,20 +4889,6 @@
         "url": "https://21st.dev/api/mcp",
         "transport": "http",
         "catalog_ref": "app-21st/vendor-mcp@1.0.0"
-      }
-    },
-    {
-      "catalogRef": "app-228/vendor-mcp@1.0.0",
-      "app": "app-228",
-      "provider": "vendor-mcp",
-      "default": true,
-      "kind": "vendor_mcp",
-      "auth": "mcp_oauth",
-      "credentialModes": ["shared", "per_user"],
-      "server": {
-        "url": "https://mcp.228.dev",
-        "transport": "http",
-        "catalog_ref": "app-228/vendor-mcp@1.0.0"
       }
     },
     {
@@ -22467,6 +22453,20 @@
         "url": "https://dashboard.deutero.ai/mcp",
         "transport": "http",
         "catalog_ref": "deutero/vendor-mcp@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "dev-228/vendor-mcp@1.0.0",
+      "app": "dev-228",
+      "provider": "vendor-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.228.dev",
+        "transport": "http",
+        "catalog_ref": "dev-228/vendor-mcp@1.0.0"
       }
     },
     {
