@@ -31,13 +31,14 @@ from rest_framework.exceptions import (
     PermissionDenied,
     Throttled,
 )
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView, exception_handler
 
 from accounts.authentication import APIKeyAuthentication, custom_exception_handler
 from accounts.omega_session import PURPOSE_AGENT_KEYS_MINT
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.mcp_service_provisioning import (
     AgentccEEServiceCredential,
     AgentccEEVirtualServer,
@@ -422,9 +423,16 @@ def _envelope_exception_handler(exc, context):
     response = exception_handler(exc, context)
     if response is None:
         return None
+    code = (
+        "support_session"
+        if isinstance(exc, PermissionDenied)
+        and getattr(exc.detail, "code", None) == "support_session"
+        else None
+    )
     response.data = build_error_envelope(
         str(exc.detail) if isinstance(exc.detail, str) else "Request refused.",
         status_code=response.status_code,
+        code=code,
         details={},
     )
     return response
@@ -868,6 +876,12 @@ def _issued(issued: provisioning.IssuedCredential) -> Response:
 
 class _AdminView(_EnvelopeView):
     permission_classes = [IsAuthenticated, IsSignedInPerson, IsOrgGatewayAdmin]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
 
 class ServiceCredentialView(_AdminView):
