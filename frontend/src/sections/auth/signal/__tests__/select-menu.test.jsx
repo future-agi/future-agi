@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { Select } from "../parts";
@@ -107,6 +107,80 @@ describe("Signal Select menu", () => {
     });
     fireEvent.scroll(document);
     expect(screen.getByRole("listbox").style.top).toBe("100px");
+  });
+
+  it("keeps the open menu positioned after a window resize", () => {
+    render(<InCard />);
+    const trigger = screen.getByRole("combobox");
+    trigger.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 136,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.mouseDown(trigger);
+    const menu = screen.getByRole("listbox");
+    expect(menu.style.top).toBe("140px");
+
+    trigger.getBoundingClientRect = () => ({
+      top: 160,
+      bottom: 196,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    expect(() => {
+      act(() => window.dispatchEvent(new Event("resize")));
+    }).not.toThrow();
+    expect(screen.getByRole("listbox")).toBe(menu);
+    expect(menu.style.top).toBe("200px");
+  });
+
+  it("repositions for window scroll and ignores menu scroll", () => {
+    render(<InCard />);
+    const trigger = screen.getByRole("combobox");
+    trigger.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 136,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.mouseDown(trigger);
+    const menu = screen.getByRole("listbox");
+    expect(menu.style.top).toBe("140px");
+
+    trigger.getBoundingClientRect = () => ({
+      top: 60,
+      bottom: 96,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    expect(() => {
+      act(() => window.dispatchEvent(new Event("scroll")));
+    }).not.toThrow();
+    expect(screen.getByRole("listbox")).toBe(menu);
+    expect(menu.style.top).toBe("100px");
+
+    trigger.getBoundingClientRect = () => ({
+      top: 20,
+      bottom: 56,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    expect(() => {
+      act(() => menu.dispatchEvent(new Event("scroll")));
+    }).not.toThrow();
+    expect(screen.getByRole("listbox")).toBe(menu);
+    expect(menu.style.top).toBe("100px");
   });
 
   it("closes once its field has scrolled off screen", () => {
