@@ -337,7 +337,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				errs <- common.ReadError(err, 0, "anthropic: stream read")
 			}
 			return
