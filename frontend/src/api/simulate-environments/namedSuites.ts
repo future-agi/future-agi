@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { getApiErrorData, getApiErrorStatus } from "src/utils/apiError";
+import { isShowableText } from "src/utils/safeMessage";
 import { apiPath } from "src/api/contracts/api-surface";
 import type {
   HarnessNamedSuiteApi,
@@ -74,6 +76,35 @@ export function behindLatestKeysOf(suite: NamedSuite): string[] {
   return suite.scenario_keys.filter(
     (scenarioKey) => suite.revs[scenarioKey]?.behind_latest === true,
   );
+}
+
+/**
+ * Extracts a user-facing server error message (for example an HTTP 409
+ * duplicate suite name refusal) from either an AxiosError or the unwrapped
+ * custom error rejected by `src/utils/axios`, collapsing 5xx, transport, or
+ * non-showable payloads to `fallback`.
+ */
+export function namedSuiteErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  const data = getApiErrorData(error);
+  const status = getApiErrorStatus(error);
+  if (
+    data.transportCode === "ERR_NETWORK" ||
+    (status !== null && status >= 500)
+  ) {
+    return fallback;
+  }
+  const candidate = [data.message, data.detail].find(
+    (value): value is string =>
+      typeof value === "string" && value.trim().length > 0,
+  );
+  const trimmed = candidate?.trim() ?? "";
+  if (trimmed && isShowableText(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
 }
 
 export async function listNamedSuites(

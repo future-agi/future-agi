@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // HandlePost handles POST on the MCP endpoint, the one JSON-RPC entry of
@@ -99,7 +100,7 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 	// Parse the JSON-RPC message.
 	var msg Message
 	if err := json.Unmarshal(body, &msg); err != nil {
-		writeJSONRPCError(w, nil, ErrCodeParse, "invalid JSON: "+err.Error())
+		writeJSONRPCError(w, nil, ErrCodeParse, "invalid JSON: "+models.DescribeJSONError(err))
 		return
 	}
 	if msg.JSONRPC != "2.0" {
@@ -123,6 +124,9 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case msg.Method == "" && msg.ID != nil && msg.Result == nil && msg.Error == nil:
+		writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "a request needs a method, and a response a result or an error")
+		return
 	case msg.Method == "" && msg.ID != nil:
 		// A client's response to a server request: accepted (bug 20).
 		w.WriteHeader(http.StatusAccepted)

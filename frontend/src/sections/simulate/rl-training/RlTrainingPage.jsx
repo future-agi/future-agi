@@ -14,7 +14,9 @@ import {
   useWorkspaceRuns,
 } from "src/api/rl-training/trainingRuns";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { BUILD_DRAWER_TAB } from "src/sections/simulate/environments/environmentOptions";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 import RlTrainingView from "src/sections/simulate/environments/workspace/rl/RlTrainingView";
 import { workspaceRunsPollMs } from "src/sections/simulate/environments/workspace/rl/rlPolling";
 import { oldestFirst } from "src/sections/simulate/environments/workspace/rl/rl.constants";
@@ -52,6 +54,10 @@ const FRAME_MIN_HEIGHT = 340;
 // The pager's rows-per-page options; any other ?pageSize= falls back to the default.
 const PAGE_SIZES = [10, 25, 50];
 const PAGE_MIN_HEIGHT = 480;
+// Ready RL endpoints route on `<uuid:suite_release_id>`; ignore malformed `?ready=` values
+// (like `?ready=1`) so they don't fire a guaranteed 404.
+const READY_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function ReadyTrainingView({ readyId, stateName }) {
   const [rlActions, setRlActions] = useState(null);
@@ -102,7 +108,8 @@ ReadyTrainingView.propTypes = {
 export default function RlTrainingPage() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const readyId = params.get("ready");
+  const rawReadyId = params.get("ready")?.trim() ?? "";
+  const readyId = READY_UUID_RE.test(rawReadyId) ? rawReadyId : null;
   const page = Math.max(1, Number(params.get("page")) || 1);
   const sizeParam = Number(params.get("pageSize"));
   const pageSize = PAGE_SIZES.includes(sizeParam)
@@ -271,11 +278,12 @@ export default function RlTrainingPage() {
       onPick={pick}
       sort={sort}
       onSort={sortBy}
-      onSetup={(group) =>
-        group.isReady
-          ? setSettingUp({ open: true, group })
-          : navigate(groupPath(group.environmentId, false))
-      }
+      onSetup={(group) => {
+        if (!canEdit) return;
+        if (group.isReady) setSettingUp({ open: true, group });
+        else navigate(groupPath(group.environmentId, false));
+      }}
+      canEdit={canEdit}
       managed={managed}
       onDelete={(run, group) => setDeleting({ open: true, run, group })}
     />
@@ -334,16 +342,23 @@ export default function RlTrainingPage() {
           title={RL_TRAINING_COPY.empty}
           body={RL_TRAINING_COPY.emptyBody}
           action={
-            <Button
-              component={RouterLink}
-              href={`${paths.dashboard.simulate.environments.root}?tab=${BUILD_DRAWER_TAB}`}
-              size="small"
-              variant="contained"
-              color="primary"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-            >
-              {RL_TRAINING_COPY.build}
-            </Button>
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+              <Button
+                component={canEdit ? RouterLink : "button"}
+                href={
+                  canEdit
+                    ? `${paths.dashboard.simulate.environments.root}?tab=${BUILD_DRAWER_TAB}`
+                    : undefined
+                }
+                disabled={!canEdit}
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+              >
+                {RL_TRAINING_COPY.build}
+              </Button>
+            </ViewerLock>
           }
         />
       </Box>
@@ -413,6 +428,7 @@ export default function RlTrainingPage() {
       />
       <RlReadySetupDrawer
         {...settingUp}
+        open={Boolean(settingUp.open && canEdit)}
         onClose={() => setSettingUp((current) => ({ ...current, open: false }))}
       />
     </Box>

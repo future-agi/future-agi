@@ -14,6 +14,7 @@ import EvaluationDrawer from "../EvaluationDrawer";
 const mocks = vi.hoisted(() => ({
   picker: null,
   list: { data: { evals: [] }, isLoading: false },
+  datasetList: { data: undefined, isLoading: false },
   store: { pendingEditEvalId: null, clearPendingEditEval: () => {} },
 }));
 
@@ -40,7 +41,8 @@ vi.mock("src/sections/common/EvalPicker", () => ({
   },
 }));
 vi.mock("../getEvalsList", () => ({
-  useEvalsList: () => mocks.list,
+  useEvalsList: (_id, _payload, module) =>
+    module === "dataset" ? mocks.datasetList : mocks.list,
   getUserEvalListKey: () => ["saved-evals"],
 }));
 vi.mock("../EvaluationsSelectionGrid", () => ({ default: () => null }));
@@ -103,6 +105,26 @@ const selection = (extra = {}) => ({
   params: { min_words: 1, max_words: 25 },
   versionId: null,
   ...extra,
+});
+
+describe("experiment host names in use", () => {
+  it("gives the picker the experiment's and its dataset's eval names without disabling rows", async () => {
+    mocks.list = { data: { evals: [{ name: "Tone" }] }, isLoading: false };
+    mocks.datasetList = {
+      data: { evals: [{ name: "pii-check" }] },
+      isLoading: false,
+    };
+    try {
+      mountExperimentHost();
+      await waitFor(() =>
+        expect(mocks.picker?.takenEvalNames).toEqual(["Tone", "pii-check"]),
+      );
+      expect(mocks.picker.existingEvals).toEqual([]);
+    } finally {
+      mocks.list = { data: { evals: [] }, isLoading: false };
+      mocks.datasetList = { data: undefined, isLoading: false };
+    }
+  });
 });
 
 describe("experiment host version pin", () => {

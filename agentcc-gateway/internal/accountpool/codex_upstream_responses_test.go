@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -162,6 +163,94 @@ func TestCodexCreateResponseRejectsTruncatedAndFailedSSE(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "owner@example.com") {
 				t.Fatalf("sanitized stream error leaked raw message: %v", err)
+			}
+		})
+	}
+}
+
+// The Codex backend refuses a plain string as input, the most common form of
+// the Responses API.
+func TestCodexResponsesInputIsAList(t *testing.T) {
+	const list = `[{"type":"message","role":"user","content":[{"type":"input_text","text":"kept"}]}]`
+	for in, want := range map[string]string{
+		`"hi"`: `[{"content":[{"text":"hi","type":"input_text"}],"role":"user","type":"message"}]`,
+		`""`:   `[{"content":[{"text":"","type":"input_text"}],"role":"user","type":"message"}]`,
+		list:   list,
+		`null`: `null`,
+	} {
+		body, err := normalizeCodexResponsesPayload([]byte(`{"model":"gpt-5.3-codex","input":` + in + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil || string(got.Input) != want {
+			t.Errorf("input %s goes out as %s (%v), want %s", in, got.Input, err, want)
+		}
+	}
+	body, err := normalizeCodexResponsesPayload([]byte(`{"model":"gpt-5.3-codex"}`))
+	if err != nil || strings.Contains(string(body), `"input"`) {
+		t.Errorf("a request without input goes out as %s (%v)", body, err)
+	}
+}
+
+// The finished response can come with an empty output after its items were
+// streamed. The client then gets the streamed items, in their order.
+func TestCodexResponseKeepsTheStreamedOutput(t *testing.T) {
+	const (
+		reasoning = `{"id":"rs_1","type":"reasoning","summary":[]}`
+		message   = `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello <b>"}]}`
+		own       = `{"id":"msg_own","type":"message"}`
+	)
+	done := func(index, item string) string {
+		return `data: {"type":"response.output_item.done","output_index":` + index + `,"item":` + item + "}\n\n"
+	}
+	streamed := done("1", message) + done("0", reasoning)
+	for name, tc := range map[string]struct {
+		before, output string
+		want           []string // the ids of the output's items
+	}{
+		"empty output":         {streamed, `,"output":[]`, []string{"rs_1", "msg_1"}},
+		"null output":          {streamed, `,"output":null`, []string{"rs_1", "msg_1"}},
+		"no output":            {streamed, ``, []string{"rs_1", "msg_1"}},
+		"its own output stays": {streamed, `,"output":[` + own + `]`, []string{"msg_own"}},
+		"nothing was streamed": {"", `,"output":[]`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := aggregateCodexResponsesSSE([]byte(tc.before +
+				`data: {"type":"response.completed","response":{"id":"r1","status":"completed","usage":{"total_tokens":12345678901234567}` + tc.output + "}}\n\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var resp struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+				Usage  struct {
+					Total json.Number `json:"total_tokens"`
+				} `json:"usage"`
+				Output []struct {
+					ID      string `json:"id"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"output"`
+			}
+			if err := json.Unmarshal(got, &resp); err != nil {
+				t.Fatalf("%s: %v", got, err)
+			}
+			var ids []string
+			for _, item := range resp.Output {
+				ids = append(ids, item.ID)
+				if item.ID == "msg_1" && (len(item.Content) != 1 || item.Content[0].Text != "Hello <b>") {
+					t.Errorf("the message lost its text: %s", got)
+				}
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Errorf("output = %v, want %v", ids, tc.want)
+			}
+			if resp.ID != "r1" || resp.Status != "completed" || resp.Usage.Total != "12345678901234567" {
+				t.Errorf("the rest of the response changed: %s", got)
 			}
 		})
 	}

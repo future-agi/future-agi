@@ -42,6 +42,7 @@ import {
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
 import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
+import { WORKSPACE_COPY } from "./workspace/workspace.constants";
 import {
   readReturnToIssue,
   saveReturnToIssue,
@@ -111,7 +112,7 @@ export default function EnvironmentsHome() {
   const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
   const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
-  const drawerOpen = buildWay !== null || isCatalogueView;
+  const drawerOpen = (canEdit && buildWay !== null) || isCatalogueView;
   // "My Environments 37": how many there are in all, read from whichever page
   // of the list loaded last. On Personas, where no list is shown, it loads the
   // first page itself.
@@ -223,7 +224,7 @@ export default function EnvironmentsHome() {
 
   // A link to the old Build tab opens the drawer over My Environments.
   useEffect(() => {
-    if (!opensBuild) return;
+    if (!opensBuild || !canEdit) return;
     setParams(
       (current) => {
         const q = new URLSearchParams(current);
@@ -233,7 +234,7 @@ export default function EnvironmentsHome() {
       },
       { replace: true },
     );
-  }, [opensBuild, setParams]);
+  }, [opensBuild, canEdit, setParams]);
 
   const onTabChange = (next) => {
     // Keeps the event the old Personas menu item fired.
@@ -293,17 +294,23 @@ export default function EnvironmentsHome() {
               </Button>
             </ViewerLock>
             {!hideHeaderBuildButton && (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={13} />
-                }
-                onClick={() => setBuildWay("")}
-              >
-                Build environment
-              </Button>
+              <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!canEdit}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={13} />
+                  }
+                  onClick={() => {
+                    if (!canEdit) return;
+                    setBuildWay("");
+                  }}
+                >
+                  Build environment
+                </Button>
+              </ViewerLock>
             )}
           </Stack>
         }

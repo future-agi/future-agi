@@ -8294,12 +8294,18 @@ class HostedHarnessProvider:
                 "named_suites": named_suites.get(one.scenario_key, []),
                 "quality_review": quality_reviews.get(one.scenario_key),
             }
+            draft_behavioural = getattr(one, "draft_behavioural_change", True)
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},
                 lifecycle,
-                draft_sources=getattr(one, "draft_sources", None),
+                draft_sources=(
+                    getattr(one, "draft_sources", None)
+                    if draft_behavioural or getattr(one, "draft_sources_changed", False)
+                    else None
+                ),
                 draft_must_pass=getattr(one, "draft_must_pass", None),
                 draft_negative_controls=getattr(one, "draft_negative_controls", None),
+                draft_behavioural_change=draft_behavioural,
             )
 
         rows = grouped([row_of(one) for one in page], group_by)
@@ -10116,7 +10122,12 @@ def _narrow_by_lifecycle(
                 not wanted
                 or _matches(
                     in_draft_view()
-                    if one.draft_change in DRAFT_CHANGES
+                    if _draft_row_is_in_draft(
+                        getattr(one, "draft_change", None),
+                        behavioural_change=getattr(
+                            one, "draft_behavioural_change", True
+                        ),
+                    )
                     else lifecycle["views"].get(one.scenario_key) or in_draft_view(),
                     wanted,
                 )
@@ -10170,6 +10181,26 @@ def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
     return names
 
 
+def _draft_row_is_in_draft(
+    draft_change: str | None,
+    *,
+    behavioural_change: bool = True,
+) -> bool:
+    """Whether a draft change invalidates an existing proof until re-validated and saved.
+
+    Added scenarios are always unproved; edits to existing scenarios only drop to
+    draft when behavioural/proof fields changed (not metadata-only edits such as
+    ``must_pass``, ``name``, or ``sources``).
+    """
+    from simulate.services.harness_scenario_lifecycle import DRAFT_CHANGES
+
+    if draft_change == "added":
+        return True
+    if draft_change in DRAFT_CHANGES:
+        return behavioural_change
+    return False
+
+
 def _effective_lifecycle_views(
     lifecycle: ListLifecycle,
     drafted: Any,
@@ -10188,14 +10219,25 @@ def _effective_lifecycle_views(
         key = row.scenario_key
         if key in archived_keys:
             continue
-        if getattr(row, "draft_change", None) in DRAFT_CHANGES:
+        draft_change = getattr(row, "draft_change", None)
+        if _draft_row_is_in_draft(
+            draft_change,
+            behavioural_change=getattr(row, "draft_behavioural_change", True),
+        ):
             draft_view = in_draft_view()
             draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
             effective_views[key] = draft_view
         else:
             existing_view = lifecycle["views"].get(key)
             if existing_view is not None:
-                effective_views[key] = existing_view
+                if draft_change in DRAFT_CHANGES:
+                    updated_view = cast("LifecycleView", dict(existing_view))
+                    updated_view["must_pass"] = bool(
+                        getattr(row, "draft_must_pass", False)
+                    )
+                    effective_views[key] = updated_view
+                else:
+                    effective_views[key] = existing_view
             else:
                 draft_view = in_draft_view()
                 draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
@@ -10210,6 +10252,7 @@ def _with_lifecycle(
     draft_sources: list[Any] | None = None,
     draft_must_pass: bool | None = None,
     draft_negative_controls: list[dict[str, Any]] | None = None,
+    draft_behavioural_change: bool = True,
 ) -> dict[str, Any]:
     from simulate.services.harness_scenario_lifecycle import (
         DRAFT_CHANGES,
@@ -10219,9 +10262,12 @@ def _with_lifecycle(
     if lifecycle is None:
         return {**row, "lifecycle": None}
     key = row["scenario_key"]
+    draft_change = row.get("draft_change")
     if key in lifecycle["archived_views"]:
         view = lifecycle["archived_views"][key]
-    elif row.get("draft_change") in DRAFT_CHANGES:
+    elif _draft_row_is_in_draft(
+        draft_change, behavioural_change=draft_behavioural_change
+    ):
         view = in_draft_view()
         if draft_must_pass is not None:
             view["must_pass"] = bool(draft_must_pass)
@@ -10238,7 +10284,21 @@ def _with_lifecycle(
     else:
         existing_view = lifecycle["views"].get(key)
         if existing_view is not None:
-            view = existing_view
+            if draft_change in DRAFT_CHANGES:
+                view = cast("LifecycleView", dict(existing_view))
+                if draft_must_pass is not None:
+                    view["must_pass"] = bool(draft_must_pass)
+                if draft_sources is not None:
+                    view["sources"] = (
+                        list(
+                            lifecycle["resolve_sources"]({key: draft_sources}).get(key)
+                            or []
+                        )
+                        if draft_sources
+                        else []
+                    )
+            else:
+                view = existing_view
         else:
             view = in_draft_view()
             if draft_must_pass is not None:

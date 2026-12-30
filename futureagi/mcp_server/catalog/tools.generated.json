@@ -8982,6 +8982,28 @@
             ],
             "description": "options: only each agent's id and agent_name, for a picker."
           },
+          "ordering": {
+            "type": "string",
+            "enum": [
+              "agent_name",
+              "-agent_name",
+              "agent_type",
+              "-agent_type",
+              "source",
+              "-source",
+              "latest_version",
+              "-latest_version",
+              "observe_project",
+              "-observe_project",
+              "environment_count",
+              "-environment_count",
+              "updated_at",
+              "-updated_at",
+              "created_at",
+              "-created_at"
+            ],
+            "description": "Agents with no value come last either way. Without it, the last updated first."
+          },
           "page": {
             "type": "integer",
             "default": 1,
@@ -9014,6 +9036,7 @@
             "observe",
             "agent_definition_id",
             "view",
+            "ordering",
             "page",
             "limit"
           ],

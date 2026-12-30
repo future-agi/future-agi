@@ -42,12 +42,26 @@ interface SchemaOptions {
 }
 
 const isBlank = (value?: string) => !value || value.trim() === "";
+const E164_PATTERN = /^\+[1-9]\d{6,14}$/;
+const KEEPS_TRUNK_ZERO = new Set(["39"]);
 
-function contactNumberError(number: string) {
+function contactNumberError(countryCode: string, number: string) {
   if (!number) return "Contact number is required for a phone simulation";
   if (!/^\d+$/.test(number)) return "Contact number must contain only digits";
-  if (number.length < 10) return "Contact number must be at least 10 digits";
-  if (number.length > 12) return "Contact number cannot exceed 12 digits";
+  if (number.startsWith("0") && !KEEPS_TRUNK_ZERO.has(countryCode)) {
+    return "Contact number must not start with 0 after the country code";
+  }
+
+  const fullNumber = `+${countryCode}${number}`;
+  if (E164_PATTERN.test(fullNumber)) return null;
+
+  const totalDigits = countryCode.length + number.length;
+  if (totalDigits < 7) {
+    return "Contact number must contain at least 7 digits including the country code";
+  }
+  if (totalDigits > 15) {
+    return "Contact number cannot exceed 15 digits including the country code";
+  }
   return null;
 }
 
@@ -141,13 +155,26 @@ export const createAgentDefinitionSchema = ({
       // The transport toggle decides whether a phone number is collected at
       // all, so a number left behind for a web call isn't checked.
       if (isVoice && !isLiveKit && isPhoneCall) {
-        if (!data.countryCode?.trim()) {
+        const countryCode = data.countryCode ?? "";
+        if (!countryCode.trim()) {
           refuse(
             "countryCode",
             "Country code is required for a phone simulation",
           );
+        } else if (!/^\d+$/.test(countryCode)) {
+          refuse("countryCode", "Country code must contain only digits");
+        } else if (countryCode.startsWith("0")) {
+          refuse(
+            "countryCode",
+            "Country code must start with a digit from 1 to 9",
+          );
         }
-        const numberError = contactNumberError(contactNumber);
+        const countryCodeIsValid =
+          /^\d+$/.test(countryCode) && !countryCode.startsWith("0");
+        const numberError =
+          !countryCode || countryCodeIsValid
+            ? contactNumberError(countryCode, contactNumber)
+            : null;
         if (numberError) refuse("contactNumber", numberError);
       }
 

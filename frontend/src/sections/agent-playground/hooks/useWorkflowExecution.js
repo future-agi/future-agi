@@ -18,6 +18,36 @@ import {
 } from "../../../api/agent-playground/agent-playground";
 import { useActivateVersion } from "../../../api/agent-playground/versions";
 
+// The most rows the dataset endpoint returns at once.
+const ROWS_PAGE_SIZE = 100;
+
+const isBlank = (value) => value == null || String(value).trim() === "";
+
+/**
+ * First dataset row with an empty variable, or null. A run executes every
+ * row, so every page is read.
+ * @returns {Promise<{id: string, number: number, params: object}|null>}
+ */
+async function findIncompleteRow(graphId, versionId) {
+  let page = 1;
+  while (page) {
+    const params = { page_number: page, page_size: ROWS_PAGE_SIZE };
+    const dataset = await fetchGraphDataset(graphId, versionId, params);
+    const index = (dataset?.rows ?? []).findIndex((row) =>
+      row.cells?.some((cell) => isBlank(cell.value)),
+    );
+    if (index !== -1) {
+      return {
+        id: dataset.rows[index].id,
+        number: (page - 1) * ROWS_PAGE_SIZE + index + 1,
+        params,
+      };
+    }
+    page = dataset?.metadata?.next_page;
+  }
+  return null;
+}
+
 export default function useWorkflowExecution() {
   const { agentId } = useParams();
   const [searchParams] = useSearchParams();
@@ -99,22 +129,19 @@ export default function useWorkflowExecution() {
 
       // Validate variables — fresh API call, bypass cache
       try {
-        const dataset = await fetchGraphDataset(graphId, versionId);
-        const row = dataset?.rows?.[0];
-        if (row?.cells?.length) {
-          const hasEmpty = row.cells.some(
-            (cell) => !cell.value || cell.value.trim() === "",
+        const incompleteRow = await findIncompleteRow(graphId, versionId);
+        if (incompleteRow) {
+          // Open the variables drawer on that row and queue run after save
+          setPendingRun(true);
+          setDrawerOpen(true, incompleteRow);
+          enqueueSnackbar(
+            incompleteRow.number === 1
+              ? "Fill in all variables before running"
+              : `Fill in all variables in row ${incompleteRow.number} before running`,
+            { variant: "warning" },
           );
-          if (hasEmpty) {
-            // Open the variables drawer and queue run after save
-            setPendingRun(true);
-            setDrawerOpen(true);
-            enqueueSnackbar("Fill in all variables before running", {
-              variant: "warning",
-            });
-            setIsInitiating(false);
-            return;
-          }
+          setIsInitiating(false);
+          return;
         }
       } catch {
         enqueueSnackbar("Failed to validate variables", { variant: "error" });

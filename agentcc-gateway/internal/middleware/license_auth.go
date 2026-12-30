@@ -55,10 +55,6 @@ type jwtHeader struct {
 	KeyID     string `json:"kid"`
 }
 
-type modelRequest struct {
-	Model string `json:"model"`
-}
-
 func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, keyAuthEnabled ...bool) func(http.Handler) http.Handler {
 	cfg = withLicenseAuthDefaults(cfg)
 	keys := buildLicensePublicKeyMap(cfg)
@@ -433,6 +429,11 @@ func authorizeManagedRequest(r *http.Request, claims *licenseClaims) error {
 
 const maxLicenseAuthBodyBytes = 50 << 20 // 50 MiB cap to prevent unbounded memory read before router limits
 
+// readRequestModel is the model the chat handler will read from r's body, which
+// it leaves in place. That handler takes only the exact key "model", while
+// encoding/json fills a struct field from the key in any letter case: a body
+// with both would pass here as one model and be served as the other. So a key
+// that differs from "model" only in case is refused.
 func readRequestModel(r *http.Request) (string, error) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxLicenseAuthBodyBytes+1))
 	if err != nil {
@@ -443,14 +444,25 @@ func readRequestModel(r *http.Request) (string, error) {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 
-	var req modelRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
 		return "", err
 	}
-	if req.Model == "" {
+	for key := range fields {
+		if key != "model" && strings.EqualFold(key, "model") {
+			return "", errors.New(`the model must be named by the key "model", in lower case`)
+		}
+	}
+	var model string
+	if raw, ok := fields["model"]; ok {
+		if err := json.Unmarshal(raw, &model); err != nil {
+			return "", err
+		}
+	}
+	if model == "" {
 		return "", errors.New("model is required")
 	}
-	return req.Model, nil
+	return model, nil
 }
 
 func serviceForModel(model string) string {

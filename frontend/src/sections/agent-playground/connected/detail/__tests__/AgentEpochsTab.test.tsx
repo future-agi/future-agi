@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
 import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
 import type { AgentChoice } from "src/sections/simulate/epochs/NewEpochDrawer";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const AGENT_ID = "agent-1111";
 const SUPPORT = {
@@ -176,6 +177,12 @@ const rowIds = () =>
 
 describe("AgentEpochsTab", () => {
   beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+      canUnlockVersion: false,
+    });
     currentAgent = {
       id: AGENT_ID,
       name: "Refund Assistant",
@@ -370,5 +377,32 @@ describe("AgentEpochsTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
     expect(container.querySelectorAll(".MuiSkeleton-root")).toHaveLength(0);
+  });
+
+  it("locks New epoch with ViewerLock for Viewers in both list and empty states", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+      canUnlockVersion: false,
+    });
+    const user = userEvent.setup();
+    const { unmount } = renderTab();
+
+    const listBtn = screen.getByTestId("agent-epochs-new-button");
+    expect(listBtn).toBeDisabled();
+    await user.hover(listBtn.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to start epochs."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-new-epoch-drawer")).toBeNull();
+    unmount();
+
+    served = [];
+    menu = [];
+    renderTab();
+    const emptyBtn = screen.getByTestId("agent-epochs-new-button");
+    expect(emptyBtn).toBeDisabled();
+    expect(screen.queryByTestId("mock-new-epoch-drawer")).toBeNull();
   });
 });

@@ -28,6 +28,7 @@ import type {
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
 import {
@@ -131,6 +132,7 @@ export const draftingLeft = (review?: EvidenceReview | null) =>
 // Read again while batches draft, while private reproduce runs check drafts,
 // or while the baseline of Run Epoch runs.
 export const reviewMoving = (review?: EvidenceReview | null) =>
+  Boolean(review?.drafting) ||
   draftingLeft(review) > 0 ||
   Boolean(review?.reproducing) ||
   review?.epoch?.state === "measuring";
@@ -184,7 +186,8 @@ export function useEvidenceReview(
     refetchInterval: (query) =>
       fallbackRefetchInterval(query, {
         active: reviewMoving(query.state.data as EvidenceReview | undefined),
-        baseMs: REVIEW_POLL_MS,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        connectedPollMs: REVIEW_POLL_MS,
       }),
     retry: false,
     meta: { errorHandled: true },

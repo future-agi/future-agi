@@ -38,6 +38,21 @@ export const agentKeys = {
     ["agents", "build-preflight", agentId, versionId ?? null] as const,
   testAnalytics: (agentId: Id, versionId: Id) =>
     ["agents", "test-analytics", agentId, versionId] as const,
+  codeSkillFiles: (
+    agentId: Id,
+    versionId: Id,
+    folder: string,
+    entries: readonly unknown[],
+  ) =>
+    [
+      "agents",
+      "code",
+      "skill-files",
+      agentId,
+      versionId,
+      folder,
+      entries,
+    ] as const,
 };
 
 export const callLogKeys = {

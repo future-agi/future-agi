@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -17,6 +17,7 @@ import { TagChip } from "src/components/tag-picker";
 import {
   NAMED_SUITE_NAME_MAX_LENGTH,
   behindLatestKeysOf,
+  namedSuiteErrorMessage,
   type NamedSuite,
 } from "src/api/simulate-environments/namedSuites";
 import { VersionBadge } from "../versions/VersionBadge";
@@ -38,11 +39,17 @@ export interface TagsAndSuitesDrawerProps {
   readonly defaultTab?: TagsAndSuitesTab;
   readonly suites: readonly NamedSuite[];
   readonly tags: readonly ManagedTag[];
-  // Resolves to false when the suite was not created, so the form keeps what was typed.
+  // Resolves to false or an error message string when the suite was not
+  // created, so the form keeps what was typed and shows the inline error.
   readonly onCreateSuite?: (
     input: CreateSuiteFormInput,
-  ) => Promise<boolean> | void;
-  readonly onRenameSuite?: (suiteId: string, name: string) => void;
+  ) => Promise<boolean | string | void> | boolean | string | void;
+  // Resolves to false or an error message string when the rename failed,
+  // keeping the inline editor open with the server error message.
+  readonly onRenameSuite?: (
+    suiteId: string,
+    name: string,
+  ) => Promise<boolean | string | void> | boolean | string | void;
   readonly onDeleteSuite?: (suiteId: string) => void;
   readonly onPinLatestSuite?: (suiteId: string, behindKeys: string[]) => void;
   readonly onShowSuite?: (suiteId: string) => void;
@@ -57,8 +64,215 @@ interface PendingDeleteTarget {
   readonly name: string;
 }
 
+interface SubmissionState {
+  readonly pending: boolean;
+  readonly error: string | null;
+}
+
+const IDLE_SUBMISSION: SubmissionState = { pending: false, error: null };
+
 function formatScenarioCount(count: number): string {
   return count === 1 ? "1 scenario" : String(count) + " scenarios";
+}
+
+interface CreateSuiteRowProps {
+  readonly busy: boolean;
+  readonly onCreateSuite: NonNullable<TagsAndSuitesDrawerProps["onCreateSuite"]>;
+  readonly onDone: () => void;
+}
+
+function CreateSuiteRow({ busy, onCreateSuite, onDone }: CreateSuiteRowProps) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [submission, setSubmission] =
+    useState<SubmissionState>(IDLE_SUBMISSION);
+  const attemptRef = useRef(0);
+  const disabled = busy || submission.pending;
+
+  const handleSubmit = async () => {
+    const trimmedName = name.trim();
+    if (!trimmedName || disabled) return;
+    const attemptId = ++attemptRef.current;
+    setSubmission({ pending: true, error: null });
+    try {
+      const result = await onCreateSuite({
+        name: trimmedName,
+        description: description.trim(),
+      });
+      if (attemptRef.current !== attemptId) return;
+      if (typeof result === "string") {
+        setSubmission({ pending: false, error: result });
+        return;
+      }
+      if (result === false) {
+        setSubmission(IDLE_SUBMISSION);
+        return;
+      }
+      onDone();
+    } catch (err) {
+      if (attemptRef.current !== attemptId) return;
+      setSubmission({
+        pending: false,
+        error: namedSuiteErrorMessage(err, "Couldn't create suite. Try again"),
+      });
+    }
+  };
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="flex-start"
+      sx={{ mb: 1.25, flexWrap: "wrap", rowGap: 1 }}
+    >
+      <TextField
+        size="small"
+        autoFocus
+        placeholder="New suite name"
+        value={name}
+        disabled={disabled}
+        error={Boolean(submission.error)}
+        helperText={submission.error ?? undefined}
+        inputProps={{
+          "aria-label": "New suite name",
+          maxLength: NAMED_SUITE_NAME_MAX_LENGTH,
+        }}
+        onChange={(event) => {
+          setName(event.target.value);
+          if (submission.error) setSubmission(IDLE_SUBMISSION);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            void handleSubmit();
+          }
+        }}
+        sx={{ flex: "1 1 180px" }}
+      />
+      <TextField
+        size="small"
+        placeholder="Description (optional)"
+        value={description}
+        disabled={disabled}
+        onChange={(event) => setDescription(event.target.value)}
+        sx={{ flex: "1 1 180px" }}
+      />
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        disabled={!name.trim() || disabled}
+        onClick={() => void handleSubmit()}
+        sx={{ flexShrink: 0, whiteSpace: "nowrap", mt: 0.25 }}
+      >
+        Create suite
+      </Button>
+    </Stack>
+  );
+}
+
+interface RenameSuiteRowProps {
+  readonly suite: NamedSuite;
+  readonly busy: boolean;
+  readonly onRenameSuite?: TagsAndSuitesDrawerProps["onRenameSuite"];
+  readonly onClose: () => void;
+}
+
+function RenameSuiteRow({
+  suite,
+  busy,
+  onRenameSuite,
+  onClose,
+}: RenameSuiteRowProps) {
+  const [draft, setDraft] = useState(suite.name);
+  const [submission, setSubmission] =
+    useState<SubmissionState>(IDLE_SUBMISSION);
+  const attemptRef = useRef(0);
+  const disabled = busy || submission.pending;
+
+  const handleSave = async () => {
+    const trimmedName = draft.trim();
+    if (!trimmedName || disabled) return;
+    if (trimmedName === suite.name || !onRenameSuite) {
+      onClose();
+      return;
+    }
+    const attemptId = ++attemptRef.current;
+    setSubmission({ pending: true, error: null });
+    try {
+      const result = await onRenameSuite(suite.id, trimmedName);
+      if (attemptRef.current !== attemptId) return;
+      if (typeof result === "string") {
+        setSubmission({ pending: false, error: result });
+        return;
+      }
+      if (result === false) {
+        setSubmission(IDLE_SUBMISSION);
+        return;
+      }
+      onClose();
+    } catch (err) {
+      if (attemptRef.current !== attemptId) return;
+      setSubmission({
+        pending: false,
+        error: namedSuiteErrorMessage(err, "Couldn't rename suite. Try again"),
+      });
+    }
+  };
+
+  return (
+    <Stack
+      direction="row"
+      spacing={0.75}
+      alignItems="flex-start"
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      <TextField
+        size="small"
+        autoFocus
+        fullWidth
+        disabled={disabled}
+        error={Boolean(submission.error)}
+        helperText={submission.error ?? undefined}
+        inputProps={{
+          "aria-label": "Suite name",
+          maxLength: NAMED_SUITE_NAME_MAX_LENGTH,
+        }}
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (submission.error) setSubmission(IDLE_SUBMISSION);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            void handleSave();
+          } else if (event.key === "Escape") {
+            onClose();
+          }
+        }}
+      />
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        disabled={!draft.trim() || disabled}
+        onClick={() => void handleSave()}
+        sx={{ mt: 0.25 }}
+      >
+        Save
+      </Button>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={disabled}
+        onClick={onClose}
+        sx={{ mt: 0.25 }}
+      >
+        Cancel
+      </Button>
+    </Stack>
+  );
 }
 
 export default function TagsAndSuitesDrawer({
@@ -78,27 +292,17 @@ export default function TagsAndSuitesDrawer({
 }: TagsAndSuitesDrawerProps) {
   const [activeTab, setActiveTab] = useState<TagsAndSuitesTab>(defaultTab);
   const [createFormOpen, setCreateFormOpen] = useState(false);
-  const [newSuiteName, setNewSuiteName] = useState("");
-  const [newSuiteDescription, setNewSuiteDescription] = useState("");
   const [expandedSuiteIds, setExpandedSuiteIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [renamingSuiteId, setRenamingSuiteId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
   const [pendingDelete, setPendingDelete] =
     useState<PendingDeleteTarget | null>(null);
 
-  const closeCreateForm = () => {
-    setCreateFormOpen(false);
-    setNewSuiteName("");
-    setNewSuiteDescription("");
-  };
-
   const resetForNextOpen = () => {
     setActiveTab(defaultTab);
-    closeCreateForm();
+    setCreateFormOpen(false);
     setRenamingSuiteId(null);
-    setRenameDraft("");
   };
 
   const toggleSuiteExpanded = (suiteId: string) => {
@@ -111,30 +315,6 @@ export default function TagsAndSuitesDrawer({
       }
       return next;
     });
-  };
-
-  const handleCreateSuiteSubmit = async () => {
-    const trimmedName = newSuiteName.trim();
-    if (!trimmedName || !onCreateSuite || busy) return;
-    const created = await onCreateSuite({
-      name: trimmedName,
-      description: newSuiteDescription.trim(),
-    });
-    if (created !== false) closeCreateForm();
-  };
-
-  const handleStartRenameSuite = (suite: NamedSuite) => {
-    setRenamingSuiteId(suite.id);
-    setRenameDraft(suite.name);
-  };
-
-  const handleSaveRenameSuite = (suite: NamedSuite) => {
-    const trimmedName = renameDraft.trim();
-    if (trimmedName && trimmedName !== suite.name && onRenameSuite) {
-      onRenameSuite(suite.id, trimmedName);
-    }
-    setRenamingSuiteId(null);
-    setRenameDraft("");
   };
 
   const handleConfirmDelete = () => {
@@ -239,49 +419,11 @@ export default function TagsAndSuitesDrawer({
               </Stack>
 
               {createFormOpen && !readOnly && onCreateSuite && (
-                <Stack
-                  direction="row"
-                  spacing={1}
-                  alignItems="center"
-                  sx={{ mb: 1.25, flexWrap: "wrap", rowGap: 1 }}
-                >
-                  <TextField
-                    size="small"
-                    autoFocus
-                    placeholder="New suite name"
-                    value={newSuiteName}
-                    disabled={busy}
-                    inputProps={{ maxLength: NAMED_SUITE_NAME_MAX_LENGTH }}
-                    onChange={(event) => setNewSuiteName(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        void handleCreateSuiteSubmit();
-                      }
-                    }}
-                    sx={{ flex: "1 1 180px" }}
-                  />
-                  <TextField
-                    size="small"
-                    placeholder="Description (optional)"
-                    value={newSuiteDescription}
-                    disabled={busy}
-                    onChange={(event) =>
-                      setNewSuiteDescription(event.target.value)
-                    }
-                    sx={{ flex: "1 1 180px" }}
-                  />
-                  <Button
-                    size="small"
-                    variant="contained"
-                    color="primary"
-                    disabled={!newSuiteName.trim() || busy}
-                    onClick={() => void handleCreateSuiteSubmit()}
-                    sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                  >
-                    Create suite
-                  </Button>
-                </Stack>
+                <CreateSuiteRow
+                  busy={busy}
+                  onCreateSuite={onCreateSuite}
+                  onDone={() => setCreateFormOpen(false)}
+                />
               )}
 
               <Box
@@ -334,54 +476,13 @@ export default function TagsAndSuitesDrawer({
                         />
 
                         {isRenaming ? (
-                          <Stack
-                            direction="row"
-                            spacing={0.75}
-                            alignItems="center"
-                            sx={{ flex: 1, minWidth: 160 }}
-                          >
-                            <TextField
-                              size="small"
-                              autoFocus
-                              fullWidth
-                              inputProps={{
-                                "aria-label": "Suite name",
-                                maxLength: NAMED_SUITE_NAME_MAX_LENGTH,
-                              }}
-                              value={renameDraft}
-                              onChange={(event) =>
-                                setRenameDraft(event.target.value)
-                              }
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  handleSaveRenameSuite(suite);
-                                } else if (event.key === "Escape") {
-                                  setRenamingSuiteId(null);
-                                  setRenameDraft("");
-                                }
-                              }}
-                            />
-                            <Button
-                              size="small"
-                              variant="contained"
-                              color="primary"
-                              disabled={!renameDraft.trim()}
-                              onClick={() => handleSaveRenameSuite(suite)}
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              size="small"
-                              color="inherit"
-                              onClick={() => {
-                                setRenamingSuiteId(null);
-                                setRenameDraft("");
-                              }}
-                            >
-                              Cancel
-                            </Button>
-                          </Stack>
+                          <RenameSuiteRow
+                            key={suite.id}
+                            suite={suite}
+                            busy={busy}
+                            onRenameSuite={onRenameSuite}
+                            onClose={() => setRenamingSuiteId(null)}
+                          />
                         ) : (
                           <>
                             <Stack
@@ -467,9 +568,7 @@ export default function TagsAndSuitesDrawer({
                                     size="small"
                                     disabled={busy}
                                     aria-label={"Rename " + suite.name}
-                                    onClick={() =>
-                                      handleStartRenameSuite(suite)
-                                    }
+                                    onClick={() => setRenamingSuiteId(suite.id)}
                                   >
                                     <Iconify
                                       icon="solar:pen-2-linear"

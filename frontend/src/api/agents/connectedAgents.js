@@ -28,6 +28,7 @@ const AGENT_OPTIONS_VIEW = "options";
  * @property {number} [pageSize]
  * @property {string} [search]
  * @property {ConnectedAgentFilters | null} [filters]
+ * @property {string} [ordering] a list column, "-" first for descending
  * @property {string} [view] "options" asks for the short rows a picker needs
  */
 
@@ -37,11 +38,19 @@ export const connectedAgentsQueryKey = ({
   pageSize,
   search,
   filters,
+  ordering,
   view,
 }) => [
   "agents",
   "connected",
-  { page, pageSize, search, filters, ...(view && { view }) },
+  {
+    page,
+    pageSize,
+    search,
+    filters,
+    ...(ordering && { ordering }),
+    ...(view && { view }),
+  },
 ];
 
 /**
@@ -55,6 +64,7 @@ export const buildConnectedAgentsParams = ({
   pageSize,
   search,
   filters,
+  ordering,
   view,
 }) => {
   const q = (search || "").trim();
@@ -62,6 +72,7 @@ export const buildConnectedAgentsParams = ({
     page: page + 1,
     limit: pageSize,
     ...(q && { search: q }),
+    ...(ordering && { ordering }),
     ...(view && { view }),
   };
   CONNECTED_AGENT_FILTERS.forEach((key) => {
@@ -165,7 +176,7 @@ export const fetchAllConnectedAgents = async (
  * }} [options]
  */
 export function useConnectedAgents(
-  { page, pageSize, search, filters, optionsOnly = false },
+  { page, pageSize, search, filters, ordering, optionsOnly = false },
   { refetchOnMount, refetchOnWindowFocus, enabled, staleTime } = {},
 ) {
   const view = optionsOnly ? AGENT_OPTIONS_VIEW : undefined;
@@ -178,13 +189,14 @@ export function useConnectedAgents(
       pageSize,
       search,
       filters,
+      ordering,
       view,
     }),
     queryFn: ({ signal }) =>
       page === "all"
         ? fetchAllConnectedAgents({ pageSize, search, filters }, signal)
         : fetchConnectedAgents(
-            { page, pageSize, search, filters, view },
+            { page, pageSize, search, filters, ordering, view },
             signal,
           ),
     select: (

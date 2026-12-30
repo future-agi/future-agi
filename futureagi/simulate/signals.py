@@ -12,6 +12,7 @@ from model_hub.models.error_localizer_model import (
 from simulate.models import (
     AgentVersion,
     EvidenceImport,
+    EvidenceImportCase,
     HarnessAgentVersionRuntime,
     HarnessBenchmarkImport,
     HarnessNudge,
@@ -97,6 +98,9 @@ _EVIDENCE_IMPORT_NOTIFY_FIELDS = frozenset(
         "check_environment_version",
         "check_environment_version_id",
     }
+)
+_EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS = frozenset(
+    {"status", "reproduction", "reason_code"}
 )
 _BENCHMARK_IMPORT_NOTIFY_FIELDS = frozenset(
     {"status", "locked_at", "parity_matched", "job_failure"}
@@ -306,6 +310,28 @@ def _evidence_import_ws_notify(
         resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
         environment_id=instance.environment_id,
         import_id=instance.id,
+    )
+
+
+@receiver(
+    post_save,
+    sender=EvidenceImportCase,
+    dispatch_uid="ws_evidence_import_case_saved",
+)
+def _evidence_import_case_ws_notify(
+    sender, instance, created, raw=False, update_fields=None, **kwargs
+):
+    if raw:
+        return
+    if created and instance.status == EvidenceImportCase.Status.PENDING:
+        return
+    if not _should_notify(created, update_fields, _EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS):
+        return
+    from simulate.services.evidence_drafts import schedule_import_update
+
+    schedule_import_update(
+        instance.evidence_import_id,
+        evidence_import=instance._state.fields_cache.get("evidence_import"),
     )
 
 

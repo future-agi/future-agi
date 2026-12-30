@@ -15,6 +15,7 @@ const EvalPickerProvider = ({
   sourceColumnInventoryControls,
   extraColumns = [],
   existingEvals = [],
+  takenEvalNames = [],
   onEvalAdded,
   onClose,
   // When editing an existing eval, skip the list and open config directly
@@ -139,6 +140,7 @@ const EvalPickerProvider = ({
         selectedEval,
         setSelectedEval,
         existingEvals,
+        takenEvalNames,
         onEvalAdded,
         onClose: handleClose,
         reset: handleReset,
@@ -183,6 +185,7 @@ EvalPickerProvider.propTypes = {
   sourceColumnInventoryControls: PropTypes.node,
   extraColumns: PropTypes.array,
   existingEvals: PropTypes.array,
+  takenEvalNames: PropTypes.arrayOf(PropTypes.string),
   onEvalAdded: PropTypes.func,
   onClose: PropTypes.func,
   initialEval: PropTypes.object,

@@ -47,6 +47,20 @@ const NO_AGENTS = [];
 const AGENT_LIST_STALE_MS = 30 * 1000;
 const MONO = "ui-monospace, Menlo, monospace";
 
+const ORDERING_FIELDS = {
+  name: "agent_name",
+  modality: "agent_type",
+  source: "source",
+  versions: "latest_version",
+  tracingProject: "observe_project",
+  usedIn: "environment_count",
+  updatedAt: "updated_at",
+  createdAt: "created_at",
+};
+
+const orderingOf = ([sort]) =>
+  sort ? `${sort.desc ? "-" : ""}${ORDERING_FIELDS[sort.id]}` : undefined;
+
 // Table values are 12/18 (body-sm), one size under the row title's weight.
 const CellText = ({ children, color = "text.secondary" }) => (
   <Typography variant="body2" noWrap sx={{ color }}>
@@ -63,7 +77,6 @@ const columns = [
     header: "Agent name",
     meta: { flex: 2 },
     minSize: 200,
-    enableSorting: false,
     cell: ({ row }) => {
       const a = row.original;
       return (
@@ -86,7 +99,6 @@ const columns = [
     accessorKey: "modality",
     header: "Modality",
     size: 140,
-    enableSorting: false,
     cell: ({ row }) => {
       const icon = modalityIcon(row.original);
       return (
@@ -113,7 +125,6 @@ const columns = [
     accessorKey: "source",
     header: "Source",
     size: 105,
-    enableSorting: false,
     cell: ({ row }) => <CellText>{sourceLabel(row.original.source)}</CellText>,
   },
   {
@@ -121,7 +132,6 @@ const columns = [
     accessorKey: "latestLabel",
     header: "Versions",
     size: 115,
-    enableSorting: false,
     cell: ({ row }) => {
       const { version, rest } = versionsParts(row.original);
       return (
@@ -141,7 +151,6 @@ const columns = [
     accessorKey: "observeProject",
     header: "Tracing project",
     size: 170,
-    enableSorting: false,
     cell: ({ row }) => {
       const { text, id, empty } = tracingProjectLabel(row.original);
       if (empty) {
@@ -178,7 +187,6 @@ const columns = [
     header: "Used in",
     meta: { flex: 1 },
     minSize: 160,
-    enableSorting: false,
     cell: ({ row }) => {
       const { text, empty } = usedInLabel(row.original);
       return (
@@ -193,7 +201,6 @@ const columns = [
     accessorKey: "updatedAt",
     header: "Last updated",
     size: 125,
-    enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.updatedAt)}</CellText>
     ),
@@ -203,7 +210,6 @@ const columns = [
     accessorKey: "createdAt",
     header: "Connected on",
     size: 150,
-    enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.createdAt)}</CellText>
     ),
@@ -222,6 +228,7 @@ export default function ConnectedAgentsView({ onConnect }) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
   const [filters, setFilters] = useState(null);
+  const [sorting, setSorting] = useState([]);
   const filterRows = useMemo(() => filtersToRows(filters), [filters]);
   const search = useDebounce(query.trim(), 500);
   const activeFilterCount = filters ? Object.keys(filters).length : 0;
@@ -233,6 +240,7 @@ export default function ConnectedAgentsView({ onConnect }) {
         pageSize,
         search,
         filters,
+        ordering: orderingOf(sorting),
       },
       { staleTime: AGENT_LIST_STALE_MS, refetchOnMount: "always" },
     );
@@ -280,6 +288,11 @@ export default function ConnectedAgentsView({ onConnect }) {
   const changeFilters = (next) => {
     setPicked([]);
     setFilters(next);
+    setPage(0);
+  };
+  const changeSorting = (next) => {
+    setPicked([]);
+    setSorting(next);
     setPage(0);
   };
   const clearSearchAndFilters = () => {
@@ -432,6 +445,8 @@ export default function ConnectedAgentsView({ onConnect }) {
           data={refreshing ? NO_AGENTS : items}
           isLoading={isLoading || refreshing}
           rowCount={total}
+          sorting={sorting}
+          onSortingChange={changeSorting}
           getRowId={(r) => r.id}
           rowHeight={rowHeight}
           enableSelection

@@ -27,6 +27,7 @@ import {
   resolveAgentsTab,
 } from "../agentsTabs";
 import AgentListView from "../AgentListView/AgentListView";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 vi.mock("../AgentView", () => ({
   default: ({ embedded }) => (
@@ -44,8 +45,12 @@ vi.mock("../connected/ConnectedAgentsView", () => ({
   ),
 }));
 
+const createButtonProps = vi.hoisted(() => ({ last: null }));
 vi.mock("../components/CreateAgentsButton", () => ({
-  default: () => <button type="button">Create Agents</button>,
+  default: (props) => {
+    createButtonProps.last = props;
+    return <button type="button">Create Agents</button>;
+  },
 }));
 
 // The shared header: the info text reaches it as a prop (its tooltip is the
@@ -66,6 +71,12 @@ vi.mock("src/api/agents/agentConnect", () => ({
 }));
 
 beforeEach(() => {
+  createButtonProps.last = null;
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canCreate: true,
+    canEdit: true,
+    canRun: true,
+  });
   mockAvailability.current = { data: { readingEnabled: true } };
 });
 
@@ -248,6 +259,23 @@ describe("AgentsLanding", () => {
     expect(
       screen.getByRole("button", { name: "Create Agents" }),
     ).toBeInTheDocument();
+    expect(createButtonProps.last).toEqual({
+      canCreatePlayground: true,
+      canConnect: true,
+    });
+  });
+
+  it("gates both playground creation and connect actions for Viewers", () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    renderAt("/dashboard/agents/connected");
+    expect(createButtonProps.last).toEqual({
+      canCreatePlayground: false,
+      canConnect: false,
+    });
   });
 });
 

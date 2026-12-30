@@ -101,13 +101,14 @@ from simulate.services.harness_alk_features import alk_features
 from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
-    AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
     GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     MODEL_PROVIDER_API_KEYS,
     OPENAI_BASE_ALIASES,
+    agentcc_gateway_hosts,
     configured_base,
+    default_agentcc_host,
     number_spelled_host,
 )
 from simulate.services.harness_credentials import (
@@ -5997,10 +5998,10 @@ def _wire_host(host: str) -> str | None:
 
 
 def _is_model_api_host(host: str) -> bool:
-    """True when ``host`` is a Vertex, Gemini, or default gateway model-API host that
-    must stay closed to the agent on a Path B run even if kept credentials or the
-    customer egress list mention it."""
-    normalized = str(host or "").strip().lower()
+    """True when ``host`` is a Vertex, Gemini, or configured AgentCC gateway
+    model-API host that must stay closed to the agent on a Path B run even if
+    kept credentials or the customer egress list mention it."""
+    normalized = str(host or "").strip().lower().rstrip(".")
     return (
         normalized == "aiplatform.googleapis.com"
         or normalized.endswith("-aiplatform.googleapis.com")
@@ -6009,7 +6010,7 @@ def _is_model_api_host(host: str) -> bool:
             and normalized.endswith(".rep.googleapis.com")
         )
         or normalized == "generativelanguage.googleapis.com"
-        or normalized == AGENTCC_DEFAULT_HOST
+        or normalized in agentcc_gateway_hosts()
     )
 
 
@@ -6796,8 +6797,15 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             domains.add(base_host)
         elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
-            # closed rather than falling back to the cloud gateway.
-            domains.add(AGENTCC_DEFAULT_HOST)
+            # closed rather than falling back to the deployment's default gateway.
+            default_host = default_agentcc_host()
+            if default_host and not number_spelled_host(default_host):
+                try:
+                    _validate_egress_host(default_host)
+                except HostedHarnessError:
+                    pass
+                else:
+                    domains.add(default_host)
     if str(values.get("FI_API_KEY") or "").strip():
         _fi_base_name, fi_base = configured_base(values, ("FI_BASE_URL",))
         if fi_base:

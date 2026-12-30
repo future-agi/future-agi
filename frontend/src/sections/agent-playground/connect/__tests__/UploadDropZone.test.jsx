@@ -8,6 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import UploadDropZone from "../UploadDropZone";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mockUpload = vi.fn();
 const mockStartScan = vi.fn();
@@ -47,6 +48,11 @@ describe("UploadDropZone", () => {
   beforeEach(() => {
     mockScan.mockReturnValue({ data: undefined, isError: false });
     auth.role = "Member";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockUpload.mockReset();
     mockStartScan.mockReset();
     mockStopScan.mockReset();
@@ -141,13 +147,26 @@ describe("UploadDropZone", () => {
     expect(onScanned).not.toHaveBeenCalled();
   });
 
-  it("won't let a viewer upload", () => {
+  it("won't let a viewer upload", async () => {
     auth.role = "Viewer";
-    render(<UploadDropZone onScanned={vi.fn()} />);
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const { container } = render(<UploadDropZone onScanned={vi.fn()} />);
 
+    const browseButton = screen.getByRole("button", { name: "Browse folder" });
+    const zipButton = screen.getByRole("button", { name: "Choose a ZIP" });
+    expect(browseButton).toBeDisabled();
+    expect(zipButton).toBeDisabled();
+    expect(folderInput(container)).toBeNull();
+    fireEvent.mouseOver(browseButton.parentElement);
     expect(
-      screen.getByRole("button", { name: "Browse folder" }),
-    ).toBeDisabled();
+      await screen.findByText(
+        "You don't have permission to upload or connect agents.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("disables folder and ZIP upload controls and shows the reason when unavailableNote is set", () => {

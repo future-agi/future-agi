@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { handleError } from "src/utils/queryErrorHandler";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import PlatformConnectFlow from "../PlatformConnectFlow";
 
 const mockNavigate = vi.fn();
@@ -67,6 +68,11 @@ const fillVapi = () => {
 describe("PlatformConnectFlow", () => {
   beforeEach(() => {
     auth.role = "Member";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockNavigate.mockReset();
     mockPost.mockReset();
     enqueueSnackbar.mockReset();
@@ -581,8 +587,13 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("won't let a viewer connect", () => {
+  it("won't let a viewer connect", async () => {
     auth.role = "Viewer";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
     renderFlow("retell");
 
     type("Agent name", "Returns line");
@@ -592,6 +603,10 @@ describe("PlatformConnectFlow", () => {
     expect(connect()).toBeDisabled();
     expect(
       screen.getByText("You don't have permission to connect agents"),
+    ).toBeInTheDocument();
+    fireEvent.mouseOver(connect().parentElement);
+    expect(
+      await screen.findByText("You don't have permission to connect agents."),
     ).toBeInTheDocument();
   });
 });

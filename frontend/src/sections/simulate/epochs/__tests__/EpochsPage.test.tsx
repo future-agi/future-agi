@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
 import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const BOOKING = {
   id: "env-booking",
@@ -127,6 +128,12 @@ const rowIds = () =>
 
 describe("EpochsPage", () => {
   beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+      canUnlockVersion: false,
+    });
     served = ALL;
     menu = [BOOKING, RETURNS];
     menuLostOnFilter = false;
@@ -381,5 +388,36 @@ describe("EpochsPage", () => {
     expect(screen.getByTestId("epoch-queue-position-fix-q1")).toHaveTextContent(
       "· #2",
     );
+  });
+
+  it("locks both Verify a change and New epoch with ViewerLock for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+      canUnlockVersion: false,
+    });
+    const user = userEvent.setup();
+    show();
+
+    const verifyButton = screen.getByRole("button", {
+      name: "Verify a change",
+    });
+    const newEpochButton = screen.getByRole("button", { name: "New epoch" });
+    expect(verifyButton).toBeDisabled();
+    expect(newEpochButton).toBeDisabled();
+
+    await user.hover(verifyButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to verify changes."),
+    ).toBeInTheDocument();
+
+    await user.hover(newEpochButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to start epochs."),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText("Verify change drawer")).toBeNull();
+    expect(screen.queryByText("New epoch drawer")).toBeNull();
   });
 });
