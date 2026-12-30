@@ -13,6 +13,7 @@ import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground
 import useResolvedExecution from "../hooks/useResolvedExecution";
 import useLoadNodeTemplates from "../nodeKit/useLoadNodeTemplates";
 import { latestStepId } from "../hooks/useResolvedExecution";
+import { runFailureReason } from "./runFailureReason";
 import {
   EXECUTION_STATUS,
   isNotRefusedQuery,
@@ -155,13 +156,9 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     );
   }
 
-  // A run can fail before any step starts (a missing input): then no step
-  // carries the reason, only the run does.
-  const status = executionData?.status?.toLowerCase();
-  const runError =
-    status === EXECUTION_STATUS.FAILED || status === EXECUTION_STATUS.ERROR
-      ? executionData.error_message
-      : null;
+  // A run can fail before any step starts (a missing input). The reason is
+  // then on the run or on a skipped step, which cannot be opened.
+  const runError = runFailureReason(executionData);
   return (
     <Box
       sx={{
