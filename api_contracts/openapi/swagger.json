@@ -349191,6 +349191,14 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "provider_label": {
+                    "title": "Provider label",
+                    "description": "The provider's display name, on a single call's detail only.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "phone_number": {
                     "title": "Phone number",
                     "description": "Phone number called (null for TEXT/chat simulations)",
@@ -357045,6 +357053,14 @@
                     "title": "Provider",
                     "type": "string",
                     "readOnly": true
+                },
+                "provider_label": {
+                    "title": "Provider label",
+                    "description": "The provider's display name, on a single call's detail only.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "phone_number": {
                     "title": "Phone number",

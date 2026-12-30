@@ -430,8 +430,10 @@ class _DrainedStream:
         self._stream.write(buffer, timeout)
 
     def close(self) -> None:
-        with contextlib.suppress(OSError):
-            self._stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        raw = self._stream.get_extra_info("socket")
+        if raw is not None:
+            with contextlib.suppress(OSError):
+                raw.shutdown(socket.SHUT_RDWR)
         with self._reading:
             self._stream.close()
 

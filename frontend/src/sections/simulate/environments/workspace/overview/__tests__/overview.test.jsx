@@ -635,11 +635,11 @@ describe("OverviewPanel", () => {
     expect(screen.getByText("Vapi")).toBeInTheDocument();
   });
 
-  it("names a chat endpoint and its channel before the build has read them", () => {
+  it("names a chat endpoint and its channel", () => {
     renderPanel({
       env: {
         ...MOCK_WORLD,
-        surface: undefined,
+        surface: "chat",
         connector: "http",
         source: { kind: "remote" },
       },

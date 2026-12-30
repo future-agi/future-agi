@@ -1033,6 +1033,19 @@ def test_a_websocket_is_closed_only_after_its_reader_let_go():
     assert stream.read_at_close is False
 
 
+def test_a_stream_that_names_no_socket_still_closes():
+    from simulate.services.chat_endpoint_check import _DrainedStream
+
+    closed = []
+    stream = SimpleNamespace(
+        get_extra_info=lambda _name: None, close=lambda: closed.append(True)
+    )
+
+    _DrainedStream(stream).close()
+
+    assert closed == [True]
+
+
 def test_a_websocket_frame_over_the_cap_fails_the_turn(loopback):
     """httpx-ws is told the check's cap, not its own 64 KiB default: a 100 KiB frame is
     read, and one over 1 MiB is refused."""

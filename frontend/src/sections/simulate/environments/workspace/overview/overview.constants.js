@@ -105,8 +105,6 @@ export const CONNECTOR_LABEL = {
   auto: "Auto",
 };
 
-export const CHAT_CONNECTORS = ["http", "chat_endpoint", "retell_chat"];
-
 // Where the agent was read from (`settings.source.kind`). A repository also
 // names itself and its ref.
 export const SOURCE_LABEL = {

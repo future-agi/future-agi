@@ -65409,6 +65409,11 @@ export interface CallExecutionDetailApi {
   simulation_call_type?: CallExecutionDetailApiSimulationCallType;
   readonly provider?: string;
   /**
+   * The provider's display name, on a single call's detail only.
+   * @minLength 1
+   */
+  readonly provider_label?: string;
+  /**
    * Phone number called (null for TEXT/chat simulations)
    * @maxLength 20
    */
@@ -68591,6 +68596,11 @@ export interface CallExecutionV3DetailResponseApi {
   /** Type of simulation call */
   simulation_call_type?: CallExecutionV3DetailResponseApiSimulationCallType;
   readonly provider?: string;
+  /**
+   * The provider's display name, on a single call's detail only.
+   * @minLength 1
+   */
+  readonly provider_label?: string;
   /**
    * Phone number called (null for TEXT/chat simulations)
    * @maxLength 20

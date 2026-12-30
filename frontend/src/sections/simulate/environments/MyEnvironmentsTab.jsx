@@ -148,9 +148,7 @@ export default function MyEnvironmentsTab({
       const deletedCount = deletedIds.length;
       const failed = results
         .map((r, idx) =>
-          r.status === "rejected"
-            ? { env: targets[idx], error: r.reason }
-            : null,
+          r.status === "rejected" ? { env: targets[idx], error: r.reason } : null,
         )
         .filter(Boolean);
 
@@ -167,9 +165,7 @@ export default function MyEnvironmentsTab({
         );
         setSelectedIds({});
       } else {
-        const failedNames = failed
-          .map((f) => f.env.name || f.env.id)
-          .join(", ");
+        const failedNames = failed.map((f) => f.env.name || f.env.id).join(", ");
         const summary =
           deletedCount > 0
             ? `Deleted ${deletedCount} of ${targets.length} environments. Couldn't delete: ${failedNames}.`
@@ -177,7 +173,9 @@ export default function MyEnvironmentsTab({
         enqueueSnackbar(summary, {
           variant: deletedCount > 0 ? "warning" : "error",
         });
-        setSelectedIds(Object.fromEntries(failed.map((f) => [f.env.id, true])));
+        setSelectedIds(
+          Object.fromEntries(failed.map((f) => [f.env.id, true])),
+        );
       }
       setConfirmBulkDelete(false);
     } finally {

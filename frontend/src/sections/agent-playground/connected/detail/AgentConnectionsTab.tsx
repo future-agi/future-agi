@@ -32,6 +32,7 @@ import AddVersionDialog from "./AddVersionDialog";
 import { deleteBlockedReason } from "./agentDelete";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
+  agentChannel,
   ConnectionAgent,
   ConnectionVersion,
   connectionCategoryOf,
@@ -317,7 +318,7 @@ export default function AgentConnectionsTab() {
   const deleteBlocked = deleteBlockedReason(agent, environments);
   const testedByEnvs = isTestedByEnvironment(agent);
 
-  const isChat = agent.agentType != null && agent.agentType !== "voice";
+  const isChat = agentChannel(agent) === "chat";
   const callSummaryParts = [
     typeof agent.inbound === "boolean"
       ? agent.inbound

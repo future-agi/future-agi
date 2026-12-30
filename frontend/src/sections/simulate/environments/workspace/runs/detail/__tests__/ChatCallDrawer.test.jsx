@@ -937,7 +937,11 @@ describe("ChatCallDrawer provider, words, and tool calls", () => {
       "Provider :retell",
     );
 
-    mocks.callDetail = { ...mocks.callDetail, provider: "others" };
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      provider: "others",
+      providerLabel: "Chat endpoint",
+    };
     rerender(
       <ChatCallDrawer
         task={{

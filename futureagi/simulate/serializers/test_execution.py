@@ -21,6 +21,7 @@ from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
 from simulate.services.call_provider import (
     call_agent_provider,
+    call_provider_label,
     public_provider_call_data,
 )
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
@@ -573,6 +574,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     # Provider used for this call (e.g. "vapi", "retell", "livekit_bridge")
     provider = serializers.SerializerMethodField()
+    provider_label = serializers.SerializerMethodField(
+        help_text="The provider's display name, on a single call's detail only."
+    )
 
     # Conversation metrics fields
     avg_agent_latency = serializers.IntegerField(
@@ -683,6 +687,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "customer_call_id",
             "simulation_call_type",
             "provider",
+            "provider_label",
             "phone_number",
         ]
         read_only_fields = ["id", "timestamp"]
@@ -869,6 +874,12 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_provider(self, obj):
         return call_agent_provider(obj)
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_label(self, obj) -> str | None:
+        return call_provider_label(obj) if self.context.get("detail_mode") else None
 
     def get_call_type(self, obj):
         """
