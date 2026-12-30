@@ -67,7 +67,25 @@ class ExternalRunCreateRequestSerializer(StrictInputSerializer):
         swagger_schema_fields = {"additionalProperties": False}
 
     run_id = serializers.UUIDField()
-    dataset_version_id = serializers.UUIDField()
+    dataset_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "The dataset version the run is pinned to. Leave it out and send "
+            "dataset_id to run on the dataset's rows as they are now."
+        ),
+    )
+    dataset_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Required without dataset_version_id: the run is pinned to the latest "
+            "version when it holds the dataset's current rows, else to a new "
+            "snapshot of all of them. expected_items may then name rows by row id."
+        ),
+    )
     expected_items = serializers.ListField(
         child=ExternalRunIdentitySerializer(), min_length=1, max_length=10000
     )
@@ -80,7 +98,16 @@ class ExternalRunCreateRequestSerializer(StrictInputSerializer):
 
     def to_internal_value(self, data):
         reject_reserved_metadata_keys(data)
+        if isinstance(data, dict) and data.get("dataset_version_id") == "":
+            data = {**data, "dataset_version_id": None}
         return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        if attrs["dataset_version_id"] is None and attrs["dataset_id"] is None:
+            raise serializers.ValidationError(
+                {"dataset_version_id": "Provide dataset_version_id or dataset_id."}
+            )
+        return attrs
 
     def validate_evaluator_metric_ids(self, values):
         if len(values) != len(set(values)):
