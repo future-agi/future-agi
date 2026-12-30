@@ -279,6 +279,7 @@ class TestTheDeletionWorkerWithoutCloud:
             organization=org,
             data_type="gateway_logs",
             retention_days=saved,
+            days_saved_at=timezone.now(),
             pending_days=shortened_to,
             pending_effective_at=(
                 timezone.now() - timedelta(days=1) if shortened_to else None

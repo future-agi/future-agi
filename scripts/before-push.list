@@ -6,3 +6,6 @@
 # Keep each item fast and offline where it can be; a slow or flaky item gets skipped by people.
 
 new-tests-in-ci | python3 -I scripts/check_new_tests_in_ci.py --base "${BEFORE_PUSH_BASE:-origin/dev}"
+
+# Release provenance verifier and bundle checks.
+release-manifest | python3 -I scripts/test_release_manifest.py

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: run
+version: 1.0.0
+name: DidRun
+description: Find an MCP server for a task. Each one is scored by running it in a throwaway container.
+vendor:
+  name: DidRun
+  domains:
+  - didrun.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://didrun.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://didrun.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

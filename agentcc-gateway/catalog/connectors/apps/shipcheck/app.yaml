@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: shipcheck
+version: 1.0.0
+name: ClearedToShip
+description: Scan iOS and Android project files for common App Store and Play review issues over MCP.
+vendor:
+  name: ClearedToShip
+  domains:
+  - clearedtoship.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://clearedtoship.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clearedtoship.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

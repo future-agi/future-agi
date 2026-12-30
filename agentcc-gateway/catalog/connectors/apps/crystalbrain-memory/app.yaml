@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crystalbrain-memory
+version: 1.0.0
+name: CrystalBrain
+description: 'Per-user memory for AI apps: save, search, review and fix what your app learns about each user.'
+vendor:
+  name: CrystalBrain
+  domains:
+  - crystalbrain.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://crystalbrain.ai/tools/memory-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://crystalbrain.ai/tools/memory-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

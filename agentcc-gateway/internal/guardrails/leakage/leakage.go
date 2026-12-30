@@ -35,6 +35,9 @@ func (g *LeakageGuardrail) ChecksRequestOnly() {}
 // ComputesOnly marks that Check only computes.
 func (g *LeakageGuardrail) ComputesOnly() bool { return true }
 
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *LeakageGuardrail) ChecksMessageTexts() {}
+
 // Check detects data leakage and code injection patterns in responses.
 func (g *LeakageGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil || input.Response == nil {

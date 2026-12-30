@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: graphsheets
+version: 1.0.0
+name: GraphSheets
+description: 'Financial models as graphs of named rows, checked by an engine: build, read, propose changes.'
+vendor:
+  name: GraphSheets
+  domains:
+  - graphsheets.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://graphsheets.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://graphsheets.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

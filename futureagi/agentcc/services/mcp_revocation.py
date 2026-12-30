@@ -8,7 +8,10 @@ records this when it is stored (``oauth_org_only``, passed here as
 under its server id cannot turn it into a platform client's grant. A grant
 stored before that column also counts as K2 while its server's current entry
 is a pilot's. While that registration is gone, replaced or unreadable,
-nothing is sent and the revocation stays pending (Disconnect retries it).
+nothing is sent and the revocation stays pending (Disconnect and the schedule
+retry it). Removing a server takes the organization's own client away with it:
+while the server is absent, its grants are still revoked as the client that
+issued them.
 A grant from a vendor MCP server that signs in only with the organization's
 own OAuth app (``connector_org_app_oauth``) is revoked the same way, at the
 endpoint its provider declares. While that declared server cannot be read,
@@ -55,6 +58,7 @@ def revoke(
         from agentcc.services.microsoft_client_identity import deny_if_excluded
 
         entry = connect.server_entry(org.pk, server_id, include_hidden=True)
+        removed = entry is None
         microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
         origins = [issuer, (entry or {}).get("url")]
         if not client_id:
@@ -83,6 +87,7 @@ def revoke(
             auth_methods=auth_methods,
             org_only=org_only,
             issuer=issuer,
+            removed=removed,
         )
         if org_only and client.kind != clients.ORG:
             return Revocation("pending", _registration_gone(org, server_id, entry))

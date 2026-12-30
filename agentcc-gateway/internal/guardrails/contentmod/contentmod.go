@@ -202,6 +202,9 @@ func (g *ContentModerationGuardrail) ChecksRequestOnly() {}
 // ComputesOnly marks that Check only computes.
 func (g *ContentModerationGuardrail) ComputesOnly() bool { return true }
 
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *ContentModerationGuardrail) ChecksMessageTexts() {}
+
 // Check evaluates messages for harmful content.
 func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if err := ctx.Err(); err != nil {

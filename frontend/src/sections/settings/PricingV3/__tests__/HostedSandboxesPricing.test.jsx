@@ -31,11 +31,11 @@ describe("Unified Master Pricing V2 constants", () => {
   });
 
   it("defines the 4-plan ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
-    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
-    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00001333);
-    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
-    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000417);
-    expect(HOSTED_SANDBOX_RATES.egressUsdPerGb).toBe(0.12);
+    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.03);
+    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00000833);
+    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.008);
+    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000222);
+    expect(HOSTED_SANDBOX_RATES.egressUsdPerGb).toBe(0.09);
     expect(HOSTED_SANDBOX_RATES.egressFreeGbDev).toBe(1);
     expect(HOSTED_SANDBOX_RATES.egressFreeGbTeam).toBe(10);
     expect(HOSTED_SANDBOX_RATES.egressFreeGbBusiness).toBe(100);
@@ -47,12 +47,12 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(Object.isFrozen(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth)).toBe(
       true,
     );
-    expect(HOSTED_SANDBOX_RATES.storageUsdPerGbMonth).toBe(0.13);
+    expect(HOSTED_SANDBOX_RATES.storageUsdPerGbMonth).toBe(0.1);
     expect(HOSTED_SANDBOX_RATES.storageFreeGb).toBe(5);
-    expect(HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth).toBe(0.05);
+    expect(HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth).toBe(0.03);
     expect(HOSTED_SANDBOX_RATES.snapshotFreeGb).toBe(5);
     expect(HOSTED_SANDBOX_RATES.idlePausedUsdPerHour).toBe(0);
-    expect(HOSTED_SANDBOX_RATES.referenceContainerHourUsd).toBe(0.156);
+    expect(HOSTED_SANDBOX_RATES.referenceContainerHourUsd).toBe(0.092);
 
     expect(HOSTED_SANDBOX_PLAN_LIST.map((p) => p.key)).toEqual([
       "developer",
@@ -156,18 +156,18 @@ describe("Unified Master Pricing V2 constants", () => {
         storageGbMonths: 10,
       }),
     ).toEqual({
-      cpuUsd: 0.096,
-      ramUsd: 0.06,
+      cpuUsd: 0.06,
+      ramUsd: 0.032,
       egressUsd: 0,
-      storageUsd: 0.65,
-      totalUsd: 0.806,
+      storageUsd: 0.5,
+      totalUsd: 0.592,
     });
 
     expect(
       calculateHostedSandboxCost({
         egressGb: 3.5,
       }).egressUsd,
-    ).toBe(0.3);
+    ).toBe(0.225);
   });
 
   it("applies per-plan free egress allowances (1 / 10 / 100 GB for Developer / Team / Business)", () => {
@@ -178,10 +178,10 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(UNIFIED_PLANS.team.egressFreeGbPerMonth).toBe(10);
     expect(UNIFIED_PLANS.business.egressFreeGbPerMonth).toBe(100);
 
-    // 10 GB egress: Developer pays (10 - 1) * $0.12 = $1.08; Team & Business pay $0
+    // 10 GB egress: Developer pays (10 - 1) * $0.09 = $0.81; Team & Business pay $0
     expect(
       calculateHostedSandboxCost({ egressGb: 10, plan: "developer" }).egressUsd,
-    ).toBe(1.08);
+    ).toBe(0.81);
     expect(
       calculateHostedSandboxCost({ egressGb: 10, plan: "team" }).egressUsd,
     ).toBe(0);
@@ -189,23 +189,23 @@ describe("Unified Master Pricing V2 constants", () => {
       calculateHostedSandboxCost({ egressGb: 10, plan: "business" }).egressUsd,
     ).toBe(0);
 
-    // 100 GB egress: Team pays (100 - 10) * $0.12 = $10.80; Business pays $0
+    // 100 GB egress: Team pays (100 - 10) * $0.09 = $8.10; Business pays $0
     expect(
       calculateHostedSandboxCost({ egressGb: 100, plan: "team" }).egressUsd,
-    ).toBe(10.8);
+    ).toBe(8.1);
     expect(
       calculateHostedSandboxCost({ egressGb: 100, plan: "business" }).egressUsd,
     ).toBe(0);
 
-    // 120 GB egress on Business pays (120 - 100) * $0.12 = $2.40
+    // 120 GB egress on Business pays (120 - 100) * $0.09 = $1.80
     expect(
       calculateHostedSandboxCost({ egressGb: 120, plan: "business" }).egressUsd,
-    ).toBe(2.4);
+    ).toBe(1.8);
   });
 
   it("estimates hourly compute for standard container shapes", () => {
-    expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.156);
-    expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.039);
+    expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.092);
+    expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.023);
   });
 });
 
@@ -216,9 +216,9 @@ describe("estimateMonthlySpend pure math", () => {
     expect(idle.recommendedPlanKey).toBe("developer");
     expect(idle.billedUsd).toBe(0);
 
-    // 100 vCPU-h => 100 * 0.048 ($4.80) + 200 GiB-h * 0.015 ($3.00) = $7.80
+    // 100 vCPU-h => 100 * 0.03 ($3.00) + 200 GiB-h * 0.008 ($1.60) = $4.60
     // + 4 GB raw logs ($2.00) + 120K BYO MCP (20K billable * $0.24 = $4.80)
-    // + 2M memory ingest ($3.00) = $17.60 <= $29 Team min
+    // + 2M memory ingest ($3.00) = $14.40 <= $29 Team min
     const light = estimateMonthlySpend({
       vcpuHours: 100,
       logMode: "raw",
@@ -227,21 +227,21 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 120,
       memoryIngestMTokens: 2,
     });
-    expect(light.lines.computeUsd).toBe(7.8);
+    expect(light.lines.computeUsd).toBe(4.6);
     expect(light.lines.logsUsd).toBe(2);
     expect(light.lines.mcpUsd).toBe(4.8);
     expect(light.lines.memoryUsd).toBe(3);
-    expect(light.totalUsd).toBe(17.6);
+    expect(light.totalUsd).toBe(14.4);
     expect(light.recommendedPlanKey).toBe("team");
     expect(light.coveredByMinimum).toBe(true);
     expect(light.billedUsd).toBe(29);
-    expect(light.headroomUsd).toBe(11.4);
+    expect(light.headroomUsd).toBe(14.6);
   });
 
   it("switches to Business at $150 ($135 annual) and Enterprise at $2,500/mo", () => {
-    // 1000 vCPU-h ($78) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $157.80
+    // 2000 vCPU-h ($92) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $171.80
     const biz = estimateMonthlySpend({
-      vcpuHours: 1000,
+      vcpuHours: 2000,
       gpuTierId: "h100",
       gpuHours: 20,
       logMode: "indexed",
@@ -250,10 +250,10 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 100, // fully covered by 100K free allowance
     });
     expect(biz.lines.mcpUsd).toBe(0);
-    expect(biz.totalUsd).toBe(157.8);
+    expect(biz.totalUsd).toBe(171.8);
     expect(biz.recommendedPlanKey).toBe("business");
-    expect(biz.billedUsd).toBe(157.8);
-    expect(biz.overMinimumUsd).toBe(7.8);
+    expect(biz.billedUsd).toBe(171.8);
+    expect(biz.overMinimumUsd).toBe(21.8);
 
     // $140 sits below monthly Business ($150) but above annual Business ($135)
     const annualBiz = estimateMonthlySpend({
@@ -303,10 +303,10 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     // Tab 1: Sandboxes & GPUs (default)
     const sandboxPanel = screen.getByTestId("rate-tab-panel-sandboxes");
     expect(
-      within(sandboxPanel).getByText("$0.048 / vCPU-hour"),
+      within(sandboxPanel).getByText("$0.03 / vCPU-hour"),
     ).toBeInTheDocument();
     expect(
-      within(sandboxPanel).getByText("$0.015 / GiB-hour"),
+      within(sandboxPanel).getByText("$0.008 / GiB-hour"),
     ).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$0.50 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$3.49 / hr")).toBeInTheDocument();

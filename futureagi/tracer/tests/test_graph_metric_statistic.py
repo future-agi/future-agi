@@ -122,7 +122,9 @@ class TestStatisticMaps:
         ("surface", "metric_id", "expected"),
         [
             # The trace dispatcher publishes latency for unknown/blank ids.
+            ("trace", "unknown_metric", "mean"),
             ("trace", "time_to_first_token", "mean"),
+            ("trace", "agent_talk_percentage", "mean"),
             ("trace", "", "mean"),
             ("trace", None, "mean"),
             ("trace", " Latency ", "mean"),
@@ -154,7 +156,9 @@ class TestStatisticMaps:
             ("trace", " Latency ", True),
             ("trace", "", True),
             ("trace", None, True),
-            ("trace", "time_to_first_token", True),
+            ("trace", "unknown_metric", True),
+            ("trace", "time_to_first_token", False),
+            ("trace", "agent_talk_percentage", False),
             ("trace", "cost", False),
             ("trace", "traffic", False),
             ("session", "latency", True),

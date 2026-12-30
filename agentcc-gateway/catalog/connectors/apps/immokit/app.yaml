@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: immokit
+version: 1.0.0
+name: immokit.ai — Auskunft zu Grundstück und Immobilie
+description: German land values, cadastral parcels and development plans by address, with source attribution.
+vendor:
+  name: immokit.ai — Auskunft zu Grundstück und Immobilie
+  domains:
+  - immokit.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://immokit.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://immokit.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

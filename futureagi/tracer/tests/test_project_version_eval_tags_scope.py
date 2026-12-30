@@ -408,6 +408,46 @@ class TestEvalRunnerProjectConfigScope:
         observation_span.refresh_from_db()
         assert observation_span.eval_status == StatusType.COMPLETED.value
 
+    def test_live_span_runner_runs_each_config_once(
+        self, monkeypatch, project, observation_span, custom_eval_config
+    ):
+        """A version keeps every copy of a tag that its client sent."""
+        clear_workspace_context()
+        other = CustomEvalConfig.objects.create(
+            name="Second eval of the version",
+            project=project,
+            eval_template=custom_eval_config.eval_template,
+            config={},
+            mapping={},
+            filters={},
+        )
+        evaluated = []
+
+        def _record(_span_id, config_id, **_kwargs):
+            evaluated.append(uuid.UUID(str(config_id)))
+            if len(evaluated) == 1:
+                raise RuntimeError("the first evaluation fails")
+            return True
+
+        monkeypatch.setattr(eval_module, "evaluate_observation_span", _record)
+
+        eval_module.eval_observation_span_runner._original_func(
+            observation_span.id,
+            [
+                # A tag for another span type does not use up the config's run.
+                {**_tag(custom_eval_config.id), "value": "tool"},
+                _tag(custom_eval_config.id),
+                _tag(other.id),
+                _tag(custom_eval_config.id),
+                _tag(str(custom_eval_config.id).upper()),
+                _tag(other.id),
+            ],
+        )
+
+        assert evaluated == [custom_eval_config.id, other.id]
+        errors = EvalLogger.objects.filter(observation_span=observation_span)
+        assert [e.custom_eval_config_id for e in errors] == [custom_eval_config.id]
+
     def test_live_span_runner_treats_foreign_and_missing_config_ids_identically(
         self, monkeypatch, project, observation_span
     ):

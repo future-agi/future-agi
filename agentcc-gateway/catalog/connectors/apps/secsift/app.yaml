@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secsift
+version: 1.0.0
+name: SECSift
+description: Read, search, and compare SEC EDGAR filings, pull tables, and run AI analysis from any MCP client.
+vendor:
+  name: SECSift
+  domains:
+  - secsift.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://secsift.com/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secsift.com/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

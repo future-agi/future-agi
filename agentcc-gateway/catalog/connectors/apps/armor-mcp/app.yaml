@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: armor-mcp
+version: 1.0.0
+name: AnomalyArmor
+description: 'Data observability tools for engineering teams: alerts, freshness, schema drift, lineage, quality.'
+vendor:
+  name: AnomalyArmor
+  domains:
+  - anomalyarmor.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.anomalyarmor.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.anomalyarmor.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

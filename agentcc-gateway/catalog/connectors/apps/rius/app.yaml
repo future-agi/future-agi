@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rius
+version: 1.0.0
+name: Rius
+description: Query your AI agents' traces, errors, cost and alerts in Rius, the agent observability platform.
+vendor:
+  name: Rius
+  domains:
+  - rius-glassflow.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://docs.glassflow.ai/rius/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.glassflow.ai/rius/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

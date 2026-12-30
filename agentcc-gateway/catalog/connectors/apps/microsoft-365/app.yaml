@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: microsoft-365
+version: 1.0.0
+name: Microsoft 365
+description: Permissioned access to Outlook, OneDrive and Teams via the user's own Microsoft account
+vendor:
+  name: Microsoft 365
+  domains:
+  - proscendia.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://proscendia.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://proscendia.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

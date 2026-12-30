@@ -57,11 +57,17 @@ func checkedGateway(t *testing.T, by, action string, setup postBlockSetup) (*pos
 		setup.staticRule = leakageCheck
 		setup.keyPolicies = []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "P", Priority: 1, Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: checks}}
 	}
-	before := runtime.GOMAXPROCS(1) // one place: a step that waits for a second one never ends
+	return onePlaceGateway(t, setup), runs
+}
+
+// onePlaceGateway works on one large answer at once: a step that waits for a second turn
+// while it has one never ends.
+func onePlaceGateway(t *testing.T, setup postBlockSetup) *postBlockGateway {
+	before := runtime.GOMAXPROCS(1)
 	t.Cleanup(func() { runtime.GOMAXPROCS(before) })
 	g := newPostBlockGateway(t, setup)
 	keepPlaces(g.srv)
-	return g, runs
+	return g
 }
 
 func (g *postBlockGateway) start(ctx context.Context, rt heldRoute) (w *httptest.ResponseRecorder, ended chan struct{}) {
@@ -88,8 +94,8 @@ func tellsItsEnd(deltas []string) (http.HandlerFunc, chan struct{}) {
 }
 
 // Each large step at the end of a held stream has a turn of its own: the answer is put
-// together, the organization's check gets its copy, and the check reads it. No step waits
-// for another turn while it has one.
+// together, each check gets its copy, and the check reads it. No step waits for another turn
+// while it has one.
 func TestTheChecksOfAHeldStreamTakeTurns(t *testing.T) {
 	for _, by := range []string{byConfigRule, byOrganization, byKeyPolicy} {
 		for _, rt := range heldRoutes {
@@ -120,7 +126,7 @@ func TestTheChecksOfAHeldStreamTakeTurns(t *testing.T) {
 				var turns atomic.Int32
 				_, ended = g.start(countTurns(t.Context(), &turns), rt)
 				waitFor(t, "the request", ended)
-				want := map[string]int32{byConfigRule: 2, byOrganization: 3, byKeyPolicy: 4}[by]
+				want := map[string]int32{byConfigRule: 5, byOrganization: 4, byKeyPolicy: 7}[by]
 				if strings.HasSuffix(rt.name, "pass-through") {
 					want++ // the copy that a policy for the key reads
 				}
@@ -184,10 +190,69 @@ func TestTheLastCheckOfTheStreamingCheckerTakesATurn(t *testing.T) {
 			waitFor(t, "the request", ended)
 			want := int32(0)
 			if held {
-				want = 2 // the text for the last check, and that check
+				want = 4 // the text for the last check, two copies of it, and that check
 			}
 			if n := turns.Load(); n != want {
 				t.Errorf("%d turns, want %d", n, want)
+			}
+		})
+	}
+}
+
+// computingRedactor is a rule that takes a word out of the answer.
+type computingRedactor struct{ streamResponseRedactor }
+
+func (computingRedactor) ComputesOnly() bool { return true }
+
+// A held stream whose rule rewrites the answer has a turn for each large step too: the
+// text and its copies, the check, taking its rewrite over, and writing the answer anew.
+// The checks of the organization that come after it have theirs. A stream that only the
+// streaming checker keeps back does not wait.
+func TestARewrittenAnswerTakesTurnsWhenItIsHeld(t *testing.T) {
+	for _, c := range []struct {
+		name, action string
+		organization bool // has a check that blocks
+		turns        int32
+	}{
+		{name: "held for the rule", action: "block", turns: 7},
+		{name: "held for the rule and the organization", action: "block", organization: true, turns: 11},
+		{name: "not held", action: "redact"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			upstream, sent := tellsItsEnd(append(slices.Clone(largeDeltas), "DROP "+"TABLE"))
+			runs := new(atomic.Int32)
+			setup := postBlockSetup{upstream: upstream, staticRule: "redactor", action: c.action,
+				checks:    map[string]guardrails.Guardrail{"redactor": computingRedactor{}, countedName: turnCountedCheck{leakage.New(nil), runs}},
+				streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 30, FailureAction: "redact"}}
+			if c.organization {
+				setup.orgChecks = map[string]*tenant.GuardrailCheck{countedName: {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}
+			}
+			g := onePlaceGateway(t, setup)
+			leave := takeEveryPlace(t, g.srv)
+			w, ended := g.start(t.Context(), heldRoutes[0])
+			waitFor(t, "the answer of the provider", sent)
+			if c.turns > 0 {
+				select {
+				case <-ended:
+					t.Error("the answer went out before its turn")
+				case <-time.After(100 * time.Millisecond):
+				}
+				leave()
+			}
+			waitFor(t, "the request", ended)
+			leave()
+			if body := w.Body.String(); len(body) < len(largeAnswer) || !strings.Contains(body, "[REDACTED]") || strings.Contains(body, "DROP "+"TABLE") {
+				t.Errorf("%d bytes, not as the rule left them", len(body))
+			}
+			if want := c.organization; (runs.Load() == 1) != want {
+				t.Errorf("%d checks of the organization", runs.Load())
+			}
+
+			var turns atomic.Int32
+			_, ended = g.start(countTurns(t.Context(), &turns), heldRoutes[0])
+			waitFor(t, "the request", ended)
+			if n := turns.Load(); n != c.turns {
+				t.Errorf("%d turns, want %d", n, c.turns)
 			}
 		})
 	}

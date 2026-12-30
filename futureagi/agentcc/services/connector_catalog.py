@@ -988,7 +988,8 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
     )
     if (
         isinstance(auth, Mapping)
-        and auth.get("kind") == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+        and auth.get("kind")
+        in (managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND, "none")
         and provider.get("publisher") == "futureagi"
         and provider.get("hosted") is True
         and template == f"{_REST_URL_PREFIX}/{app['id']}/mcp"
@@ -997,7 +998,7 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
         if base is None:
             return Unavailable(
                 KIND_NOT_SERVED,
-                "a rest managed provider is served by FutureAGI's connector "
+                "a rest provider is served by FutureAGI's connector "
                 "runtime, which this deployment has not configured "
                 "(AGENTCC_CONNECTORS_RUNTIME_URL)",
             )

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: momentic
+version: 1.0.0
+name: Momentic
+description: Bug bash deployed apps and GitHub pull requests with Mo; follow sessions and review findings.
+vendor:
+  name: Momentic
+  domains:
+  - momentic.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://momentic.ai/mo
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://momentic.ai/mo
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

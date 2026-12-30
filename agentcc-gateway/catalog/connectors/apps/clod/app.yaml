@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clod
+version: 1.0.0
+name: CLōD
+description: Text, image, video and audio inference on one key, plus API key, usage and balance tools
+vendor:
+  name: CLōD
+  domains:
+  - clod.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://clod.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clod.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

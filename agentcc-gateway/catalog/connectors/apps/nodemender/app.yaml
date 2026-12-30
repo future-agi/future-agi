@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nodemender
+version: 1.0.0
+name: NodeMender
+description: DevOps for Linux VPS via OAuth. Check server status, systemd services and permitted logs.
+vendor:
+  name: NodeMender
+  domains:
+  - nodemender.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://nodemender.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nodemender.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

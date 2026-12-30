@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sign
+version: 1.0.0
+name: Futuras Sign
+description: 'Get PDFs signed: prepare, send and track e-signature requests, then fetch the signed copy.'
+vendor:
+  name: Futuras Sign
+  domains:
+  - futuras.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://futuras.ai/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://futuras.ai/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

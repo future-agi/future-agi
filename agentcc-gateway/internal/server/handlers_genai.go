@@ -458,7 +458,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -928,7 +928,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return

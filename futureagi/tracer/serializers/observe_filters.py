@@ -11,12 +11,13 @@ runtime validators and the source of the generated API contract.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework import serializers
 
-from tracer.serializers.filters import SessionFilterListField
+from tracer.serializers.filters import FilterListField, SessionFilterListField
 
 UNITS = ("traces", "spans", "sessions", "users")
 DEFAULT_RANGE_DAYS = 7
@@ -75,6 +76,13 @@ class ObserveFilterCountRequestSerializer(serializers.Serializer):
     filters = SessionFilterListField(required=False, default=list)
     start = serializers.DateTimeField(required=False, allow_null=True)
     end = serializers.DateTimeField(required=False, allow_null=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        initial = getattr(self, "initial_data", None)
+        if isinstance(initial, Mapping) and initial.get("unit") == "users":
+            fields["filters"] = FilterListField(required=False, default=list)
+        return fields
 
     def validate(self, attrs):
         attrs = resolve_window(super().validate(attrs))

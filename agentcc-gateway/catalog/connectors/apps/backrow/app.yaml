@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: backrow
+version: 1.0.0
+name: Backrow
+description: Turn any recording or document into notes, flashcards and quizzes your agent can read and act on
+vendor:
+  name: Backrow
+  domains:
+  - backrow.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://backrow.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://backrow.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

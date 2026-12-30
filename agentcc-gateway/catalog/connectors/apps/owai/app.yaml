@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: owai
+version: 1.0.0
+name: Organize with AI
+description: Search photos/videos; manage collections, people and duplicates. Requires paid OwAI Cloud Access.
+vendor:
+  name: Organize with AI
+  domains:
+  - organizewith.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://organizewith.ai/en/guides/connect-ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://organizewith.ai/en/guides/connect-ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

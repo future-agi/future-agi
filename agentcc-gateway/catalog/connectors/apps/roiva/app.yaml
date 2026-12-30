@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: roiva
+version: 1.0.0
+name: Roiva
+description: AI initiative cost, cash value, freed capacity and ROI from Roiva, with drafts a person accepts
+vendor:
+  name: Roiva
+  domains:
+  - roiva.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://roiva.ai/docs/connecting-ai-assistants-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://roiva.ai/docs/connecting-ai-assistants-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

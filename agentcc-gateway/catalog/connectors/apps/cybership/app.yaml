@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cybership
+version: 1.0.0
+name: Cybership
+description: Connect Claude, ChatGPT and other MCP clients to your Cybership warehouse account.
+vendor:
+  name: Cybership
+  domains:
+  - cybership.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://support.cybership.io/docs/shipos/api/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://support.cybership.io/docs/shipos/api/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

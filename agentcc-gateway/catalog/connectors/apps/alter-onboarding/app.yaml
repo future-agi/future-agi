@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alter-onboarding
+version: 1.0.0
+name: Alter Onboarding MCP server
+description: Guide developers from setup through a verified, policy-aware, audited Alter API call.
+vendor:
+  name: Alter Onboarding MCP server
+  domains:
+  - alterauth.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.alterauth.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.alterauth.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

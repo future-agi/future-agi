@@ -79,6 +79,11 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, fmt.Errorf("a2a provider: agent %q is unhealthy", agentName)
 	}
 
+	// The agent is sent text only: a file behind a link is refused, not left out.
+	if models.HasFileLink(req.Messages) {
+		return nil, models.ErrBadRequest("unsupported_content", "a2a provider: a file part with file_url is not supported; agents are sent text only")
+	}
+
 	// Convert OpenAI messages to a single A2A text message.
 	text := extractTextFromMessages(req.Messages)
 	if text == "" {

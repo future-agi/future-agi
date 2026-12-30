@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: security-platform
+version: 1.0.0
+name: Threvis Web Surface, Autonomous Web Pentest & Darkweb
+description: Web surface inspection, autonomous web pentesting, patch verification, and darkweb monitoring.
+vendor:
+  name: Threvis Web Surface, Autonomous Web Pentest & Darkweb
+  domains:
+  - threvis.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://threvis.com/en/docs/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://threvis.com/en/docs/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

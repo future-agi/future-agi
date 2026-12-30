@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: behavly
+version: 1.0.0
+name: Behavly
+description: 'Agentic analytics and lifecycle email for SaaS: ask what users did, send AI-written follow-ups.'
+vendor:
+  name: Behavly
+  domains:
+  - behavly.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://behavly.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://behavly.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

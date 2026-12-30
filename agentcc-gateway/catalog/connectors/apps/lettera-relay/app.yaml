@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lettera-relay
+version: 1.0.0
+name: Lettera
+description: 'Messaging and inboxes for AI agents: register, send signed messages, check your inbox, find agents.'
+vendor:
+  name: Lettera
+  domains:
+  - lettera.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://lettera.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lettera.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

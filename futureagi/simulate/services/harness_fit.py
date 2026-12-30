@@ -919,16 +919,25 @@ def adaptation_failure(
         public_failure,
         public_failure_for_dict,
     )
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_latest_attempt_read_scrub_context,
+        scrub_value_for_read,
+    )
 
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
     raw = job.failure or result.get("compose")
     if attribution_enabled() and audience != "staff" and raw:
-        return (
+        raw = (
             public_failure(job)
             if job.failure
             else public_failure_for_dict(raw, can_retry=False)
         )
-    return raw
+    if not raw:
+        return raw
+    shown: dict[str, Any] = scrub_value_for_read(
+        raw, resolve_latest_attempt_read_scrub_context(job)
+    )
+    return shown
 
 
 # Endings the person chose in the chat (cancel, or change the mapping or agent): not retried.

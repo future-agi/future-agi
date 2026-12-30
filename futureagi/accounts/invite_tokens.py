@@ -49,22 +49,32 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
         generator = _ElsewhereTokenGenerator(self.key_salt, offer)
         return f"{FROM_ELSEWHERE}{offer.pk.hex}-{generator.make_token(user)}"
 
-    def _check_token_from_elsewhere(self, user, token):
+    def offer_from_elsewhere(self, user, token):
+        """The pending offer that such a token names, or None.
+
+        It does not check the token: ``check_token`` does.
+        """
         from accounts.models.organization_invite import OrganizationInvite
 
-        named, _, raw_token = token.removeprefix(FROM_ELSEWHERE).partition("-")
+        if not token.startswith(FROM_ELSEWHERE):
+            return None
+        named = token.removeprefix(FROM_ELSEWHERE).partition("-")[0]
         try:
             offer_id = uuid.UUID(hex=named)
         except ValueError:
-            return False
-        offer = (
+            return None
+        return (
             OrganizationInvite.pending_for(user)
             .filter(pk=offer_id)
             .exclude(organization_id=user.organization_id)
             .first()
         )
+
+    def _check_token_from_elsewhere(self, user, token):
+        offer = self.offer_from_elsewhere(user, token)
         if offer is None:
             return False
+        raw_token = token.removeprefix(FROM_ELSEWHERE).partition("-")[2]
         return _ElsewhereTokenGenerator(self.key_salt, offer)._check_token(
             user, raw_token
         )

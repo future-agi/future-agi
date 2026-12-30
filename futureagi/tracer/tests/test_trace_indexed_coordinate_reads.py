@@ -257,7 +257,6 @@ def _conjunction(*leaves, **kwargs):
     [
         "model",
         "provider",
-        "status",
         "span_name",
         "service_name",
         "span_id",
@@ -420,6 +419,10 @@ def test_native_columns_without_any_attribute_leaf_keep_the_existing_path():
         # matcher does not know must fall back to the ordered walk.
         (
             "argMax(tuple(latency_ms), _peerdb_version).1 AS latest_column_value_0",
+            False,
+        ),
+        (
+            "argMax(tuple(status), _peerdb_version).1 AS latest_column_value_0",
             False,
         ),
         (

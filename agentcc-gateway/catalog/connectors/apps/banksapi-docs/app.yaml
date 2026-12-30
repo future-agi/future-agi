@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: banksapi-docs
+version: 1.0.0
+name: BANKSapi Docs
+description: Search and read the BANKSapi developer docs and OpenAPI specs for Open Banking integrations.
+vendor:
+  name: BANKSapi Docs
+  domains:
+  - banksapi.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://docs.banksapi.de/guide/docs-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.banksapi.de/guide/docs-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

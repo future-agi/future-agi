@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: turkish-legal-research
+version: 1.0.0
+name: Dayanak
+description: 'Turkish legal research: case law, legislation, Official Gazette, citation and quote verification.'
+vendor:
+  name: Dayanak
+  domains:
+  - dayanak.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://dayanak.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dayanak.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

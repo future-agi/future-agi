@@ -131,6 +131,26 @@ def _call_mcp_status(*, org_enabled: bool, gw_caps: dict):
     return resp.data["result"]
 
 
+@pytest.mark.parametrize(
+    ("platform", "gateway", "offered"),
+    [
+        ("true", {"client_oauth_enabled": True}, True),
+        ("true", {"client_oauth_enabled": False}, False),
+        ("false", {"client_oauth_enabled": True}, False),
+        # An older gateway does not say.
+        ("true", {}, True),
+        ("true", {"client_oauth_enabled": "no"}, True),
+    ],
+)
+def test_mcp_status_offers_client_sign_in_only_when_the_gateway_serves_it(
+    monkeypatch, platform, gateway, offered
+):
+    monkeypatch.setenv("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", platform)
+    caps = extract_gateway_surface_capabilities({"mcp": {"enabled": False, **gateway}})
+    status = _call_mcp_status(org_enabled=True, gw_caps=caps)
+    assert status["features"]["client_oauth"] is offered
+
+
 def test_mcp_status_distinguishes_hosted_closed_from_self_hosted_off():
     hosted_closed = _call_mcp_status(
         org_enabled=True,

@@ -57,6 +57,25 @@ def test_a_provider_status_is_shown_and_its_answer_is_not():
     assert email_sender.public_error(f"bad key {SECRET}") == email_sender.SEND_FAILED
 
 
+def test_the_mails_name_the_product(alert, monkeypatch):
+    mails = []
+
+    def send(config, recipients, subject, body):
+        mails.append((subject, body))
+        return {"success": True}
+
+    monkeypatch.setattr(email_sender, "_send_via_sendgrid", send)
+    seen = {"count": 1, "context": {}}
+    email_sender.send_alert_email(alert, "error.occurred", {})
+    email_sender.send_alert_digest(alert, {"error.occurred": seen})
+    email_sender.send_test_email(alert)
+    assert len(mails) == 3
+    for subject, body in mails:
+        assert subject.startswith("[Future AGI] Alert: ")
+        assert "Future AGI Gateway Alert" in body
+        assert "agentcc" not in (subject + body).lower()
+
+
 def test_an_smtp_mail_has_a_date_and_an_id(alert):
     config = {"host": "smtp.example.com", "from_email": "Ops <alerts@example.com>"}
     with (

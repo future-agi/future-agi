@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: domaindrift
+version: 1.0.0
+name: Domaindrift
+description: 'Signed internet telemetry, read-only: DNS, TLS, WHOIS, reachability. Every record Ed25519-signed.'
+vendor:
+  name: Domaindrift
+  domains:
+  - domaindrift.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://domaindrift.io/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://domaindrift.io/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

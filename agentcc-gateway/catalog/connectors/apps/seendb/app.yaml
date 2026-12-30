@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: seendb
+version: 1.0.0
+name: Seendb
+description: 'Video knowledge base for agents: search your library''s transcripts, keyframes and on-screen text.'
+vendor:
+  name: Seendb
+  domains:
+  - seendb.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.seendb.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.seendb.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

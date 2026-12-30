@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mindmetrics
+version: 1.0.0
+name: Mindmetrics
+description: 'Unified ad and marketing data from 30+ platforms: query it, build reports, manage campaigns.'
+vendor:
+  name: Mindmetrics
+  domains:
+  - mindmetrics.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://mindmetrics.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mindmetrics.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

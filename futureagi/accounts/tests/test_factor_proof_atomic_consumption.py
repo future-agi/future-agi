@@ -12,6 +12,7 @@ from accounts.services.recovery_service import (
     verify_recovery_code,
 )
 from accounts.services.two_factor_challenge import create_challenge
+from accounts.tests.test_webauthn_input import credential_envelope
 
 
 @pytest.mark.django_db
@@ -59,7 +60,7 @@ class TestPasskeyAtomicChallengeAndPayloadValidation:
         ):
             response = api_client.post(
                 "/accounts/passkey/authenticate/verify/",
-                {"session_id": session_id, "credential": {"id": "cred-1"}},
+                {"session_id": session_id, "credential": credential_envelope()},
                 format="json",
             )
 
@@ -83,7 +84,7 @@ class TestPasskeyAtomicChallengeAndPayloadValidation:
         ):
             response = api_client.post(
                 "/accounts/passkey/authenticate/verify/",
-                {"session_id": session_id, "credential": {"id": "cred-1"}},
+                {"session_id": session_id, "credential": credential_envelope()},
                 format="json",
             )
 
@@ -133,7 +134,10 @@ class TestPasskeyAtomicChallengeAndPayloadValidation:
         ):
             response = signed_in_client.post(
                 "/accounts/passkey/register/verify/",
-                {"credential": {"id": "cred-1"}, "name": "My Key"},
+                {
+                    "credential": credential_envelope(registration=True),
+                    "name": "My Key",
+                },
                 format="json",
             )
 
@@ -166,7 +170,7 @@ class TestPasskeyAtomicChallengeAndPayloadValidation:
                 {
                     "challenge_token": challenge_id,
                     "session_id": session_id,
-                    "credential": {"id": "cred-1"},
+                    "credential": credential_envelope(),
                 },
                 format="json",
             )
@@ -201,7 +205,7 @@ class TestPasskeyAtomicChallengeAndPayloadValidation:
                 {
                     "challenge_token": challenge_id,
                     "session_id": session_id,
-                    "credential": {"id": "cred-1"},
+                    "credential": credential_envelope(),
                 },
                 format="json",
             )

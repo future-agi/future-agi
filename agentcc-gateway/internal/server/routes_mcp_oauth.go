@@ -34,12 +34,15 @@ func (s *Server) registerMCPOAuthRoutes(router *Router) {
 		slog.Error("mcp oauth: protected-resource metadata is not served", "error", err)
 		return
 	}
+	s.mcpClientSignIn = true
 	prefix := oauthrs.WellKnownPrefix + res.Endpoint()
-	router.Handle("GET", prefix, func(w http.ResponseWriter, r *http.Request) {
+	// A client reads it to learn where to sign in, so it has no credential yet.
+	public := RouteInspection{Auth: inspectionAuthPublic}
+	router.handleInspected("GET", prefix, "", func(w http.ResponseWriter, r *http.Request) {
 		writeResourceMetadata(w, res.Metadata(""))
-	})
+	}, public)
 	if s.cfg.MCP.VirtualServersEnabled {
-		router.Handle("GET", prefix+"/v/{vs_id}", func(w http.ResponseWriter, r *http.Request) {
+		router.handleInspected("GET", prefix+"/v/{vs_id}", "", func(w http.ResponseWriter, r *http.Request) {
 			// The id is read from the path the router matched, never from the
 			// query string the router copies it into.
 			vsID, ok := strings.CutPrefix(r.URL.Path, prefix+"/v/")
@@ -48,7 +51,7 @@ func (s *Server) registerMCPOAuthRoutes(router *Router) {
 				return
 			}
 			writeResourceMetadata(w, res.Metadata(vsID))
-		})
+		}, public)
 	}
 	router.Handle("PUT", "/-/mcp/oauth/keys", s.handleMCPOAuthKeysPush)
 }

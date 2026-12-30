@@ -2,9 +2,13 @@ package async
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -249,5 +253,111 @@ func TestWorker_FinishedJobDropsItsExecutor(t *testing.T) {
 	defer s.mu.RUnlock()
 	if s.jobs["job-1"].Exec != nil {
 		t.Error("a finished job still holds its executor")
+	}
+}
+
+// claimRedis answers the commands a shared-store worker sends to run one job:
+// the claim gets payload, and every other command succeeds. It keeps the status
+// the job finished with.
+type claimRedis struct {
+	redis.UniversalClient
+	payload  string
+	finished string
+}
+
+func (c *claimRedis) SAdd(context.Context, string, ...any) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
+}
+
+func (c *claimRedis) EvalSha(_ context.Context, sha string, _ []string, args ...any) *redis.Cmd {
+	switch sha {
+	case asyncClaimScript.Hash():
+		return redis.NewCmdResult([]any{int64(1), c.payload}, nil)
+	case asyncFinishScript.Hash():
+		c.finished, _ = args[1].(string)
+	}
+	return redis.NewCmdResult(int64(1), nil)
+}
+
+func (c *claimRedis) Pipeline() redis.Pipeliner { return indexPipeline{} }
+
+// indexPipeline accepts the index updates that follow a claim and a finish.
+type indexPipeline struct{ redis.Pipeliner }
+
+func (indexPipeline) SAdd(context.Context, string, ...any) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
+}
+
+func (indexPipeline) SRem(context.Context, string, ...any) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
+}
+
+func (indexPipeline) ZAdd(context.Context, string, ...redis.Z) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
+}
+
+func (indexPipeline) ZRem(context.Context, string, ...any) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
+}
+
+func (indexPipeline) Exec(context.Context) ([]redis.Cmder, error) { return nil, nil }
+
+// A job's provider call gets the caller's metadata key names and routing options
+// whichever store kept the job.
+func TestWorker_BothStoresPassTheCallersOptions(t *testing.T) {
+	cases := []struct {
+		name    string
+		keys    []string
+		routing *models.RoutingOptions
+	}{
+		{"keys and routing", []string{"tenant", "workflow"}, callerRouting()},
+		{"keys only", []string{"tenant"}, nil},
+		{"fallback models only", nil, &models.RoutingOptions{Models: []string{"gpt-4o-mini"}}},
+		{"neither", nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			check := func(ctx context.Context) {
+				calls++
+				if got := CallerMetadataKeysFromContext(ctx); !slices.Equal(got, tc.keys) {
+					t.Errorf("caller metadata keys = %v, want %v", got, tc.keys)
+				}
+				if got := RoutingOptionsFromContext(ctx); !reflect.DeepEqual(got, tc.routing) {
+					t.Errorf("routing = %#v, want %#v", got, tc.routing)
+				}
+			}
+			job := newTestJob("job-1", "org-a", func(ctx context.Context) (*Execution, error) {
+				check(ctx)
+				return okExec("p")(ctx)
+			})
+			job.CallerMetadataKeys = tc.keys
+			job.Routing = tc.routing
+			payload, err := encodeStoredJob(job)
+			if err != nil {
+				t.Fatalf("encodeStoredJob: %v", err)
+			}
+
+			memory := NewStore()
+			memory.Put(job)
+			NewWorker(memory, WorkerConfig{MaxWorkers: 1}).processJob(job.ID)
+			if done := memory.Get(job.ID); calls != 1 || done.Status != StatusCompleted {
+				t.Fatalf("in-memory job: %d calls, status %s, want 1 and completed", calls, done.Status)
+			}
+
+			fake := &claimRedis{payload: string(payload)}
+			shared := NewRedisStore(nil, "test:async:caller-options:")
+			shared.redis.exec = func(fn func(rdb redis.UniversalClient) error) error { return fn(fake) }
+			NewWorker(shared, WorkerConfig{
+				MaxWorkers: 1,
+				ProviderFn: func(ctx context.Context, req *models.ChatCompletionRequest, _ map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+					check(ctx)
+					return &models.ChatCompletionResponse{ID: "chatcmpl-1", Model: req.Model}, nil, nil
+				},
+			}).processSharedJob(job.ID)
+			if calls != 2 || fake.finished != string(StatusCompleted) {
+				t.Fatalf("shared job: %d calls in all, status %q, want 2 and completed", calls, fake.finished)
+			}
+		})
 	}
 }

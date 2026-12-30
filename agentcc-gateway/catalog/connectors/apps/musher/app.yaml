@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: musher
+version: 1.0.0
+name: Musher
+description: 'Deploy, fix and run apps on Musher: catalog apps, blueprints, logs, secrets and AI gateways.'
+vendor:
+  name: Musher
+  domains:
+  - musher.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://musher.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://musher.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

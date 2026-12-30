@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lightreel
+version: 1.0.0
+name: Lightreel
+description: 'Research TikTok, Instagram and Meta ads: find winning videos, creators and competitor ads.'
+vendor:
+  name: Lightreel
+  domains:
+  - lightreel.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://lightreel.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lightreel.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

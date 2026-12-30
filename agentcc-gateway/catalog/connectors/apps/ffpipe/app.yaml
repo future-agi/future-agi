@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ffpipe
+version: 1.0.0
+name: ffpipe — video conversion, probe & frames
+description: Convert, probe, and split video into frames — real FFmpeg, paid per job with x402 on Base.
+vendor:
+  name: ffpipe — video conversion, probe & frames
+  domains:
+  - ffpipe.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ffpipe.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ffpipe.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -17,6 +17,7 @@ import HelperText from "src/sections/develop-detail/Common/HelperText";
 import UploadKnowledgeBaseFile from "./UploadKnowledgeBaseFile";
 import UploadKnowledgeBaseSDK from "./UploadKnowledgeBaseSDK";
 import SelectDatasetSource from "./SelectDatasetSource";
+import { useRememberDatasetSource } from "../datasetSource";
 import SingleFileDetail from "./SingleFileDetail";
 import { getFileExtension } from "src/utils/utils";
 import { LoadingButton } from "@mui/lab";
@@ -103,6 +104,7 @@ const CreateKnowledgeBaseDrawerChild = ({
     }
   };
 
+  const rememberDatasetSource = useRememberDatasetSource();
   const { mutate: createKnowledgeBase, isPending } = useMutation({
     mutationFn: (body) => {
       if (knowledgeId) {
@@ -115,10 +117,13 @@ const CreateKnowledgeBaseDrawerChild = ({
         });
       }
     },
-    onSuccess: (data) => {
+    onSuccess: (data, body) => {
       refetchKnowledgeBaseList();
       const id = data?.data?.result?.kb_id ?? data?.data?.result?.kbId;
       if (!knowledgeId && id) {
+        if (dataset && body.get("dataset_id") === dataset.value) {
+          rememberDatasetSource(id, { id: dataset.value, name: dataset.label });
+        }
         setHasData?.(true);
         enqueueSnackbar(
           data?.data?.result?.detail || "Creating Knowledge Base",

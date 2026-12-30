@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dispatcher
+version: 1.0.0
+name: Bobos Dispatcher
+description: 'Run every client''s AI from one console: workspaces, roles, MCP tools, approvals and spend.'
+vendor:
+  name: Bobos Dispatcher
+  domains:
+  - bobos.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dispatcher.bobos.ai/docs/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dispatcher.bobos.ai/docs/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

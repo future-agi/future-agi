@@ -226,7 +226,7 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 	merged := false // the last message holds several, and its Content is ours to extend
 	messages := models.MessagesFor(models.RouteBedrock, req)
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			text := extractTextContent(msg.Content)
 			if text != "" {
 				systemParts = append(systemParts, text)
@@ -362,7 +362,7 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 		bm.Role = "user"
 		block := bedrockContentBlock{
 			Type:         "tool_result",
-			ToolUseID:    msg.ToolCallID,
+			ToolUseID:    common.SanitizeToolID(msg.ToolCallID),
 			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks, leftOut := f.mediaBlocks(msg.Content)
@@ -398,7 +398,7 @@ func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 			}
 			blocks = append(blocks, bedrockContentBlock{
 				Type:  "tool_use",
-				ID:    tc.ID,
+				ID:    common.SanitizeToolID(tc.ID),
 				Name:  tc.Function.Name,
 				Input: input,
 

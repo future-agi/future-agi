@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: basketball-data-api
+version: 1.0.0
+name: PaceVault basketball data API (pacevault.dev)
+description: Historical basketball games, decision-point line history and box scores. Free trial key.
+vendor:
+  name: PaceVault basketball data API (pacevault.dev)
+  domains:
+  - pacevault.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://pacevault.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pacevault.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

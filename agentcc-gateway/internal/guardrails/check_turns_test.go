@@ -82,6 +82,15 @@ type waitingCheck struct{ *turnCheck }
 
 func (waitingCheck) ComputesOnly() bool { return false }
 
+// rewritingCheck is a check that rewrites the answer.
+type rewritingCheck struct{ *turnCheck }
+
+func (rewritingCheck) MutatesInput() bool { return true }
+func (rewritingCheck) Check(_ context.Context, in *CheckInput) *CheckResult {
+	in.Response.Choices[0].Message.Content = json.RawMessage(`"another answer"`)
+	return &CheckResult{Score: 1}
+}
+
 func turnInput() *CheckInput {
 	return &CheckInput{Response: &models.ChatCompletionResponse{Choices: []models.Choice{
 		{Message: models.Message{Role: "assistant", Content: json.RawMessage(`"an answer"`)}}}}}
@@ -250,7 +259,7 @@ func TestTheCopiesForTheChecksTakeTurns(t *testing.T) {
 	org := func(g Guardrail) orgCheck {
 		return orgCheck{name: g.Name(), g: g, action: ActionBlock, check: &tenant.GuardrailCheck{Enabled: true, Action: "block", ConfidenceThreshold: 0.5}}
 	}
-	plugin := &GuardrailPlugin{}
+	plugin, rewrites := &GuardrailPlugin{}, rewritingCheck{&turnCheck{}}
 	input := func(Guardrail) *CheckInput { return turnInput() }
 	inspected := turnInput()
 	inspected.InspectionOnly = true
@@ -264,6 +273,12 @@ func TestTheCopiesForTheChecksTakeTurns(t *testing.T) {
 		"a rule on a copy": {func(ctx context.Context) {
 			(&Engine{}).runSync(ctx, resolvedRule{guardrail: computes, timeout: time.Minute}, ActionBlock, 0.5, inspected, false)
 		}, 2},
+		"a rule that rewrites": {func(ctx context.Context) {
+			(&Engine{}).runSync(ctx, resolvedRule{guardrail: rewrites, timeout: time.Minute}, ActionRedact, 0.5, turnInput(), false)
+		}, 3},
+		"a check that rewrites": {func(ctx context.Context) {
+			plugin.runOrgCheckForRule(ctx, orgCheck{g: rewrites, check: &tenant.GuardrailCheck{Enabled: true, Action: "redact", ConfidenceThreshold: 0.5}}, turnInput(), time.Minute, false)
+		}, 3},
 		"checks one after another": {func(ctx context.Context) {
 			plugin.runOrgChecksSequential(ctx, []orgCheck{org(computes), org(waits)}, input, time.Minute, false)
 		}, 3},

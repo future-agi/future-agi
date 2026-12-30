@@ -9,11 +9,13 @@ import React, {
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
 import Popper from "@mui/material/Popper";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha, useTheme } from "@mui/material/styles";
 
+import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
@@ -30,9 +32,11 @@ import {
   READINESS_STATUS,
   appAuthBadge,
   appAuthText,
+  appOneClickMode,
   appToolCount,
   categoryLabel,
   hasStructuredAuthCapabilities,
+  hasTriggers,
   heldBadgeLabel,
   heldReason,
   isManagedInstantApp,
@@ -280,9 +284,17 @@ function rowAction(data, { canConnect, switchState, narrow }) {
   const { name } = data;
   if (data.removalHeld)
     return { text: "View details", label: `View details for ${name}` };
+  if (data.recentlyConnected) {
+    return {
+      text: "Try a tool",
+      label: `Try a tool for ${name}`,
+      tryTool: true,
+    };
+  }
   if (!isHeld(data) && switchState === "on" && data.hasUnsignedStart) {
     return { text: "Sign in", label: `Sign in to ${name}` };
   }
+  const oneClickMode = appOneClickMode(data);
   if (
     !isHeld(data) &&
     canConnect &&
@@ -292,8 +304,25 @@ function rowAction(data, { canConnect, switchState, narrow }) {
   ) {
     if (switchState === "off")
       return { text: "View setup", label: `View setup for ${name}` };
-    if (switchState === "on" && !narrow)
+    if (switchState === "on" && !narrow) {
+      if (oneClickMode === "instant" || oneClickMode === "no_auth") {
+        return {
+          text: "Enable",
+          label: `Enable ${name}`,
+          quickConnect: true,
+          mode: oneClickMode,
+        };
+      }
+      if (oneClickMode === "oauth_platform" || oneClickMode === "oauth_dcr") {
+        return {
+          text: "Connect",
+          label: `Connect ${name}`,
+          quickConnect: true,
+          mode: oneClickMode,
+        };
+      }
       return { text: "Connect", label: `Connect ${name}` };
+    }
   }
   return { text: "View details", label: `View details for ${name}` };
 }
@@ -425,6 +454,9 @@ function ConnectorCard({
   canCustomServer,
   onOpen,
   onOpenUsage,
+  onQuickConnect,
+  onTryTool,
+  connecting = false,
   readyLabel,
 }) {
   const category = categoryText(data.ee_category);
@@ -432,6 +464,7 @@ function ConnectorCard({
   const toolCount = appToolCount(data);
   const held = isHeld(data);
   const provider = currentProvider(data);
+  const oneClickMode = appOneClickMode(data);
   const managedInstant = isManagedInstantApp(data);
   const managedPricing = managedInstant
     ? resolveManagedPricing(data, provider)
@@ -439,8 +472,14 @@ function ConnectorCard({
   const managedPriceLabel = managedInstant
     ? formatManagedPrice(managedPricing) || MANAGED_PRICE_UNAVAILABLE_LABEL
     : null;
-  const connected = rowStatus(data) === APP_STATUS.CONNECTED;
+  const connected =
+    rowStatus(data) === APP_STATUS.CONNECTED || Boolean(data.recentlyConnected);
+  const triggersAvailable = !held && hasTriggers(data);
   const description = data.description?.trim() || "Capability not listed";
+  const isDirectQuickConnect =
+    Boolean(action.quickConnect) && typeof onQuickConnect === "function";
+  const isEnableAction =
+    action.mode === "instant" || action.mode === "no_auth";
 
   return (
     <Box
@@ -535,11 +574,15 @@ function ConnectorCard({
           }}
         >
           {category && <MetaPill dataCol="category">{category}</MetaPill>}
-          {auth && (
+          {oneClickMode === "oauth_dcr" || oneClickMode === "oauth_platform" ? (
+            <MetaPill dataCol="auth" icon="keys">
+              1-Click OAuth
+            </MetaPill>
+          ) : auth ? (
             <MetaPill dataCol="auth" icon="keys">
               {auth}
             </MetaPill>
-          )}
+          ) : null}
           {managedPriceLabel && (
             <MetaPill dataCol="pricing">{managedPriceLabel}</MetaPill>
           )}
@@ -551,6 +594,7 @@ function ConnectorCard({
               {toolCount} {toolCount === 1 ? "tool" : "tools"}
             </MetaPill>
           )}
+          {triggersAvailable && <MetaPill dataCol="triggers">Triggers</MetaPill>}
           {Array.isArray(data.connectionMethods) &&
             data.connectionMethods.length > 1 && (
               <MetaPill dataCol="methods" icon="routing">
@@ -700,67 +744,112 @@ function ConnectorCard({
             alignItems: "center",
           }}
         >
-          <RowStatus data={data} readyLabel={readyLabel} />
+          {data.recentlyConnected && rowStatus(data) !== APP_STATUS.CONNECTED ? (
+            <AppStatusChip status={APP_STATUS.CONNECTED} />
+          ) : (
+            <RowStatus data={data} readyLabel={readyLabel} />
+          )}
         </Box>
         <Box
           sx={{
             display: "flex",
             alignItems: "center",
-            gap: 1,
+            gap: 0.75,
             flexShrink: 0,
           }}
         >
           {(connected || isAppConnected(data)) && (
+            <>
+              {typeof onTryTool === "function" && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="success"
+                  data-testid={`connector-try-btn-${data.id}`}
+                  aria-label={`Try a tool for ${data.name}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onTryTool(data);
+                  }}
+                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                >
+                  Try a tool
+                </Button>
+              )}
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                component={RouterLink}
+                href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(data.id)}`}
+                data-testid={`connector-usage-btn-${data.id}`}
+                aria-label={`View usage and logs for ${data.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (onOpenUsage) {
+                    event.preventDefault();
+                    onOpenUsage(data);
+                  }
+                }}
+                sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+              >
+                Usage and logs
+              </Button>
+            </>
+          )}
+          {!action.tryTool && (
             <Button
               size="small"
               variant="outlined"
-              color="inherit"
-              component={RouterLink}
-              href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(data.id)}`}
-              data-testid={`connector-usage-btn-${data.id}`}
-              aria-label={`View usage and logs for ${data.name}`}
+              color="primary"
+              disabled={connecting}
+              aria-label={action.label}
+              data-app-action
+              data-testid={
+                isDirectQuickConnect
+                  ? `quick-connect-btn-${data.id}`
+                  : undefined
+              }
+              startIcon={
+                connecting ? (
+                  <CircularProgress size={12} color="inherit" />
+                ) : isDirectQuickConnect && isEnableAction ? (
+                  <Iconify icon="solar:bolt-linear" width={13} />
+                ) : undefined
+              }
               onClick={(event) => {
                 event.stopPropagation();
-                if (onOpenUsage) {
-                  event.preventDefault();
-                  onOpenUsage(data);
+                if (isDirectQuickConnect) {
+                  onQuickConnect(data);
+                } else {
+                  onOpen(data);
                 }
               }}
-              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+                "&.MuiButton-outlined": { borderColor: "border.control" },
+                // Flush with the card's content right edge and divider end.
+                "&.MuiButton-text": {
+                  px: 0,
+                  minWidth: 0,
+                  mr: 0,
+                  "& .MuiButton-endIcon": { ml: 0.5, mr: 0 },
+                },
+                "&:focus-visible, &.Mui-focusVisible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                  outlineOffset: 2,
+                },
+              }}
             >
-              Usage and logs
+              {connecting
+                ? isEnableAction
+                  ? "Enabling…"
+                  : "Connecting…"
+                : action.text}
             </Button>
           )}
-          <Button
-            size="small"
-            variant="outlined"
-            color="primary"
-            aria-label={action.label}
-            data-app-action
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(data);
-            }}
-            sx={{
-              flexShrink: 0,
-              whiteSpace: "nowrap",
-              "&.MuiButton-outlined": { borderColor: "border.control" },
-              // Flush with the card's content right edge and divider end.
-              "&.MuiButton-text": {
-                px: 0,
-                minWidth: 0,
-                mr: 0,
-                "& .MuiButton-endIcon": { ml: 0.5, mr: 0 },
-              },
-              "&:focus-visible, &.Mui-focusVisible": {
-                outline: "2px solid",
-                outlineColor: "border.focus",
-                outlineOffset: 2,
-              },
-            }}
-          >
-            {action.text}
-          </Button>
         </Box>
       </Box>
     </Box>
@@ -773,6 +862,9 @@ ConnectorCard.propTypes = {
   canCustomServer: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   onOpenUsage: PropTypes.func,
+  onQuickConnect: PropTypes.func,
+  onTryTool: PropTypes.func,
+  connecting: PropTypes.bool,
   readyLabel: PropTypes.bool,
 };
 
@@ -966,7 +1058,7 @@ function CentredFact({ value }) {
 }
 CentredFact.propTypes = { value: PropTypes.string };
 
-function desktopColumns(actions, onOpen) {
+function desktopColumns(actions, onOpen, onQuickConnect) {
   function StatusCell({ data }) {
     return (
       <Box
@@ -985,6 +1077,8 @@ function desktopColumns(actions, onOpen) {
 
   function ActionCell({ data }) {
     const action = rowAction(data, actions);
+    const isDirect =
+      Boolean(action.quickConnect) && typeof onQuickConnect === "function";
     return (
       <Box
         sx={{
@@ -1003,7 +1097,8 @@ function desktopColumns(actions, onOpen) {
           data-app-action
           onClick={(event) => {
             event.stopPropagation();
-            onOpen(data);
+            if (isDirect) onQuickConnect(data);
+            else onOpen(data);
           }}
           sx={{
             ...CONTROL,
@@ -1329,10 +1424,15 @@ export default function IntegrationsGrid({
   drawerOpen = false,
   onOpen,
   onOpenUsage,
+  onQuickConnect,
+  onTryTool,
+  connectingAppId = null,
+  recentlyConnectedIds,
   readinessByApp,
   tierShared = false,
   layout = "list",
   readyLabel = false,
+  preserveOrder = false,
 }) {
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down("sm"));
@@ -1380,20 +1480,35 @@ export default function IntegrationsGrid({
       const readiness = readinessByApp?.get(app.id);
       const hasUnsignedStart = unsignedApps?.has(app.id);
       const hasRemovalHold = removalHeld?.has(app.id);
-      return reason || readiness || hasRemovalHold || tierShared
+      const recentlyConnected = Boolean(recentlyConnectedIds?.has(app.id));
+      return reason ||
+        readiness ||
+        hasRemovalHold ||
+        tierShared ||
+        recentlyConnected
         ? {
             ...app,
             ...(reason && { [MATCH_REASON]: reason }),
             readiness,
             hasUnsignedStart,
             removalHeld: hasRemovalHold,
+            recentlyConnected,
             tierShared,
           }
         : app;
     });
-    if (!query) mapped.sort(appOrder);
+    if (!query && !preserveOrder) mapped.sort(appOrder);
     return mapped.every((row, index) => row === apps[index]) ? apps : mapped;
-  }, [apps, query, readinessByApp, removalHeld, unsignedApps, tierShared]);
+  }, [
+    apps,
+    query,
+    preserveOrder,
+    readinessByApp,
+    recentlyConnectedIds,
+    removalHeld,
+    unsignedApps,
+    tierShared,
+  ]);
   const featuredRows =
     featured && !query && !sorted
       ? FEATURED_APPS.map((id) =>
@@ -1428,9 +1543,21 @@ export default function IntegrationsGrid({
   const openCurrent = useRef(onOpen);
   openCurrent.current = onOpen;
   const openApp = useCallback((app) => openCurrent.current(app), []);
+  const quickConnectCurrent = useRef(onQuickConnect);
+  quickConnectCurrent.current = onQuickConnect;
+  const triggerQuickConnect = useCallback(
+    (app) => quickConnectCurrent.current?.(app),
+    [],
+  );
+  const hasQuickConnect = Boolean(onQuickConnect);
   const columnDefs = useMemo(
-    () => desktopColumns(actions, openApp),
-    [actions, openApp],
+    () =>
+      desktopColumns(
+        actions,
+        openApp,
+        hasQuickConnect ? triggerQuickConnect : undefined,
+      ),
+    [actions, openApp, hasQuickConnect, triggerQuickConnect],
   );
   const openRow = useCallback(({ data }) => openApp(data), [openApp]);
   const rowId = useCallback(({ data }) => data.id, []);
@@ -1514,9 +1641,9 @@ export default function IntegrationsGrid({
           gridTemplateColumns: {
             xs: "1fr",
             sm: "repeat(2, minmax(0, 1fr))",
-            lg: "repeat(3, minmax(0, 1fr))",
+            xl: "repeat(3, minmax(0, 1fr))",
           },
-          gap: 2,
+          gap: 1.5,
           alignItems: "stretch",
         }}
       >
@@ -1528,6 +1655,9 @@ export default function IntegrationsGrid({
             canCustomServer={canCustomServer}
             onOpen={openApp}
             onOpenUsage={onOpenUsage}
+            onQuickConnect={onQuickConnect}
+            onTryTool={onTryTool}
+            connecting={connectingAppId === data.id}
             readyLabel={readyLabel}
           />
         ))}
@@ -1725,6 +1855,11 @@ IntegrationsGrid.propTypes = {
   drawerOpen: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   onOpenUsage: PropTypes.func,
+  onQuickConnect: PropTypes.func,
+  onTryTool: PropTypes.func,
+  connectingAppId: PropTypes.string,
+  recentlyConnectedIds: PropTypes.instanceOf(Set),
   layout: PropTypes.oneOf(["grid", "list"]),
   readyLabel: PropTypes.bool,
+  preserveOrder: PropTypes.bool,
 };

@@ -1344,7 +1344,7 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
 | `clickhouse`                                             | Analytics store for traces, spans, dashboards and evaluation queries.                                                                                                                                                                                                                                                                                                                      |
-| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. **Required for gateway budgets and admission caps:** without Redis (or while Redis is unreachable), gateway blocking budgets and run budgets fail closed with HTTP `503` (`budget_state_unavailable`), daily admission cap activation is refused with HTTP `409` (`admission_cap_ledger_unavailable`, reporting `admission_cap_ledger: "absent"` or `"unavailable"` on `/readyz`), and starting the gateway with `redis.require_durable: true` / `--require-durable-state-store` refuses boot if Redis is missing or lacks `maxmemory-policy noeviction` and AOF persistence. |
+| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. **Required for gateway budgets that several replicas share:** while a configured Redis is unreachable, calls with a run budget get HTTP `503` (`budget_state_unavailable`), and so do calls held to a blocking budget with `budgets.admission_estimate` on; with that setting off, each replica goes on with its own count. `budgets.fail_mode: open` lets run-budget calls through. A gateway without Redis counts both in its own memory. `/readyz` reports `admission_cap_ledger: "absent"` without Redis and `"unavailable"` while it cannot be reached. Starting the gateway with `redis.require_durable: true` / `--require-durable-state-store` refuses boot if Redis is missing or lacks `maxmemory-policy noeviction` and AOF persistence. |
 | `minio`                                                  | S3-compatible object storage (uploaded files, eval artifacts). The backend reaches it at `S3_ENDPOINT_URL` (a Docker host name); links returned to the browser use `MINIO_URL` (default `http://localhost:9005`). See [Opening the UI from another machine](#opening-the-ui-from-another-machine).                                                                                         |
 | `temporal`                                               | Durable workflow server. Shares the main Postgres.                                                                                                                                                                                                                                                                                                                                         |
 | `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
@@ -2221,6 +2221,31 @@ docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operat
 On Helm:
 `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project`.
 
+**Members who have not signed in since they joined.** Up to v1.67 the first
+request of a member gave them a seat in the default workspace, as a workspace
+admin. Now that happens only for an organization Admin or Owner, so a Member or
+Viewer who joined before the upgrade and had made no request gets `403`
+(`no_workspace_access`) after it. An organization Admin can add each of them to
+a workspace under **Settings › Members**, or one command adds them all to their
+organization's default workspace (in Standalone, use `app` in place of
+`backend`):
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py backfill_default_workspace_access
+```
+
+That only counts them. To add them, repeat it with
+`--apply --backup-file /tmp/seats.json` at the end, then keep the list of what
+was added:
+`docker compose exec -T backend cat /tmp/seats.json > seats.json`. A Member gets
+a member seat and a Viewer a viewer seat. Anyone who was ever removed from a
+workspace of the organization is left out, and a second run adds nothing. It
+adds every active Member and Viewer who is in no workspace now, also those who
+joined after the upgrade or whom you left without one on purpose, so look at the
+count first. `--rollback-file /tmp/seats.json --apply` takes the added seats
+back. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py backfill_default_workspace_access`.
+
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new
@@ -2278,14 +2303,20 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
   `STRIPE_API_BASE` set fails closed at startup with `ImproperlyConfigured`
   naming the variable(s) to unset. Remove any unused Stripe variables from
   self-hosted `.env` files before upgrading.
-- **Redis requirement for gateway enforcement.** Redis is required for shared
-  gateway budgets, per-run budgets, daily admission caps, and auth/revocation
-  invalidation. Without Redis, blocking budgets and run budgets return HTTP
-  `503` (`budget_state_unavailable`) unless an organization explicitly sets
-  `budgets.fail_mode: open`, and enabling daily admission caps returns HTTP
-  `409` (`admission_cap_ledger_unavailable`). In multi-replica deployments,
-  configure durable Redis (`maxmemory-policy noeviction` + AOF) and pass
-  `--require-durable-state-store` (or `redis.require_durable: true`).
+- **Redis requirement for gateway enforcement.** Redis is required for gateway
+  budgets and per-run budgets that several replicas share, and for auth/revocation
+  invalidation. Without Redis, a gateway enforces blocking budgets and run budgets
+  from its own memory. After a restart, blocking budgets return HTTP `503`
+  (`budget_state_unavailable`) until the recorded spend is read, unless an
+  organization explicitly sets `budgets.fail_mode: open`. Then the budgets of an
+  organization, its keys and its users count the recorded spend again (a user's
+  only while the organization stores its request logs). Team and tag budgets and
+  run budgets start again from zero. Several replicas without Redis would each
+  count on their own, so the Helm chart refuses that setup. Daily admission caps
+  are not released: no call turns them on, with or without Redis. In
+  multi-replica deployments, configure durable Redis (`maxmemory-policy
+  noeviction` + AOF) and pass `--require-durable-state-store` (or
+  `redis.require_durable: true`).
 - **Managed models opt-in (`AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS`).**
   Unset/off by default on every shipped config. When explicitly enabled on a
   deployment whose gateway serves a `managed: true` provider (routed via Vercel

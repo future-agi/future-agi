@@ -161,7 +161,9 @@ describe("TraceDetailDrawerV2 read-only", () => {
 
     renderDrawer({ readOnly: true, sharedToken: "tok" });
 
-    expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1");
+    expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      acceptPartial: true,
+    });
     for (const [traceId] of mocks.getTraceDetail.mock.calls) {
       expect(traceId).toBeFalsy();
     }
@@ -177,6 +179,7 @@ describe("TraceDetailDrawerV2 read-only", () => {
     renderDrawer({ readOnly: true, sharedToken: "tok", clusterId: "E-2" });
 
     expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      acceptPartial: true,
       clusterId: "E-2",
     });
   });

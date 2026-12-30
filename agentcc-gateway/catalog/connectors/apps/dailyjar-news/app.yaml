@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dailyjar-news
+version: 1.0.0
+name: 'The Daily Jar: AI and Java news'
+description: Daily AI, Java and security news for Java teams, plus tested guides. Free, in English and Italian.
+vendor:
+  name: 'The Daily Jar: AI and Java news'
+  domains:
+  - dailyjar.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dailyjar.dev/try/ask-from-your-assistant
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dailyjar.dev/try/ask-from-your-assistant
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

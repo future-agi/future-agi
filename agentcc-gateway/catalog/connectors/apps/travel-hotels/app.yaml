@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: travel-hotels
+version: 1.0.0
+name: FlyBest Travel — Hotel Booking with Advisor Benefits
+description: 'Travel: live hotel rates with advisor benefits (breakfast, credit, upgrade), booked via a US agency.'
+vendor:
+  name: FlyBest Travel — Hotel Booking with Advisor Benefits
+  domains:
+  - flybest.org
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://flybest.org/en/ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://flybest.org/en/ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

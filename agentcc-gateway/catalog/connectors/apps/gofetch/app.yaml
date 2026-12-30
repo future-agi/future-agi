@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gofetch
+version: 1.0.0
+name: gofetch
+description: Web page to JSON fields (by JSON Schema) for agents. Pay per call in USDC on Base via x402.
+vendor:
+  name: gofetch
+  domains:
+  - getgofetch.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://getgofetch.dev/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getgofetch.dev/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

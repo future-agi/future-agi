@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: folder
+version: 1.0.0
+name: Folder
+description: Find, read, save and edit files in the Folder folders you pick, and put earlier versions back.
+vendor:
+  name: Folder
+  domains:
+  - folder.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://folder.dev/docs/chatgpt-and-claude
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://folder.dev/docs/chatgpt-and-claude
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

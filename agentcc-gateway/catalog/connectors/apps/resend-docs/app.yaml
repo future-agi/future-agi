@@ -1,0 +1,29 @@
+schema: connector-manifest/v1#app
+id: resend-docs
+version: 1.0.0
+name: Resend Docs
+description: Search official Resend transactional email API documentation and SDK guides.
+vendor:
+  name: Resend
+  domains:
+  - resend.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- knowledge-base
+tags:
+- docs
+- email
+- resend
+docsUrl: https://resend.com/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://resend.com/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

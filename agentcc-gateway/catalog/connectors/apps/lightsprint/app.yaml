@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lightsprint
+version: 1.0.0
+name: Lightsprint
+description: 'Multiplayer task board and agent sandboxes: live previews, isolated databases and verification.'
+vendor:
+  name: Lightsprint
+  domains:
+  - lightsprint.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://lightsprint.ai/engineering
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lightsprint.ai/engineering
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

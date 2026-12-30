@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ampee
+version: 1.0.0
+name: ampee solar EV charging
+description: 'See and control solar EV charging with ampee: live solar, car status, sessions and savings.'
+vendor:
+  name: ampee solar EV charging
+  domains:
+  - ampee.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ampee.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ampee.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

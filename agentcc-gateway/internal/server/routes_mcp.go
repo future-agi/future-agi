@@ -88,10 +88,13 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		return
 	}
 	endpoint := mcpEndpoint(cfg)
+	long, longOfOrg := cfg.Server.LongToolCalls()
 	mcpCfg := mcp.ServerConfig{
 		VirtualServersEnabled: cfg.MCP.VirtualServersEnabled,
 		MaxAgentDepth:         cfg.MCP.MaxAgentDepth,
 		ToolCallTimeout:       cfg.MCP.ToolCallTimeout,
+		LongCalls:             long,
+		LongCallsOfOrg:        longOfOrg,
 		MaxRequestTimeout:     longestMCPCall(cfg.Server),
 		SessionTTL:            cfg.MCP.SessionTTL,
 		Separator:             cfg.MCP.Separator,

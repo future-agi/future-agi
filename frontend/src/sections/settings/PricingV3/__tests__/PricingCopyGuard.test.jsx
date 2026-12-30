@@ -76,10 +76,10 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
       /\{\s*PLATFORM_RATE_CARD_ROWS\.map\s*\(/,
     );
     expect(pricingPageSource).toMatch(
-      /buildPlatformSummaryRateRows\(data\?\.pricing\)\.map\s*\(/,
+      /buildPlatformSummaryRateRows\(\s*data\?\.pricing,/,
     );
     expect(pricingPageSource).toMatch(
-      /buildCatalogUsageRateRows\(data\?\.pricing\)\.map\s*\(/,
+      /buildCatalogUsageRateRows\(\s*data\?\.pricing,/,
     );
   });
 
@@ -123,11 +123,11 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
 
     const rows = buildCatalogUsageRateRows(customPricing);
     expect(rows.find((r) => r.key === "catalog-sandbox_vcpu_hours")?.rate).toBe(
-      "$0.06 / vcpu_hour",
+      "$0.06 / vCPU-hour",
     );
     expect(
       rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours")?.rate,
-    ).toBe("$0.02 / gib_hour");
+    ).toBe("$0.02 / GiB-hour");
 
     const summaryRows = buildPlatformSummaryRateRows(customPricing);
     expect(

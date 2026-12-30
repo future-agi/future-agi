@@ -110,14 +110,28 @@ describe("OME-403: released default state (publish switch on)", () => {
     ).toBeNull();
   });
 
-  it("shows the published install line and script in SdkDoorPanel without RC lines", () => {
+  it("shows the published install lines and the short snippet in SdkDoorPanel without RC lines", () => {
     render(<SdkDoorPanel door="code" context={CTX} />);
+    // it opens on the CLI; the SDK is one click away
     expect(screen.getByTestId("sdk-door-install").textContent).toBe(
-      SDK_INSTALL_LINE,
+      "npm i -g @future-agi/cli",
+    );
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+    expect(screen.getByTestId("sdk-door-install").textContent).toBe(
+      "pip install -U futureagi",
     );
     expect(screen.getByTestId("sdk-door-script").textContent).toContain(
-      "/model-hub/experiment-runs/",
+      "from fi.platform import Client",
     );
+    // the full script and its own install line wait in the closed section
+    expect(screen.queryByTestId("sdk-door-standalone-script")).toBeNull();
+    fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
+    expect(screen.getByTestId("sdk-door-standalone-install").textContent).toBe(
+      SDK_INSTALL_LINE,
+    );
+    expect(
+      screen.getByTestId("sdk-door-standalone-script").textContent,
+    ).toContain("/model-hub/experiment-runs/");
     expect(screen.queryByTestId("sdk-door-rc-label")).toBeNull();
     expect(screen.queryByTestId("sdk-door-sha256")).toBeNull();
     expect(screen.queryByTestId("sdk-door-https")).toBeNull();
@@ -139,7 +153,12 @@ describe("with the publish switch off and a release-candidate wheel set", () => 
       const label = screen.getByTestId("sdk-door-rc-label").textContent;
       const https = screen.getByTestId("sdk-door-https").textContent;
       const creds = screen.getByTestId("sdk-door-credentials").textContent;
-      expect(install).toBe(
+      // a pinned wheel is a Python SDK build, so the panel opens on the SDK
+      expect(install).toBe(`pip install -U "futureagi @ ${WHEEL}"`);
+      fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
+      expect(
+        screen.getByTestId("sdk-door-standalone-install").textContent,
+      ).toBe(
         `pip install -U "futureagi @ ${WHEEL}" fi-instrumentation-otel requests`,
       );
       expect(sha).toBe(`SHA-256: ${HEX}`);
@@ -189,8 +208,9 @@ describe("with the publish switch off and nothing set", () => {
   });
   it("the panel shows the plain install line and no label", () => {
     render(<SdkDoorPanel door="code" context={CTX} />);
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
     expect(screen.getByTestId("sdk-door-install").textContent).toBe(
-      SDK_INSTALL_LINE,
+      "pip install -U futureagi",
     );
     expect(screen.queryByTestId("sdk-door-rc-label")).toBeNull();
     expect(screen.queryByTestId("sdk-door-sha256")).toBeNull();
@@ -207,7 +227,7 @@ describe("with the publish switch off and nothing set", () => {
     const card = screen.getByTestId("source-card-code");
     expect(card.getAttribute("aria-disabled")).toBeNull();
     expect(card).toHaveTextContent(
-      "Your Python agent, any framework, run by a generated script.",
+      "Your Python or TypeScript agent, run with the CLI or the SDK.",
     );
     fireEvent.click(card);
     expect(onPick).toHaveBeenCalledWith("code", card);

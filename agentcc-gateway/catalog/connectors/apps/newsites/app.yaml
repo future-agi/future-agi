@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: newsites
+version: 1.0.0
+name: newsites.io
+description: 'New websites list for AI assistants: search newly launched websites from the last 30 days.'
+vendor:
+  name: newsites.io
+  domains:
+  - newsites.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://newsites.io/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://newsites.io/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

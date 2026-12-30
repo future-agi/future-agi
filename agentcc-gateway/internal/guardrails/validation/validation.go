@@ -204,10 +204,17 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// a model's refusal, which the shape rules (lengths, require patterns)
 	// do not (guardrails.CheckInput.Refusals).
 	// The texts of a call's options (models.Message.Option) are read for them too, and
-	// for no other rule.
+	// for no other rule, and so is each message of an answer that has several
+	// (models.Choice.MessageTexts).
+	var messages []string
+	if input.Response != nil {
+		for _, c := range input.Response.Choices {
+			messages = append(messages, c.MessageTexts...)
+		}
+	}
 	denyText := combined
-	if len(input.Refusals)+len(options) > 0 {
-		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals), "\n")
+	if len(input.Refusals)+len(options)+len(messages) > 0 {
+		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals, messages), "\n")
 	}
 	for _, re := range g.denyPatterns {
 		if re.MatchString(denyText) {

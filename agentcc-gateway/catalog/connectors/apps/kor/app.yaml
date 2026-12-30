@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kor
+version: 1.0.0
+name: Kor
+description: 'YouTube sponsorship data: which brands worked with which creators, with the videos to check.'
+vendor:
+  name: Kor
+  domains:
+  - korhq.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.korhq.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.korhq.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

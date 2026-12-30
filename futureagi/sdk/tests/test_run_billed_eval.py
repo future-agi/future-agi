@@ -327,7 +327,7 @@ class TestUnknownPriceFlag:
         monkeypatch.setattr(
             evaluations.EvalTemplate,
             "no_workspace_objects",
-            SimpleNamespace(get=lambda **_kwargs: template),
+            SimpleNamespace(get=lambda *_args, **_kwargs: template),
         )
         monkeypatch.setattr(
             evaluations,
