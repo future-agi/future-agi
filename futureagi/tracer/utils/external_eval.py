@@ -23,6 +23,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.temporal import temporal_activity
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 from tfc.utils.ssrf_httpx import pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
@@ -134,6 +135,7 @@ def _log_and_deduct_cost_for_external_eval(
     if check_usage is not None:
         usage_check = check_usage(str(config.organization.id), api_call_type)
         if not usage_check.allowed:
+            record_usage_limit_denial(config.organization.id, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     api_call_log_row = None

@@ -397,6 +397,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 from tfc.utils.functions import (
     calculate_column_average,
     get_eval_stats,
@@ -14431,6 +14432,9 @@ def run_evaluation_task(evaluation_data):
                                 )
                                 failed_metric_ids.add(str(metric_id))
                                 _mark_cells_usage_limit_error(metric, usage_check)
+                                record_usage_limit_denial(
+                                    metric.organization_id, usage_check
+                                )
                                 logger.warning(
                                     "dataset_eval_rerun_usage_limit_exceeded",
                                     eval_id=str(metric_id),

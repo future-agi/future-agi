@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.tests import usage_refusal_fixtures
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
 from tracer.utils.external_eval import (
     _execute_evaluation_on_external_platform,
@@ -16,6 +17,8 @@ from tracer.utils.external_eval import (
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -139,3 +142,24 @@ def test_only_what_runs_code_is_a_check(configured):
         "judge": ([large], large, [large]),
         "composite": ([large], large, []),
     }
+
+
+def test_a_refused_run_is_reported_once_and_logs_no_call(configured, usage_refusals):
+    from ee.usage.models.usage import APICallLog
+    from ee.usage.schemas.events import CheckResult
+
+    config = configured(eval_type="code", config=IS_JSON)
+    paused = CheckResult(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+    )
+    with (
+        patch("ee.usage.services.metering.check_usage", return_value=paused),
+        pytest.raises(ValueError, match="Usage is paused"),
+    ):
+        _log_and_deduct_cost_for_external_eval(config, False)
+
+    assert not APICallLog.objects.filter(source="tracer", source_id=config.id).exists()
+    usage_refusals.assert_one_warning(config.organization_id)

@@ -50,6 +50,9 @@ from tfc.constants.api_calls import (
     FIX_CHECK_RUN_EVAL_SOURCE,
 )
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.tests import usage_refusal_fixtures
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -2896,7 +2899,7 @@ class TestSingleRowEvaluationView:
         mock_runner.run_evaluation_for_row.assert_called_once_with(str(row.id))
 
     def test_dataset_eval_rerun_stops_when_usage_limit_exceeded(
-        self, user_eval_metric, row
+        self, user_eval_metric, row, usage_refusals
     ):
         """If AI credits are exhausted, reruns should not execute evaluator calls."""
         from model_hub.models.choices import StatusType
@@ -2932,6 +2935,65 @@ class TestSingleRowEvaluationView:
         assert user_eval_metric.status == StatusType.FAILED.value
         mock_mark_limit.assert_called_once()
         mock_runner_class.assert_not_called()
+        usage_refusals.assert_one_warning(
+            user_eval_metric.organization_id,
+            "USAGE_LIMIT_EXCEEDED",
+            current_usage=10,
+            limit=10,
+        )
+
+    def test_dataset_eval_rerun_goes_on_after_a_refused_metric(
+        self, user_eval_metric, row, usage_refusals
+    ):
+        """A refused metric fails alone: the next one in the rerun still runs."""
+        from model_hub.views.develop_dataset import run_evaluation_task
+
+        allowed_metric = UserEvalMetric.objects.create(
+            name="Allowed Evaluation",
+            dataset=user_eval_metric.dataset,
+            organization=user_eval_metric.organization,
+            workspace=user_eval_metric.workspace,
+            template=user_eval_metric.template,
+            config=user_eval_metric.config,
+        )
+        refused = SimpleNamespace(
+            allowed=False,
+            reason="Usage is paused",
+            error_code="BUDGET_PAUSED",
+            dimension="ai_credits",
+            current_usage=0,
+            limit=0,
+            upgrade_cta=None,
+        )
+
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                side_effect=[refused, SimpleNamespace(allowed=True)],
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch(
+                "model_hub.views.develop_dataset.EvaluationRunner"
+            ) as mock_runner_class,
+        ):
+            run_evaluation_task._original_func(
+                {
+                    "metric_ids": [str(user_eval_metric.id), str(allowed_metric.id)],
+                    "row_ids": [str(row.id)],
+                }
+            )
+
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        mock_runner_class.assert_called_once()
+        assert str(mock_runner_class.call_args.kwargs["user_eval_metric_id"]) == str(
+            allowed_metric.id
+        )
+        usage_refusals.assert_one_warning(user_eval_metric.organization_id)
 
 
 # ==================== Workspace Isolation Tests ====================
