@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
+import { setRealBackendForTests } from "src/sections/develop/realBackendCaps";
 import V1PreviewLine from "../V1PreviewLine";
 
 vi.mock("src/utils/axios", () => ({ default: { post: vi.fn() } }));
@@ -116,5 +117,24 @@ describe("the blank-grid preview line", () => {
       await screen.findByTestId("task-suite-v1-preview"),
     ).toHaveTextContent('Creates "Suite" at v1');
     expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing on the real backend, whose imports route has no blank kind", async () => {
+    setRealBackendForTests(true);
+    try {
+      render(
+        tree({
+          name: "Suite",
+          testId: "task-suite-v1-preview",
+          spec: { kind: "task_suite", number_of_columns: 9 },
+        }),
+      );
+      expect(screen.getByTestId("task-suite-v1-preview")).toHaveTextContent(
+        'Creates "Suite" · 0 rows · 9 columns · your first save is v1',
+      );
+      await waitFor(() => expect(axios.post).not.toHaveBeenCalled());
+    } finally {
+      setRealBackendForTests(null);
+    }
   });
 });

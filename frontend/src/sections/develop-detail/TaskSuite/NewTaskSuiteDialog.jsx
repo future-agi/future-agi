@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
 import V1PreviewLine from "./V1PreviewLine";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -397,7 +398,9 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
         {startFrom !== "empty" && !reason ? (
           <Typography typography="s3" color="text.secondary">
             {startFrom === "file"
-              ? "Then the file's tasks are added as pending changes, saved as v2."
+              ? isRealBackend()
+                ? "Then the file's tasks are added to the dataset right away."
+                : "Then the file's tasks are added as pending changes, saved as v2."
               : "Then the sessions you pick are added as pending changes, saved as v2."}
           </Typography>
         ) : null}

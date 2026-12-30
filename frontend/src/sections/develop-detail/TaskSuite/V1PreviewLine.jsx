@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { IMPORTS_PATH } from "src/sections/common/AddData/mappingModel";
 import { fmtCount } from "src/sections/common/format/fmt";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
 import { v1LineText } from "./v1Line";
 
 /**
@@ -26,11 +27,12 @@ const blankGridLine = (name, spec) => {
 
 /**
  * W3-7: the last line of the blank-grid and task-suite doors. The blank
- * grid's line is computed locally (no request); the task suite's server
- * previews the v1 (IM1 `source.kind: "blank"`, which writes nothing) from
- * the same spec create-dataset-manually creates with, so the line and the
- * v1 come from one place. `spec`: {kind (rows | task_suite), columns?,
- * number_of_columns?, number_of_rows?}; `name`: the dataset name.
+ * grid's line is computed locally (no request), and so is the task suite's on
+ * the real backend, whose imports route refuses `source.kind: "blank"` and
+ * whose create saves no version either. In the prototype the server previews
+ * the task suite's v1 from the spec create-dataset-manually creates with.
+ * `spec`: {kind (rows | task_suite), columns?, number_of_columns?,
+ * number_of_rows?}; `name`: the dataset name.
  */
 const V1PreviewLine = ({
   name,
@@ -47,7 +49,7 @@ const V1PreviewLine = ({
     }))(spec ?? {}),
     target: { new: { name: String(name ?? "").trim() } },
   };
-  const local = spec?.kind === "rows";
+  const local = spec?.kind === "rows" || isRealBackend();
   const named = Boolean(String(name ?? "").trim());
   const q = useQuery({
     queryKey: ["create-v1-preview", body],
