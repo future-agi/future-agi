@@ -669,7 +669,8 @@ class AgentccAPIKeyViewSet(
                 org is not None
                 and "allowed_ips" in data
                 and data["allowed_ips"]
-                and list(data["allowed_ips"]) != list(key_allowed_ips(api_key.metadata) or [])
+                and list(data["allowed_ips"])
+                != list(key_allowed_ips(api_key.metadata) or [])
             ):
                 check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
 

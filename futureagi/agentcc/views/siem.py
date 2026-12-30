@@ -255,7 +255,9 @@ class SIEMDestinationDetailView(_SIEMView):
         # the Security Pack can shut off export; require entitlement for any
         # other modification or re-enable.
         payload = dict(request.validated_data)
-        is_pure_disable = set(payload.keys()) == {"enabled"} and payload.get("enabled") is False
+        is_pure_disable = (
+            set(payload.keys()) == {"enabled"} and payload.get("enabled") is False
+        )
         if not is_pure_disable:
             self._require_siem_export(request)
         try:
