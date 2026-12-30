@@ -11541,14 +11541,30 @@ class TestHostedChatTargetKey:
         assert name not in child_env
 
     @pytest.mark.parametrize("name", [*_ALLOWLISTED_CHILD_ENV_EXACT, "LC_CTYPE"])
-    def test_allowlisted_worker_value_is_passed_through(self, monkeypatch, name):
+    def test_allowlisted_worker_value_is_passed_through(
+        self, monkeypatch, settings, name
+    ):
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        # Self-hosted: Cloud leaves out the worker's Vapi public key (next test).
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.setenv(name, "test-value")
 
         child_env = _child_environment(_chat_job({}))
 
         assert child_env[name] == "test-value"
+
+    def test_cloud_worker_vapi_public_key_is_not_inherited(self, monkeypatch, settings):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        settings.CLOUD_DEPLOYMENT = "US"
+        monkeypatch.setenv("VAPI_PUBLIC_API_KEY", "test-value")
+        monkeypatch.setenv("VAPI_ASSISTANT_ID", "test-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert "VAPI_PUBLIC_API_KEY" not in child_env
+        assert child_env["VAPI_ASSISTANT_ID"] == "test-value"
 
     def test_allowlist_literal_matches_the_module(self):
         from simulate.temporal.activities import hosted_runner as hr

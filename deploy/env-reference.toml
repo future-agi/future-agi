@@ -561,7 +561,7 @@ which Standalone's app image leaves out; see
     keys = ["COLLECTOR_SERVICE_GRANTS_ENABLED"]
     default = "unset: call import cannot be turned on for an agent, and agents that already import calls continue"
     setups = ["S", "D", "H"]
-    text = "Set it to `true` to let people turn on observability for a Vapi, Retell or Bland agent, which imports its calls into Observe. `false` stops all call import, also for agents that already have it on. Set the same value on the backend and the workers, then restart them."
+    text = "Set it to `true` to let people turn on observability for a Vapi, Retell or Bland agent, which imports its calls into Observe. `false` stops all call import, also for agents that already have it on, and refuses to turn it on for an agent or a provider. Set the same value on the backend and the workers, then restart them. On Helm set it in `config.extraEnv`."
 
   [[part.section]]
   heading = "Enterprise Edition"
@@ -3049,12 +3049,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
     text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
-
-    [[part.section.row]]
-    keys = ["COLLECTOR_SERVICE_GRANTS_ENABLED"]
-    default = "empty (on)"
-    setups = ["S", "D", "H"]
-    text = "`false` stops importing calls from Vapi, Retell and Bland into Observe and refuses to turn that import on for an agent or a provider. On Helm set it in `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
