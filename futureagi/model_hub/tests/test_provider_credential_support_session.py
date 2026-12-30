@@ -9,11 +9,14 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models import OrgApiKey
 from accounts.services.sos_service import start_sos_session
+from model_hub.models.ai_model import AIModel
 from model_hub.models.annotation_queues import AnnotationQueue, ReviewInvite
 from model_hub.models.api_key import ApiKey
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import CustomAIModel, CustomAIModelPrice
 from model_hub.models.develop_dataset import Dataset
+from model_hub.models.metric import Metric
 from tfc.tests.sign_in import SignedInClient, sign_in
 
 pytestmark = pytest.mark.django_db
@@ -44,6 +47,21 @@ def owner(user, workspace):
 
 
 @pytest.fixture
+def api_key(user, workspace):
+    """The organization's own full key, as an integration sends it."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+        enabled=True,
+    )
+    client = SignedInClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+@pytest.fixture
 def provider_key(user, workspace):
     return ApiKey.no_workspace_objects.create(
         provider="openai",
@@ -64,6 +82,25 @@ def custom_model(user, workspace):
         organization=workspace.organization,
         workspace=workspace,
         user=user,
+    )
+
+
+@pytest.fixture
+def metric(custom_model):
+    ai_model = AIModel.objects.create(
+        id=custom_model.id,
+        user_model_id="metric-model",
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        organization=custom_model.organization,
+        workspace=custom_model.workspace,
+    )
+    return Metric.objects.create(
+        name="Answer quality",
+        text_prompt="Judge the answer",
+        model=ai_model,
+        metric_type=Metric.MetricTypes.WHOLE_USER_OUTPUT,
+        used_in=Metric.UsedIn.MODEL,
+        datasets=[],
     )
 
 
@@ -223,3 +260,58 @@ def test_owner_still_revokes_a_review_link(owner, review_queue, invite):
     assert response.status_code == status.HTTP_200_OK, response.content
     invite.refresh_from_db()
     assert invite.revoked_at is not None
+
+
+def _model_setting_writes(client, custom_model, metric):
+    """The default metric, the baseline and a new price, in that order."""
+    base = "/model-hub/custom_models/"
+    return (
+        client.post(
+            f"{base}update-metric/{custom_model.id}/",
+            {"metric_id": str(metric.id)},
+            format="json",
+        ),
+        client.post(
+            f"{base}update-baseline/{custom_model.id}/",
+            {"environment": "Production", "model_version": "v2"},
+            format="json",
+        ),
+        client.post(
+            f"{base}{custom_model.id}/prices/",
+            {
+                "effective_from": (timezone.now() + timedelta(days=1)).isoformat(),
+                "input_token_cost": 9,
+                "output_token_cost": 9,
+            },
+            format="json",
+        ),
+    )
+
+
+def test_support_session_cannot_write_custom_model_settings(
+    support, custom_model, metric
+):
+    before = (_rows(CustomAIModel), _rows(CustomAIModelPrice))
+
+    for response in _model_setting_writes(support, custom_model, metric):
+        _assert_refused(response)
+
+    assert (_rows(CustomAIModel), _rows(CustomAIModelPrice)) == before
+    prices = support.get(f"/model-hub/custom_models/{custom_model.id}/prices/")
+    assert prices.status_code == status.HTTP_200_OK, prices.content
+
+
+@pytest.mark.parametrize("caller", ["owner", "api_key"])
+def test_customer_still_writes_custom_model_settings(
+    request, custom_model, metric, caller
+):
+    client = request.getfixturevalue(caller)
+    prices = custom_model.price_history.count()
+
+    for response in _model_setting_writes(client, custom_model, metric):
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+    custom_model.refresh_from_db()
+    assert custom_model.default_metric_id == metric.id
+    assert custom_model.baseline_model_version == "v2"
+    assert custom_model.price_history.count() == prices + 1

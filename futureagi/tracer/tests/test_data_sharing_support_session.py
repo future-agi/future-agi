@@ -6,21 +6,28 @@ every write.
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from rest_framework import status
 
+from accounts.key_scopes import SCOPE_OBSERVE_READ
+from accounts.models import OrgApiKey
+from accounts.permissions import RefusesSupportSession
 from accounts.services.sos_service import start_sos_session
 from tfc.tests.sign_in import SignedInClient, sign_in
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.shared_link import SharedLink, SharedLinkAccess
+from tracer.models.trace import Trace
 from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
+from tracer.urls import urlpatterns
+from tracer.views.public_query import PublicApiWriteScope, _PublicQueryView
 
 pytestmark = pytest.mark.django_db
 
@@ -29,6 +36,8 @@ EXPORTS = "/tracer/bulk-exports/"
 LINKS = "/tracer/shared-links/"
 MONITORS = "/tracer/user-alerts/"
 TOPIC_ALERTS = "/tracer/topics/alerts/"
+PUBLIC = "/tracer/public/v1/projects/"
+WINDOW = {"from": "2026-12-01T00:00:00Z", "to": "2026-12-01T01:00:00Z"}
 SLACK = "https://hooks.slack.com/services/T000/B000/support-fixture"
 
 
@@ -47,6 +56,21 @@ def support(user, workspace):
 @pytest.fixture
 def owner(user, workspace):
     return sign_in(user, workspace=workspace)
+
+
+@pytest.fixture
+def api_key(user, workspace):
+    """The organization's own full key, as an integration sends it."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+        enabled=True,
+    )
+    client = SignedInClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
 
 
 @pytest.fixture
@@ -333,3 +357,118 @@ def test_only_the_persons_own_sign_in_writes_topic_alerts(
 
 def test_refusal_does_not_depend_on_the_link_existing(support):
     _assert_refused(support.delete(f"{LINKS}{uuid.uuid4()}/"))
+
+
+@pytest.fixture
+def paused_schedule(schedule):
+    schedule.enabled = False
+    schedule.save(update_fields=["enabled"])
+    return schedule
+
+
+def _public(project):
+    return f"{PUBLIC}{project.id}/"
+
+
+def test_support_session_cannot_write_through_the_public_api(
+    support, observe_project, paused_schedule, monitor
+):
+    trace = Trace.objects.create(project=observe_project, name="kept")
+    base = _public(observe_project)
+    switch = f"{base}export-schedules/{paused_schedule.id}/"
+    alert = f"{base}monitors/{monitor.id}/"
+    models = (BulkExportJob, ExportSchedule, UserAlertMonitor, Trace)
+    before = [_rows(model) for model in models]
+
+    with patch("tracer.tasks.bulk_export.process_bulk_export.delay") as delay:
+        for response in (
+            support.post(f"{base}exports/", WINDOW, format="json"),
+            support.post(f"{switch}resume/", {}, format="json"),
+            support.post(f"{switch}pause/", {}, format="json"),
+            support.post(f"{alert}mute/", {}, format="json"),
+            support.post(f"{alert}unmute/", {}, format="json"),
+            support.post(
+                f"{base}traces/delete", {"trace_ids": [str(trace.id)]}, format="json"
+            ),
+            support.delete(f"{base}traces/{trace.id}/"),
+            support.post(
+                f"{base}threads/{uuid.uuid4()}/delete/",
+                {"confirm": True},
+                format="json",
+            ),
+            support.post("/tracer/public/v1/model-prices/", {}, format="json"),
+        ):
+            _assert_refused(response)
+
+    delay.assert_not_called()
+    assert [_rows(model) for model in models] == before
+
+
+def test_support_session_reads_the_public_api(support, observe_project, schedule):
+    base = _public(observe_project)
+    for url in (
+        f"{base}export-schedules/",
+        f"{base}export-schedules/{schedule.id}/",
+        f"{base}monitors/",
+    ):
+        response = support.get(url)
+        assert response.status_code == status.HTTP_200_OK, (url, response.content)
+
+
+def test_every_public_write_refuses_support_sessions():
+    """Each write of the public API asks the permission that refuses them."""
+    checked = 0
+    for pattern in urlpatterns:
+        view_class = getattr(getattr(pattern, "callback", None), "view_class", None)
+        if view_class is None or not issubclass(view_class, _PublicQueryView):
+            continue
+        for method in ("post", "put", "patch", "delete"):
+            if not hasattr(view_class, method):
+                continue
+            view = view_class()
+            view.request = SimpleNamespace(method=method.upper())
+            assert any(
+                isinstance(permission, (PublicApiWriteScope, RefusesSupportSession))
+                for permission in view.get_permissions()
+            ), (view_class.__name__, method)
+            checked += 1
+    assert checked >= 15
+
+
+@pytest.mark.parametrize("caller", ["owner", "api_key"])
+def test_customer_still_writes_through_the_public_api(
+    request, observe_project, paused_schedule, monitor, caller
+):
+    client = request.getfixturevalue(caller)
+    base = _public(observe_project)
+    switch = f"{base}export-schedules/{paused_schedule.id}/"
+
+    with patch("tracer.tasks.bulk_export.process_bulk_export.delay"):
+        started = client.post(f"{base}exports/", WINDOW, format="json")
+    assert started.status_code == status.HTTP_202_ACCEPTED, started.content
+    assert BulkExportJob.objects.count() == 1
+
+    resumed = client.post(f"{switch}resume/", {}, format="json")
+    assert resumed.status_code == status.HTTP_200_OK, resumed.content
+    paused_schedule.refresh_from_db()
+    assert paused_schedule.enabled is True
+
+    paused = client.post(f"{switch}pause/", {}, format="json")
+    assert paused.status_code == status.HTTP_200_OK, paused.content
+
+    muted = client.post(f"{base}monitors/{monitor.id}/mute/", {}, format="json")
+    assert muted.status_code == status.HTTP_200_OK, muted.content
+    monitor.refresh_from_db()
+    assert monitor.is_mute is True
+
+
+def test_read_only_key_keeps_its_own_refusal(api_key, observe_project):
+    OrgApiKey.no_workspace_objects.update(scope=SCOPE_OBSERVE_READ)
+
+    response = api_key.post(
+        f"{_public(observe_project)}exports/", WINDOW, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] != "support_session"
+    assert BulkExportJob.objects.count() == 0

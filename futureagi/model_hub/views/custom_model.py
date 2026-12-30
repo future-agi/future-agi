@@ -612,7 +612,7 @@ class CustomAIModelDetailsView(RefusesSupportWritesMixin, APIView):
             return Response(build_error_envelope(str(e), status_code=400), status=400)
 
 
-class UpdateMetricCustomAIModelView(APIView):
+class UpdateMetricCustomAIModelView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -663,7 +663,7 @@ class UpdateMetricCustomAIModelView(APIView):
             return GeneralMethods().not_found("Metric not found")
 
 
-class UpdateBaselineDatasetCustomAIModelView(APIView):
+class UpdateBaselineDatasetCustomAIModelView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -969,7 +969,7 @@ class EditCustomModel(RefusesSupportWritesMixin, APIView):
             return self._gm.bad_request(str(e))
 
 
-class CustomAIModelPriceHistoryView(APIView):
+class CustomAIModelPriceHistoryView(RefusesSupportWritesMixin, APIView):
     """Effective-dated prices of a custom model (USD per 1M tokens).
 
     Rows are append-only: a new price applies to spans that start at or after
