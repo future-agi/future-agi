@@ -44,13 +44,8 @@ import useResultsUrlState, {
  * else the dataset's pinned baseline when it is one of them (R3 MUST 3:
  * TS #2 → #2B, as on the leaderboard), else run A (C18).
  */
-export function experimentBaseline(
-  runIds,
-  requested,
-  pinnedId,
-  focusedRunId = null,
-) {
-  return experimentDefaultBaseline(runIds, requested, pinnedId, focusedRunId);
+export function experimentBaseline(runIds, requested, pinnedId) {
+  return experimentDefaultBaseline(runIds, requested, pinnedId);
 }
 
 // OME-965 · one state table for the dataset pin and All evaluations (K2):
@@ -225,17 +220,11 @@ function ExperimentDataView() {
     runIds,
     null,
     datasetRuns?.pinned_run_id,
-    url.run,
   );
   const baselineId =
     url.baseline === "none"
       ? "none"
-      : experimentBaseline(
-          runIds,
-          url.baseline,
-          datasetRuns?.pinned_run_id,
-          url.run,
-        );
+      : experimentBaseline(runIds, url.baseline, datasetRuns?.pinned_run_id);
 
   const eligible =
     movementScope?.scope === experimentId &&
@@ -334,9 +323,16 @@ function ExperimentDataView() {
         mode="experiment"
         experimentId={experimentId}
         initialRuns={runs}
-        onBaselineChange={(id) =>
-          url.patch({ baseline: id === defaultBaseline ? null : id })
-        }
+        onBaselineChange={(id) => {
+          const inDefaultGroup =
+            !history?.groups?.length || history.runs === history.groups[0];
+          url.patch({
+            baseline: id === defaultBaseline ? null : id,
+            ...(!inDefaultGroup && runs[0]?.run_id
+              ? { history: runs[0].run_id }
+              : {}),
+          });
+        }}
         onAddEvaluations={openEvaluations}
         onEvalMovementRunsChange={noteEligibleRuns}
         onExperimentEdited={refresh}

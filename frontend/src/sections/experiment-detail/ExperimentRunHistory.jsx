@@ -32,7 +32,6 @@ export function useExperimentRunHistory(runs = [], { forMatrix = false } = {}) {
     });
     return result;
   }, [runs]);
-  const requested = params.get("history") ?? params.get("run");
   // A Matrix default needs a peer. If there isn't one, prefer a readable
   // run so the empty view can explain which runs don't line up.
   const matrixDefault = forMatrix
@@ -40,7 +39,12 @@ export function useExperimentRunHistory(runs = [], { forMatrix = false } = {}) {
       groups.find((group) => group[0].comparison_group !== null)
     : null;
   const selected =
-    groups.find((group) => group.some((run) => run.run_id === requested)) ??
+    [params.get("history"), params.get("baseline"), params.get("run")]
+      .filter((id) => Boolean(id) && id !== "none")
+      .map((id) =>
+        groups.find((group) => group.some((run) => run.run_id === id)),
+      )
+      .find(Boolean) ??
     matrixDefault ??
     groups[0];
   const select = (runId) =>
@@ -80,8 +84,6 @@ export function useExperimentComparison(catalog, historyOptions) {
   const history = useExperimentRunHistory(catalog, historyOptions);
   const [params] = useSearchParams();
   const requested = params.get("runs");
-  const focusedRun = params.get("run");
-  const explicitBaseline = params.get("baseline");
   const named = useMemo(() => {
     const ids = parseRunsParam(requested);
     if (!ids.length) return null;
@@ -99,20 +101,7 @@ export function useExperimentComparison(catalog, historyOptions) {
     apart && !inOneComparisonGroup(history.runs)
       ? history.runs.slice(0, 1)
       : history.runs;
-  // When opening a multi-run experiment focused on a specific `?run=<id>`
-  // (e.g. Leaderboard "Open full results") without an explicit `runs=` or
-  // `baseline=`, place the focused run first so it leads the view.
-  const orderedFallback = useMemo(() => {
-    if (!focusedRun || explicitBaseline || fallback.length < 2) return fallback;
-    const idx = fallback.findIndex((run) => run.run_id === focusedRun);
-    if (idx <= 0) return fallback;
-    return [
-      fallback[idx],
-      ...fallback.slice(0, idx),
-      ...fallback.slice(idx + 1),
-    ];
-  }, [fallback, focusedRun, explicitBaseline]);
-  return { history, runs: linked ?? orderedFallback, linked, apart };
+  return { history, runs: linked ?? fallback, linked, apart };
 }
 
 // A null group means the server cannot read even that run on its own.

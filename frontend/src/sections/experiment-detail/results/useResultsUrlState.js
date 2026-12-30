@@ -63,18 +63,11 @@ export const MAX_COMPARE_RUNS = 8;
 
 /**
  * Baseline on the experiment page (R3 MUST 3): `baseline=` when it is one of
- * the experiment's runs, else a focused `run=` when it is one of them, else
- * the dataset's pinned baseline when it is one of them (TS #2 → #2B), else
- * run A.
+ * the experiment's runs, else the dataset's pinned baseline when it is one of
+ * them (TS #2 → #2B), else run A.
  */
-export function experimentDefaultBaseline(
-  runIds,
-  requested,
-  pinnedId,
-  focusedRunId = null,
-) {
+export function experimentDefaultBaseline(runIds, requested, pinnedId) {
   if (requested && runIds.includes(requested)) return requested;
-  if (focusedRunId && runIds.includes(focusedRunId)) return focusedRunId;
   if (pinnedId && runIds.includes(pinnedId)) return pinnedId;
   return runIds[0] ?? null;
 }

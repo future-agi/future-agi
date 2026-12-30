@@ -117,18 +117,14 @@ const ExperimentSummaryView = () => {
   // The detail hook rejects unavailable or incomplete canonical run catalogs.
   const runIds = comparedRuns.map((r) => r.run_id);
   const requested = searchParams.get("baseline");
-  const focusedRun = searchParams.get("run");
-  // No `baseline=`: prefer a focused `run=` when present, else the analysis
-  // picks the dataset's pinned baseline when it is one of these runs, else
-  // run A (R3 P5 MUST 3).
+  // No `baseline=`: the analysis picks the dataset's pinned baseline when it
+  // is one of these runs, else run A (R3 P5 MUST 3).
   const baselineId =
     runIds.length < 2
       ? "none"
       : requested === "none" || runIds.includes(requested)
         ? requested
-        : runIds.includes(focusedRun)
-          ? focusedRun
-          : undefined;
+        : undefined;
 
   return (
     <>

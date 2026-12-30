@@ -66,7 +66,6 @@ function useExperimentRuns() {
       comparedRunIds,
       searchParams.get("baseline"),
       datasetRuns?.pinned_run_id,
-      searchParams.get("run"),
     ),
   };
 }
@@ -119,17 +118,14 @@ const ExperimentWrapperBody = ({
   // verdict). The Summary sends `baseline=` only when the URL has a valid
   // one, so this read shares its cache entry.
   const requested = searchParams.get("baseline");
-  const focusedRun = searchParams.get("run");
-  const effectiveRequested =
-    requested === "none" || runIds.includes(requested)
-      ? requested
-      : runIds.includes(focusedRun)
-        ? focusedRun
-        : undefined;
   const pageCandidate = useCandidateRunId(datasetId, {
     runIds: comparedRunIds,
     baselineId,
-    analysisBaselineId: onMatrix ? baselineId ?? undefined : effectiveRequested,
+    analysisBaselineId: onMatrix
+      ? baselineId ?? undefined
+      : requested === "none" || runIds.includes(requested)
+        ? requested
+        : undefined,
     cand,
   });
   // The strip pairs the baseline with `cand=`, else the drawer's focused

@@ -276,9 +276,8 @@ const ExperimentRow = () => {
     : historyRuns;
   const matrixRunIds = comparableRuns.map((r) => r.run_id);
   const urlBaseline = new URLSearchParams(search).get("baseline");
-  const urlRun = new URLSearchParams(search).get("run");
   const baselineAmong = (ids) =>
-    experimentDefaultBaseline(ids, urlBaseline, pinnedId, urlRun);
+    experimentDefaultBaseline(ids, urlBaseline, pinnedId);
   const matrixBaselineId = baselineAmong(matrixRunIds);
   const { data: matrix } = useMatrix(
     { datasetId, runIds: matrixRunIds, baselineId: matrixBaselineId },
