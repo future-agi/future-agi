@@ -567,9 +567,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 			var failure *models.APIError
 			var parseErr error
 			answer.EventInTurn(ctx, len(data), func() {
-				if failure, _ = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
-					parseErr = json.Unmarshal([]byte(data), &chunk)
-				}
+				chunk, failure, parseErr = completionEvent([]byte(data), p.apiKey, p.credential(ctx))
 			})
 			if failure != nil {
 				errs <- failure
@@ -900,9 +898,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			var failure *models.APIError
 			var err error
 			answer.EventInTurn(ctx, len(data), func() {
-				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
-					err = json.Unmarshal([]byte(data), &chunk)
-				}
+				chunk, failure, evidence, err = common.ChatEvent([]byte(data), func(data []byte) (*models.APIError, models.StreamChunk) {
+					return streamErrorEnvelope(data, p.apiKey, p.credential(ctx))
+				})
 			})
 			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
