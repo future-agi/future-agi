@@ -23,6 +23,45 @@ const TRENDS_WINDOW_DAYS = 14;
 // The API's value for a metric with nothing to measure in the window.
 const NO_DATA = "—";
 
+const MAX_COUNT_TICKS = 5;
+
+const niceIntegerStep = (rawStep) => {
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, rawStep)));
+  const nice = [1, 2, 5, 10].find((m) => m * magnitude >= rawStep);
+  return nice * magnitude;
+};
+
+// Labels from 1000 up print as `x.yk`, so a step below 100 would repeat them.
+const K_RANGE_MIN_STEP = 100;
+
+// Counts are whole numbers: an integer step keeps every tick label distinct.
+// `fromZero` anchors the axis at 0, as bar lengths are read from zero.
+const integerCountAxis = (values, { fromZero = false } = {}) => {
+  const finite = values.filter(Number.isFinite);
+  const low = finite.length && !fromZero ? Math.floor(Math.min(...finite)) : 0;
+  const high = finite.length ? Math.ceil(Math.max(...finite)) : 0;
+  const gridFor = (step) => {
+    const min = Math.floor(low / step) * step;
+    const steps = Math.max(1, Math.ceil((high - min) / step));
+    if (step < K_RANGE_MIN_STEP && min + step * steps >= 1000) {
+      return gridFor(K_RANGE_MIN_STEP);
+    }
+    return { min, step, steps };
+  };
+  let grid = gridFor(
+    niceIntegerStep(Math.ceil((high - low) / MAX_COUNT_TICKS)),
+  );
+  // Flooring the min onto the grid can cost a step; widen until it fits.
+  while (grid.steps > MAX_COUNT_TICKS) {
+    grid = gridFor(niceIntegerStep(grid.step + 1));
+  }
+  const { min, step, steps: tickAmount } = grid;
+  return { min, max: min + step * tickAmount, tickAmount, decimalsInFloat: 0 };
+};
+
+const formatCountTick = (v) =>
+  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v);
+
 // ── Events over time — dual-axis area + bars ────────────────────────────────
 function EventsLineChart({ eventsData }) {
   const chartRef = useRef(null);
@@ -98,6 +137,7 @@ function EventsLineChart({ eventsData }) {
       yaxis: [
         {
           seriesName: "Errors",
+          ...integerCountAxis(areaData.map((d) => d.y)),
           title: {
             text: "Errors",
             style: {
@@ -109,13 +149,16 @@ function EventsLineChart({ eventsData }) {
           },
           labels: {
             style: { fontSize: "11px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+            formatter: formatCountTick,
           },
         },
         {
           seriesName: "Traffic",
           opposite: true,
+          ...integerCountAxis(
+            trafficData.map((d) => d.y),
+            { fromZero: true },
+          ),
           title: {
             text: "Traffic",
             style: {
@@ -127,8 +170,7 @@ function EventsLineChart({ eventsData }) {
           },
           labels: {
             style: { fontSize: "11px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+            formatter: formatCountTick,
           },
         },
       ],
@@ -301,7 +343,11 @@ function ScoreTrends({ scoreTrends }) {
 
             {hasDelta && (
               <Stack direction="row" alignItems="center" gap={0.4}>
-                <Iconify icon={trendIcon} width={11} sx={{ color: deltaColor }} />
+                <Iconify
+                  icon={trendIcon}
+                  width={11}
+                  sx={{ color: deltaColor }}
+                />
                 <Typography
                   fontSize="11px"
                   fontWeight={600}
