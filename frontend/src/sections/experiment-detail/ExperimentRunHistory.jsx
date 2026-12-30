@@ -80,6 +80,8 @@ export function useExperimentComparison(catalog, historyOptions) {
   const history = useExperimentRunHistory(catalog, historyOptions);
   const [params] = useSearchParams();
   const requested = params.get("runs");
+  const focusedRun = params.get("run");
+  const explicitBaseline = params.get("baseline");
   const named = useMemo(() => {
     const ids = parseRunsParam(requested);
     if (!ids.length) return null;
@@ -97,7 +99,20 @@ export function useExperimentComparison(catalog, historyOptions) {
     apart && !inOneComparisonGroup(history.runs)
       ? history.runs.slice(0, 1)
       : history.runs;
-  return { history, runs: linked ?? fallback, linked, apart };
+  // When opening a multi-run experiment focused on a specific `?run=<id>`
+  // (e.g. Leaderboard "Open full results") without an explicit `runs=` or
+  // `baseline=`, place the focused run first so it leads the view.
+  const orderedFallback = useMemo(() => {
+    if (!focusedRun || explicitBaseline || fallback.length < 2) return fallback;
+    const idx = fallback.findIndex((run) => run.run_id === focusedRun);
+    if (idx <= 0) return fallback;
+    return [
+      fallback[idx],
+      ...fallback.slice(0, idx),
+      ...fallback.slice(idx + 1),
+    ];
+  }, [fallback, focusedRun, explicitBaseline]);
+  return { history, runs: linked ?? orderedFallback, linked, apart };
 }
 
 // A null group means the server cannot read even that run on its own.

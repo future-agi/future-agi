@@ -449,6 +449,13 @@ const keysOf = (...objs) => [
   ...new Set(objs.flatMap((o) => Object.keys(o ?? {}))),
 ];
 
+const modelNameOf = (run, config) =>
+  config?.model?.id ??
+  config?.model?.name ??
+  config?.harness?.model ??
+  run?.target?.model ??
+  null;
+
 /**
  * The diff behind one ConfigDiffStrip chip (560 px popover body): prompt
  * words per message, model / params table, tools, agent nodes, code files,
@@ -476,17 +483,20 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
     case "prompt":
       return <PromptDiff a={ca.prompt} b={cb.prompt} />;
     case "model":
-    case "params":
+    case "params": {
+      const modelA =
+        modelNameOf(a, ca) ??
+        (chip.axis === "model" ? chip.detail?.from : null);
+      const modelB =
+        modelNameOf(b, cb) ?? (chip.axis === "model" ? chip.detail?.to : null);
       return (
         <TwoColumns
           labelA={labelA}
           labelB={labelB}
           rows={[
-            [
-              "model",
-              ca.model?.id ?? chip.detail?.from,
-              cb.model?.id ?? chip.detail?.to,
-            ],
+            ...(modelA != null || modelB != null
+              ? [["model", modelA, modelB]]
+              : []),
             ...keysOf(ca.model?.params, cb.model?.params).map((k) => [
               k,
               ca.model?.params?.[k],
@@ -501,6 +511,7 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
           ]}
         />
       );
+    }
     case "tools":
       return <ToolsDiff a={ca.tools} b={cb.tools} />;
     case "agent":
@@ -533,8 +544,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
             ],
             [
               "model",
-              ca.model?.id ?? ca.harness?.model,
-              cb.model?.id ?? cb.harness?.model,
+              modelNameOf(a, ca),
+              modelNameOf(b, cb),
             ],
             [
               "agent",

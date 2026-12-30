@@ -156,9 +156,10 @@ function provOf(c) {
   return provCache.get(c);
 }
 
-/** The run's main model: R2 `model.id` / harness model, else R4 `models` main, voice LLM, agent's first node. */
+/** The run's main model: R2 `model.id` / backend `model.name` / harness model, else R4 `models` main, voice LLM, agent's first node. */
 const modelOf = (c) =>
   c?.model?.id ??
+  c?.model?.name ??
   c?.harness?.model ??
   c?.voice?.llm?.model ??
   provOf(c)?.models?.find((m) => m.role === "main")?.id ??

@@ -31,8 +31,14 @@ export default function usePagePair({
     enabled: Boolean(datasetId && experimentId),
   });
   const requested = sp.get("baseline");
+  const focusedRun = sp.get("run");
   const baselineId = experimentId
-    ? experimentDefaultBaseline(runIds, requested, datasetRuns?.pinned_run_id)
+    ? experimentDefaultBaseline(
+        runIds,
+        requested,
+        datasetRuns?.pinned_run_id,
+        focusedRun,
+      )
     : baselineProp ?? null;
   const cand = sp.get("cand");
   const best = useCandidateRunId(datasetId, {
@@ -42,7 +48,9 @@ export default function usePagePair({
     analysisBaselineId: experimentId
       ? requested === "none" || runIds.includes(requested)
         ? requested
-        : undefined
+        : runIds.includes(focusedRun)
+          ? focusedRun
+          : undefined
       : baselineId ?? undefined,
     cand,
   });

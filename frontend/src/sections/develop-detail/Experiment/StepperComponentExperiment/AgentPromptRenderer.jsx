@@ -1,7 +1,7 @@
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFieldArray, useWatch } from "react-hook-form";
 import { usePromptVersions } from "src/api/develop/prompt";
 import axios, { endpoints } from "src/utils/axios";
@@ -17,8 +17,12 @@ import { PROMPT_CONFIG_TYPE } from "../constants";
 import { useGetAgentVersions } from "../../../../api/experiment/use-get-agents.js";
 import RunLetterBadge from "../RunLetterBadge";
 import RunCardShell from "../RunCardShell";
+import { getRandomId } from "src/utils/utils";
 import { escapeModelKey } from "../utils";
-import { promptVersionConfiguration } from "../promptVersionConfiguration";
+import {
+  promptVersionConfiguration,
+  promptVersionModel,
+} from "../promptVersionConfiguration";
 import { useExperimentForm } from "../ExperimentFormContext";
 import { toneSx } from "../toneSx";
 import {
@@ -114,6 +118,10 @@ const AgentPromptRenderer = ({
   const selected = versions.find((v) => v?.id === selectedVersionId);
   const versionConfiguration = useMemo(
     () => promptVersionConfiguration(selected?.prompt_config_snapshot),
+    [selected],
+  );
+  const versionModel = useMemo(
+    () => promptVersionModel(selected?.prompt_config_snapshot),
     [selected],
   );
   // v2.1 g4 (card:prompt): a deep link's version that this prompt or agent
@@ -242,6 +250,51 @@ const AgentPromptRenderer = ({
     name: `${fieldPrefix}.model`,
   });
   const watchModels = useWatch({ control, name: `${fieldPrefix}.model` });
+  // Track whether this card started with an already-saved version (Edit /
+  // Duplicate / Start from) so mount hydration preserves its persisted model,
+  // while switching prompt versions loads the newly picked version's model.
+  const startedWithVersionRef = useRef(Boolean(selectedVersionId));
+  const lastModelVersionIdRef = useRef(null);
+  useEffect(() => {
+    if (!isPrompt || copied || readOnlyTarget || !selected) return;
+    const versionId = selected.id;
+    if (lastModelVersionIdRef.current === versionId) return;
+    const isInitialSync = lastModelVersionIdRef.current === null;
+    lastModelVersionIdRef.current = versionId;
+    if (isInitialSync && startedWithVersionRef.current) return;
+    if (!versionModel) return;
+    const currentModels = (getValues(`${fieldPrefix}.model`) ?? []).filter(
+      (m) => m?.value,
+    );
+    // Do not wipe a multi-model comparison card when changing versions.
+    if (currentModels.length > 1) return;
+    const prev = currentModels[0];
+    if (prev?.value === versionModel.value) return;
+    if (prev?.value) {
+      const oldKey = escapeModelKey(prev.value);
+      unregister?.(`${fieldPrefix}.modelParams.${oldKey}`);
+      const existingParams = getValues(`${fieldPrefix}.modelParams`);
+      if (existingParams && oldKey in existingParams) {
+        const nextParams = { ...existingParams };
+        delete nextParams[oldKey];
+        setValue(`${fieldPrefix}.modelParams`, nextParams, {
+          shouldDirty: true,
+        });
+      }
+    }
+    replace([
+      {
+        id: getRandomId(),
+        value: versionModel.value,
+        providers: versionModel.providers,
+        logoUrl: versionModel.logoUrl,
+        ...(versionModel.modelDetail
+          ? { modelDetail: versionModel.modelDetail }
+          : {}),
+      },
+    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPrompt, copied, readOnlyTarget, selected, versionModel]);
   const variables = useWatch({ control, name: `${fieldPrefix}.variables` });
   const mapping = useWatch({ control, name: `${fieldPrefix}.variableMapping` });
   const status = mappingStatus(variables ?? [], mapping ?? {}, mappingColumns);

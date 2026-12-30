@@ -44,8 +44,13 @@ import useResultsUrlState, {
  * else the dataset's pinned baseline when it is one of them (R3 MUST 3:
  * TS #2 → #2B, as on the leaderboard), else run A (C18).
  */
-export function experimentBaseline(runIds, requested, pinnedId) {
-  return experimentDefaultBaseline(runIds, requested, pinnedId);
+export function experimentBaseline(
+  runIds,
+  requested,
+  pinnedId,
+  focusedRunId = null,
+) {
+  return experimentDefaultBaseline(runIds, requested, pinnedId, focusedRunId);
 }
 
 // OME-965 · one state table for the dataset pin and All evaluations (K2):
@@ -220,11 +225,17 @@ function ExperimentDataView() {
     runIds,
     null,
     datasetRuns?.pinned_run_id,
+    url.run,
   );
   const baselineId =
     url.baseline === "none"
       ? "none"
-      : experimentBaseline(runIds, url.baseline, datasetRuns?.pinned_run_id);
+      : experimentBaseline(
+          runIds,
+          url.baseline,
+          datasetRuns?.pinned_run_id,
+          url.run,
+        );
 
   const eligible =
     movementScope?.scope === experimentId &&
