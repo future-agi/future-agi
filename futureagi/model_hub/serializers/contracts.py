@@ -29,7 +29,7 @@ from model_hub.services.ai_eval_writer_service import (
     OUTPUT_FORMAT_PROMPTS,
 )
 from model_hub.services.dataset_validators import MAX_PAGE_SIZE as DATASET_MAX_PAGE_SIZE
-from model_hub.utils.scoring import choice_label_error
+from model_hub.utils.scoring import choice_label_error, savable_choice_scores
 from model_hub.utils.SQL_queries import EVAL_TEMPLATE_SORT_COLUMNS
 from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
@@ -2841,7 +2841,12 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         # A decision model has its own label rules and typed error codes
         # (validate_jev_template_save); one label is valid for most of them.
         if not is_decision_model(attrs.get("model")):
-            error = choice_label_error(attrs.get("choice_scores"))
+            # The create view drops a lone Scoring label, so check what it saves.
+            error = choice_label_error(
+                savable_choice_scores(
+                    attrs.get("output_type"), attrs.get("choice_scores")
+                )
+            )
             if error:
                 raise serializers.ValidationError({"choice_scores": [error]})
         return attrs
