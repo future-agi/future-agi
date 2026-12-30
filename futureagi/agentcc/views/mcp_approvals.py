@@ -7,7 +7,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from agentcc.permissions import GATEWAY_ADMIN_MESSAGE, is_gateway_admin
+from agentcc.permissions import (
+    GATEWAY_ADMIN_MESSAGE,
+    RefusesSupportWritesMixin,
+    is_gateway_admin,
+)
 from agentcc.serializers.mcp_approvals import (
     MCPApprovalDecisionSerializer,
     MCPApprovalListResultSerializer,
@@ -84,7 +88,7 @@ def with_summaries(request, rows):
     return rows
 
 
-class ApprovalView(APIView):
+class ApprovalView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     def initial(self, request, *args, **kwargs):

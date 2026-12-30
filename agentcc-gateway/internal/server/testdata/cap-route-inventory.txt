@@ -211,6 +211,7 @@ admin GET /-/account-pools/oauth/client-config
 admin GET /-/account-pools/policy
 admin PATCH /-/account-pools/{id}
 admin POST /-/account-pools
+admin POST /-/account-pools/restore
 admin POST /-/account-pools/models/refresh
 admin POST /-/account-pools/oauth/client-config
 admin PUT /-/account-pools/oauth/client-config

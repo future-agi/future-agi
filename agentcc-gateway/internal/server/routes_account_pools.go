@@ -171,6 +171,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			if prefix == "/-/account-pools" {
 				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
+				router.Handle("POST", prefix+"/restore", s.handleAccountPoolUnavailable)
 			}
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
@@ -198,6 +199,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("PUT", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
 		if prefix == "/-/account-pools" {
 			router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.accountPoolHandler.DeleteOAuthClientConfig)
+			router.Handle("POST", prefix+"/restore", s.accountPoolHandler.RestoreAccount)
 		}
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)

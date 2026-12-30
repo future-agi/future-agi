@@ -954,10 +954,7 @@ func (h *Handlers) orgRouteForFiltered(rc *models.RequestContext, orgID string, 
 	for after, started := "", false; ; started = true {
 		providerID, pcfg := nextOrgProviderListing(orgCfg, model, after, started)
 		if pcfg == nil {
-			if refused.p != nil {
-				return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
-			}
-			return nil, failedID, model, "", len(deniedIDs), firstDeniedID, firstErr
+			break
 		}
 		after = providerID
 		if excluded[providerID] {
@@ -985,6 +982,34 @@ func (h *Handlers) orgRouteForFiltered(rc *models.RequestContext, orgID string, 
 		}
 		return p, providerID, upstream, host, len(deniedIDs), firstDeniedID, nil
 	}
+	// Last, after every provider that names the model itself.
+	if providerID, listed := h.vercelKeyServing(orgCfg, model, excluded); providerID != "" {
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			noteDenied(providerID)
+		} else {
+			pcfg := orgCfg.Providers[providerID]
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+			switch {
+			case err != nil:
+				if len(dryRun) == 0 || !dryRun[0] {
+					slog.Warn("failed to create org provider for model",
+						"org_id", orgID, "provider", providerID, "model", model, "error", err)
+				}
+				if firstErr == nil {
+					failedID, firstErr = providerID, err
+				}
+			default:
+				upstream := orgModelFor(p, model, listed)
+				if !ruledOut(p, providerID, upstream, listed) {
+					return p, providerID, upstream, listed, len(deniedIDs), firstDeniedID, nil
+				}
+			}
+		}
+	}
+	if refused.p != nil {
+		return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
+	}
+	return nil, failedID, model, "", len(deniedIDs), firstDeniedID, firstErr
 }
 
 // passedOver reports whether refusal, the answer of the org's provider lock or
@@ -1411,6 +1436,9 @@ func (h *Handlers) modelWithoutProvider(orgCfg *tenant.OrgConfig, model string) 
 		}
 		if serving == "" {
 			serving, _ = nextOrgProviderListing(orgCfg, model, "", false)
+		}
+		if serving == "" {
+			serving, _ = h.vercelKeyServing(orgCfg, model, nil)
 		}
 		switch {
 		case strings.EqualFold(serving, provider):

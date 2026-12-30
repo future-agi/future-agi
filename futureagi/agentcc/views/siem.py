@@ -13,6 +13,7 @@ from django.views.defaults import page_not_found
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
 from agentcc.permissions import IsOrgGatewayAdmin, is_gateway_admin
 from agentcc.serializers.contracts import (
@@ -122,6 +123,12 @@ class _SIEMView(APIView):
             response["Cache-Control"] = "no-store"
             return response
         return super().dispatch(request, *args, **kwargs)
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @staticmethod
     def _organization(request):

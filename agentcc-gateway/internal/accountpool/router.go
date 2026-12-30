@@ -108,6 +108,7 @@ type Manager struct {
 	totalFailovers  atomic.Int64
 
 	createMu                  sync.Mutex
+	restoreMu                 sync.Mutex
 	maxAccountsPerWorkspace   int
 	maxAccountsGlobal         int
 	maxUnverifiedPerWorkspace int
@@ -469,6 +470,7 @@ type RehydrateAccountPayload struct {
 	AuthType      AuthType           `json:"auth_type"`
 	Scope         Scope              `json:"scope"`
 	Models        []string           `json:"models,omitempty"`
+	UserModels    []string           `json:"user_models,omitempty"` // the ones of Models a person chose
 	Paused        bool               `json:"paused"`
 	BaseURL       string             `json:"base_url,omitempty"`
 	OAuthProvider string             `json:"oauth_provider,omitempty"`
@@ -508,6 +510,42 @@ func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
 	return nil
 }
 
+// RestoreAccount puts back a shared account that the store has lost, under the ID it was
+// saved with (RehydrateAccount), for an organization Owner or Admin. An account the store
+// still holds stays as it is. A personal account is its owner's and is not restored here.
+func (m *Manager) RestoreAccount(caller Caller, ownerUserID string, req RehydrateAccountPayload) (*AccountView, error) {
+	if !caller.Valid() {
+		return nil, ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return nil, ErrForbidden
+	}
+	var err error
+	if req.Scope, err = NormalizeScope(req.Scope); err != nil {
+		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+	}
+	if req.Scope != ScopeWorkspacePool {
+		return nil, ErrForbidden
+	}
+	if req.AuthType, err = NormalizeAuthType(req.AuthType); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Credentials.APIKey) != "" {
+		return nil, ErrOAuthOnly
+	}
+	if req.Credentials.ActiveSecret() == "" {
+		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
+	}
+	if err := m.RehydrateAccount(caller.WorkspaceID, ownerUserID, req); err != nil {
+		return nil, err
+	}
+	acct, ok := m.store.Get(strings.TrimSpace(req.ID))
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return m.toView(acct), nil
+}
+
 // RehydrateAccount restores a durable mirrored account from the control plane at
 // startup when the local/Redis pool store does not already hold it.
 func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
@@ -516,12 +554,26 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 	if ws == "" || id == "" {
 		return ErrInvalidInput
 	}
-	if _, exists := m.store.Get(id); exists {
+	// One at a time, so that a second restore of the same account finds the first.
+	m.restoreMu.Lock()
+	defer m.restoreMu.Unlock()
+	if held, exists := m.store.Get(id); exists {
+		if held.WorkspaceID != ws {
+			return ErrForbidden
+		}
 		return nil
 	}
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
 	if provider == "" {
 		return ErrInvalidInput
+	}
+	if NormalizeOAuthProviderID(req.OAuthProvider) == "openai-codex" && req.Credentials.ChatGPTAccountID == "" {
+		// Codex calls name the ChatGPT account, which a sign-in saved without it
+		// still says in its token.
+		claims := ExtractOpenAICodexClaims("", req.Credentials.AccessToken)
+		if claims.ChatGPTAccountID != "" {
+			req.Credentials.ChatGPTAccountID, req.Credentials.PlanType, req.Credentials.Email = claims.ChatGPTAccountID, claims.PlanType, claims.Email
+		}
 	}
 	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
 	if err != nil {
@@ -558,6 +610,7 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 			return err
 		}
 	}
+	userModels := sanitizeModels(req.UserModels)
 	now := m.now()
 	acct := &Account{
 		ID:             id,
@@ -568,6 +621,8 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		AuthType:       authType,
 		Scope:          scope,
 		Models:         sanitizeModels(req.Models),
+		UserModels:     userModels,
+		ExplicitModels: len(userModels) > 0,
 		Priority:       req.Priority,
 		Weight:         weight,
 		DailyTokenCap:  req.DailyTokenCap,
@@ -582,6 +637,10 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		TokenExpiresAt: req.Credentials.ExpiresAt,
 		CreatedAt:      now,
 		UpdatedAt:      now,
+
+		ChatGPTAccountID: req.Credentials.ChatGPTAccountID,
+		PlanType:         req.Credentials.PlanType,
+		Email:            req.Credentials.Email,
 	}
 	if err := m.store.Put(acct); err != nil {
 		return err
