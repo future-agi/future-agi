@@ -189,6 +189,35 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 				Err:     err,
 			}
 		}
+		if input.Response != nil && input.RewriteResponse && rem != RemediationBlock {
+			for i := range input.Response.Choices {
+				choice := &input.Response.Choices[i]
+				beforeMessage, _ := json.Marshal(choice.Message)
+				updated, _, changed := g.remediateMessageContent(ctx, choice.Message.Content, rem)
+				if changed {
+					choice.Message.Content = updated
+					choice.Logprobs = nil
+				}
+				guardrails.RewriteCallArguments(ctx, &choice.Message, func(text string, again bool) string {
+					found := g.detectSpans(ctx.Done(), text, rem)
+					if !again {
+						detections = append(detections, found...)
+					}
+					return applySpanReplacements(text, found)
+				})
+				if refusal := choice.Message.Refusal; refusal != nil && *refusal != "" {
+					found := g.detectSpans(ctx.Done(), *refusal, rem)
+					if len(found) > 0 {
+						updated := applySpanReplacements(*refusal, found)
+						choice.Message.Refusal = &updated
+					}
+				}
+				afterMessage, _ := json.Marshal(choice.Message)
+				if string(beforeMessage) != string(afterMessage) {
+					choice.Logprobs = nil
+				}
+			}
+		}
 	}
 
 	cr := g.result(detections)
