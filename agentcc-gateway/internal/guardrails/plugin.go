@@ -769,7 +769,6 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	// text (answerView).
 	view := newAnswerView(rc.Response)
 	var responseProjection *models.ChatCompletionResponse
-	rawResponse := cloneResponseInTurn(ctx, view.resp)
 	ctx = withAnswerView(ctx, view)
 	ctx = withResponseProjection(ctx, &responseProjection)
 
@@ -794,6 +793,12 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 			RewriteResponse:    true,
 			postDiagnostics:    diagnostics,
 			responseProjection: responseProjectionSlot(ctx),
+		}
+		// What the rules rewrite here does not reach the caller, so the checks after them
+		// read the answer as it was.
+		var rawResponse *models.ChatCompletionResponse
+		if input.InspectionOnly {
+			rawResponse = cloneResponseInTurn(ctx, view.resp)
 		}
 
 		var result *PipelineResult
@@ -824,7 +829,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		}
 
 		p.applyMetadata(rc, result)
-		if rawResponse != nil && input.InspectionOnly {
+		if rawResponse != nil {
 			view.resp.Choices = rawResponse.Choices
 		}
 	}

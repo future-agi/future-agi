@@ -126,7 +126,7 @@ func TestTheChecksOfAHeldStreamTakeTurns(t *testing.T) {
 				var turns atomic.Int32
 				_, ended = g.start(countTurns(t.Context(), &turns), rt)
 				waitFor(t, "the request", ended)
-				want := map[string]int32{byConfigRule: 5, byOrganization: 4, byKeyPolicy: 7}[by]
+				want := map[string]int32{byConfigRule: 5, byOrganization: 3, byKeyPolicy: 7}[by]
 				if strings.HasSuffix(rt.name, "pass-through") {
 					want++ // the copy that a policy for the key reads
 				}
@@ -217,7 +217,7 @@ func TestARewrittenAnswerTakesTurnsWhenItIsHeld(t *testing.T) {
 		turns        int32
 	}{
 		{name: "held for the rule", action: "block", turns: 7},
-		{name: "held for the rule and the organization", action: "block", organization: true, turns: 11},
+		{name: "held for the rule and the organization", action: "block", organization: true, turns: 10},
 		{name: "not held", action: "redact"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
