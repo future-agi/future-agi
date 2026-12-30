@@ -12,6 +12,9 @@ test.skip(
 
 // frontend/src/utils/axios.js agentDefinitions.create, posted by PlatformConnectFlow.jsx.
 const CREATE_PATH = '/simulate/agent-definitions/create/';
+// frontend/src/sections/agent-playground/useConnectAgentPath.js: Connect agents opens Build
+// environment until this request has answered that agent reading is on.
+const CONNECT_AVAILABILITY_PATH = '/simulate/agents/connect/availability/';
 // frontend/src/utils/axios.js endpoints.agentDefinitions.detail (AgentDefinitionDetailView).
 const AGENT = (agentId: string) => `/simulate/agent-definitions/${agentId}/`;
 // frontend/src/sections/simulate/environments/buildDrawer/buildDrawerCatalog.js TABS and the
@@ -198,8 +201,13 @@ test(
     }, { timeout: UI_READY });
 
     await test.step('open Agents › New agent › Connect agents', async () => {
+      const availability = page.waitForResponse(
+        (response) => response.request().method() === 'GET' && response.url().includes(CONNECT_AVAILABILITY_PATH),
+        { timeout: UI_READY },
+      );
       await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
       await expect(page).toHaveURL(/\/dashboard\/agents\/connected$/, { timeout: UI_READY });
+      expect((await availability).status()).toBe(200);
       await page.getByRole('button', { name: 'New agent', exact: true }).click();
       await page.getByRole('menuitem', { name: /Connect agents/i }).click();
       await expect(page).toHaveURL(/\/dashboard\/agents\/connect$/, { timeout: UI_READY });

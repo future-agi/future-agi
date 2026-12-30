@@ -97,7 +97,11 @@ export default function MyEnvironmentsTab({
   }, [data, isPlaceholderData, filtersKey]);
   const filterLoading =
     Boolean(isPlaceholderData) && settledFiltersKey.current !== filtersKey;
-  const rows = filterLoading ? [] : data?.rows || [];
+  // Another page's rows never stand in for the one asked for: the table shows its skeleton.
+  const rows = useMemo(
+    () => (isPlaceholderData ? [] : data?.rows || []),
+    [isPlaceholderData, data?.rows],
+  );
   const total = filterLoading ? 0 : data?.total || 0;
   const loading = isLoading || isPending;
   const settled = !loading && !filterLoading;
@@ -144,7 +148,9 @@ export default function MyEnvironmentsTab({
       const deletedCount = deletedIds.length;
       const failed = results
         .map((r, idx) =>
-          r.status === "rejected" ? { env: targets[idx], error: r.reason } : null,
+          r.status === "rejected"
+            ? { env: targets[idx], error: r.reason }
+            : null,
         )
         .filter(Boolean);
 
@@ -161,7 +167,9 @@ export default function MyEnvironmentsTab({
         );
         setSelectedIds({});
       } else {
-        const failedNames = failed.map((f) => f.env.name || f.env.id).join(", ");
+        const failedNames = failed
+          .map((f) => f.env.name || f.env.id)
+          .join(", ");
         const summary =
           deletedCount > 0
             ? `Deleted ${deletedCount} of ${targets.length} environments. Couldn't delete: ${failedNames}.`
@@ -169,9 +177,7 @@ export default function MyEnvironmentsTab({
         enqueueSnackbar(summary, {
           variant: deletedCount > 0 ? "warning" : "error",
         });
-        setSelectedIds(
-          Object.fromEntries(failed.map((f) => [f.env.id, true])),
-        );
+        setSelectedIds(Object.fromEntries(failed.map((f) => [f.env.id, true])));
       }
       setConfirmBulkDelete(false);
     } finally {
@@ -290,7 +296,6 @@ export default function MyEnvironmentsTab({
             setPageSize(n);
             setPage(0);
           }}
-          // Dev's table dims the rows already shown while a new filter loads.
           isLoading={loading || Boolean(isPlaceholderData)}
           pending={!settled}
           onOpen={onOpen}
