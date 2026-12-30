@@ -302,7 +302,7 @@ class TestLegacyKbCrossOrg:
         kb.refresh_from_db()
         assert kb.name == "org-a-legacy-patch"
 
-    def test_bulk_delete_of_other_org_kb_is_a_no_op(
+    def test_bulk_delete_of_other_org_kb_is_not_found(
         self, mocker, organization, workspace, other_org
     ):
         kb = _create_legacy_kb(organization, workspace, "org-a-legacy-delete")
@@ -314,9 +314,9 @@ class TestLegacyKbCrossOrg:
             format="json",
         )
 
-        # The bulk endpoint filters by organization and reports success even
-        # when nothing matched; the row must survive and no removal dispatched.
-        assert response.status_code == status.HTTP_200_OK
+        # The bulk endpoint filters by organization. Nothing matched, so it must
+        # not report a delete; the row survives and no removal is dispatched.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         remove_kb_files.assert_not_called()
         kb.refresh_from_db()
         assert kb.deleted is False

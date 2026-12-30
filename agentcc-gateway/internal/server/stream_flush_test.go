@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,7 +46,7 @@ func flushRoutes() []flushRoute {
 		rt.name, rt.path, rt.body = name, path, body
 		return rt
 	}
-	return []flushRoute{
+	routes := []flushRoute{
 		overChat("chat", "/v1/chat/completions", `{"model":"gpt-5.5","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
 		overChat("completions", "/v1/completions", `{"model":"gpt-5.5","stream":true,"prompt":"hi"}`),
 		overChat("messages over chat", "/v1/messages", fmt.Sprintf(flushMessages, "gpt-5.5")),
@@ -69,6 +70,9 @@ func flushRoutes() []flushRoute {
 			"event: thread.message.delta\ndata: {\"id\":\"msg\",\"object\":\"thread.message.delta\",\"delta\":{\"content\":[{\"index\":0,\"type\":\"text\",\"text\":{\"value\":\"%s\"}}]}}\n\n",
 			"event: done\ndata: [DONE]\n\n", "event: error\ndata: {\"error\":{\"message\":\"down\",\"type\":\"server_error\"}}\n\n"},
 	}
+	overMessages := routes[4]
+	overMessages.name, overMessages.path, overMessages.body = "responses over messages", "/v1/responses", `{"model":"claude-sonnet-5-5","stream":true,"input":"hi"}`
+	return append(routes, overMessages)
 }
 
 // texts are the events with the words from to to-1 of rt.
@@ -263,6 +267,93 @@ func TestEventsOfAStreamLeaveBeforeTheGatewayWaits(t *testing.T) {
 	}
 }
 
+// holdStreams makes every stream one that a blocking check reads.
+type holdStreams struct{}
+
+func (holdStreams) Name() string  { return "hold-streams" }
+func (holdStreams) Priority() int { return 1 }
+func (holdStreams) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	rc.Flags.AnswerBlockers |= models.AnswerReadByRules
+	return pipeline.ResultContinue()
+}
+func (holdStreams) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// heldTurns is how often a held stream went on so far.
+func heldTurns() float64 { return turnsOf("held") }
+
+func turnsOf(kinds ...string) (turns float64) {
+	for _, family := range streaming.Metrics() {
+		for _, sample := range family.Samples {
+			if slices.Contains(kinds, sample.Labels["kind"]) {
+				turns += sample.Value
+			}
+		}
+	}
+	return turns
+}
+
+// The line of the streams knows on every route that a stream is held, whatever the route
+// puts around the client's writer.
+func TestTheLineKnowsHeldStreamsOnEveryRoute(t *testing.T) {
+	for _, rt := range flushRoutes() {
+		if rt.name == "a run of an assistant" {
+			continue // no check reads its answer
+		}
+		t.Run(rt.name, func(t *testing.T) {
+			client, before := &flushClient{}, heldTurns()
+			flushGateway(t, rt, nil, client, func(write func(string)) string {
+				write(rt.start + rt.texts(0, 3))
+				for end := time.Now().Add(3 * time.Second); heldTurns() == before && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
+				if heldTurns() == before {
+					t.Error("no held stream had a turn")
+				}
+				if got := client.text(); strings.Contains(got, "word-") {
+					t.Errorf("the client has %q before the check", got)
+				}
+				return rt.texts(3, 6) + rt.end
+			}, []pipeline.Plugin{holdStreams{}}, nil)
+			if got := client.text(); !strings.Contains(got, flushWord(0)) || !strings.Contains(got, flushWord(5)) {
+				t.Errorf("the client got %s", got)
+			}
+		})
+	}
+}
+
+// A stream whose text waits to be redacted gives way after each of its chunks. Its client has the
+// text when the work at the end starts.
+func TestAStreamThatIsRedactedTakesTurns(t *testing.T) {
+	const words = 20
+	rt, client := flushRoutes()[0], &flushClient{}
+	turns := func() float64 { return turnsOf("ended", "overdue", "open", "held") }
+	plugin, before := &endWaits{client: client, last: words - 1}, turns()
+	flushGateway(t, rt, nil, client, func(write func(string)) string {
+		write(rt.texts(0, 1)) // the stream opens with text
+		for end := time.Now().Add(3 * time.Second); turns() == before && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		if turns() == before {
+			t.Error("no turn after the first chunk")
+		}
+		return rt.texts(1, words) + rt.end
+	}, []pipeline.Plugin{plugin},
+		func(c *config.Config, static map[string]guardrails.Guardrail) {
+			check := streamResponseRedactor{}
+			static[check.Name()] = check
+			c.Guardrails.Rules = []config.GuardrailRuleConfig{{Name: check.Name(), Stage: "post", Mode: "sync", Action: "redact", Threshold: 0.5}}
+			c.Guardrails.Streaming = config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "redact"}
+		})
+	if got := turns() - before; got < words {
+		t.Errorf("%v turns for %d chunks", got, words)
+	}
+	if !plugin.ran.Load() || plugin.late.Load() {
+		t.Errorf("the client has not got the text when the work at the end starts: %s", client.text())
+	}
+}
+
 // waitingCheck is a check on the text of a stream that needs the client to have the text
 // before the newest.
 type waitingCheck struct {
@@ -318,13 +409,16 @@ func TestEventsThatArriveTogetherLeaveTogether(t *testing.T) {
 				t.Errorf("%d flushes for %d events that came one by one", each, words)
 			}
 			// The other routes have a queue in between. How full it is depends on the machine.
-			if relayed := strings.HasPrefix(rt.start, "event:") || rt.start == ""; relayed && flushes > words/4 {
+			if queued := strings.Contains(rt.name, " over ") || strings.HasPrefix(rt.start, "data:"); !queued && flushes > words/4 {
 				t.Errorf("%d flushes for %d events that came together", flushes, words)
 			}
+			rest := together.text()
 			for i := range words {
-				if !strings.Contains(together.text(), flushWord(i)) {
-					t.Fatalf("word %d is missing", i)
+				at := strings.Index(rest, flushWord(i))
+				if at < 0 {
+					t.Fatalf("word %d is missing, or not in its place", i)
 				}
+				rest = rest[at:]
 			}
 		})
 	}
@@ -378,9 +472,13 @@ func (*endlessStream) StreamChatCompletion(ctx context.Context, _ *models.ChatCo
 
 // A time limit that ends a stream in full flow does not leave the last text behind.
 func TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd(t *testing.T) {
-	for _, rt := range flushRoutes()[:4] {
+	for i, rt := range flushRoutes() {
+		if i >= 4 && rt.name != "responses over messages" {
+			continue // the provider's own form
+		}
 		t.Run(rt.name, func(t *testing.T) {
-			rt.path, rt.body = strings.Replace(rt.path, "gpt-5.5", "endless", 1), strings.Replace(rt.body, "gpt-5.5", "endless", 1)
+			model := strings.NewReplacer("gpt-5.5", "endless", "claude-sonnet-5-5", "endless")
+			rt.path, rt.body = model.Replace(rt.path), model.Replace(rt.body)
 			client := &flushClient{}
 			plugin := &endWaits{client: client}
 			flushGateway(t, rt, map[string]string{"x-agentcc-timeout": "500ms"}, client, nil, []pipeline.Plugin{plugin}, nil, func(srv *Server) {
@@ -414,7 +512,10 @@ func (p *endCharge) ProcessResponse(_ context.Context, rc *models.RequestContext
 // A client that leaves ends its stream at once, and pays for the text up to there: in a
 // pause of the provider's, and in the middle of events that came together.
 func TestAStreamEndsWithItsClient(t *testing.T) {
-	for _, rt := range flushRoutes()[:7] { // a run of an assistant is charged from its own report
+	for _, rt := range flushRoutes() {
+		if rt.name == "a run of an assistant" {
+			continue // it is charged from its own report
+		}
 		for _, burst := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/burst=%v", rt.name, burst), func(t *testing.T) {
 				client := &flushClient{ended: make(chan struct{})}
@@ -458,10 +559,10 @@ func TestTextBeforeAPassedOnErrorDoesNotWaitWithIt(t *testing.T) {
 	seen := &seenAtFlush{ResponseRecorder: w}
 	errs := &passedOnErrors{ResponseWriter: w, flusher: seen}
 	defer errs.ended()
-	out := streaming.NewFlusher(errs)
+	out := streaming.NewFlusher(errs, streaming.Stream{})
 	for _, event := range []string{"one ", "two "} {
 		fmt.Fprint(errs, event)
-		out.Sent()
+		out.Sent(1)
 	}
 	errs.failed()
 	fmt.Fprint(errs, "error")

@@ -825,7 +825,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sse := streaming.NewSSEWriter(w)
+	sse := streaming.NewSSEWriter(w, inLine(ctx, rc, nil))
 	if sse == nil {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
@@ -931,7 +931,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	done, _ := json.Marshal(models.AudioStreamChunk{Index: index, Done: true})
-	sse.WriteRaw(done)
+	sse.RelayRaw(done)
 	sse.WriteDone()
 	finalize(false)
 }

@@ -159,10 +159,15 @@ def check_context_files(
     ):
         _invalid("Files must be path/content text pairs.")
     # No root SKILL.md is permitted, so its frontmatter is never canonical here.
+    # The linked skills are mounted below skills/, each with its own SKILL.md.
     portable = run_checks(
         [file for file in files if file["path"] != "SKILL.md"], stored=stored
     )
-    items = [item for item in portable["items"] if item["code"] != "root_missing"]
+    items = [
+        item
+        for item in portable["items"]
+        if item["code"] not in {"root_missing", "skill_md_nested"}
+    ]
     roots = [file for file in files if file["path"] == "AGENTS.md"]
     if len(roots) != 1 or not roots[0]["content"].strip():
         items.append(
@@ -310,6 +315,16 @@ def compile_context(
                 "A complete accepted snapshot is required.",
                 status=404,
             )
+        # Before the checks, which report a nested SKILL.md in general terms.
+        if any(
+            file["path"] != "SKILL.md" and _reserved(file["path"], owned=False)
+            for file in child
+        ):
+            raise SkillsHubError(
+                "unsupported_instruction_scope",
+                "A child contains another instruction root or host-control path.",
+                status=422,
+            )
         checks = run_checks(child, stored=stored)
         _require_checks(checks)
         root = next(file["content"] for file in child if file["path"] == "SKILL.md")
@@ -321,12 +336,6 @@ def compile_context(
                 "The mounted name or retained bytes do not match the accepted lock."
             )
         for file in child:
-            if file["path"] != "SKILL.md" and _reserved(file["path"], owned=False):
-                raise SkillsHubError(
-                    "unsupported_instruction_scope",
-                    "A child contains another instruction root or host-control path.",
-                    status=422,
-                )
             mounted.append({"path": mount + file["path"], "content": file["content"]})
         child_items.extend(
             {**item, "path": mount + item.get("path", "SKILL.md")}

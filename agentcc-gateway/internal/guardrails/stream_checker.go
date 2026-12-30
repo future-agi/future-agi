@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -519,6 +520,15 @@ func (sc *StreamGuardrailChecker) answer() *models.ChatCompletionResponse {
 	return resp
 }
 
+// size is about how large answer is.
+func (sc *StreamGuardrailChecker) size() int {
+	size := sc.textLen
+	for _, audio := range sc.audios {
+		size += len(audio.Data)
+	}
+	return size
+}
+
 // writeBackAnswerView applies rewrites of the synthetic refusal and transcript
 // choices without moving either value into the answer's content. Audio data is
 // dropped when its transcript changes because the gateway cannot rewrite bytes.
@@ -696,8 +706,10 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 		return &StreamCheckResult{}
 	}
 
+	leave := answer.CheckTurn(ctx, sc.size())
 	response := sc.answer()
 	view := newAnswerView(response)
+	leave()
 	var responseProjection *models.ChatCompletionResponse
 	input := &CheckInput{
 		// The streaming post checker scans only the assembled answer. Prompt
@@ -739,6 +751,7 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 		return res
 	}
 	if sc.Redacts() {
+		defer answer.CheckTurn(ctx, 0)()
 		if responseProjection != nil {
 			view.resp.Choices = responseProjection.Choices
 		}
