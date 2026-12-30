@@ -14,6 +14,7 @@ import {
 import { useQueries } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import axios, { endpoints } from "src/utils/axios";
 
 const safeDecode = (value) => {
@@ -250,9 +251,15 @@ export const normalizeTracePayload = (response) => {
       typeof trace.error === "object" &&
       Object.keys(trace.error).length > 0);
 
+  // The spans left out may hold an error, so a partial trace is never "OK".
+  const isPartial = Boolean(payload.spans_truncated);
   const resolvedStatus =
     trace.status ||
-    (hasError ? "ERROR" : rootSpan?.status || (summary ? "OK" : null));
+    (hasError
+      ? "ERROR"
+      : isPartial
+        ? null
+        : rootSpan?.status || (summary ? "OK" : null));
 
   let resolvedError = null;
   if (typeof trace.error === "string" && trace.error.trim()) {
@@ -361,6 +368,8 @@ export const normalizeTracePayload = (response) => {
     summary,
     observation_spans: payload.observation_spans,
     graph: payload.graph,
+    spans_truncated: isPartial,
+    trace_span_count: payload.trace_span_count,
   };
 };
 
@@ -497,6 +506,7 @@ function TraceColumn({
 
       {!query?.isLoading && !query?.isError && trace && (
         <Stack spacing={1.5}>
+          <PartialTraceNotice trace={trace} traceId={traceId} />
           <Box
             sx={{
               display: "grid",
@@ -694,6 +704,9 @@ export default function TraceCompareDrawer({
 
   const leftTrace = queries[0]?.data || null;
   const rightTrace = queries[1]?.data || null;
+  const hasPartialTrace = Boolean(
+    leftTrace?.spans_truncated || rightTrace?.spans_truncated,
+  );
 
   return (
     <SideDrawer
@@ -784,7 +797,17 @@ export default function TraceCompareDrawer({
           </Box>
         ) : (
           <>
-            {leftTrace && rightTrace && (
+            {leftTrace && rightTrace && hasPartialTrace && (
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                data-testid="trace-compare-no-differences"
+              >
+                No differences are shown, because not every span of these traces
+                is counted here.
+              </Typography>
+            )}
+            {leftTrace && rightTrace && !hasPartialTrace && (
               <Stack
                 direction="row"
                 flexWrap="wrap"

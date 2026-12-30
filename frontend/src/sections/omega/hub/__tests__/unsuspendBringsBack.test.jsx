@@ -102,6 +102,7 @@ describe("Unsuspend", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(posted()).toEqual({
       note: "The wrong publisher.",
+      shownEntries: ["first-agent", "notes-plugin"],
       restoreEntries: true,
     });
   });
@@ -130,18 +131,96 @@ describe("Unsuspend", () => {
       "Yanked version with files on the blocklist: first-agent 1.0.0. It stays off the Hub until the block is lifted.";
     const free =
       "One entry with the same files stayed removed only because of this suspension: d-test/first-agent. After this, restore it on its page.";
+    const held =
+      "The files of one other entry stay blocked while the entry above stays removed: d-test/first-agent.";
     expect(box).toHaveTextContent(yanked);
     expect(box).toHaveTextContent(free);
+    expect(box).not.toHaveTextContent(held);
     // Nothing comes back without the tick.
     fireEvent.click(within(box).getByRole("checkbox"));
     expect(box).not.toHaveTextContent(yanked);
     expect(box).not.toHaveTextContent(free);
+    expect(box).toHaveTextContent(held);
+  });
+
+  it("names what is free when nothing of this publisher comes back", async () => {
+    await pressUnsuspend([], [], ["notes-plugin"], {
+      freeAfterThis: ["d-test/first-agent"],
+      freeIfLeftRemoved: ["d-test/first-agent"],
+    });
+    const box = await screen.findByRole("dialog");
+    expect(box).toHaveTextContent(
+      "One entry with the same files stayed removed only because of this suspension: d-test/first-agent.",
+    );
+    expect(within(box).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("names an entry that waits for another suspension", async () => {
+    await pressUnsuspend([], [], [], {
+      waitingElsewhere: ["d-test/first-agent"],
+    });
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "One entry was moved to a publisher that is suspended too: d-test/first-agent. You can bring it back when that suspension ends.",
+    );
+  });
+
+  it("shows the new list when the server refuses the old one", async () => {
+    let current = { ...maker([]), blockedFromComingBack: ["notes-plugin"] };
+    respond([
+      ["get", "/omega-hub/v1/me", me],
+      ["get", BASE, () => [current]],
+      [
+        "post",
+        `${BASE}/maker/unsuspend`,
+        () => {
+          current = maker(["notes-plugin"]);
+          throw Object.assign(new Error("refused"), {
+            error: { code: "OMEGA_HUB_BAD_STATE", message: "It has changed." },
+            statusCode: 409,
+          });
+        },
+      ],
+    ]);
+    renderAt(<HubPublishersReviewPage />);
+    const row = await screen.findByTestId("hub-publisher-review-row");
+    fireEvent.change(within(row).getByLabelText("Note (not saved)"), {
+      target: { value: "The wrong publisher." },
+    });
+    fireEvent.click(within(row).getByRole("button", { name: "Unsuspend" }));
+    const box = await screen.findByRole("dialog");
+    expect(within(box).queryByRole("checkbox")).toBeNull();
+    const end = () =>
+      fireEvent.click(
+        within(box).getByRole("button", { name: "Unsuspend publisher" }),
+      );
+    end();
+    expect(await within(box).findByRole("alert")).toHaveTextContent(
+      "It has changed.",
+    );
+    expect(
+      await within(box).findByLabelText(
+        "Bring back the entry that the suspension removed",
+      ),
+    ).toBeChecked();
+    end();
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "post").at(-1).data).toEqual(
+        {
+          note: "The wrong publisher.",
+          shownEntries: ["notes-plugin"],
+          restoreEntries: true,
+        },
+      ),
+    );
   });
 
   it("needs no box when nothing was removed", async () => {
     await pressUnsuspend([]);
     await waitFor(() =>
-      expect(posted()).toEqual({ note: "The wrong publisher." }),
+      expect(posted()).toEqual({
+        note: "The wrong publisher.",
+        shownEntries: [],
+      }),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -157,7 +236,10 @@ describe("Unsuspend", () => {
       within(box).getByRole("button", { name: "Unsuspend publisher" }),
     );
     await waitFor(() =>
-      expect(posted()).toEqual({ note: "The wrong publisher." }),
+      expect(posted()).toEqual({
+        note: "The wrong publisher.",
+        shownEntries: [],
+      }),
     );
   });
 

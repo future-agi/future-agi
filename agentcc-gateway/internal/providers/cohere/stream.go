@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // streamState tracks state across Cohere stream events.
@@ -17,6 +18,7 @@ type streamState struct {
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	toolCallIndex int
+	inputs        common.CallInputs
 
 	// begun is set when the model has begun, if only to think or to plan, which
 	// gives no chunk.
@@ -202,6 +204,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 			Choices: []models.StreamChoice{
 				{
 					Index:        0,
+					Delta:        models.Delta{ToolCalls: s.inputs.Empty(finishReason)},
 					FinishReason: &finishReason,
 				},
 			},
@@ -253,6 +256,8 @@ func (s *streamState) handleToolCallStart(event streamEvent) (*models.StreamChun
 		},
 	}
 	s.toolCallIndex++
+	s.inputs.Begins()
+	s.inputs.Reads(idx, tcs.Message.ToolCalls.Function.Arguments)
 	return chunk, false, nil
 }
 
@@ -272,6 +277,7 @@ func (s *streamState) handleToolCallDelta(event streamEvent) (*models.StreamChun
 	if tcIdx < 0 {
 		tcIdx = 0
 	}
+	s.inputs.Reads(tcIdx, tcd.Message.ToolCalls.Function.Arguments)
 
 	chunk := &models.StreamChunk{
 		ID:      s.chunkID,

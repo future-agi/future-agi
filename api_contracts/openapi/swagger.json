@@ -99056,6 +99056,13 @@
                                 "restoreEntries": {
                                     "description": "Bring back the entries that this suspension removed, as they were",
                                     "type": "boolean"
+                                },
+                                "shownEntries": {
+                                    "description": "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -397177,6 +397184,16 @@
                 },
                 "capture_coverage": {
                     "$ref": "#/definitions/CaptureCoverage"
+                },
+                "spans_truncated": {
+                    "title": "Spans truncated",
+                    "description": "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+                    "type": "boolean"
+                },
+                "trace_span_count": {
+                    "title": "Trace span count",
+                    "description": "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+                    "type": "integer"
                 },
                 "graph": {
                     "title": "Graph",

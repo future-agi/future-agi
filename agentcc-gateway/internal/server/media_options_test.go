@@ -869,3 +869,19 @@ func TestChecksReadTheTextsOfMediaOptions(t *testing.T) {
 		t.Errorf("an instruction that a check rewrites went out as %v", calls.bodies)
 	}
 }
+
+// The model that wrote an svg is in the recorded cost of its picture, and the client is told
+// what it used.
+func TestAnSVGCostsWhatItsAuthorUsed(t *testing.T) {
+	const picture = `{"created":7,"output_format":"svg","data":[{"b64_json":"cGlj"}],"usage":{"input_tokens":14,"output_tokens":1056,"total_tokens":1070,"output_tokens_details":{"image_tokens":1056,"text_tokens":0}}`
+	for answers, want := range map[string]string{
+		picture + `}`: "0.031750",
+		picture + `,"svg_usage":{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000,"reasoning_tokens":1000,"total_tokens":5000}}`: "0.131750",
+	} {
+		srv, seen := mediaServerAtOpenAIFor(t, "byok", &mediaVendor{answers: answers})
+		w := sendMedia(t, srv, "/v1/images/generations", map[string]any{"model": "gpt-image-2", "prompt": "a ferry"})
+		if w.Code != http.StatusOK || seen.cost != want || strings.Contains(w.Body.String(), `"svg_usage"`) != strings.Contains(answers, `"svg_usage"`) {
+			t.Errorf("status %d, cost %q, want %s: %s", w.Code, seen.cost, want, w.Body)
+		}
+	}
+}

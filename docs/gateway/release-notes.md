@@ -4937,13 +4937,12 @@ sends again after each cooldown while traffic is stopped, nights and weekends
 too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
 `==` rules.
 
-**Not with Redis yet:** each gateway counts its own requests. With several
-gateways one of them can be idle while the others work, so with
-`redis.enabled` a rule for too little traffic is still silent while traffic is
-stopped. A pause of at least two windows is reported when traffic is back, as
-soon as the first request after it begins; until now that alert came when a
-request ended. With several gateways it can mean that only the one that sends
-it was idle.
+**With Redis** (`redis.enabled`) all gateways count together for such a rule,
+and one of them sends the alert, about 10 to 15 seconds after the window without
+traffic is over. While Redis cannot be reached, these rules send nothing. Every
+other rule still counts for each gateway by itself. While gateways of an older
+version still run beside new ones, as in a rolling update, the new ones do not
+see what the old ones count.
 
 **After a restart** the cooldowns begin anew, as before. A gateway that is
 restarted while traffic is stopped sends one more alert, one window later.

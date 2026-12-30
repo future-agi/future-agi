@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { refusePartialTrace } from "src/api/project/trace-detail-error";
 import {
   createGuardKey,
   markCreatePending,
@@ -114,9 +115,14 @@ export const useSharedIssueSidebar = (token, traceId) => {
 
 /**
  * One trace of a shared Error Feed issue, read through the issue's share token.
+ * `acceptPartial` as in useGetTraceDetail.
  */
-export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
-  return useQuery({
+export const useSharedIssueTrace = (
+  token,
+  traceId,
+  { clusterId, acceptPartial = false } = {},
+) => {
+  const query = useQuery({
     queryKey: [
       SHARED_LINKS_KEY,
       "issue-trace",
@@ -134,6 +140,7 @@ export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
     enabled: !!token && !!traceId,
     retry: false,
   });
+  return acceptPartial ? query : refusePartialTrace(query);
 };
 
 // ---------------------------------------------------------------------------

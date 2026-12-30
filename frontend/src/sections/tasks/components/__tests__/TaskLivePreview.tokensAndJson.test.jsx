@@ -177,6 +177,47 @@ describe("TaskLivePreview — token totals and readable JSON cells", () => {
     expect(plainValueOf("Tokens")).toHaveAttribute("title", "170");
   });
 
+  it("does not preview a trace that came with only its first spans", async () => {
+    axiosGetMock.mockImplementation(async (url) => {
+      if (url === "/tracer/observe-project-traces/") {
+        return listEnvelope([
+          { trace_id: "trace-big", project_id: PROJECT_ID },
+        ]);
+      }
+      if (url === "/tracer/trace/trace-big/") {
+        return {
+          data: {
+            status: true,
+            result: {
+              trace: { id: "trace-big", project_id: PROJECT_ID },
+              observation_spans: [
+                {
+                  observation_span: {
+                    id: "root-big",
+                    name: "agent run",
+                    observation_type: "agent",
+                    total_tokens: 170,
+                  },
+                  children: [],
+                },
+              ],
+              spans_truncated: true,
+              trace_span_count: 1503,
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    renderPreview("traces");
+
+    expect(
+      await screen.findByText(/could not load|couldn't load/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("170 tokens")).not.toBeInTheDocument();
+  });
+
   it("uses a root span's own totals without summing descendant spans again", async () => {
     axiosGetMock.mockImplementation(async (url) => {
       if (url === "/tracer/observe-project-traces/") {

@@ -94,6 +94,7 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
+    build_invite_accept_link,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -2067,7 +2068,9 @@ class ResendInviteAPIView(APIView):
 
             # Rotate the password under the user-first no-key row lock used by
             # sign-in token issuance, retiring any prior challenges and tokens
-            # inside the same transaction.
+            # inside the same transaction. Only the account's home organization
+            # does: the password also stands behind that one's earlier links,
+            # and another organization renews nothing but its own invitation.
             from accounts.services.two_factor_challenge import invalidate_challenges
             from sockets.membership import revalidate_user_sockets
 
@@ -2094,49 +2097,58 @@ class ResendInviteAPIView(APIView):
                     or not has_org_link
                 ):
                     return self._sent_response(target_user_id, current_workspace)
-                invalidate_challenges(locked_user)
-                locked_user.set_unusable_password()
-                locked_user.save(update_fields=["password"])
-
-                refresh_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.REFRESH.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
-
-                access_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.ACCESS.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
-                revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
+                is_home = locked_user.organization_id == organization.pk
+                if is_home:
+                    invalidate_challenges(locked_user)
+                    locked_user.set_unusable_password()
+                    locked_user.save(update_fields=["password"])
 
-            cache_after_commit(
-                "invite_resend",
-                partial(invalidate_challenges, target_user),
-                *(partial(cache.delete, f"refresh_token_{pk}") for pk in refresh_ids),
-                *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
-            )
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+                    revalidate_user_sockets(locked_user.pk)
+
+            if is_home:
+                cache_after_commit(
+                    "invite_resend",
+                    partial(invalidate_challenges, target_user),
+                    *(
+                        partial(cache.delete, f"refresh_token_{pk}")
+                        for pk in refresh_ids
+                    ),
+                    *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
+                )
 
             # Send invitation email with workspace context
             try:
-                # Generate token and uid for invitation link
-                token = invite_token_generator.make_token(target_user)
-                uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
+                from tfc.ee_gating import is_oss
+
+                invite_link = build_invite_accept_link(
+                    target_user, offer=pending_invite, mailbox_only=not is_oss()
+                )
+                uidb64, token = invite_link.rsplit("/", 2)[1:]
 
                 email_context = {
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
                     "ssl": ssl,
-                    "uid": str(uidb64),
+                    "uid": uidb64,
                     "token": token,
                 }
 

@@ -20,6 +20,8 @@ type Options struct {
 	// Ledger is the managed-credit store (OrgLedger.Ledger()); nil fails
 	// every managed call closed with 503 managed_billing_unavailable.
 	Ledger billing.Ledger
+	// SpendGuard admits each managed attempt before its hold; nil admits all.
+	SpendGuard SpendGuard
 	// MarkupBps is managed.tool_markup_percent in basis points
 	// (ManagedConfig.ToolMarkupBps).
 	MarkupBps int
@@ -276,7 +278,7 @@ func (c *Core) Do(ctx context.Context, rc *models.RequestContext, capability str
 				refused = c.refuseEndpoint(capability, cand)
 			}
 			if refused == nil {
-				refused = c.hold(ctx, org, a.AttemptID, holdMicros, c.holdTTL(capability))
+				refused = c.hold(ctx, org, rc.Metadata["auth_key_id"], a.AttemptID, holdMicros, c.holdTTL(capability))
 			}
 			if refused != nil {
 				refusedAttempt(&a, refused)

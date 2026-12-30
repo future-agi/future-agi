@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,6 +91,51 @@ func TestSignedInClientReachesTheMCPEndpointWithRequestAuthOn(t *testing.T) {
 	// A gateway key still opens the endpoint as before.
 	if w := postMCPPath(srv, "/mcp", oauthTestInit, signInGateKey, ""); w.Code != http.StatusOK {
 		t.Fatalf("initialize on /mcp with a gateway key = %d %s, want 200", w.Code, w.Body.String())
+	}
+}
+
+// The address that the challenge names tells a client where to sign in, so it
+// answers a client that has no usable credential yet. Nothing beside it opens.
+func TestSignInMetadataNeedsNoKeyWithRequestAuthOn(t *testing.T) {
+	srv := newSignInGateServer(t, true)
+	get := func(path, credential string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		if credential != "" {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		return serveRequest(srv, req)
+	}
+	for _, path := range []string{"/mcp", "/mcp/v/vs_A"} {
+		challenge := postMCPPath(srv, path, oauthTestInit, "", "").Header().Get("WWW-Authenticate")
+		_, named, _ := strings.Cut(challenge, `resource_metadata="`+oauthTestPublicURL)
+		named, _, found := strings.Cut(named, `"`)
+		if !found {
+			t.Fatalf("%s: challenge %q names no metadata", path, challenge)
+		}
+		for label, credential := range map[string]string{"no credential": "", "an unknown key": "sk-agentcc-not-a-key-of-this-gateway-000000"} {
+			if w := get(named, credential); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"resource":"`+oauthTestPublicURL+path+`"`) {
+				t.Errorf("GET %s with %s = %d %s, want 200 for %s", named, label, w.Code, w.Body.String(), path)
+			}
+		}
+	}
+	for _, path := range []string{"/v1/models", "/.well-known/oauth-protected-resource/mcp/v/vs_A/more", "/.well-known/oauth-protected-resource/v1/models"} {
+		if w := get(path, ""); w.Code == http.StatusOK {
+			t.Errorf("GET %s without a key = 200 %s", path, w.Body.String())
+		}
+	}
+}
+
+// GET /-/config says whether MCP clients can sign in, which takes both switches.
+func TestConfigReportsWhetherMCPClientsCanSignIn(t *testing.T) {
+	for _, tc := range []struct{ gate, oauth, want bool }{{true, true, true}, {true, false, false}, {false, true, false}, {false, false, false}} {
+		srv := newOAuthTestServer(t, true, func(c *config.Config) { c.MCP.ClientOAuthEnabled, c.MCP.OAuth.Enabled = tc.gate, tc.oauth })
+		var out struct {
+			MCP map[string]any `json:"mcp"`
+		}
+		w := serve(srv, "GET", "/-/config", "", "Bearer mcp-admin")
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.MCP["client_oauth_enabled"] != tc.want {
+			t.Errorf("client_oauth_enabled %v, mcp.oauth.enabled %v: %d %v (%v), want %v", tc.gate, tc.oauth, w.Code, out.MCP, err, tc.want)
+		}
 	}
 }
 

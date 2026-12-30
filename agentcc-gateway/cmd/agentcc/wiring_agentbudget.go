@@ -25,7 +25,7 @@ func initAgentBudget(d *wiringDeps) error {
 	if d.redis != nil {
 		store = redisstate.NewAgentBudgetStore(d.redis, redisKeyPrefix(d.cfg))
 	} else {
-		slog.Warn("run budgets have no Redis: a call that sends a run budget is refused (503 budget_state_unavailable) unless its org sets budgets.fail_mode=open")
+		slog.Warn("run budgets have no Redis: this gateway counts them in its own memory, not together with other replicas, and they start again when it restarts")
 	}
 	m := d.cfg.Managed
 	plugin := agentbudget.New(agentbudget.Deps{

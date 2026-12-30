@@ -1,11 +1,14 @@
 package gemini
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -201,4 +204,49 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 	}
 
 	return chunk, nil
+}
+
+// lateUsageWait is how long a stream whose finish came without its token counts goes on for
+// them.
+var lateUsageWait = time.Second
+
+// leastTimeForUsage is what the limits on a call have to leave it for a wait for its counts.
+const leastTimeForUsage = 100 * time.Millisecond
+
+// sendLateUsage sends the usage that follows a finish which did not carry it, as a chunk
+// without a choice. The answer is complete by then: nothing else that follows is read, and no
+// failure after it is one of the answer. stop ends the upstream call when the wait is over,
+// which is at half of the time that the call has left at the latest: a finished answer ends
+// as one, not at its time limit.
+func sendLateUsage(ctx context.Context, stop func(), scanner *bufio.Scanner, s *streamState, chunks chan<- models.StreamChunk) {
+	wait := lateUsageWait
+	if left, limited := models.StreamTimeLeft(ctx); limited {
+		if left < leastTimeForUsage {
+			return
+		}
+		wait = min(wait, left/2)
+	}
+	defer time.AfterFunc(wait, stop).Stop()
+	for {
+		data, err := nextStreamData(scanner)
+		if err != nil {
+			return
+		}
+		var late struct {
+			UsageMetadata *geminiUsageMetadata `json:"usageMetadata"`
+		}
+		if data == "" || answer.UnmarshalEvent(ctx, data, &late) != nil || late.UsageMetadata == nil {
+			continue
+		}
+		usage := late.UsageMetadata.toUsage(true) // no output follows a finish
+		usage.ServerToolUse, usage.Media = s.serverToolUse, s.media
+		select {
+		case chunks <- models.StreamChunk{ID: s.chunkID, Object: "chat.completion.chunk", Model: s.model, Created: s.created, Choices: []models.StreamChoice{}, Usage: usage}:
+		case <-ctx.Done():
+			return
+		}
+		if usage.HasCompletionTokens() {
+			return
+		}
+	}
 }

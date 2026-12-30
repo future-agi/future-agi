@@ -504,13 +504,23 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"MAX_TOKENS", "length"},
 		{"STOP_SEQUENCE", "stop"},
 		{"TOOL_CALL", "tool_calls"},
+		{"ERROR_TOXIC", "content_filter"},
+		{"ERROR_LIMIT", "length"},
+		{"USER_CANCEL", "length"},
 		{"UNKNOWN_VALUE", "stop"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.cohere, func(t *testing.T) {
-			got := mapCohereFinishReason(tt.cohere)
+			got := translateResponse(&cohereResponse{FinishReason: tt.cohere}, "command-a").Choices[0].FinishReason
 			if got != tt.want {
-				t.Errorf("mapCohereFinishReason(%q): got %q, want %q", tt.cohere, got, tt.want)
+				t.Errorf("%q: got %q, want %q", tt.cohere, got, tt.want)
+			}
+			chunk, _, err := newStreamState("command-a").parseStreamData(`{"type":"message-end","delta":{"finish_reason":"` + tt.cohere + `"}}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := *chunk.Choices[0].FinishReason; got != tt.want {
+				t.Errorf("stream, %q: got %q, want %q", tt.cohere, got, tt.want)
 			}
 		})
 	}

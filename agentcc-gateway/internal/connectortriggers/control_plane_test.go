@@ -103,6 +103,7 @@ func controlPlaneTestCatalog() *manifest.Catalog {
 
 	ghApp := &manifest.App{
 		ID:     "github",
+		Name:   "GitHub",
 		Vendor: manifest.Vendor{Domains: []string{"github.com", "docs.github.com"}},
 		Providers: []*manifest.Provider{
 			{App: "github", ID: "remote-pat", Version: "1.2.0", Triggers: &manifest.Triggers{Events: []manifest.TriggerEvent{ghEv}}},
@@ -110,6 +111,7 @@ func controlPlaneTestCatalog() *manifest.Catalog {
 	}
 	gmailApp := &manifest.App{
 		ID:     "gmail",
+		Name:   "Gmail",
 		Vendor: manifest.Vendor{Domains: []string{"google.com", "developers.google.com"}},
 		Providers: []*manifest.Provider{
 			{App: "gmail", ID: "futureagi-rest", Version: "2.0.0", Triggers: &manifest.Triggers{Events: []manifest.TriggerEvent{gmailEv}}},
@@ -817,6 +819,92 @@ func TestControlPlaneWaitsForTheSettings(t *testing.T) {
 	check(200)
 	tenants.SuspendUnbuilt([]string{"org-b"}, nil, tenants.Generation())
 	check(503)
+}
+
+func TestControlPlaneListsTheConnectedAppsOfAnOrg(t *testing.T) {
+	cp, tenants, idx, _, _, trigAdminToken := controlPlaneFixture(t)
+	admin := httptest.NewRequest(http.MethodGet, "/", nil)
+	if _, err := cp.ConnectedApps(context.Background(), admin, "org-a"); !errors.Is(err, notFound) {
+		t.Fatalf("without the admin credential: %v", err)
+	}
+	admin.Header.Set("Authorization", "Bearer "+trigAdminToken)
+	list := func(org string) string {
+		t.Helper()
+		apps, err := cp.ConnectedApps(context.Background(), admin, org)
+		if err != nil {
+			t.Fatalf("%s: %v", org, err)
+		}
+		raw, err := json.Marshal(apps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const (
+		push = `{"connectorId":"gh-shared","title":"GitHub","events":[{"event":"push","description":"Push to repository branch.","delivery":"webhook"}]}`
+		mail = `{"connectorId":"gmail-shared","title":"Gmail","events":[{"event":"new_email","description":"New email message arrived.","delivery":"poll"}]}`
+	)
+	// The personal connection of org-a is not there, and org-b sees only its own.
+	if got := list("org-a"); got != "["+push+","+mail+"]" {
+		t.Fatalf("org-a: %s", got)
+	}
+	if got := list("org-b"); got != "["+push+"]" {
+		t.Fatalf("org-b: %s", got)
+	}
+	if len(idx.orgs) != 0 || len(idx.endpoints) != 0 {
+		t.Fatalf("a list wrote to the index: %v %v", idx.orgs, idx.endpoints)
+	}
+
+	set := func(change func(*tenant.MCPOrgConfig)) {
+		t.Helper()
+		cfg := *tenants.Get("org-a")
+		mcp := *cfg.MCP
+		mcp.Servers = maps.Clone(mcp.Servers)
+		change(&mcp)
+		cfg.MCP = &mcp
+		if err := tenants.Set("org-a", &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(func(m *tenant.MCPOrgConfig) {
+		off := false
+		hub, gmail := *m.Servers["gh-shared"], *m.Servers["gmail-shared"]
+		hub.Enabled = &off
+		signedOut := *gmail.Credential
+		signedOut.State = "reconnect_required"
+		gmail.Credential = &signedOut
+		m.Servers["gh-shared"], m.Servers["gmail-shared"] = &hub, &gmail
+		m.Servers["own"] = &tenant.MCPServerOrgConfig{URL: "https://tools.example.com/mcp"}
+	})
+	if got := list("org-a"); got != "[]" {
+		t.Fatalf("switched off, signed out and without events: %s", got)
+	}
+	// An org without any app has an empty list: no settings of apps, the empty ones
+	// from before its first connection, all switched off, or not known here at all.
+	set(func(m *tenant.MCPOrgConfig) { m.Enabled = false })
+	for org, settings := range map[string]string{"org-none": `{}`, "org-empty": `{"mcp":{}}`} {
+		var cfg tenant.OrgConfig
+		if err := json.Unmarshal([]byte(settings), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := tenants.Set(org, &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, org := range []string{"org-a", "org-none", "org-empty", "org-c"} {
+		if got := list(org); got != "[]" {
+			t.Fatalf("%s without any app: %s", org, got)
+		}
+	}
+	for _, org := range []string{"", "org/a"} {
+		if apps, err := cp.ConnectedApps(context.Background(), admin, org); !errors.Is(err, notFound) || apps != nil {
+			t.Fatalf("%q: %v %v", org, apps, err)
+		}
+	}
+	cp.tenantsLoaded = func() (bool, bool) { return true, false }
+	if _, err := cp.ConnectedApps(context.Background(), admin, "org-c"); !errors.Is(err, unavailable) {
+		t.Fatalf("an org that may only be unread is said to have no apps: %v", err)
+	}
 }
 
 // A connection that is switched off is another answer than one that is not there,
