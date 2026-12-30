@@ -26,9 +26,9 @@ class ConnectorQuickConnectFieldSerializer(serializers.Serializer):
     """Structured field descriptor returned when additional user input is needed."""
 
     name = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     type = serializers.ChoiceField(choices=["secret", "text"])
-    required = serializers.BooleanField()
+    required = serializers.BooleanField()  # type: ignore[assignment]
     help = serializers.CharField(required=False, allow_blank=True, default="")
     help_url = serializers.CharField(required=False, allow_blank=True, default="")
     default = serializers.CharField(required=False, allow_blank=True, default="")
@@ -82,7 +82,9 @@ class ConnectorQuickConnectResultSerializer(serializers.Serializer):
     # Path 4: structured fallback
     reason = serializers.CharField(required=False, allow_blank=True)
     message = serializers.CharField(required=False, allow_blank=True)
-    fields = ConnectorQuickConnectFieldSerializer(many=True, required=False)
+    fields = ConnectorQuickConnectFieldSerializer(  # type: ignore[assignment]
+        many=True, required=False
+    )
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
     client_group = serializers.CharField(required=False, allow_blank=True)
 

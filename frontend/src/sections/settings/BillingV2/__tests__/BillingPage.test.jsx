@@ -258,7 +258,7 @@ describe("BillingPageV2", () => {
     const { unmount } = renderWithQuery(<BillingPageV2 />);
 
     expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
-      "Team plan: $49.00/mo minimum",
+      "Team plan: $49.00/mo, includes $49.00 of platform usage each month",
     );
     expect(screen.queryByText(/\$29\.00/)).not.toBeInTheDocument();
     unmount();
@@ -274,7 +274,7 @@ describe("BillingPageV2", () => {
     );
     const annual = renderWithQuery(<BillingPageV2 />);
     expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
-      "Team plan: $312.00/yr minimum",
+      "Team plan: $312.00/yr",
     );
     annual.unmount();
 

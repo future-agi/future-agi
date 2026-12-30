@@ -78,14 +78,14 @@ const SPLIT = /\(100 free \+ 50 billed\)/;
 it("does not count the free amount of months without use", async () => {
   show();
   expect(await screen.findByText(SPLIT)).toBeInTheDocument();
-  expect(screen.getByText("$10")).toBeInTheDocument();
+  expect(screen.getByText("$10.00")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "3M" }));
 
   expect(await screen.findByText("last 3 months")).toBeInTheDocument();
   expect(await screen.findByText(SPLIT)).toBeInTheDocument();
   expect(screen.getByText("Over free tier")).toBeInTheDocument();
-  expect(screen.getByText("$10")).toBeInTheDocument();
+  expect(screen.getByText("$10.00")).toBeInTheDocument();
 });
 
 it("adds up what was free in each month with use", async () => {
@@ -101,7 +101,7 @@ it("adds up what was free in each month with use", async () => {
   expect(
     await screen.findByText(/\(180 free \+ 50 billed\)/),
   ).toBeInTheDocument();
-  expect(screen.getByText("$18")).toBeInTheDocument();
+  expect(screen.getByText("$18.00")).toBeInTheDocument();
 });
 
 // Answers of the server once the two months before are closed: their invoices do not
@@ -224,7 +224,7 @@ it.each([0.00007, -0.00007])(
     show();
 
     await screen.findAllByText("Sandbox Compute");
-    expect(savings()).toMatch(/\$0(?![.\d])/);
+    expect(savings()).toMatch(/\$0\.00/);
   },
 );
 
@@ -247,7 +247,7 @@ it("saves only what the rows name where the plan of today has no free amount", a
   show();
 
   await screen.findAllByText("Storage");
-  expect(savings()).toMatch(/\$172(?![.\d])/);
+  expect(savings()).toMatch(/\$172\.00/);
 });
 
 it("counts the free calls of closed months also while nothing is billed", async () => {
