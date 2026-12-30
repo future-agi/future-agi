@@ -236,7 +236,7 @@ export function buildExternalRunCreateBody({
       source: "upload",
       ...(name ? { name } : {}),
     },
-    metadata: name ? { run_name: name } : {},
+    metadata: name ? { name, run_name: name } : {},
   };
 }
 
