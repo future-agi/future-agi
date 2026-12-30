@@ -34,7 +34,6 @@ from django.db import (
 from django.db.models import (
     Case,
     Count,
-    DateTimeField,
     Exists,
     F,
     FloatField,
@@ -264,6 +263,14 @@ from model_hub.services.dataset_splits import (
     project_split_membership,
     validate_split_filter,
 )
+from model_hub.services.dataset_table_query import (
+    LIVE_FILTERS,
+    ROW_ORDER_SORT,
+    DatasetFilterError,
+    apply_live_filter,
+    filter_error_message,
+    sort_key_values,
+)
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -389,7 +396,7 @@ from tfc.ee_gates import strip_turing_from_config_options
 from tfc.routers import primary_required, uses_db
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
@@ -2497,18 +2504,22 @@ class GetDatasetTableView(APIView):
         *,
         dataset=None,
         user_id=None,
+        deadline=None,
         strict: bool = False,
     ):
-        # Apply filters if any
+        """Narrow ``rows`` by every filter, or raise ``DatasetFilterError``.
+
+        A filter that cannot be answered must never be skipped: the caller
+        would show, select or delete rows the user filtered out. ``strict``
+        accepts only plain column filters, for selections saved in a version.
+        """
         for filter_item in filters:
             try:
                 column_id = filter_item.get("column_id")
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
-                    if strict:
-                        raise ValueError("Invalid filter item.")
-                    continue
+                    raise ValueError("Invalid filter item.")
 
                 # System filters operate on row metadata/collaboration records,
                 # so they must run before the physical-cell filter path.
@@ -2524,7 +2535,15 @@ class GetDatasetTableView(APIView):
                     rows = apply_collab_filter(rows, filter_item, dataset, user_id)
                     continue
 
-                if strict and str(column_id) not in columns_map:
+                if not strict:
+                    narrowed = apply_live_filter(
+                        all_cells, rows, filter_item, columns_map, deadline=deadline
+                    )
+                    if narrowed is not None:
+                        rows = narrowed
+                        continue
+
+                if str(column_id) not in columns_map:
                     raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
@@ -2687,26 +2706,16 @@ class GetDatasetTableView(APIView):
                     valid_dates = []
 
                     if isinstance(filter_value, str):
-                        try:
-                            valid_dates = [
-                                datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
-                            ]
-                        except Exception:
-                            if strict:
-                                raise
-                            pass  # Silently skip invalid format
+                        valid_dates = [
+                            datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
+                        ]
 
                     elif isinstance(filter_value, list):
                         for date_str in filter_value:
                             if date_str:
-                                try:
-                                    valid_dates.append(
-                                        datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
-                                    )
-                                except Exception:
-                                    if strict:
-                                        raise
-                                    continue  # Silently skip invalid format or type
+                                valid_dates.append(
+                                    datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+                                )
 
                     # No valid datetime to filter on
                     if not valid_dates and filter_op in [
@@ -2717,9 +2726,7 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
-                        if strict:
-                            raise ValueError("Invalid datetime filter value.")
-                        return rows  # skip filtering
+                        raise ValueError("Invalid datetime filter value.")
 
                     # Determine filter kwargs
                     if filter_op in ["between", "not_between"]:
@@ -2727,9 +2734,7 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
-                            if strict:
-                                raise ValueError("Invalid datetime filter range.")
-                            return rows  # nothing to filter
+                            raise ValueError("Invalid datetime filter range.")
 
                         elif start is None:
                             filter_kwargs = {"value__lte": end}
@@ -2759,12 +2764,12 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
-                        elif strict:
+                        else:
                             raise ValueError(
                                 f"Invalid datetime filter operation: {filter_op}"
                             )
 
-                elif strict:
+                else:
                     raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
@@ -2773,10 +2778,17 @@ class GetDatasetTableView(APIView):
                 )
                 # return
 
-            except Exception as e:
-                if strict:
-                    raise
-                logger.exception(f"error in filter : {e}")
+            except (
+                ValueError,
+                TypeError,
+                AttributeError,
+                LookupError,
+                OverflowError,
+                ValidationError,
+                serializers.ValidationError,
+            ) as e:
+                logger.warning("dataset_filter_refused", error=str(e))
+                raise DatasetFilterError(filter_error_message(e)) from e
         return rows
 
     def _apply_sorting(
@@ -2791,13 +2803,14 @@ class GetDatasetTableView(APIView):
         """
 
         for sort_item in sort_configs:
-            try:
-                column_id = sort_item.get("column_id")
-                sort_type = sort_item.get("type")
+            column_id = str(sort_item.get("column_id") or "")
+            sort_type = sort_item.get("type")
+            if not column_id or not sort_type:
+                continue
 
-                if not column_id or not sort_type:
-                    continue
-
+            if column_id == ROW_ORDER_SORT:
+                sort_value = F("order")
+            else:
                 column = columns_map.get(column_id)
                 if column is None:
                     continue
@@ -2806,55 +2819,18 @@ class GetDatasetTableView(APIView):
                     row_id=OuterRef("pk"),
                     deleted=False,
                 ).order_by("id")
-                column_type = column.data_type
+                value_subquery = sort_key_values(cells, column.data_type)[:1]
+                sort_value = Subquery(value_subquery)
 
-                if (
-                    column_type == DataTypeChoices.TEXT.value
-                    or column_type == DataTypeChoices.BOOLEAN.value
-                ):
-                    value_subquery = cells.values("value")[:1]
-
-                elif (
-                    column_type == DataTypeChoices.INTEGER.value
-                    or column_type == DataTypeChoices.FLOAT.value
-                ):
-                    cells = cells.filter(
-                        value__regex=r"^-?\d*\.?\d+$",
-                    ).annotate(numeric_value=Cast("value", FloatField()))
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                elif column_type == DataTypeChoices.DATETIME.value:
-                    cells = cells.annotate(
-                        datetime_value=Cast("value", DateTimeField()),
-                    )
-                    value_subquery = cells.values("datetime_value")[:1]
-
-                elif column_type == DataTypeChoices.AUDIO.value:
-                    cells = cells.annotate(
-                        numeric_value=Cast(
-                            "column_metadata__audio_duration_seconds",
-                            output_field=FloatField(),
-                        ),
-                    )
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                else:
-                    continue
-
-                cell_id_subquery = cells.values("id")[:1]
-                rows = rows.annotate(
-                    _dataset_sort_cell_id=Subquery(cell_id_subquery),
-                    _dataset_sort_value=Subquery(value_subquery),
-                ).filter(_dataset_sort_cell_id__isnull=False, deleted=False)
-                value_order = F("_dataset_sort_value")
-                if sort_type == "descending":
-                    value_order = value_order.desc(nulls_last=True)
-                else:
-                    value_order = value_order.asc(nulls_last=True)
-                rows = rows.order_by(value_order, "id")
-
-            except Exception as e:
-                logger.error(f"error in sort : {e}")
+            # Sorting only orders. A row whose cell is missing, blank or not a
+            # number stays in the table, last in both directions.
+            rows = rows.annotate(_dataset_sort_value=sort_value)
+            value_order = F("_dataset_sort_value")
+            if sort_type == "descending":
+                value_order = value_order.desc(nulls_last=True)
+            else:
+                value_order = value_order.asc(nulls_last=True)
+            rows = rows.order_by(value_order, "id")
         return rows
 
     def _apply_search(self, cells, rows, search, dataset_id, error_messages):
@@ -3967,6 +3943,17 @@ class GetDatasetTableView(APIView):
                 exact_checkpoint()
             return self._gm.success_response(response_data)
 
+        except DatasetFilterError as exc:
+            return self._gm.bad_request(str(exc))
+        except BoundedDatasetReadDeadlineExceeded:
+            logger.warning(
+                "dataset_filter_deadline_exceeded", dataset_id=str(dataset_id)
+            )
+            return _bounded_dataset_error(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="dataset_read_unavailable",
+                detail="The dataset read could not finish within the server deadline.",
+            )
         except DatasetTableExactLimitExceeded as exc:
             return Response(
                 {
@@ -4127,6 +4114,7 @@ class GetRowDataView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
+    @read_only_post
     @validated_request(
         request_serializer=DatasetRowDataRequestSerializer,
         responses={
@@ -4182,15 +4170,21 @@ class GetRowDataView(APIView):
                 )
                 columns_map = {str(column.id): column for column in all_columns}
 
+                # A nested filter names "<column id>::<path>".
                 requested_column_ids = {
-                    str(item.get("column_id"))
-                    for item in [*filters, *sort_configs]
+                    str(item.get("column_id")).split("::", 1)[0]
+                    for item in filters
                     if item.get("column_id")
+                } | {
+                    str(item.get("column_id"))
+                    for item in sort_configs
+                    if item.get("column_id") and item["column_id"] != ROW_ORDER_SORT
                 }
                 system_filter_ids = {
                     "system:splits",
                     "system:open_comments",
                     "system:assigned_to",
+                    *LIVE_FILTERS,
                 }
                 unknown_column_ids = sorted(
                     requested_column_ids - set(columns_map.keys()) - system_filter_ids
@@ -4215,6 +4209,7 @@ class GetRowDataView(APIView):
                         columns_map,
                         dataset=dataset,
                         user_id=getattr(request.user, "id", None),
+                        deadline=deadline,
                     )
                 if search:
                     deadline.before_query()
@@ -4336,6 +4331,8 @@ class GetRowDataView(APIView):
                 deadline.checkpoint()
                 return self._gm.success_response(row_data_array)
 
+        except DatasetFilterError as e:
+            return self._gm.bad_request(str(e))
         except (BoundedDatasetReadLimitExceeded, DatasetTableExactLimitExceeded) as e:
             return _bounded_dataset_error(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -5330,6 +5327,7 @@ class GetCellDataView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @read_only_post
     @validated_request(
         request_serializer=DatasetCellDataRequestSerializer,
         responses={200: DatasetCellDataResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
