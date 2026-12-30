@@ -166,6 +166,18 @@ class HarnessBenchmarkVerdictSerializer(serializers.Serializer):
     )
     graded_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     details = serializers.DictField(required=False, allow_null=True)
+    world_state = serializers.DictField(required=False, allow_null=True)
+
+    def validate_world_state(self, value):
+        if value is not None:
+            import json
+
+            encoded = json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")
+            if len(encoded) > 65536:
+                raise serializers.ValidationError(
+                    "world_state payload exceeds the 64 KiB limit."
+                )
+        return value
 
     def to_internal_value(self, data):
         if isinstance(data, Mapping):

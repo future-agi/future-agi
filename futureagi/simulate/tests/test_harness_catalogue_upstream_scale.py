@@ -738,4 +738,42 @@ class TestCatalogueUpstreamScaleAndTiers:
         assert picked_clamped == ["test-0"]
 
 
+def test_benchmark_verdict_serializer_accepts_bounded_world_state():
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkVerdictSerializer
+
+    payload = {
+        "schema_version": "futureagi.benchmark-verdict.v1",
+        "grader_kind": "env_package_verifier",
+        "benchmark_id": "verl_gsm8k",
+        "upstream_revision": "1.0.0",
+        "task_id": "train-0",
+        "passed": True,
+        "reward": 1.0,
+        "timed_out": False,
+        "errored": False,
+        "grading_status": "graded",
+        "nl_assertions_ungraded": False,
+        "world_runtime": "env_package_world",
+        "verification_mode": "sealed_env_package",
+        "reason": "ok",
+        "turns_used": 1,
+        "max_turns": 10,
+        "details": {"grading_status": "graded", "tool_calls": 0},
+        "world_state": {
+            "schema_version": "futureagi.world-observation.v1",
+            "world_runtime": "env_package_world",
+            "components": {"score": 1.0},
+        },
+    }
+    ser = HarnessBenchmarkVerdictSerializer(data=payload)
+    assert ser.is_valid(), ser.errors
+    assert ser.validated_data["world_state"]["components"] == {"score": 1.0}
+
+    oversized = {**payload, "world_state": {"blob": "x" * 70000}}
+    bad_ser = HarnessBenchmarkVerdictSerializer(data=oversized)
+    assert not bad_ser.is_valid()
+    assert "world_state" in bad_ser.errors
+
+
+
 
