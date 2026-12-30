@@ -4467,8 +4467,10 @@ class EvalTemplateUpdateView(APIView):
     def put(self, request, template_id, *args, **kwargs):
         import re
 
+        from evaluations.decision_models import is_decision_model
         from model_hub.types import EvalUpdateRequest, EvalUpdateResponse
         from model_hub.utils.scoring import (
+            choice_label_error,
             validate_choice_scores,
             validate_pass_threshold,
         )
@@ -4966,9 +4968,16 @@ class EvalTemplateUpdateView(APIView):
                         template.config = {}
                     template.config["input_data_types"] = req.input_data_types
                 jev_config = template.config if template.config is not None else {}
+                effective_model = template.model or jev_config.get("model")
+                # The request may leave the model out, so the stored one decides
+                # who checks the labels: a decision model does it itself, below.
+                if not is_decision_model(effective_model):
+                    label_error = choice_label_error(req.choice_scores)
+                    if label_error:
+                        return self._gm.bad_request(label_error)
                 jev_error = validate_jev_template_save(
                     jev_config,
-                    model=template.model or jev_config.get("model"),
+                    model=effective_model,
                     previous_model=_original_field_values.get("model")
                     or (_original_field_values.get("config") or {}).get("model"),
                     mapping_provided="jev_mapping" in request.validated_data
@@ -7716,8 +7725,8 @@ class EvalUsageStatsView(APIView):
     playground, composites, datasets and experiments. Errored and skipped runs
     are not usage but stay in the eval logs (task logs, template eval logs);
     an in-flight run counts once it succeeds. ``error_count`` is therefore 0
-    and ``pass_rate`` 100 whenever there are runs; both remain for
-    compatibility.
+    for compatibility. ``pass_rate`` is calculated from the pass/fail verdicts
+    in the successful runs in the selected period.
     """
 
     _gm = GeneralMethods()
@@ -8323,13 +8332,23 @@ class EvalUsageStatsView(APIView):
 
                 table_rows.append(row)
 
-            # Usage is successful runs only, so these three are constant.
+            # Usage is successful runs only.  Pass/fail is a verdict metric,
+            # however, and must be derived from the successful outputs rather
+            # than defaulting to 100 whenever a run exists.  Numeric and
+            # unrecognised outputs are intentionally excluded from the
+            # denominator, matching the chart's pass/fail counters.
+            pass_count = sum(int(point.get("pass_count") or 0) for point in chart_data)
+            fail_count = sum(int(point.get("fail_count") or 0) for point in chart_data)
+            verdict_count = pass_count + fail_count
+            pass_rate = (
+                round(pass_count * 100.0 / verdict_count, 2) if verdict_count else 0.0
+            )
             stats_response = {
                 "total_runs": total_runs,
                 "runs_period": runs_period,
                 "success_count": runs_period,
                 "error_count": 0,
-                "pass_rate": 100.0 if runs_period else 0,
+                "pass_rate": pass_rate,
             }
             response = {
                 "template_id": str(template_id),

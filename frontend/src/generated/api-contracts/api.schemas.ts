@@ -22996,6 +22996,7 @@ export interface UserEvalMutationRequestApi {
   run?: boolean;
   save_as_template?: boolean;
   experiment_id?: string;
+  pinned_version_id?: string;
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
@@ -26416,7 +26417,10 @@ export type ExternalRunCreateRequestApiMetadata = { [key: string]: unknown };
 
 export interface ExternalRunCreateRequestApi {
   run_id: string;
-  dataset_version_id: string;
+  /** The dataset version the run is pinned to. Leave it out and send dataset_id to run on the dataset's rows as they are now. */
+  dataset_version_id?: string;
+  /** Required without dataset_version_id: the run is pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them. expected_items may then name rows by row id. */
+  dataset_id?: string;
   /**
    * @minItems 1
    * @maxItems 10000
@@ -26794,8 +26798,12 @@ export const ExperimentRunReadApiStatus = {
 
 export interface ExperimentRunResultSummaryApi {
   passed: number;
+  completed: number;
   total: number;
   pass_rate: number;
+  completion_rate: number;
+  /** False when no counted result has a pass/fail score: passed then counts every completed result. */
+  scored: boolean;
   median_latency_ms: number;
 }
 
@@ -30108,7 +30116,7 @@ export interface BoardPatchApi {
    */
   name: string;
   /**
-   * @minItems 1
+   * @minItems 0
    * @maxItems 20
    */
   dataset_ids: string[];
@@ -102208,6 +102216,10 @@ export type ModelHubDevelopsGetExperimentDatasetTableListParams = {
    * @minimum 0
    */
   current_page_index?: number;
+  /**
+   * @minimum 1
+   */
+  page?: number;
 };
 
 export type ModelHubEvalGroupsListParams = {
@@ -103041,6 +103053,10 @@ export type ModelHubExperimentsV2RowsListParams = {
    * @minimum 0
    */
   current_page_index?: number;
+  /**
+   * @minimum 1
+   */
+  page?: number;
   column_config_only?: boolean;
   get_diff?: boolean;
   /**
@@ -103059,6 +103075,10 @@ export type ModelHubExperimentsV2RowsReadParams = {
    * @minimum 0
    */
   current_page_index?: number;
+  /**
+   * @minimum 1
+   */
+  page?: number;
   column_config_only?: boolean;
   get_diff?: boolean;
   /**
@@ -103077,6 +103097,10 @@ export type ModelHubExperimentsReadParams = {
    * @minimum 0
    */
   current_page_index?: number;
+  /**
+   * @minimum 1
+   */
+  page?: number;
   column_config_only?: boolean;
   get_diff?: boolean;
   /**
@@ -103256,6 +103280,24 @@ export type LeaderboardsListParams = {
 };
 
 export type LeaderboardsReadParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  snapshot?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type LeaderboardsDeleteParams = {
   /**
    * @minLength 1
    * @pattern ^[a-f0-9]{64}$

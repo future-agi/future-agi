@@ -187,8 +187,17 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   // 4. Open Experiment Detail page and add a second word_count_in_range via Manage Evals drawer
   await page.goto(`/dashboard/develop/${datasetId}?tab=experiments`, { waitUntil: 'domcontentloaded' });
   await page.getByText(expName, { exact: true }).first().click();
-  await expect(page.getByRole('button', { name: /^Add evaluations$/i }).first()).toBeVisible({ timeout: UI_READY });
-  await page.getByRole('button', { name: /^Add evaluations$/i }).first().click();
+  // On recorded native runs, the Results ActionBar folds priority-3 actions
+  // (including "Add evaluations") into "More actions" below 1536 px.
+  const directAddEvals = page.getByRole('button', { name: /^Add evaluations$/i }).first();
+  const moreActions = page.locator('[data-action-bar="results"]').getByRole('button', { name: 'More actions', exact: true });
+  await expect(directAddEvals.or(moreActions)).toBeVisible({ timeout: UI_READY });
+  if (await directAddEvals.isVisible()) {
+    await directAddEvals.click();
+  } else {
+    await moreActions.click();
+    await page.getByRole('menuitem', { name: /^Add evaluations$/i }).click();
+  }
 
   const headerAdd = page.getByText(/^(?:Evals \(\d+\)|\d+ of \d+ selected)$/).locator('..')
     .getByRole('button', { name: 'Add', exact: true });

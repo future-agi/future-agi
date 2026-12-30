@@ -535,6 +535,112 @@ def test_native_snapshot_evaluator_is_pinned_without_source_dataset_alias(native
         bind(native_world)
 
 
+def test_system_evaluator_without_version_gets_recorded_run_pin(native_world):
+    """Legacy seeded system templates must still admit a native run.
+
+    Older databases contain the built-in template row but no
+    ``EvalTemplateVersion`` row.  Admission must materialize the immutable
+    version once instead of dropping the run from the recording catalog.
+    """
+    from model_hub.models.evals_metric import (
+        EvalTemplate,
+        EvalTemplateVersion,
+        UserEvalMetric,
+    )
+
+    w = native_world
+    with workspace_context(None, organization=None, user=None):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"system-native-{uuid.uuid4().hex}",
+            owner="system",
+            organization=None,
+            workspace=None,
+            eval_type="code",
+            config={"eval_type_id": "CustomCodeEval", "code": "return True"},
+        )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=template.name,
+        template=template,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config={},
+    )
+    w["experiment"].user_eval_template_ids.add(metric)
+
+    assert not template.versions.exists()
+    run = bind(w)
+
+    run.refresh_from_db()
+    version_id = run.evaluator_versions[0]["evaluator_version_id"]
+    version = EvalTemplateVersion.objects.get(pk=version_id)
+    assert version.eval_template_id == template.id
+    assert version.config_snapshot["eval_type_id"] == "CustomCodeEval"
+    assert run.evaluator_versions[0]["metric_id"] == str(metric.id)
+
+
+def test_post_completion_eval_is_added_to_recorded_run_catalog(native_world):
+    """An eval added after a completed run is visible to Results/leaderboards."""
+    from model_hub.services.experiment_additional_eval_catalog import (
+        append_metric_to_recorded_runs,
+    )
+    from model_hub.services.results_catalog import metric_definitions
+
+    w = native_world
+    first, _ = add_native_eval(w)
+    run = bind(w)
+    ExperimentRun.no_workspace_objects.filter(pk=run.pk).update(
+        status=ExperimentRun.Status.COMPLETED
+    )
+
+    second_template_name = f"native-eval-added-{uuid.uuid4().hex}"
+    from model_hub.models.evals_metric import (
+        EvalTemplate,
+        EvalTemplateVersion,
+        UserEvalMetric,
+    )
+
+    template = EvalTemplate.no_workspace_objects.create(
+        name=second_template_name,
+        owner="user",
+        eval_type="llm",
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+    pin = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=True,
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config_snapshot={"fixture": "post-completion"},
+    )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=second_template_name,
+        template=template,
+        pinned_version=pin,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+
+    assert append_metric_to_recorded_runs(w["experiment"], metric) == 1
+    run.refresh_from_db()
+    assert {entry["metric_id"] for entry in run.evaluator_versions} == {
+        str(first.id),
+        str(metric.id),
+    }
+    definitions = metric_definitions([run])
+    assert {entry["key"] for entry in definitions} == {
+        str(first.id),
+        str(metric.id),
+    }
+
+
 def test_requested_version_reuse_requires_exact_captured_inputs(native_world):
     w = native_world
     version = NativeExperimentSnapshot.objects.get(

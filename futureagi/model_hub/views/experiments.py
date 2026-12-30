@@ -194,6 +194,7 @@ try:
     from model_hub.services.experiment_eval_pins import (
         PIN_UNSET,
         _with_default_reason_column,
+        binding_model,
         pinned_config,
         prepare_experiment_eval,
         resolve_eval_entries,
@@ -205,6 +206,9 @@ except ImportError:
         cfg = dict(config or {})
         cfg.setdefault("reason_column", True)
         return cfg
+
+    def binding_model(requested, template, pin):
+        return requested or ModelChoices.TURING_LARGE.value
 
     def pinned_config(config, pin):
         return dict(config or {})
@@ -4160,6 +4164,14 @@ class RunAdditionalEvaluationsView(APIView):
             experiment.user_eval_template_ids.all().filter(
                 id__in=eval_template_ids
             ).update(status=StatusType.EXPERIMENT_EVALUATION.value)
+            # Runs that already finished list these evaluations before they score.
+            from model_hub.services.experiment_additional_eval_catalog import (
+                append_metric_to_recorded_runs,
+            )
+
+            with transaction.atomic():
+                for metric in metric_instances:
+                    append_metric_to_recorded_runs(experiment, metric)
 
             # Start V2 Temporal workflow to actually execute the evals. An
             # experiment from before snapshots has no such run: the evaluation
@@ -4416,13 +4428,25 @@ class AddExperimentEvalView(APIView):
                     status=StatusType.EXPERIMENT_EVALUATION.value,
                     source_id=experiment.id,
                     user=request.user,
-                    model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+                    model=binding_model(
+                        validated_data.get("model"), selected_template, pin
+                    ),
                     composite_weight_overrides=validated_data.get(
                         "composite_weight_overrides"
                     ),
                 )
 
                 experiment.user_eval_template_ids.add(user_eval_metric)
+                # Keep an already recorded native run's evaluator census in
+                # sync with the experiment membership.  Results catalog
+                # ``metric_defs`` is derived from ``ExperimentRun`` pins, so a
+                # post-completion eval otherwise remains invisible there even
+                # though the classic Cell scorer writes its values.
+                from model_hub.services.experiment_additional_eval_catalog import (
+                    append_metric_to_recorded_runs,
+                )
+
+                append_metric_to_recorded_runs(experiment, user_eval_metric)
                 if http_run:
                     from model_hub.services.experiment_submit import (
                         stage_subset_submission,
@@ -4450,15 +4474,11 @@ class AddExperimentEvalView(APIView):
                 run = (
                     False  # The admitted native worker alone prepares evaluator cells.
                 )
-            if run:
-                # An experiment from before snapshots has no run of its own:
-                # the evaluation is prepared and left to the evaluation sweeper
-                # (tasks/user_evaluation.py, execute_evaluation), as an
-                # evaluation group's is, and the experiment is not set running.
-                has_own_run = bool(experiment.snapshot_dataset_id)
-                if has_own_run:
-                    experiment.status = StatusType.RUNNING.value
-                    experiment.save(update_fields=["status"])
+            # Create evaluator columns for the classic/sweeper path as well as
+            # explicit ``run=true``. HTTP runs stage their columns through the
+            # native rerun admission above and must not be initialized twice.
+            has_own_run = bool(experiment.snapshot_dataset_id)
+            if not http_run:
                 experiment_runner = ExperimentRunner(experiment_id=experiment.id)
                 experiment_runner.load_experiment()
                 experiment_runner.empty_or_create_evals_column(
@@ -4468,13 +4488,22 @@ class AddExperimentEvalView(APIView):
                     id__in=[str(user_eval_metric.id)]
                 ).update(status=StatusType.EXPERIMENT_EVALUATION.value)
 
-                # Mirror dataset parity: make the newly-created per-EDT
-                # eval (+ reason) columns visible in the grid immediately
-                # instead of waiting for a rerun to rebuild column_order.
+                # Mirror dataset parity: make the newly-created per-EDT eval (+
+                # reason) columns visible in the grid immediately instead of
+                # waiting for a rerun to rebuild column_order.
                 if has_own_run:
                     _build_and_save_v2_column_order(
                         experiment, experiment.snapshot_dataset
                     )
+
+            if run:
+                # An experiment from before snapshots has no run of its own:
+                # the evaluation is prepared and left to the evaluation sweeper
+                # (tasks/user_evaluation.py, execute_evaluation), as an
+                # evaluation group's is, and the experiment is not set running.
+                if has_own_run:
+                    experiment.status = StatusType.RUNNING.value
+                    experiment.save(update_fields=["status"])
 
                     # Start V2 Temporal workflow to actually execute the eval
                     try:
@@ -5626,9 +5655,15 @@ class ExperimentsTableV2View(APIView):
             ).exists()
             if _staged_native and eval_metrics_data:
                 from model_hub.models.evals_metric import EvalTemplateVersion
+                from model_hub.services.eval_template_as_of import (
+                    built_in_first_version,
+                )
 
+                # A built-in evaluator used for the first time gets its version
+                # here, so its first experiment is recorded like any other.
                 if any(
-                    not EvalTemplateVersion.no_workspace_objects.filter(
+                    built_in_first_version(metric.template) is None
+                    and not EvalTemplateVersion.no_workspace_objects.filter(
                         eval_template_id=metric.template_id
                     ).exists()
                     for metric in created_metrics

@@ -1133,6 +1133,23 @@ def _is_skipped_eval_result(result_data) -> bool:
     return status in _SKIPPED_EVAL_STATUSES
 
 
+def _metadata_dict(raw: Any) -> dict[str, Any]:
+    """Evaluator metadata as a dict the preview can add its own keys to.
+
+    Evaluators return a dict, a JSON-encoded dict (the LLM judges) or nothing.
+    Any other value is kept as it is under ``raw``.
+    """
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = None
+    if isinstance(value, dict):
+        return value
+    return {"raw": raw} if raw else {}
+
+
 class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
@@ -3085,14 +3102,19 @@ class EvaluationRunner:
         # eval_type_id (rare, but possible for user templates) resolves to
         # the correct class instead of the live template's.
         eval_type_id = self._get_effective_eval_config().get("eval_type_id")
-        from evaluations.engine.registry import get_eval_class
+        if eval_type_id == "DecisionTreeEvaluator":
+            from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
 
-        self.eval_class = get_eval_class(eval_type_id)
+            self.eval_class = DecisionTreeEvaluator
+        else:
+            from evaluations.engine.registry import get_eval_class
+
+            self.eval_class = get_eval_class(eval_type_id)
 
     def update_config_list_values(self, config, row=None):
         # Prompt-template fields hold {{var}} placeholders resolved later by
         # the evaluator via the user's mapping — not column UUIDs/names.
-        PROMPT_KEYS = {"rule_prompt", "criteria", "instructions"}
+        PROMPT_KEYS = {"rule_prompt", "system_prompt", "criteria", "instructions"}
         if config:
             config = config.copy()
             for key, value in config.items():
@@ -3823,7 +3845,37 @@ class EvaluationRunner:
             self.eval_class = eval_class
         elif not self.eval_class:
             eval_type_id = self._get_effective_eval_config().get("eval_type_id", "")
-            self.eval_class = get_eval_class(eval_type_id)
+            if eval_type_id == "DecisionTreeEvaluator":
+                from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
+
+                self.eval_class = DecisionTreeEvaluator
+            else:
+                self.eval_class = get_eval_class(eval_type_id)
+
+        eval_type_id = self._get_effective_eval_config().get("eval_type_id", "")
+        if eval_type_id == "DecisionTreeEvaluator":
+            from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
+
+            org_id = self.organization_id
+            workspace_id = self.workspace_id
+            dataset = (
+                self.optimize.dataset if self.optimize is not None else self.dataset
+            )
+            if dataset is not None:
+                org_id = dataset.organization_id
+                workspace_id = dataset.workspace_id
+            raw_pass_threshold = getattr(self.eval_template, "pass_threshold", None)
+            self.eval_instance = DecisionTreeEvaluator(
+                dag=self._get_effective_eval_config().get("dag") or {},
+                organization_id=org_id,
+                workspace_id=workspace_id,
+                tree_name=getattr(self.eval_template, "name", "decision-tree"),
+                tree_model=getattr(self.eval_template, "model", None),
+                pass_threshold=(
+                    raw_pass_threshold if raw_pass_threshold is not None else 0.5
+                ),
+            )
+            return self.eval_instance
 
         if runtime_config is None and self.user_eval_metric:
             runtime_config = self.user_eval_metric.config
@@ -3866,12 +3918,36 @@ class EvaluationRunner:
             "managed_judge_billing": managed_judge_billing,
             "use_working_copy": getattr(self, "use_working_copy", False),
         }
+        # Explicit dataset pins must be handed to the engine even while the
+        # version-build rollout is off.  The old gate only passed a resolved
+        # version for version-copy templates, causing pinned dataset evals to
+        # execute the mutable V1/template definition on the legacy path.
+        # NativeEvaluationRunner overlays its live pin onto self.eval_template
+        # while keeping the metric's selected/charged model, so it must not
+        # trigger create_eval_instance's pinned_run model override.
+        resolved_version = getattr(self, "_resolved_version", None)
+        pinned_version_id = getattr(
+            getattr(self, "user_eval_metric", None),
+            "pinned_version_id",
+            None,
+        )
         if (
-            build_from_version_enabled()
-            and not getattr(self, "use_working_copy", False)
-            and is_template_version_copy(self.eval_template)
+            not getattr(self, "use_working_copy", False)
+            and resolved_version is not None
+            and (
+                (
+                    not isinstance(self, NativeEvaluationRunner)
+                    and pinned_version_id is not None
+                    and getattr(resolved_version, "id", None) == pinned_version_id
+                    and not getattr(resolved_version, "deleted", False)
+                )
+                or (
+                    build_from_version_enabled()
+                    and is_template_version_copy(self.eval_template)
+                )
+            )
         ):
-            create_kwargs["resolved_version"] = self._resolved_version
+            create_kwargs["resolved_version"] = resolved_version
 
         sig = inspect.signature(create_eval_instance)
         if not any(
@@ -5243,7 +5319,7 @@ class NativeEvaluationRunner(EvaluationRunner):
     def _preview_diagnostics(self, log, value, response, mappings):
         if log is None:
             response["metadata"] = {
-                **(response.get("metadata") or {}),
+                **_metadata_dict(response.get("metadata")),
                 "diagnostics": {
                     "status": "unavailable",
                     "reason": "evaluation_log_unavailable",
@@ -5273,7 +5349,10 @@ class NativeEvaluationRunner(EvaluationRunner):
             value, response, self.eval_template, getattr(self, "_native_log", None)
         )
         result["model"] = self._charged_model()
-        result["metadata"] = {**(result.get("metadata") or {}), "assessment": outcome}
+        result["metadata"] = {
+            **_metadata_dict(result.get("metadata")),
+            "assessment": outcome,
+        }
         result["reason"] = outcome.get("explanation") or result.get("reason")
         return result
 

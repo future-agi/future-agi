@@ -1386,6 +1386,7 @@ import type {
   LangfuseProjectsResponseApi,
   LangfuseTracesResponseApi,
   LastFourDigitsResponseApi,
+  LeaderboardsDeleteParams,
   LeaderboardsListParams,
   LeaderboardsReadParams,
   LegacyEvalTemplateUpdateResponseApi,
@@ -64756,8 +64757,8 @@ Counts and lists only successful runs from the usage ledger
 playground, composites, datasets and experiments. Errored and skipped runs
 are not usage but stay in the eval logs (task logs, template eval logs);
 an in-flight run counts once it succeeds. ``error_count`` is therefore 0
-and ``pass_rate`` 100 whenever there are runs; both remain for
-compatibility.
+for compatibility. ``pass_rate`` is calculated from the pass/fail verdicts
+in the successful runs in the selected period.
  * @summary GET /model-hub/eval-templates/<id>/usage/
  */
 export const modelHubEvalTemplatesUsageList = async (
@@ -65499,7 +65500,7 @@ export const getExternalExperimentRunsCreateUrl = () => {
 };
 
 /**
- * Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
+ * Create or replay a pinned external-task run. Name the dataset version to pin, or only the dataset: the run is then pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them, and expected_items may name rows by row id. A replay keeps the version its first request got. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
  */
 export const externalExperimentRunsCreate = async (
   externalRunCreateRequestApi: ExternalRunCreateRequestApi,
@@ -74294,16 +74295,36 @@ export type leaderboardsDeleteResponse =
   | leaderboardsDeleteResponseSuccess
   | leaderboardsDeleteResponseError;
 
-export const getLeaderboardsDeleteUrl = (leaderboardId: string) => {
-  return `/model-hub/leaderboards/${leaderboardId}/`;
+export const getLeaderboardsDeleteUrl = (
+  leaderboardId: string,
+  params?: LeaderboardsDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/leaderboards/${leaderboardId}/?${stringifiedParams}`
+    : `/model-hub/leaderboards/${leaderboardId}/`;
 };
 
 export const leaderboardsDelete = async (
   leaderboardId: string,
+  params?: LeaderboardsDeleteParams,
   options?: RequestInit,
 ): Promise<leaderboardsDeleteResponse> => {
   return apiMutator<leaderboardsDeleteResponse>(
-    getLeaderboardsDeleteUrl(leaderboardId),
+    getLeaderboardsDeleteUrl(leaderboardId, params),
     {
       ...options,
       method: "DELETE",
