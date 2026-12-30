@@ -23,6 +23,7 @@ var toolCallReaders = map[string]string{
 	// The calls themselves.
 	"internal/models/cache_marks.go":    "counts them: a mark stands on a block of a Messages client, whose own tools are functions",
 	"internal/models/custom_tool.go":    "the form on the wire",
+	"internal/models/file_link.go":      "whether there is one, custom or not: a file_url beside it is named as left out",
 	"internal/models/function_calls.go": "lists them with the others",
 	"internal/models/request.go":        "the type",
 	"internal/models/response.go":       "the type; HasCalls only",
@@ -36,6 +37,7 @@ var toolCallReaders = map[string]string{
 	"internal/guardrails/rewrite_message.go":        "reads and rewrites the text",
 	"internal/guardrails/secrets/places.go":         "reads the name",
 	"internal/guardrails/secrets/secrets.go":        "reads the name and the text",
+	"internal/guardrails/stream_checker.go":         "puts the parts together; sends on the text as the checks rewrote it",
 	"internal/guardrails/toolperm/toolperm.go":      "reads the name",
 	"internal/guardrails/validation/validation.go":  "reads the text",
 	"internal/requestview/apply.go":                 "calls of the other APIs, custom ones as functions with free text",
@@ -92,6 +94,7 @@ var toolCallReaders = map[string]string{
 	"internal/translation/anthropic/to_anthropic.go":   "none to write",
 	"internal/translation/anthropic/to_openai.go":      "none to read",
 	"internal/translation/anthropic/tool_input.go":     "none to write",
+	"internal/translation/anthropic/tool_names.go":     "none to read; shortens the name only, a text stays as it is",
 	"internal/server/google_cut_call.go":               "none to read",
 	"internal/translation/gemini/stream.go":            "none to write",
 	"internal/translation/gemini/to_gemini.go":         "none to write",

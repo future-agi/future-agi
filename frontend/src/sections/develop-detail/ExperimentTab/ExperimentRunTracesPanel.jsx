@@ -22,6 +22,7 @@ import {
   useExperimentRunTraces,
 } from "src/api/develop/experiment-run-traces";
 import ExperimentRunItemsTable from "./ExperimentRunItemsTable";
+import UploadedRunResults from "./UploadedRunResults";
 
 const PAGE = 50;
 
@@ -30,27 +31,29 @@ const shortId = (value) =>
     ? `${value.slice(0, 8)}…${value.slice(-6)}`
     : value;
 
-// The run's own uploaded results: nothing counted yet gives no score.
-const scoreText = (run) => {
-  const summary = run?.summary;
+// The run's own uploaded results: nothing counted yet gives no score. With no
+// pass/fail score (scored: false) the server counts every completed row as
+// passed, so only the completion is shown: `passed` and `pass_rate` hold it
+// where the answer has no completion of its own (the run read leaves it out).
+// A server without `scored` keeps the pass rate.
+const scoreText = (summary) => {
   if (!summary || !(summary.total > 0) || summary.pass_rate == null) return "";
-  // With nothing passed or failed, pass_rate counts the completed results. That
-  // is no pass rate for a run that an evaluation scores.
-  const noVerdict =
-    summary.scored === false &&
-    (run.evaluator_bindings?.length > 0 || Boolean(run.metadata?.trace_source));
-  const parts = noVerdict
-    ? []
-    : [
-        `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
-      ];
+  const unscored = summary.scored === false;
+  const completed = summary.completed ?? (unscored ? summary.passed : null);
+  const completionRate =
+    summary.completion_rate ?? (unscored ? summary.pass_rate : null);
+  const parts = [];
+  if (!unscored)
+    parts.push(
+      `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
+    );
   if (
-    summary.completion_rate != null &&
-    summary.completed != null &&
-    summary.completed !== summary.passed
+    completionRate != null &&
+    completed != null &&
+    (unscored || completed !== summary.passed)
   )
     parts.push(
-      `Completed ${(summary.completion_rate * 100).toFixed(1)}% (${summary.completed}/${summary.total})`,
+      `Completed ${(completionRate * 100).toFixed(1)}% (${completed}/${summary.total})`,
     );
   if (summary.median_latency_ms != null)
     parts.push(
@@ -65,10 +68,12 @@ const traceHref = (row) =>
     : null;
 
 // The run named by the page's run= parameter (the run's app_url opens this
-// tab with it) and that run's traces, joined by run id: only traces whose root
-// span carries this run's fi.experiment.run_id are listed, or that the run was
-// made from. A run whose results name no trace shows the results themselves.
-const ExperimentRunTracesPanel = ({ runId }) => {
+// tab with it): its rows with their outputs and scores, then its traces,
+// joined by run id: only traces whose root span carries this run's
+// fi.experiment.run_id are listed, or that the run was made from. An evaluation
+// of traces that already existed lists its own answers and scores instead, one
+// per try with the evaluation's reason, as does a run shown without its dataset.
+const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const theme = useTheme();
   // The page offset belongs to one run: moving to another run's link starts
   // that run at its first page (the call site also keys the panel by run id).
@@ -79,14 +84,19 @@ const ExperimentRunTracesPanel = ({ runId }) => {
   const traces = useExperimentRunTraces(runId, { limit: PAGE, offset });
   const run = header.data;
   const page = traces.data;
-  const score = scoreText(run);
+  const score = scoreText(run?.summary);
   const failed = header.isError || traces.isError;
-  const showItems = page?.items_with_trace === 0 && run?.summary?.total > 0;
-  // An evaluation of traces that already existed scores them one by one.
+  const namesNoTrace = page?.items_with_trace === 0;
+  const resultsOnly = namesNoTrace && run?.summary?.total > 0;
+  // An evaluation of traces that already existed scores them one by one. The
+  // run that holds those traces has the same source, and says where they are.
+  const scoresTraces =
+    run?.model_config?.source === "traces" && !run.metadata?.trace_source;
   const notScoredYet =
-    page?.items_with_trace === 0 &&
-    run?.model_config?.source === "traces" &&
-    ["queued", "running"].includes(run.status);
+    scoresTraces && namesNoTrace && ["queued", "running"].includes(run.status);
+  // One table of results, never two: the run says which one.
+  const showDatasetResults =
+    Boolean(datasetId) && !header.isError && !header.isLoading && !scoresTraces;
 
   return (
     <Box
@@ -124,7 +134,7 @@ const ExperimentRunTracesPanel = ({ runId }) => {
           color="text.secondary"
           data-testid="experiment-run-traces-count"
         >
-          {showItems
+          {resultsOnly
             ? `${run.summary.total} ${run.summary.total === 1 ? "result" : "results"}`
             : page
               ? `${page.items_with_trace} items with a trace`
@@ -152,16 +162,22 @@ const ExperimentRunTracesPanel = ({ runId }) => {
         </Typography>
       ) : null}
 
+      {showDatasetResults ? (
+        <UploadedRunResults datasetId={datasetId} runId={runId} />
+      ) : null}
+
       {traces.isLoading || header.isLoading ? <Skeleton height={64} /> : null}
 
       {page && !failed && !header.isLoading ? (
         <>
-          {showItems ? (
-            <ExperimentRunItemsTable
-              key={runId}
-              runId={runId}
-              bindings={run.evaluator_bindings ?? []}
-            />
+          {resultsOnly ? (
+            showDatasetResults ? null : (
+              <ExperimentRunItemsTable
+                key={runId}
+                runId={runId}
+                bindings={run.evaluator_bindings ?? []}
+              />
+            )
           ) : page.traces.length === 0 ? (
             page.not_joined.length > 0 ? null : (
               <Typography variant="s2" color="text.secondary">
@@ -268,6 +284,8 @@ const ExperimentRunTracesPanel = ({ runId }) => {
 };
 
 ExperimentRunTracesPanel.propTypes = {
+  // the page's dataset, whose results read holds the run's rows
+  datasetId: PropTypes.string,
   runId: PropTypes.string.isRequired,
 };
 

@@ -222,7 +222,7 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   // null until the threads are read: then no number, instead of 0.
   const statusCounts = useMemo(
     () =>
-      commentsShown && threads.data
+      commentsShown && threads.data?.threads
         ? threadStatusCounts(threads.data.threads)
         : null,
     [threads.data, commentsShown],

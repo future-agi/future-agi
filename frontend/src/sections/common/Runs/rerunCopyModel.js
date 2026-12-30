@@ -26,11 +26,36 @@ export function nextRunLabel(run) {
 
 const labelsOf = (runs = []) => runs.map((r) => r?.label).filter(Boolean);
 const nextsOf = (runs = []) => runs.map(nextRunLabel).filter(Boolean);
-// Runs numbered #14, as the server names them, get their number when the new
-// run starts: nothing is named before that.
-const named = (nexts) => (nexts.length ? `: ${joinAnd(nexts)}` : "");
 const keep = (labels) =>
   `${joinAnd(labels)} ${labels.length === 1 ? "keeps its" : "keep their"} results.`;
+
+// A sentence names runs only when it can name every one of them.
+// The runs a rerun starts: runs numbered #14, as the server names them, get
+// their number when the new run starts, so nothing is named before that.
+const namedNexts = (runs = []) => {
+  const nexts = nextsOf(runs);
+  return nexts.length === runs.length ? nexts : [];
+};
+// The runs it starts from: a run read without its number has no `label`.
+const keepRuns = (runs = []) => {
+  const labels = labelsOf(runs);
+  return labels.length && labels.length === runs.length
+    ? keep(labels)
+    : "The current runs keep their results.";
+};
+
+/** The experiment in a rerun title or toast, by the name people gave it. */
+export const experimentText = (name) =>
+  String(name ?? "").trim() ? `“${String(name).trim()}”` : "this experiment";
+
+/**
+ * An experiment in a dialog or toast: `experiment #3`, else its name, else
+ * "this experiment" (the number is missing until the server numbers it).
+ */
+export function experimentLabel({ ordinal, name } = {}) {
+  if (ordinal != null && ordinal !== "") return `experiment #${ordinal}`;
+  return experimentText(name);
+}
 
 /** The experiment header's Rerun button tooltip (ExperimentRow). */
 export const RERUN_TOOLTIP =
@@ -39,13 +64,20 @@ export const RERUN_TOOLTIP =
 /** Experiment header `Rerun ▾` → Re-run all (ExperimentRow). */
 export function rerunAllBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `Every run runs again on every ${rowNoun}${detail} as a new run${named(nextsOf(runs))}. ${keep(labelsOf(runs))}`;
+  const nexts = namedNexts(runs);
+  return `Every run runs again on every ${rowNoun}${detail} as a new run${nexts.length ? `: ${joinAnd(nexts)}` : ""}. ${keepRuns(runs)}`;
 }
 
 /** Re-run all when some runs can't be started here (external CI runs). */
 export function rerunSomeBody({ rowNoun = "row", allLine = "", runs = [] }) {
   const detail = allLine ? ` (${allLine})` : "";
-  return `${joinAnd(labelsOf(runs))} run again on every ${rowNoun}${detail} as new runs${named(nextsOf(runs))}. ${keep(labelsOf(runs))} The other runs keep theirs: Future AGI cannot start them again.`;
+  const labels = labelsOf(runs);
+  const nexts = namedNexts(runs);
+  const lead =
+    labels.length && labels.length === runs.length
+      ? `${joinAnd(labels)} run again`
+      : "The runs Future AGI can start again run";
+  return `${lead} on every ${rowNoun}${detail} as new runs${nexts.length ? `: ${joinAnd(nexts)}` : ""}. ${keepRuns(runs)} The other runs keep theirs: Future AGI cannot start them again.`;
 }
 
 /**
@@ -54,11 +86,10 @@ export function rerunSomeBody({ rowNoun = "row", allLine = "", runs = [] }) {
  * passed is copied into it.
  */
 export function rerunFailedBody({ rowNoun = "row", runs = [] }) {
-  const nexts = nextsOf(runs);
-  const labels = labelsOf(runs);
+  const nexts = namedNexts(runs);
   const next = nexts.length ? ` ${joinAnd(nexts)}` : "";
   const one = runs.length === 1;
-  return `Only the ${rowNoun}s that failed a check or errored run again, in ${one ? "a new run" : "new runs"}${next}. The ${rowNoun}s that passed are left out of ${one ? "it" : "them"}. ${keep(labels)}`;
+  return `Only the ${rowNoun}s that failed a check or errored run again, in ${one ? "a new run" : "new runs"}${next}. The ${rowNoun}s that passed are left out of ${one ? "it" : "them"}. ${keepRuns(runs)}`;
 }
 
 /** Experiment header `Rerun ▾` → Rerun changed configs (ExperimentRow). */
@@ -68,13 +99,9 @@ export function rerunChangedBody({
   runs = [],
 }) {
   const lead = secondary ? `${secondary}. ` : "";
-  const nexts = nextsOf(runs);
+  const nexts = namedNexts(runs);
   return `${lead}Each runs again on every ${rowNoun} as a new run${nexts.length ? ` (${joinAnd(nexts)})` : ""}; the other runs keep their results.`;
 }
-
-/** The experiment in a rerun title or toast, by the name people gave it. */
-export const experimentText = (name) =>
-  String(name ?? "").trim() ? `“${String(name).trim()}”` : "this experiment";
 
 /** useRunActions rerunAll: the whole experiment. */
 export const rerunExperimentBody = () =>

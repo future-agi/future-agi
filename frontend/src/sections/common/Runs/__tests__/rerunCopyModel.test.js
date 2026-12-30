@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
   experimentText,
   leaderboardRerunBody,
   leaderboardRerunFailedBody,
@@ -89,6 +90,34 @@ describe("W1-1 rerun copy", () => {
     ]);
     expect(experimentText("Two endpoints")).toBe("“Two endpoints”");
     expect(experimentText(" ")).toBe("this experiment");
+  });
+
+  it("never leaves a hole where the server gave no number", () => {
+    // The experiment page of an experiment the server has not numbered.
+    const unnumbered = [{ run_id: "r1", name: "gpt-4o" }];
+    const bodies = [
+      rerunAllBody({ allLine: "3 rows", runs: unnumbered }),
+      rerunSomeBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: [a, ...unnumbered] }),
+      rerunChangedBody({ runs: unnumbered }),
+      rerunRunBody(unnumbered[0]),
+    ];
+    bodies.forEach((body) =>
+      expect(body).not.toMatch(/undefined|: \.|, \.|\(\)|^ | {2}|\. keep/),
+    );
+    expect(bodies[0]).toBe(
+      "Every run runs again on every row (3 rows) as a new run. The current runs keep their results.",
+    );
+    // One run without a number: no run is named, not only the numbered one.
+    expect(bodies[3]).toBe(
+      "Only the rows that failed a check or errored run again, in new runs. The rows that passed are left out of them. The current runs keep their results.",
+    );
+    expect(experimentLabel({ ordinal: 3, name: "x" })).toBe("experiment #3");
+    expect(experimentLabel({ ordinal: null, name: "Nightly" })).toBe(
+      "“Nightly”",
+    );
+    expect(experimentLabel()).toBe("this experiment");
   });
 
   it("the toasts", () => {

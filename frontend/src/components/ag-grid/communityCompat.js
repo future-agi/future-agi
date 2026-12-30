@@ -247,6 +247,13 @@ export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
         api,
         context,
       } = params;
+      // Asking the infinite model for row -1 (the row before the first) makes
+      // it create a block before row 0. No server has that page: answer it
+      // empty, with no last row, and never send the request.
+      if (startRow < 0) {
+        successCallback([], undefined);
+        return;
+      }
       hooks.beforeLoad?.(api);
       serverSideDatasource.getRows({
         api,

@@ -380,7 +380,10 @@ export const getDataSource = (
     getRows: async (params, cancelledReads = 0) => {
       gridApi = params.api;
       const { request } = params;
-      const pageNumber = Math.floor(request.startRow / DATASET_ROWS_LIMIT);
+      const pageNumber = Math.max(
+        0,
+        Math.floor(request.startRow / DATASET_ROWS_LIMIT),
+      );
       // Only the dataset page reads past versions; scenario grids stay on latest.
       const shown = describeShownRows(datasetId, {
         versioned,

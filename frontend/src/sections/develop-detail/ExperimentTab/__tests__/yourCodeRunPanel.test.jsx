@@ -139,6 +139,48 @@ describe("the Your code run panel", () => {
     expect(score).toHaveTextContent("Completed 100.0% (30/30)");
     expect(score).toHaveTextContent("Median time 1.5 s");
   });
+
+  // The summary as the server sends it: a completed row without a pass/fail
+  // score counts as passed.
+  const showSummary = async (summary) => {
+    experimentRunRead.mockResolvedValue(
+      ok({ id: RUN, status: "completed", metadata: {}, label: "#2", summary }),
+    );
+    renderPanel();
+    return screen.findByTestId("experiment-run-traces-score");
+  };
+
+  it.each([
+    [5, 1, "Completed 100.0% (5/5) · Median time 1.5 s"],
+    [4, 0.8, "Completed 80.0% (4/5) · Median time 1.5 s"],
+  ])(
+    "shows completion, not a pass rate, when no row was scored (%i of 5 completed)",
+    async (completed, rate, text) => {
+      const score = await showSummary({
+        passed: completed,
+        completed,
+        total: 5,
+        pass_rate: rate,
+        completion_rate: rate,
+        scored: false,
+        median_latency_ms: 1500,
+      });
+      expect(score.textContent).toBe(text);
+    },
+  );
+
+  it("keeps a 100% pass rate when the rows were scored", async () => {
+    const score = await showSummary({
+      passed: 5,
+      completed: 5,
+      total: 5,
+      pass_rate: 1,
+      completion_rate: 1,
+      scored: true,
+      median_latency_ms: null,
+    });
+    expect(score.textContent).toBe("Pass rate 100.0% (5/5)");
+  });
 });
 
 describe("a run whose results name no trace", () => {
@@ -304,9 +346,9 @@ describe("a run whose results name no trace", () => {
     );
     renderPanel();
     expect(await rows()).toEqual([["44444441", "1", "answer 1", "-"]]);
-    // Nothing scores this run: its results are its pass rate, as before.
+    // Nothing scores this run: only its completion is shown.
     expect(screen.getByTestId("experiment-run-traces-score")).toHaveTextContent(
-      "Pass rate 100.0% (2/2)",
+      "Completed 100.0% (2/2)",
     );
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(async () =>

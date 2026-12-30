@@ -435,6 +435,8 @@ const EvalPickerConfigFull = ({
     ),
   );
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [decisionMapping, setDecisionMapping] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
@@ -2742,7 +2744,7 @@ const EvalPickerConfigFull = ({
               disabled={
                 updateEval.isPending ||
                 createVersion.isPending ||
-                Boolean(decision.blockedReason)
+                Boolean(decision.blockedReason || choiceError)
               }
               onClick={handleSaveVersion}
               startIcon={<Iconify icon="solar:diskette-bold" width={13} />}
@@ -3390,6 +3392,7 @@ const EvalPickerConfigFull = ({
                     setChoiceScores(v);
                     setIsDirty(true);
                   }}
+                  onChoiceErrorChange={setChoiceError}
                   multiChoice={multiChoice}
                   onMultiChoiceChange={(v) => {
                     setMultiChoice(v);
@@ -4065,6 +4068,12 @@ const EvalPickerConfigFull = ({
               source === "task" && sourceBlocker
                 ? sourceBlocker
                 : `Map all variables before ${actionLabel}.`;
+          }
+          // Adding an evaluation as it was saved is never held up; only the
+          // choices edited here are.
+          if (!addDisabled && choiceError && isDirty) {
+            addDisabled = true;
+            addDisabledReason = choiceError;
           }
           if (!addDisabled && !canUpdate) {
             addDisabled = true;

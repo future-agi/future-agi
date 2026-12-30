@@ -485,6 +485,8 @@ type fileLabels struct {
 	MediaType               string `json:"media_type"`
 	FileData                string `json:"file_data"`
 	FileID                  string `json:"file_id"`
+	FileURL                 string `json:"file_url"`
+	Filename                string `json:"filename"`
 }
 
 func (f fileLabels) mediaType() string {
@@ -504,8 +506,11 @@ func (f fileLabels) mediaType() string {
 	default:
 		f.Data = ""
 	}
+	if f.FileURL != "" { // the type that Gemini is told, if one is named
+		f.FileURL = namedFileType(f.Format, f.Filename, f.FileURL)
+	}
 	first := ""
-	for _, media := range []string{typeOf(f.FileData), f.Data, typeOf(f.URL), strings.ToLower(f.MediaType), strings.ToLower(f.Format), namedType(f.FileID)} {
+	for _, media := range []string{typeOf(f.FileData), f.Data, typeOf(f.URL), strings.ToLower(f.MediaType), strings.ToLower(f.Format), namedType(f.FileID), f.FileURL} {
 		if strings.HasPrefix(media, "audio/") || strings.HasPrefix(media, "video/") {
 			return media
 		}

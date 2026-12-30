@@ -20,7 +20,9 @@ import { ExperimentFormContext } from "../ExperimentFormContext";
 import { cardRunConfig } from "../tryOnOneRowModel";
 
 // Only the transport is replaced: every address comes from the real endpoint
-// table, so a route it does not hold fails here as it does in the app.
+// table, so a route it does not hold fails here as it does in the app. An
+// endpoint invented here once hid that the app had none for the run read, and
+// every try failed.
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn() },

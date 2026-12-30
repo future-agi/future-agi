@@ -1,6 +1,6 @@
 // The server takes a board's create, edit and delete from people who can write
-// to the workspace only (BoardView.writable). Everyone else reads the boards
-// with those buttons off and the reason on them.
+// to the workspace only (BoardView.writable). Read-only roles read the boards
+// without those write controls offered.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
@@ -115,55 +115,42 @@ const boardMenu = () => {
 };
 
 describe.each(READERS)("leaderboards for %s", (role) => {
-  it("keeps New, Edit and Delete off on the list, with the reason", () => {
+  it("hides New, Edit and Delete on the list", () => {
     renderAs(role, <LeaderboardsList />);
-    expect(screen.getByTestId("leaderboards-new")).toBeDisabled();
-    expect(screen.getByTestId("leaderboards-list-edit-sources")).toBeDisabled();
-    expect(
-      screen.getAllByLabelText(VIEWER_LEADERBOARD_REASON).length,
-    ).toBeGreaterThan(0);
+    expect(screen.queryByTestId("leaderboards-new")).toBeNull();
+    expect(screen.queryByTestId("leaderboards-list-edit-sources")).toBeNull();
 
     const menu = rowMenu();
     expect(menu.getByRole("menuitem", { name: "Open" })).not.toHaveAttribute(
       "aria-disabled",
     );
     ["Edit", "Delete"].forEach((name) =>
-      expect(menu.getByRole("menuitem", { name })).toHaveAttribute(
-        "aria-disabled",
-        "true",
-      ),
+      expect(menu.queryByRole("menuitem", { name })).toBeNull(),
     );
-    expect(menu.getAllByLabelText(VIEWER_LEADERBOARD_REASON)).toHaveLength(2);
   });
 
-  it("keeps the first board and its templates off", () => {
+  it("hides the first board and its templates and notes view access", () => {
     h.list = { data: [], isLoading: false };
     renderAs(role, <LeaderboardsList />);
     expect(
-      screen.getByRole("button", { name: "New leaderboard" }),
-    ).toBeDisabled();
-    screen
-      .getAllByTestId(/^leaderboards-template-/)
-      .forEach((template) => expect(template).toBeDisabled());
-    expect(
-      screen.getByLabelText(VIEWER_LEADERBOARD_REASON),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "New leaderboard" }),
+    ).toBeNull();
+    expect(screen.queryAllByTestId(/^leaderboards-template-/)).toHaveLength(0);
+    expect(screen.getByText(/You have view access/)).toBeInTheDocument();
   });
 
-  it("keeps Edit, Delete and the source repairs off on a board", () => {
+  it("hides Edit, Delete and the source repairs on a board", () => {
     renderAs(role, <LeaderboardBoard id="b1" />);
     [
       "leaderboard-edit",
       "leaderboard-edit-sources",
       "leaderboard-remove-sources",
-    ].forEach((id) => expect(screen.getByTestId(id)).toBeDisabled());
+    ].forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
     expect(screen.getByTestId("leaderboard-copy-link")).toBeEnabled();
-    expect(
-      boardMenu().getByRole("menuitem", { name: "Delete" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    expect(boardMenu().queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 
-  it("keeps Delete off on a board that cannot be read", () => {
+  it("hides Delete on a board that cannot be read", () => {
     h.board = {
       data: undefined,
       isLoading: false,
@@ -172,7 +159,7 @@ describe.each(READERS)("leaderboards for %s", (role) => {
       refetch: vi.fn(),
     };
     renderAs(role, <LeaderboardBoard id="b1" />);
-    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 });

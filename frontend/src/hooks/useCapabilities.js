@@ -68,6 +68,17 @@ export const CAPABILITY = Object.freeze({
   DEDICATED_SUPPORT: "dedicated_support",
 });
 
+// The Turing models run on Future AGI's managed service, which a self-hosted
+// install reaches only with a valid license (tfc/capabilities/registry.py:
+// `turing_models` is oss_locked). An install without one reports display mode
+// `oss` or `oss_locked`; there every Turing call answers 402, whatever the
+// feature entry says, so Turing is never offered or preselected on it.
+const LICENSED_SERVICE_FEATURES = new Set([CAPABILITY.TURING_MODELS]);
+const UNLICENSED_DISPLAY_MODES = new Set(["oss", "oss_locked"]);
+const needsLicense = (featureId, data) =>
+  LICENSED_SERVICE_FEATURES.has(featureId) &&
+  UNLICENSED_DISPLAY_MODES.has(data?.display_mode);
+
 /**
  * `staleTime` defaults to Infinity (license and plan answers change rarely).
  * The Omega product gates pass a shorter one, so a rollout change reaches an
@@ -107,10 +118,11 @@ export function useFeatureAllowed(featureId, { enabled = true } = {}) {
     enabled,
   });
   const feature = data?.features?.[featureId];
+  const unlicensed = needsLicense(featureId, data);
   return {
-    allowed: feature?.allowed === true,
+    allowed: feature?.allowed === true && !unlicensed,
     isKnown: typeof feature?.allowed === "boolean",
-    reasonCode: feature?.reason_code ?? null,
+    reasonCode: feature?.reason_code ?? (unlicensed ? "LICENSE_MISSING" : null),
     reason: feature?.reason ?? null,
     isLoading,
     isError,

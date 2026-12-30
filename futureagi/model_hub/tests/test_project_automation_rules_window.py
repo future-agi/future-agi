@@ -26,7 +26,6 @@ from model_hub.tests.test_annotation_automation_and_pairwise_queues import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     AUTOMATION_RULE_DISABLED_ERROR,
-    _add_source_ids_to_queue,
     evaluate_rule,
 )
 from tracer.models.trace import Trace
@@ -340,44 +339,39 @@ def test_a_queue_rule_keeps_to_its_sampling_rate(window, rate, sampled, expected
     rule = AutomationRule.no_workspace_objects.get(
         pk=_create(window, sampling_rate=rate)["id"]
     )
-    with patch(
-        "tracer.selectors.eval_tasks.continuous_candidates.sample_public_ids",
-        return_value=tuple(ids[n] for n in sampled or []),
-    ) as sample:
-        result = _add_source_ids_to_queue(
-            rule, ids, len(ids), project_id=window.project.pk
-        )
-    # Nothing was cut off: what sampling leaves out is not "truncated".
-    assert result == {"matched": 3, "added": len(expected), "duplicates": 0}
-    assert _queued_traces(window) == {ids[n] for n in expected}
-    # Only a rate between the two ends asks ClickHouse.
-    assert sample.called is (sampled is not None)
-
-    # The same rule without a filter or a scope, which only the API can save.
-    QueueItem.objects.filter(queue=window.queue).delete()
+    # A rule without a filter or a scope, which only the API can save.
     rule.conditions = {}
     with patch(
         "tracer.selectors.eval_tasks.continuous_candidates.sample_public_ids",
         return_value=tuple(ids[n] for n in sampled or []),
-    ):
+    ) as sample:
         result = evaluate_rule(rule, user=window.user)
-    assert result == {"matched": 3, "added": len(expected), "duplicates": 0}
+    # Nothing was cut off: what sampling leaves out is not "truncated".
+    expected_result = {
+        "matched": 0 if rate == 0 else 3,
+        "sampled": len(expected),
+        "added": len(expected),
+        "duplicates": 0,
+    }
+    if rate == 100:
+        expected_result.pop("sampled")
+    assert result == expected_result
     assert _queued_traces(window) == {ids[n] for n in expected}
+    # Only a rate between the two ends asks ClickHouse.
+    assert sample.called is (sampled is not None)
 
 
 def test_a_rule_whose_sample_cannot_be_read_adds_nothing(window):
-    trace = Trace.objects.create(name="trace", project=window.project, input={})
+    Trace.objects.create(name="trace", project=window.project, input={})
     rule = AutomationRule.no_workspace_objects.get(
         pk=_create(window, sampling_rate=50)["id"]
     )
+    rule.conditions = {}
     with patch(
         "tracer.selectors.eval_tasks.continuous_candidates.sample_public_ids",
         side_effect=TimeoutError("too slow"),
     ):
-        result = _add_source_ids_to_queue(rule, [str(trace.pk)], 1)
-        rule.conditions = {}
         unfiltered = evaluate_rule(rule, user=window.user)
-    assert result["added"] == 0
-    assert result["error"]
-    assert unfiltered == result
+    assert unfiltered["added"] == 0
+    assert unfiltered["error"]
     assert _queued_traces(window) == set()

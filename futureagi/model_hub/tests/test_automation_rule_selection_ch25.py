@@ -36,7 +36,6 @@ from model_hub.tests.test_annotation_automation_and_pairwise_queues import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     AUTOMATION_RULE_CONTINUES_ERROR,
-    AUTOMATION_RULE_MATCH_LIMIT_ERROR,
     AUTOMATION_RULE_TIME_LIMIT_ERROR,
     evaluate_rule,
 )
@@ -399,7 +398,8 @@ def test_a_rule_on_a_large_project_reads_a_small_part_of_it(
     if matching:
         assert result.get("added") == matching, (result, len(statements), took)
     else:
-        assert result["error"] == AUTOMATION_RULE_MATCH_LIMIT_ERROR, (result, took)
+        assert result.get("added") == 10_000, (result, took)
+        assert result.get("truncated") is True, (result, took)
     assert len(statements) <= (1000 if matching else 200), (len(statements), took)
 
 

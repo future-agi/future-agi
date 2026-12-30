@@ -40,6 +40,7 @@ import useIsPhone from "./useIsPhone";
 import { copyToClipboard } from "src/utils/utils";
 import { useTags } from "src/sections/common/Tags/useTags";
 import LeaderboardEditor from "./LeaderboardEditor";
+import { useBoardReadOnly } from "./useBoardReadOnly";
 import LeaderboardTable from "./LeaderboardTable";
 import { BestLegend, EditDatasetsButton } from "./BoardParts";
 import { useHiddenDatasetNames } from "./seenDatasets";
@@ -98,6 +99,7 @@ export default function LeaderboardBoard({ id }) {
     () => Object.fromEntries((reg?.tags ?? []).map((t) => [t.name, t])),
     [reg],
   );
+  const readOnly = useBoardReadOnly();
   const [editOpen, setEditOpen] = useState(false);
   // Edit opens on Name; the banner's Edit datasets opens on Datasets.
   const [editFocus, setEditFocus] = useState("name");
@@ -133,15 +135,26 @@ export default function LeaderboardBoard({ id }) {
   useEffect(() => {
     if (isLoading || !loadedId || locationState?.editDatasetsFor !== loadedId)
       return;
-    setEditFocus("datasets");
-    setEditOpen(true);
+    if (!readOnly) {
+      setEditFocus("datasets");
+      setEditOpen(true);
+    }
     // Consume the intent so Cancel, a refetch, or Back doesn't reopen Edit.
     const { editDatasetsFor, ...remainingState } = locationState;
     navigate(
       { pathname, search, hash },
       { replace: true, state: remainingState },
     );
-  }, [isLoading, loadedId, locationState, navigate, pathname, search, hash]);
+  }, [
+    isLoading,
+    loadedId,
+    locationState,
+    navigate,
+    pathname,
+    search,
+    hash,
+    readOnly,
+  ]);
   const [params] = useSearchParams();
   const deleted = useRef(false);
   const forget = useRef(remove.forget);
@@ -212,7 +225,7 @@ export default function LeaderboardBoard({ id }) {
         )}
         <Stack direction="row" gap={1}>
           {!missing && <Button onClick={() => refetch()}>Retry</Button>}
-          {exists && (
+          {exists && !readOnly && (
             <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
               <Button
                 color="error"
@@ -459,30 +472,32 @@ export default function LeaderboardBoard({ id }) {
           </Stack>
         </Box>
         <Stack direction="row" gap={1} flexShrink={0} alignItems="center">
-          <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
-            {phone ? (
-              <IconButton
-                size="small"
-                aria-label="Edit"
-                data-testid="leaderboard-edit"
-                disabled={!canEdit}
-                onClick={() => openEdit("name")}
-              >
-                <Iconify icon="solar:pen-linear" width={16} />
-              </IconButton>
-            ) : (
-              <Button
-                size="small"
-                variant="outlined"
-                data-testid="leaderboard-edit"
-                disabled={!canEdit}
-                onClick={() => openEdit("name")}
-                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-              >
-                Edit
-              </Button>
-            )}
-          </ViewerLock>
+          {!readOnly && (
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              {phone ? (
+                <IconButton
+                  size="small"
+                  aria-label="Edit"
+                  data-testid="leaderboard-edit"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("name")}
+                >
+                  <Iconify icon="solar:pen-linear" width={16} />
+                </IconButton>
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  data-testid="leaderboard-edit"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("name")}
+                  startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+                >
+                  Edit
+                </Button>
+              )}
+            </ViewerLock>
+          )}
           {phone ? (
             <IconButton
               size="small"
@@ -535,21 +550,23 @@ export default function LeaderboardBoard({ id }) {
               </ListItemIcon>
               <ListItemText>Export CSV</ListItemText>
             </MenuItem>
-            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
-              <MenuItem
-                data-testid="leaderboard-delete"
-                disabled={!canEdit}
-                onClick={() => {
-                  setMenuAnchor(null);
-                  setConfirmDelete(true);
-                }}
-              >
-                <ListItemIcon>
-                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
-                </ListItemIcon>
-                <ListItemText>Delete</ListItemText>
-              </MenuItem>
-            </ViewerLock>
+            {!readOnly && (
+              <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                <MenuItem
+                  data-testid="leaderboard-delete"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    setMenuAnchor(null);
+                    setConfirmDelete(true);
+                  }}
+                >
+                  <ListItemIcon>
+                    <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                  </ListItemIcon>
+                  <ListItemText>Delete</ListItemText>
+                </MenuItem>
+              </ViewerLock>
+            )}
           </Menu>
         </Stack>
       </Stack>
@@ -572,39 +589,41 @@ export default function LeaderboardBoard({ id }) {
               {removeSourcesError}
             </Typography>
           )}
-          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
-            {canRemoveSources && (
+          {!readOnly && (
+            <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
+              {canRemoveSources && (
+                <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                  <WrappingActionButton
+                    color="inherit"
+                    size="small"
+                    variant="outlined"
+                    data-testid="leaderboard-remove-sources"
+                    disabled={update.isPending || !canEdit}
+                    onClick={removeSources}
+                  >
+                    {update.isPending
+                      ? "Removing…"
+                      : unavailableCopy.removeLabel ??
+                        "Remove from this leaderboard"}
+                  </WrappingActionButton>
+                </ViewerLock>
+              )}
               <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
-                <WrappingActionButton
-                  color="inherit"
-                  size="small"
-                  variant="outlined"
-                  data-testid="leaderboard-remove-sources"
-                  disabled={update.isPending || !canEdit}
-                  onClick={removeSources}
-                >
-                  {update.isPending
-                    ? "Removing…"
-                    : unavailableCopy.removeLabel ??
-                      "Remove from this leaderboard"}
-                </WrappingActionButton>
+                <EditDatasetsButton
+                  data-testid="leaderboard-edit-sources"
+                  disabled={!canEdit}
+                  onClick={() => openEdit("datasets")}
+                />
               </ViewerLock>
-            )}
-            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
-              <EditDatasetsButton
-                data-testid="leaderboard-edit-sources"
-                disabled={!canEdit}
-                onClick={() => openEdit("datasets")}
-              />
-            </ViewerLock>
-          </Stack>
+            </Stack>
+          )}
         </Alert>
       )}
       {remove.error && (
         <Alert severity="error">{boardErrorOf(remove.error).message}</Alert>
       )}
       {board.filter_error && (
-        <Alert severity="error">{`The rule no longer reads: ${board.filter_error}. Edit it to show runs again.`}</Alert>
+        <Alert severity="error">{`The rule no longer reads: ${board.filter_error}.${readOnly ? "" : " Edit it to show runs again."}`}</Alert>
       )}
       <Typography
         variant="body2"

@@ -38,7 +38,6 @@ from model_hub.serializers.annotation_queues import (
     SubmitPairwiseSerializer,
 )
 from model_hub.services import automation_actions, automation_destinations
-from model_hub.services.bulk_selection import ResolveResult
 from model_hub.utils.annotation_queue_helpers import (
     _CH_TRACE_ID_BATCH,
     AUTOMATION_RULE_FILTER_ERROR_MESSAGE,
@@ -701,7 +700,9 @@ def test_a_webhook_run_answers_how_many_failed_and_how_many_wait():
     matches = [str(uuid.uuid4()) for _ in range(5)]
 
     def run():
-        selection = ResolveResult(ids=matches, total_matching=5, truncated=False)
+        selection = automation_destinations.RuleBatch(
+            ids=matches, matched=5, sampled=5
+        )
         with (
             patch.object(
                 automation_destinations, "select_unreceipted", return_value=selection
@@ -781,8 +782,8 @@ def test_a_webhook_run_stops_when_the_receiver_does_not_answer(
         conditions={"scope": {"project_id": str(project.pk)}, "filter": []},
         created_by=user,
     )
-    selection = ResolveResult(
-        ids=[str(uuid.uuid4()) for _ in range(10)], total_matching=10, truncated=False
+    selection = automation_destinations.RuleBatch(
+        ids=[str(uuid.uuid4()) for _ in range(10)], matched=10, sampled=10
     )
     receiver = _Receiver(*outcomes)
     monkeypatch.setattr(automation_actions, "post_webhook", receiver)
@@ -850,8 +851,8 @@ def test_run_now_answers_soon_and_a_scheduled_run_takes_its_time(
     monkeypatch.setattr(automation_actions, "load_source_summaries", lambda *_: {})
 
     def run(**kwargs):
-        selection = ResolveResult(
-            ids=[str(uuid.uuid4()) for _ in range(5)], total_matching=5, truncated=False
+        selection = automation_destinations.RuleBatch(
+            ids=[str(uuid.uuid4()) for _ in range(5)], matched=5, sampled=5
         )
         monkeypatch.setattr(
             automation_destinations, "select_unreceipted", lambda *_, **__: selection
@@ -911,8 +912,8 @@ class TestDatasetRuleTraceRoots:
             organization_id=org.pk,
             column_span_mapping=[],
         )
-        selection = ResolveResult(
-            ids=list(_MANY_IDS), total_matching=len(_MANY_IDS), truncated=False
+        selection = automation_destinations.RuleBatch(
+            ids=list(_MANY_IDS), matched=len(_MANY_IDS), sampled=len(_MANY_IDS)
         )
         with (
             patch.object(
@@ -1190,7 +1191,9 @@ class TestEvaluateActionRuleOutcome:
             conditions={"scope": {"project_id": str(project.pk)}},
             created_by=user,
         )
-        selection = SimpleNamespace(ids=["t1", "t2", "t3"], total_matching=3)
+        selection = automation_destinations.RuleBatch(
+            ids=["t1", "t2", "t3"], matched=3, sampled=3
+        )
         target = "model_hub.services.automation_actions"
         with (
             patch(

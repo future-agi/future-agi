@@ -2517,12 +2517,15 @@ class CellErrorLocalizerView(APIView):
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
             try:
-                cell = Cell.objects.select_related("dataset").get(
-                    id=cell_id, deleted=False
-                )
+                cell = Cell.objects.filter(
+                    request_workspace_filter(
+                        request, field_name="column__dataset__workspace"
+                    ),
+                    id=cell_id,
+                    deleted=False,
+                    column__dataset__organization=org,
+                ).get()
             except Cell.DoesNotExist:
-                return self._gm.not_found("Cell not found.")
-            if cell.dataset and cell.dataset.organization_id != org.id:
                 return self._gm.not_found("Cell not found.")
 
             # Prefer task row when present, but fall back to stored cell metadata

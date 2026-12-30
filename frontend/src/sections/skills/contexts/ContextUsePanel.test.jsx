@@ -51,6 +51,19 @@ it('keeps the copied commands complete, with the environment lines and the crede
   expect(writeText.mock.calls[0][0]).toContain('--allow-preview');
   expect(writeText.mock.calls[0][0]).toContain('# needs your read-only key in FI_CONTEXT_CREDENTIAL');
 });
+it.each([
+  ['context', 'Context', (panel) => panel],
+  ['skill', 'Skill', () => <InstallSteps snapshot={{ kind: 'skill', name: 'support-policy', label: 'production', version: 1 }} origin={props.origin} organizationId={props.organizationId} workspaceId={props.workspaceId} />],
+])('shows the %s plan exactly as Copy copies it, every export line included', async (_, Noun, panelOf) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  render(panelOf(<ContextUsePanel {...props} />));
+  fireEvent.click(screen.getByRole('button', { name: 'Copy plan command' }));
+  await screen.findByText('Copied the complete plan command.');
+  const [copied] = writeText.mock.calls[0];
+  expect(copied.match(/^export /gm)).toHaveLength(3);
+  expect(screen.getByLabelText(`${Noun} install plan command`).textContent).toBe(copied);
+});
 it('holds back Copy for a viewer with the reason, and offers a request for an admin with no secret', async () => {
   access.isViewer = true;
   const writeText = vi.fn().mockResolvedValue(undefined);

@@ -284,7 +284,10 @@ export default function useRowNavigation({ datasetId, rowId, openRow }) {
       if (!node || node.rowIndex == null) return null;
       const index = node.rowIndex + step;
       const count = api.getDisplayedRowCount?.();
-      // For a row before the first one the grid would load a page -1.
+      // Row 1 has no row before it. The grid's infinite row model answers a
+      // negative index by creating a block before the first one, which reads
+      // `current_page_index=-1` and fails the whole grid. The last row has none
+      // after it.
       if (index < 0 || (Number.isFinite(count) && index >= count)) return null;
       const next = api.getDisplayedRowAtIndex?.(index);
       if (gridOnly) return !next?.stub ? next?.data?.row_id ?? null : null;

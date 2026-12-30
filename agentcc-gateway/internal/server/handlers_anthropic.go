@@ -762,8 +762,9 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 }
 
 // writeAnthropicShortCircuit renders a plugin-produced response in Anthropic
-// wire format.
-func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+// wire format. A translated request gives the tool names that were shortened for
+// it (takeToolNameMapping), for the client to get its own back.
+func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext, mappings ...map[string]string) {
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
 		return
@@ -776,7 +777,13 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 		return
 	}
 	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
-	out, err := translator.ResponseFromCanonical(rc.Response)
+	var out []byte
+	var err error
+	if mr, ok := translator.(MappingRestorer); ok && len(mappings) > 0 && mappings[0] != nil {
+		out, err = mr.ResponseFromCanonicalWithMapping(rc.Response, mappings[0])
+	} else {
+		out, err = translator.ResponseFromCanonical(rc.Response)
+	}
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
 		var upstream *models.APIError
@@ -1475,7 +1482,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// Answered by a plugin, returned as JSON — the canonical chat handler
 		// does the same for a cache hit on a streaming request.
-		h.writeAnthropicShortCircuit(w, rc)
+		h.writeAnthropicShortCircuit(w, rc, mapping)
 		return
 	}
 	if opened == nil {

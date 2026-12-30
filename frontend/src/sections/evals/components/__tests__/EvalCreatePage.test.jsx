@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(),
   publishNewMutateAsync: vi.fn(),
   axiosPut: vi.fn(),
+  outputTypeConfig: vi.fn(),
   useFeatureLocked: vi.fn(() => ({ locked: false, isLoading: false })),
   useFeatureDenied: vi.fn(() => false),
   // A decision tree that can be saved: one check, two scores.
@@ -160,7 +161,12 @@ vi.mock("../ModelSelector", () => ({
 vi.mock("../InstructionEditor", () => ({ default: () => null }));
 vi.mock("../LLMPromptEditor", () => ({ default: () => null }));
 vi.mock("../FewShotExamples", () => ({ default: () => null }));
-vi.mock("../OutputTypeConfig", () => ({ default: () => null }));
+vi.mock("../OutputTypeConfig", () => ({
+  default: (props) => {
+    mocks.outputTypeConfig(props);
+    return null;
+  },
+}));
 vi.mock("../CodeEvalEditor", () => ({
   default: () => null,
   PYTHON_CODE_TEMPLATE: "def evaluate():\n    return 1",
@@ -858,5 +864,72 @@ describe("Unit: EvalCreatePage lazy draft when Turing models are denied", () => 
     expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({
       is_draft: true,
     });
+  });
+});
+
+describe("Unit: EvalCreatePage autosave while Choices is incomplete", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.useFeatureDenied.mockReturnValue(false);
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "new-1" } } });
+    mocks.axiosGet.mockResolvedValue({
+      data: {
+        result: {
+          id: "draft-1",
+          name: "tone",
+          eval_type: "llm",
+          model: "gpt-4o",
+          output_type_normalized: "pass_fail",
+          config: {},
+        },
+      },
+    });
+  });
+
+  const field = () => mocks.outputTypeConfig.mock.calls.at(-1)[0];
+  const choose = (scores) =>
+    act(async () => {
+      field().onOutputTypeChange("deterministic");
+      field().onChoiceScoresChange(scores);
+    });
+  const autosave = () => act(() => new Promise((r) => setTimeout(r, 1000)));
+
+  it("holds the output type back until there are two choices, then saves it", async () => {
+    mocks.useParams.mockReturnValue({ draftId: "draft-1" });
+    render(<EvalCreatePage />);
+    await waitFor(() => expect(mocks.outputTypeConfig).toHaveBeenCalled());
+    await autosave();
+    mocks.updateMutate.mockClear();
+
+    await choose({ "Choice 1": 0.5 });
+    await autosave();
+    for (const [payload] of mocks.updateMutate.mock.calls) {
+      expect(payload).not.toHaveProperty("output_type");
+      expect(payload).not.toHaveProperty("choice_scores");
+      expect(payload).toHaveProperty("pass_threshold");
+    }
+
+    await choose({ "Choice 1": 0.5, "Choice 2": 1 });
+    await autosave();
+    expect(mocks.updateMutate.mock.calls.at(-1)[0]).toMatchObject({
+      output_type: "deterministic",
+      choice_scores: { "Choice 1": 0.5, "Choice 2": 1 },
+    });
+  });
+
+  it("creates the draft without the incomplete choices", async () => {
+    mocks.useParams.mockReturnValue({});
+    render(<EvalCreatePage />);
+    fireEvent.change(
+      await screen.findByPlaceholderText("Eg: Hallucination detector"),
+      { target: { value: "tone" } },
+    );
+    await choose({ "Choice 1": 0.5 });
+    await autosave();
+    expect(mocks.axiosPost).toHaveBeenCalledTimes(1);
+    expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({ is_draft: true });
+    expect(mocks.axiosPost.mock.calls[0][1]).not.toHaveProperty("output_type");
   });
 });

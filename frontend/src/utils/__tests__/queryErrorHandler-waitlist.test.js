@@ -26,6 +26,16 @@ describe("handleError waitlisted", () => {
     expect(snack).toHaveBeenCalledTimes(1);
   });
 
+  it("lets a read report only some of its failures itself", () => {
+    const query = {
+      options: { meta: { errorHandled: (e) => e.statusCode === 403 } },
+    };
+    handleError({ statusCode: 403, result: "Forbidden" }, query);
+    expect(snack).not.toHaveBeenCalled();
+    handleError({ statusCode: 500, result: "Down" }, query);
+    expect(snack).toHaveBeenCalledTimes(1);
+  });
+
   it("still toasts a non-403 error carrying the waitlisted code", () => {
     handleError({ statusCode: 400, code: "waitlisted", result: "Bad" });
     expect(snack).toHaveBeenCalledTimes(1);

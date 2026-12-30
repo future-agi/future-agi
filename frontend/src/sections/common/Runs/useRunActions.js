@@ -23,7 +23,7 @@ import {
 } from "src/sections/common/ExperimentRunControl/runControlAvailability";
 import { confirmRunAction } from "src/sections/develop-detail/Experiment/runActionConfirm";
 import {
-  experimentText,
+  experimentLabel,
   rerunExperimentBody,
   rerunRunBody,
   startedRunsOf,
@@ -73,6 +73,8 @@ export default function useRunActions(run) {
   const { role } = useAuthContext();
   const [busy, setBusy] = useState(0);
   const experimentId = run?.experiment_id;
+  const ordinal = run?.experiment_ordinal ?? "";
+  const experiment = experimentLabel({ ordinal, name: run?.experiment_name });
   const runId = run?.run_id;
   const label = run?.label || "Run";
   const done = run?.progress?.done ?? 0;
@@ -457,9 +459,9 @@ export default function useRunActions(run) {
           () => rerunExperiments([experimentId]),
           (res) =>
             startedToast(startedRunsOf(res).labels) ||
-            `Re-running ${experimentText(run?.experiment_name)}`,
+            `Re-running ${experiment}`,
           {
-            title: `Re-run ${experimentText(run?.experiment_name)}?`,
+            title: `Re-run ${experiment}?`,
             content: rerunExperimentBody(),
             confirmLabel: "Re-run all",
           },
@@ -528,6 +530,7 @@ export default function useRunActions(run) {
       stopUndo,
       stopOutcome,
       experimentId,
+      experiment,
       runId,
       label,
       role,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"time"
 
@@ -108,6 +109,13 @@ func (e *Engine) RunPost(ctx context.Context, input *CheckInput, p *policy.Polic
 	return e.run(ctx, StagePost, e.postGuardrails, input, p, rp, false)
 }
 
+// RunPostWithFailureAction runs post-stage checks with the streaming failure
+// action applied to blocking rules. Redact lets a stream rewrite a triggered
+// answer while preserving the default stop behavior.
+func (e *Engine) RunPostWithFailureAction(ctx context.Context, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy, failureAction string) *PipelineResult {
+	return e.runWithFailureAction(ctx, StagePost, e.postGuardrails, input, p, rp, false, failureAction)
+}
+
 // RunPostUnenforced runs the post-stage guardrails on the answer of a
 // request whose answer the gateway cannot withhold (models.NoChatAnswer:
 // an embedding, an image, audio, a ranking, search results, a token
@@ -144,7 +152,26 @@ func (e *Engine) PostCount() int {
 }
 
 func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy, unenforced bool) *PipelineResult {
+	return e.runWithFailureAction(ctx, stage, rules, input, p, rp, unenforced, "")
+}
+
+func (e *Engine) runWithFailureAction(ctx context.Context, stage Stage, rules []resolvedRule, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy, unenforced bool, failureAction string) *PipelineResult {
 	result := &PipelineResult{}
+
+	// Inspection-only post checks must all inspect the raw answer. Keep the
+	// latest rewrite in a private projection and publish it after the loop.
+	var rawResponse, projectedResponse *models.ChatCompletionResponse
+	if stage == StagePost && input != nil && input.InspectionOnly && input.Response != nil {
+		rawResponse = cloneCheckResponse(input.Response)
+		if input.responseProjection == nil {
+			input.responseProjection = &projectedResponse
+		}
+		defer func() {
+			if projection := *input.responseProjection; projection != nil {
+				input.Response.Choices = projection.Choices
+			}
+		}()
+	}
 
 	// Per-request policy: disabled skips all guardrails.
 	if rp == policy.RequestPolicyDisabled {
@@ -161,6 +188,18 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		}
 		if unenforced && effectiveAction == ActionBlock {
 			effectiveAction = ActionLog // RunPostUnenforced
+		}
+		if stage == StagePost && failureAction == "redact" && rp != policy.RequestPolicyStrict && effectiveAction == ActionBlock && willMutateInput(rule.guardrail, ActionRedact) {
+			effectiveAction = ActionRedact
+		}
+		if rawResponse != nil {
+			source := rawResponse
+			if effectiveAction != ActionBlock && willMutateInput(rule.guardrail, effectiveAction) && input.responseProjection != nil {
+				if projection := *input.responseProjection; projection != nil {
+					source = projection
+				}
+			}
+			input.Response.Choices = source.Choices
 		}
 
 		// A check that judges the answer's shape does not apply to a model's
@@ -191,6 +230,11 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 			result.Unapplied = rule.guardrail.Name()
 			return result
 		}
+		if rawResponse != nil && checkResult != nil && checkResult.InputRewritten {
+			if input.responseProjection != nil {
+				projectedResponse = *input.responseProjection
+			}
+		}
 		if checkResult == nil {
 			continue
 		}
@@ -200,13 +244,25 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		failedAction := effectiveAction
-		if stage == StagePost {
-			failedAction = ActionLog // redact rewrites requests, not answers
+		// A direct post-stage RunPost call has historically treated redact as a
+		// logging action when its check is unavailable. Streaming redact opts in
+		// explicitly through failureAction.
+		if stage == StagePost && failureAction != "redact" {
+			failedAction = ActionLog
 		}
 		if stage == StagePre && needsRewrite(rule.guardrail, effectiveAction) {
 			checkResult.FailureAdmitted = false
 		}
 		failureBlocks := remediatorFailureBlocks(rule.guardrail, failedAction, checkResult)
+		// In streaming redact mode a failed rule that owns a response mask must
+		// fail closed so the unmasked stream is never emitted.
+		if failureAction == "redact" && stage == StagePost && checkResult.Err != nil {
+			if willMutateInput(rule.guardrail, effectiveAction) {
+				failureBlocks = !checkResult.FailureAdmitted
+			} else {
+				failureBlocks = false
+			}
+		}
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
 		} else if failureBlocks {
@@ -261,12 +317,116 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 	return result
 }
 
+func mergeCheckResponseProjection(raw, projected, modified *models.ChatCompletionResponse) *models.ChatCompletionResponse {
+	if modified == nil {
+		return projected
+	}
+	if projected == nil {
+		projected = cloneCheckResponse(raw)
+	}
+	if projected == nil {
+		return cloneCheckResponse(modified)
+	}
+	for i := range modified.Choices {
+		changed := raw == nil || i >= len(raw.Choices)
+		if !changed {
+			original, _ := json.Marshal(raw.Choices[i])
+			updated, _ := json.Marshal(modified.Choices[i])
+			changed = !bytes.Equal(original, updated)
+		}
+		if !changed || i >= len(projected.Choices) {
+			continue
+		}
+		if raw == nil || i >= len(raw.Choices) {
+			projected.Choices[i] = modified.Choices[i]
+			continue
+		}
+		original, _ := json.Marshal(raw.Choices[i])
+		current, _ := json.Marshal(projected.Choices[i])
+		updated, _ := json.Marshal(modified.Choices[i])
+		var rawValue, currentValue, modifiedValue any
+		if json.Unmarshal(original, &rawValue) == nil && json.Unmarshal(current, &currentValue) == nil && json.Unmarshal(updated, &modifiedValue) == nil {
+			merged, _ := json.Marshal(mergeProjectionValue(rawValue, currentValue, modifiedValue))
+			var mergedChoice models.Choice
+			if json.Unmarshal(merged, &mergedChoice) == nil {
+				mergedChoice.MessageTexts = slices.Clone(modified.Choices[i].MessageTexts)
+				projected.Choices[i] = mergedChoice
+				continue
+			}
+		}
+		projected.Choices[i] = modified.Choices[i]
+	}
+	return projected
+}
+
+func mergeProjectionValue(raw, projected, modified any) any {
+	rawArray, rawArrayOK := raw.([]any)
+	projectedArray, projectedArrayOK := projected.([]any)
+	modifiedArray, modifiedArrayOK := modified.([]any)
+	if rawArrayOK && projectedArrayOK && modifiedArrayOK {
+		merged := append([]any(nil), projectedArray...)
+		if len(merged) < len(modifiedArray) {
+			merged = append(merged, make([]any, len(modifiedArray)-len(merged))...)
+		}
+		for i, modifiedValue := range modifiedArray {
+			if i >= len(rawArray) || !reflect.DeepEqual(rawArray[i], modifiedValue) {
+				if i < len(rawArray) && i < len(projectedArray) {
+					merged[i] = mergeProjectionValue(rawArray[i], projectedArray[i], modifiedValue)
+				} else {
+					merged[i] = modifiedValue
+				}
+			}
+		}
+		return merged[:len(modifiedArray)]
+	}
+	rawObject, rawOK := raw.(map[string]any)
+	projectedObject, projectedOK := projected.(map[string]any)
+	modifiedObject, modifiedOK := modified.(map[string]any)
+	if !rawOK || !projectedOK || !modifiedOK {
+		if !reflect.DeepEqual(raw, modified) {
+			return modified
+		}
+		return projected
+	}
+	for key, modifiedValue := range modifiedObject {
+		rawValue, exists := rawObject[key]
+		if !exists {
+			projectedObject[key] = modifiedValue
+			continue
+		}
+		if !reflect.DeepEqual(rawValue, modifiedValue) {
+			projectedObject[key] = mergeProjectionValue(rawValue, projectedObject[key], modifiedValue)
+		}
+	}
+	for key := range rawObject {
+		if _, exists := modifiedObject[key]; !exists {
+			delete(projectedObject, key)
+		}
+	}
+	return projectedObject
+}
+
+func cloneCheckResponse(response *models.ChatCompletionResponse) *models.ChatCompletionResponse {
+	if response == nil {
+		return nil
+	}
+	owned, err := cloneCheckInput(&CheckInput{Response: response})
+	if err != nil {
+		return nil
+	}
+	return owned.Response
+}
+
 func engineOutcome(input *CheckInput, cr *CheckResult, action Action) string {
 	if action == ActionBlock {
 		return "blocked"
 	}
 	if cr != nil && cr.InputRewritten {
-		if input != nil && input.Request != nil && !input.InspectionOnly {
+		// Post-stage native pass-through handlers serialize their original
+		// provider bytes after checks mutate only the canonical projection.
+		// Report those checks as logged unless the caller explicitly marks the
+		// projection as wire-backed.
+		if input != nil && (!input.InspectionOnly || input.StreamRedact) && (input.Response == nil || input.RewriteResponse) {
 			return "redacted"
 		}
 		return "logged"
@@ -383,6 +543,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
+		owned.RewriteResponse = !request && (input == nil || input.RewriteResponse || effectiveAction == ActionRedact && !input.InspectionOnly)
 		if mutates {
 			if owned.Request != nil {
 				beforeRequest, _ = json.Marshal(owned.Request.Messages)
@@ -397,6 +558,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		checkInput, commit = isolate(rule.guardrail, input)
 		if checkInput != nil {
 			checkInput.Action = effectiveAction
+			checkInput.RewriteResponse = !request && (input == nil || input.RewriteResponse || effectiveAction == ActionRedact && !input.InspectionOnly)
 			if checkInput.Request != nil {
 				beforeRequest, _ = json.Marshal(checkInput.Request.Messages)
 			}
@@ -409,6 +571,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
+		owned.RewriteResponse = !request && (input == nil || input.RewriteResponse || effectiveAction == ActionRedact && !input.InspectionOnly)
 		if owned.Request != nil {
 			beforeRequest, _ = json.Marshal(owned.Request.Messages)
 		}
@@ -425,6 +588,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	} else if input != nil {
 		copied := *input
 		copied.Action = effectiveAction
+		copied.RewriteResponse = !request && (input == nil || input.RewriteResponse || effectiveAction == ActionRedact && !input.InspectionOnly)
 		checkInput = &copied
 	}
 
@@ -523,13 +687,21 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		}
 		if messages && input != nil && input.Response != nil && checkInput.Response != nil {
 			after, _ := json.Marshal(checkInput.Response.Choices)
-			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeResponse, after)
-			if !inspectionOnly {
-				input.Response.Choices = checkInput.Response.Choices
+			changed := !bytes.Equal(beforeResponse, after)
+			res.cr.InputRewritten = res.cr.InputRewritten || changed
+			// The canonical response is also the request-log projection for
+			// pass-through and streaming routes. Keep wire protection by
+			// publishing only to this projection.
+			if changed {
+				if inspectionOnly && input.responseProjection != nil {
+					*input.responseProjection = mergeCheckResponseProjection(input.Response, *input.responseProjection, checkInput.Response)
+				} else {
+					input.Response.Choices = checkInput.Response.Choices
+				}
 			}
 		}
 	}
-	if inspectionOnly && mutates && res.cr != nil {
+	if inspectionOnly && mutates && effectiveAction != ActionBlock && res.cr != nil && (input == nil || !input.StreamRedact) {
 		for _, cr := range []*CheckResult{res.cr, res.cr.Places} {
 			if cr != nil && !cr.Pass {
 				cr.Message += passThroughNote

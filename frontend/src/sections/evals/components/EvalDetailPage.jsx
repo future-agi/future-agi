@@ -234,6 +234,8 @@ const EvalDetailPage = () => {
   const [passThreshold, setPassThreshold] = useState(0.5);
   const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
   const [checkInternet, setCheckInternet] = useState(false);
@@ -2063,6 +2065,7 @@ const EvalDetailPage = () => {
                         setChoiceScores(v);
                         markDirty();
                       }}
+                      onChoiceErrorChange={setChoiceError}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);
@@ -2451,8 +2454,8 @@ const EvalDetailPage = () => {
                   </Tooltip>
                   {!isSystemEval && !isComposite && (
                     <CustomTooltip
-                      show={!!variableTooltip}
-                      title={variableTooltip}
+                      show={!!(variableTooltip || choiceError)}
+                      title={variableTooltip || choiceError}
                       arrow
                       size="small"
                       type="black"
@@ -2465,6 +2468,7 @@ const EvalDetailPage = () => {
                           onClick={handleSaveVersion}
                           disabled={
                             Boolean(jevError) ||
+                            Boolean(choiceError) ||
                             isSaving ||
                             !hasUnsavedChanges ||
                             needsTemplateVariable ||

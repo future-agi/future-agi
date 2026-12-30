@@ -4966,10 +4966,10 @@ RULE_TRIGGER_INTERVALS = {
 # auto-assign + finalize work bounded enough to fit inside an HTTP timeout.
 RULE_RUN_SYNC_THRESHOLD = 500
 
-# Automation writes are intentionally bounded.  The ClickHouse bulk selector
-# can prove an exact prefix plus one sentinel up to this size; if the sentinel
-# exists we fail before creating any QueueItem so a run is never a silent
-# partial selection.
+# Automation writes are intentionally bounded. The limit counts the items one
+# run adds: matches that are already in the queue or outside the rule's sample
+# do not use it up. A run with more new items adds this many and reports
+# ``truncated``; the next run continues with the rest.
 AUTOMATION_RULE_MATCH_LIMIT = 10_000
 AUTOMATION_RULE_MATCH_LIMIT_ERROR = (
     "Automation rules support at most 10,000 matching items per run. "
@@ -5247,17 +5247,23 @@ def automation_rule_entitlement_check(rule, *, cache=None):
     return check
 
 
-def _update_rule_stats(rule, added=0):
-    """Atomically bump trigger_count, routed_count + last_triggered_at on the rule."""
+def _update_rule_stats(rule, added=0, *, keep_watermark=False):
+    """Atomically bump trigger_count, routed_count + last_triggered_at on the rule.
+
+    ``keep_watermark`` leaves ``last_triggered_at`` as it is, so the rule stays
+    due and its next run reads the same window again.
+    """
     from django.db.models import F
     from django.utils import timezone as tz
 
     AutomationRule = type(rule)
-    AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(
-        last_triggered_at=tz.now(),
-        trigger_count=F("trigger_count") + 1,
-        routed_count=F("routed_count") + added,
-    )
+    changes = {
+        "trigger_count": F("trigger_count") + 1,
+        "routed_count": F("routed_count") + added,
+    }
+    if not keep_watermark:
+        changes["last_triggered_at"] = tz.now()
+    AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(**changes)
     rule.refresh_from_db(fields=["last_triggered_at", "trigger_count", "routed_count"])
 
 
@@ -5590,7 +5596,8 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
     return cells.none()
 
 
-def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
+def _dataset_rule_rows(rule, filters, dataset_id):
+    """The rows of a dataset that match a rule's filters, unordered."""
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.services.dataset_row_state import shown_rows
 
@@ -5659,11 +5666,15 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
         )
         rows = rows.filter(id__in=matching_cells.values_list("row_id", flat=True))
 
-    rows = rows.order_by("order", "id")
+    return rows
+
+
+def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
+    rows = _dataset_rule_rows(rule, filters, dataset_id).order_by("order", "id")
     # Fetch one bounded sentinel row instead of counting the full filtered
     # queryset.  At or below the cap this is the exact total; above it the
-    # cap+1 value is sufficient for the caller's all-or-nothing overflow
-    # guard, without an unbounded COUNT(*) on a large dataset.
+    # cap+1 value is sufficient for the preview's ``truncated`` flag, without
+    # an unbounded COUNT(*) on a large dataset.
     candidate_ids = list(rows.values_list("id", flat=True)[: cap + 1])
     truncated = len(candidate_ids) > cap
     ids = candidate_ids[:cap]
@@ -5671,31 +5682,104 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     return total_matching, ids
 
 
-def _sample_queue_rule_ids(rule, source_ids):
-    """The ids a queue rule keeps at its sampling rate, and its error answer.
+def _iter_keyset_pages(qs, sort_field, *extra, page_size, descending=False):
+    """Yield pages of ``(sort value, pk, *extra)`` rows under one read deadline."""
+    from tracer.services.clickhouse.read_budget import ReadDeadline
 
-    The same fixed decision per item as the rule's other destinations.
-    """
-    if getattr(rule, "sampling_rate", 100) >= 100:
-        return source_ids, None
-
-    from model_hub.services.automation_destinations import sample_rule_ids
-
-    try:
-        kept = set(sample_rule_ids(rule, source_ids))
-    except Exception as exc:  # noqa: BLE001 - the rule adds nothing and says why
-        logger.warning(
-            "automation_rule_queue_sampling_failed",
-            rule_id=str(rule.pk),
-            error_type=exc.__class__.__name__,
+    deadline = ReadDeadline.start(
+        getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
+    )
+    sign, after = ("-", "lt") if descending else ("", "gt")
+    qs = qs.order_by(f"{sign}{sort_field}", f"{sign}pk")
+    boundary = Q()
+    while True:
+        deadline.remaining_ms(floor_ms=1)
+        page = list(
+            qs.filter(boundary).values_list(sort_field, "pk", *extra)[:page_size]
         )
-        return [], {
-            "matched": 0,
-            "added": 0,
-            "duplicates": 0,
-            "error": _automation_rule_filter_error_message(exc),
-        }
-    return [value for value in source_ids if str(value) in kept], None
+        if page:
+            yield page
+        if len(page) < page_size:
+            return
+        value, pk = page[-1][:2]
+        boundary = Q(**{f"{sort_field}__{after}": value}) | Q(
+            **{sort_field: value, f"pk__{after}": pk}
+        )
+
+
+def _queue_run_result(rule, batch, *, added, lost=0):
+    """One run's counts; ``lost`` items were added by someone else meanwhile."""
+    from model_hub.services.automation_destinations import rule_sampling_rate
+
+    result = {
+        "matched": batch.matched,
+        "added": added,
+        "duplicates": batch.duplicates + lost,
+    }
+    if rule_sampling_rate(rule) < 100:
+        result["sampled"] = batch.sampled
+    if batch.truncated:
+        result["truncated"] = True
+    return result
+
+
+def _preview_queue_run(rule, source_ids, total_matching):
+    """Dry-run counts, with the size of the sample when the rule takes one."""
+    from model_hub.services.automation_destinations import (
+        rule_sampling_rate,
+        sample_rule_ids,
+    )
+
+    result = _add_source_ids_to_queue(rule, source_ids, total_matching, dry_run=True)
+    if rule_sampling_rate(rule) < 100:
+        result["sampled"] = len(sample_rule_ids(rule, source_ids))
+    return result
+
+
+def _queued_source_ids(rule, source_ids, project_id):
+    """The ``source_ids`` that already have an item in the rule's queue."""
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+
+    fk_field = get_fk_field_name(rule.source_type)
+    # Collector IDs are unique only within a project: dedup on (project, id)
+    # so another project's copy is neither a duplicate nor counted as created
+    # here.
+    identity = {f"{fk_field}_id__in": source_ids}
+    if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+        identity["project_id"] = project_id
+    keep_added_items(rule.queue, **identity)
+    return {
+        str(source_id)
+        for source_id in QueueItem.objects.filter(
+            queue=rule.queue,
+            deleted=False,
+            **identity,
+        ).values_list(f"{fk_field}_id", flat=True)
+    }
+
+
+def _select_queue_batch(rule, pages, *, cap, project_id=None):
+    """At most ``cap`` sampled matches that are not in the rule's queue yet."""
+    from model_hub.services.automation_destinations import (
+        sample_rule_ids,
+        select_rule_batch,
+    )
+
+    def route_page(ids):
+        sampled = sample_rule_ids(rule, ids)
+        queued = _queued_source_ids(rule, sampled, project_id) if sampled else set()
+        return len(ids), sampled, [sid for sid in sampled if sid not in queued]
+
+    return select_rule_batch(rule, pages, route_page, cap=cap)
+
+
+def _add_batch_to_queue(rule, batch, project_id=None):
+    result = _add_source_ids_to_queue(
+        rule, batch.ids, len(batch.ids), project_id=project_id
+    )
+    return _queue_run_result(
+        rule, batch, added=result["added"], lost=result["duplicates"]
+    )
 
 
 def _add_source_ids_to_queue(
@@ -5715,9 +5799,8 @@ def _add_source_ids_to_queue(
             result["truncated"] = True
         return result
 
-    # The resolver returns at most ``cap`` ids plus an exact overflow signal.
-    # Refuse the entire run before any queue read/write when it cannot prove
-    # the full selection fits within the supported ceiling.
+    # A run passes its whole batch, which is already within the limit. Refuse
+    # an incomplete one before any queue read/write.
     if total_matching > len(source_ids):
         return {
             "matched": total_matching,
@@ -5727,28 +5810,10 @@ def _add_source_ids_to_queue(
             "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         }
 
-    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
-
-    source_ids, sampling_error = _sample_queue_rule_ids(rule, source_ids)
-    if sampling_error:
-        return sampling_error
+    from model_hub.models.annotation_queues import QueueItem
 
     candidate_ids = list(dict.fromkeys(source_ids))
-    # Collector IDs are unique only within a project: dedup on (project, id)
-    # so another project's copy is neither a duplicate nor counted as created
-    # here. Created rows are re-read by generated pk.
-    identity = {f"{fk_field}_id__in": candidate_ids}
-    if fk_field in PROJECT_SCOPED_QUEUE_FKS:
-        identity["project_id"] = project_id
-    keep_added_items(rule.queue, **identity)
-    existing_source_ids = {
-        str(source_id)
-        for source_id in QueueItem.objects.filter(
-            queue=rule.queue,
-            deleted=False,
-            **identity,
-        ).values_list(f"{fk_field}_id", flat=True)
-    }
+    existing_source_ids = _queued_source_ids(rule, candidate_ids, project_id)
 
     max_order = (
         QueueItem.objects.filter(queue=rule.queue, deleted=False)
@@ -5920,9 +5985,20 @@ def _evaluate_filter_mode_rule(
                 "error": AUTOMATION_RULE_DATASET_SCOPE_ERROR,
             }
         try:
-            total_matching, ids = _resolve_dataset_rule_ids(
-                rule, filters, dataset_id, cap
+            if dry_run:
+                total_matching, ids = _resolve_dataset_rule_ids(
+                    rule, filters, dataset_id, cap
+                )
+                return _preview_queue_run(rule, ids, total_matching)
+            pages = (
+                [str(row_id) for _, row_id in page]
+                for page in _iter_keyset_pages(
+                    _dataset_rule_rows(rule, filters, dataset_id),
+                    "order",
+                    page_size=cap,
+                )
             )
+            batch = _select_queue_batch(rule, pages, cap=cap)
         except Exception as exc:
             logger.warning(
                 "automation_rule_dataset_filter_mode_failed",
@@ -5937,7 +6013,7 @@ def _evaluate_filter_mode_rule(
                 "duplicates": 0,
                 "error": _automation_rule_filter_error_message(exc),
             }
-        return _add_source_ids_to_queue(rule, ids, total_matching, dry_run=dry_run)
+        return _add_batch_to_queue(rule, batch)
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
@@ -6014,10 +6090,8 @@ def _evaluate_filter_mode_rule(
     resolver_kwargs = {
         "project_id": project_id,
         "filters": filters,
-        "exclude_ids": set(),
         "organization": rule.organization,
         "workspace": queue.workspace,
-        "cap": cap,
         "user": user,
     }
     if source_type in (
@@ -6032,8 +6106,25 @@ def _evaluate_filter_mode_rule(
             scope.get("remove_simulation_calls", False)
         )
 
+    # ``project_id`` here is a real project only for trace/span/session; for
+    # call_execution the same local holds an agent_definition_id (not a
+    # Project), so leave those items' project NULL — they aren't read through
+    # the project-scoped span path anyway.
+    item_project_id = (
+        project_id if source_type != QueueItemSourceType.CALL_EXECUTION.value else None
+    )
+    from model_hub.services.automation_destinations import iter_match_pages
+
     try:
-        result = resolver(**resolver_kwargs)
+        if dry_run:
+            result = resolver(**resolver_kwargs, exclude_ids=set(), cap=cap)
+            return _preview_queue_run(rule, result.ids, result.total_matching)
+        batch = _select_queue_batch(
+            rule,
+            iter_match_pages(resolver, cap=cap, **resolver_kwargs),
+            cap=cap,
+            project_id=item_project_id,
+        )
     except Exception as exc:
         logger.warning(
             "automation_rule_filter_mode_failed",
@@ -6049,21 +6140,7 @@ def _evaluate_filter_mode_rule(
             "error": _automation_rule_filter_error_message(exc),
         }
 
-    return _add_source_ids_to_queue(
-        rule,
-        result.ids,
-        result.total_matching,
-        dry_run=dry_run,
-        # ``project_id`` here is a real project only for trace/span/session; for
-        # call_execution the same local holds an agent_definition_id (not a
-        # Project), so leave those items' project NULL — they aren't read through
-        # the project-scoped span path anyway.
-        project_id=(
-            project_id
-            if source_type != QueueItemSourceType.CALL_EXECUTION.value
-            else None
-        ),
-    )
+    return _add_batch_to_queue(rule, batch, project_id=item_project_id)
 
 
 def evaluate_rule(
@@ -6217,8 +6294,6 @@ def filter_dataset_rows_to_workspace(qs, workspace):
 def _evaluate_rule_inner(
     rule, dry_run, user, cap, *, entitlement_cache=None, run_now=False
 ):
-    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
-
     if rule.destination == "dataset":
         from model_hub.services.automation_destinations import (
             evaluate_dataset_rule,
@@ -6297,6 +6372,15 @@ def _evaluate_rule_inner(
             "duplicates": 0,
             "error": "Invalid source_type",
         }
+    from model_hub.services.automation_destinations import rule_sampling_rate
+
+    if rule_sampling_rate(rule) <= 0:
+        # Nothing can be routed, so read nothing. The run still counts, as for
+        # the other destinations, or a scheduled rule would stay due.
+        if not dry_run:
+            _update_rule_stats(rule, added=0)
+        return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
+
     qs = model.objects.all()
     qs = qs.filter(tenant, deleted=False)
 
@@ -6328,12 +6412,8 @@ def _evaluate_rule_inner(
     # reservation before async work starts, and treating that reservation as
     # a data watermark would skip the existing backlog.
     frequency = getattr(rule, "trigger_frequency", None)
-    if (
-        rule.last_triggered_at
-        and not dry_run
-        and frequency != AutomationRuleTriggerFrequency.MANUAL.value
-        and hasattr(model, "created_at")
-    ):
+    uses_watermark = frequency != AutomationRuleTriggerFrequency.MANUAL.value
+    if rule.last_triggered_at and not dry_run and uses_watermark:
         overlap = RULE_TRIGGER_INTERVALS.get(frequency or "", timedelta(minutes=5))
         qs = qs.filter(created_at__gte=rule.last_triggered_at - overlap)
 
@@ -6477,123 +6557,134 @@ def _evaluate_rule_inner(
             ),
         }
 
-    # Capped match check — avoid an unbounded COUNT(*) on 10M+ row span tables.
-    # We only need to know "≥ cap" to set the truncated flag; the exact count
-    # for huge matches is not actionable here and was the primary timeout
-    # source on /preview (held under select_for_update for non-dry runs).
-    capped_candidates = list(qs[: cap + 1])
-    truncated = len(capped_candidates) > cap
-    candidates = capped_candidates[:cap]
-    matched = len(candidates) + (1 if truncated else 0)
+    return _run_condition_rule(
+        rule, qs, cap=cap, dry_run=dry_run, uses_watermark=uses_watermark
+    )
 
-    if dry_run:
-        result = {"matched": matched, "added": 0, "duplicates": 0}
-        if truncated:
-            result["truncated"] = True
-        return result
 
-    if truncated:
-        # Deterministic all-or-nothing semantics: never enqueue only the first
-        # page of a larger selection.  This check precedes every QueueItem
-        # query, bulk_create, rule watermark update, assignment, and email.
-        return {
-            "matched": matched,
-            "added": 0,
-            "duplicates": 0,
-            "truncated": True,
-            "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
+def _run_condition_rule(rule, qs, *, cap, dry_run, uses_watermark):
+    """Add one batch of the new, sampled matches of a ``conditions.rules`` rule."""
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+    from model_hub.services.automation_destinations import (
+        sample_rule_ids,
+        select_rule_batch,
+    )
+    from tracer.selectors.eval_tasks.continuous_candidates import (
+        ContinuousCandidateReadError,
+    )
+
+    fk_field = get_fk_field_name(rule.source_type)
+    # Collector IDs are unique only within a project: identity is
+    # (project, id) for them, as in add-items, and (None, id) otherwise.
+    # Duplicates are refused by the (queue, project, id) unique index;
+    # created rows are re-read by generated pk.
+    scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
+
+    def route_page(page):
+        project_ids = {
+            str(source_pk): project[0] if project else None
+            for _, source_pk, *project in page
         }
-
-    kept, sampling_error = _sample_queue_rule_ids(rule, [obj.pk for obj in candidates])
-    if sampling_error:
-        return sampling_error
-    kept = set(kept)
-    candidates = [obj for obj in candidates if obj.pk in kept]
-
-    added = 0
-    duplicates = 0
-    max_order = (
-        QueueItem.objects.filter(queue=rule.queue, deleted=False)
-        .order_by("-order")
-        .values_list("order", flat=True)
-        .first()
-    ) or 0
-    if candidates:
-        # Collector IDs are unique only within a project: identity is
-        # (project, id) for them, as in add-items, and (None, id) otherwise.
-        # Duplicates are refused by the (queue, project, id) unique index;
-        # created rows are re-read by generated pk.
-        scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
-
-        def _identity(project_id, source_pk):
-            project = str(project_id) if scoped and project_id else None
-            return project, str(source_pk)
-
-        matched_sources = {f"{fk_field}_id__in": {obj.pk for obj in candidates}}
-        if scoped:
-            matched_sources["project_id__in"] = {
-                obj.project_id for obj in candidates if obj.project_id
-            }
-        keep_added_items(rule.queue, **matched_sources)
+        sampled = sample_rule_ids(rule, project_ids)
+        if not sampled:
+            return len(page), [], []
+        sources = {f"{fk_field}_id__in": sampled}
+        projects = {project_ids[pk] for pk in sampled if project_ids[pk]}
+        keep_added_items(
+            rule.queue,
+            **sources,
+            **({"project_id__in": projects} if scoped else {}),
+        )
         existing_keys = {
-            _identity(project_id, source_pk)
+            (str(project_id) if scoped and project_id else None, str(source_pk))
             for project_id, source_pk in QueueItem.objects.filter(
-                queue=rule.queue,
-                deleted=False,
-                **{f"{fk_field}_id__in": [obj.pk for obj in candidates]},
+                queue=rule.queue, deleted=False, **sources
             ).values_list("project_id", f"{fk_field}_id")
         }
+        candidates = [(project_ids[pk], pk) for pk in sampled]
+        unrouted = [
+            (project_id, pk)
+            for project_id, pk in candidates
+            if (str(project_id) if project_id else None, pk) not in existing_keys
+        ]
+        return len(page), candidates, unrouted
 
-        items_to_create = []
-        staged_keys = set()
-        for obj in candidates:
-            key = _identity(getattr(obj, "project_id", None), obj.pk)
-            if key in existing_keys or key in staged_keys:
-                duplicates += 1
-                continue
-            staged_keys.add(key)
-            max_order += 1
-            items_to_create.append(
-                QueueItem(
-                    queue=rule.queue,
-                    source_type=rule.source_type,
-                    organization=rule.organization,
-                    workspace=rule.queue.workspace,
-                    project_id=getattr(obj, "project_id", None),
-                    order=max_order,
-                    **{f"{fk_field}_id": obj.pk},
-                )
+    pages = _iter_keyset_pages(
+        qs,
+        "created_at",
+        *(["project_id"] if scoped else []),
+        page_size=cap,
+        descending=True,
+    )
+    try:
+        if dry_run:
+            # Capped match check — avoid an unbounded COUNT(*) on 10M+ row span
+            # tables. We only need to know "≥ cap" to set the truncated flag;
+            # the exact count for huge matches is not actionable here.
+            candidate_ids = list(qs.values_list("pk", flat=True)[: cap + 1])
+            return _preview_queue_run(rule, candidate_ids[:cap], len(candidate_ids))
+        batch = select_rule_batch(rule, pages, route_page, cap=cap)
+    except (ContinuousCandidateReadError, TimeoutError) as exc:
+        logger.warning(
+            "automation_rule_condition_selection_failed",
+            rule_id=str(rule.pk),
+            error_type=type(exc).__name__,
+        )
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": _automation_rule_filter_error_message(exc),
+        }
+
+    created_items = []
+    if batch.ids:
+        max_order = (
+            QueueItem.objects.filter(queue=rule.queue, deleted=False)
+            .order_by("-order")
+            .values_list("order", flat=True)
+            .first()
+        ) or 0
+        items_to_create = [
+            QueueItem(
+                queue=rule.queue,
+                source_type=rule.source_type,
+                organization=rule.organization,
+                workspace=rule.queue.workspace,
+                project_id=project_id,
+                order=order,
+                **{f"{fk_field}_id": source_pk},
             )
-
-        added = 0
-        if items_to_create:
-            # ignore_conflicts so a concurrent evaluator that already wrote
-            # the same (queue, project, id) doesn't fail this run with
-            # IntegrityError. Re-read by generated pk so a lost race never
-            # inflates `added`.
-            QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
-            created_items = list(
-                QueueItem.objects.filter(
-                    queue=rule.queue,
-                    deleted=False,
-                    pk__in=[item.pk for item in items_to_create],
-                )
+            for order, (project_id, source_pk) in enumerate(batch.ids, max_order + 1)
+        ]
+        # ignore_conflicts so a concurrent evaluator that already wrote
+        # the same (queue, project, id) doesn't fail this run with
+        # IntegrityError. Re-read by generated pk so a lost race never
+        # inflates `added`.
+        QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
+        created_items = list(
+            QueueItem.objects.filter(
+                queue=rule.queue,
+                deleted=False,
+                pk__in=[item.pk for item in items_to_create],
             )
-            added = len(created_items)
-            duplicates += len(items_to_create) - added
-            # Wire automation-created items through the same finalize
-            # path manual adds use: auto-assign by load-balancing
-            # across queue annotators, and reactivate the queue if it
-            # was previously marked complete.
-            if created_items:
-                _finalize_automation_items(rule, created_items)
+        )
+        # Wire automation-created items through the same finalize
+        # path manual adds use: auto-assign by load-balancing
+        # across queue annotators, and reactivate the queue if it
+        # was previously marked complete.
+        if created_items:
+            _finalize_automation_items(rule, created_items)
 
-    _update_rule_stats(rule, added=added)
-
-    result = {"matched": matched, "added": added, "duplicates": duplicates}
-    if truncated:
-        result["truncated"] = True
-    return result
+    added = len(created_items)
+    # Moving the watermark past a batch that left matches behind would hide them
+    # from every later run. Hold it while batches still add items.
+    _update_rule_stats(
+        rule,
+        added=added,
+        keep_watermark=uses_watermark and batch.truncated and added > 0,
+    )
+    return _queue_run_result(rule, batch, added=added, lost=len(batch.ids) - added)
 
 
 def _op_to_lookup(django_field, op):
@@ -6759,6 +6850,7 @@ def send_rule_completion_email(
                 "duplicates": result.get("duplicates", 0),
                 "failed": result.get("failed", 0),
                 "waiting": result.get("deferred", 0),
+                "more_waiting": bool(result.get("truncated")),
                 "queue_url": queue_url,
                 "triggered_by_name": triggered_by_name,
                 "status": status,
