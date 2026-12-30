@@ -144,7 +144,7 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 // A missing key and a broken connection in one read: the first answer says
 // "nothing there", so the second must not be lost behind it.
 func TestQuotaPlugin_ConnectionLostBeforeThePauseIsRead(t *testing.T) {
-	for _, lost := range []string{"pause:org-1:gateway_requests", "pause:org-1:total_spend"} {
+	for _, lost := range []string{"pause:org-1:gateway_requests", "pause:org-1:total_spend", "pause:org-1:payment"} {
 		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 		client.AddHook(brokenAt(lost))
 		t.Cleanup(func() { _ = client.Close() })
@@ -274,7 +274,9 @@ func TestSpendPaused(t *testing.T) {
 		"another org":         {"pause:org-2:managed_spend", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := New(newFakeRedis(t, fakeRedisHook{tc.key: "2026-12"}), true).SpendPaused(context.Background(), "org-1")
+			p := New(newFakeRedis(t, fakeRedisHook{tc.key: "2026-12"}), true)
+			p.now = func() time.Time { return time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC) }
+			got, err := p.SpendPaused(context.Background(), "org-1")
 			if got != tc.want || err != nil {
 				t.Fatalf("SpendPaused = %v, %v, want %v", got, err, tc.want)
 			}
@@ -316,7 +318,7 @@ func TestTotalSpendPauses(t *testing.T) {
 
 // "Not paused" is only said after both pauses were read.
 func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
-	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend"} {
+	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend", "pause:org-1:payment"} {
 		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 		client.AddHook(brokenAt(lost))
 		t.Cleanup(func() { _ = client.Close() })
@@ -418,4 +420,80 @@ func TestQuotaPluginResilientCallerContextDoesNotTripBreaker(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQuotaPlugin_PaymentPauseAndMonthRollover(t *testing.T) {
+	dec := func() time.Time { return time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC) }
+	jan := func() time.Time { return time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC) }
+	orgID := "org-rollover"
+
+	t.Run("payment pause returns 402 and does not auto-clear on month roll", func(t *testing.T) {
+		rdb := newFakeRedis(t, fakeRedisHook{
+			"pause:" + orgID + ":payment": "2026-11",
+		})
+		p := New(rdb, true)
+		p.now = jan
+		rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID}}
+
+		res := p.ProcessRequest(context.Background(), rc)
+		if res.Error == nil {
+			t.Fatal("expected payment pause to block request")
+		}
+		if res.Error.Status != http.StatusPaymentRequired || res.Error.Code != "payment_paused" {
+			t.Fatalf("got status=%d code=%q, want 402 payment_paused", res.Error.Status, res.Error.Code)
+		}
+		if res.Error.Message != PaymentPausedMessage {
+			t.Fatalf("got message=%q, want %q", res.Error.Message, PaymentPausedMessage)
+		}
+
+		paused, err := p.SpendPaused(context.Background(), orgID)
+		if err != nil || !paused {
+			t.Fatalf("SpendPaused = %v, %v, want true, nil", paused, err)
+		}
+	})
+
+	t.Run("stale prior-month total_spend and gateway_requests pauses do not block new month", func(t *testing.T) {
+		rdb := newFakeRedis(t, fakeRedisHook{
+			"pause:" + orgID + ":total_spend":      "2026-12",
+			"pause:" + orgID + ":gateway_requests": "2026-12",
+			"pause:" + orgID + ":managed_spend":    "2026-12",
+		})
+		p := New(rdb, true)
+		p.now = jan
+		rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID}}
+
+		if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatalf("expected stale December pauses to allow January request, got %+v", res.Error)
+		}
+		paused, err := p.SpendPaused(context.Background(), orgID)
+		if err != nil || paused {
+			t.Fatalf("SpendPaused = %v, %v, want false, nil for stale December pauses in January", paused, err)
+		}
+
+		// Same keys in December must still block.
+		p.now = dec
+		if res := p.ProcessRequest(context.Background(), rc); res.Error == nil {
+			t.Fatal("expected current-month pause to block in December")
+		}
+		paused, err = p.SpendPaused(context.Background(), orgID)
+		if err != nil || !paused {
+			t.Fatalf("SpendPaused in December = %v, %v, want true, nil", paused, err)
+		}
+	})
+
+	t.Run("TotalSpendPauses reads payment pause alongside total_spend", func(t *testing.T) {
+		pauses := TotalSpendPauses(context.Background(), newFakeRedis(t, fakeRedisHook{
+			"pause:org-pay:payment":     "2026-11",
+			"pause:org-cap:total_spend": "2026-12",
+		}), []string{"org-pay", "org-cap", "org-clear"})
+		if !pauses[0].Payment || pauses[0].Err != nil {
+			t.Fatalf("org-pay: %+v, want Payment=true Err=nil", pauses[0])
+		}
+		if pauses[1].Payment || pauses[1].Month != "2026-12" || pauses[1].Err != nil {
+			t.Fatalf("org-cap: %+v, want Month=2026-12 Payment=false", pauses[1])
+		}
+		if pauses[2].Payment || pauses[2].Month != "" || pauses[2].Err != nil {
+			t.Fatalf("org-clear: %+v, want empty", pauses[2])
+		}
+	})
 }

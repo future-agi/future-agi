@@ -82,6 +82,13 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 	}
 	limits, limited := s.Deps().RateLimiter.(requestLimiter)
 	access.Admit = func(ctx context.Context) (admitted *AuthOverride, done func(bool), d *Denial) {
+		if refuse := s.Deps().SpendPause; refuse != nil {
+			pauseCC := *cc
+			pauseCC.ctx = ctx
+			if refusal := refuse(&pauseCC); refusal != nil {
+				return nil, func(bool) {}, refusal
+			}
+		}
 		read := func() (d *Denial) {
 			admitted, d = credential()
 			return d

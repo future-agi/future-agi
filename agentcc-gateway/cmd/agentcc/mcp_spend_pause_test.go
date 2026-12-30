@@ -293,3 +293,53 @@ func TestACallerThatLeavesDoesNotWaitForThePause(t *testing.T) {
 		time.Sleep(time.Second)
 	})
 }
+
+func TestPaymentPauseDoesNotClearOnMonthRoll(t *testing.T) {
+	december := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	january := december.Add(2 * time.Hour)
+	now := december
+	var mu sync.Mutex
+	paymentPaused := true
+	away := false
+
+	read := func(ctx context.Context, orgIDs []string) []quotaplugin.TotalSpendPause {
+		mu.Lock()
+		defer mu.Unlock()
+		answers := make([]quotaplugin.TotalSpendPause, len(orgIDs))
+		for i := range orgIDs {
+			if away {
+				answers[i] = quotaplugin.TotalSpendPause{Err: errors.New("no answer")}
+				continue
+			}
+			answers[i] = quotaplugin.TotalSpendPause{Payment: paymentPaused}
+		}
+		return answers
+	}
+
+	s := newSpendPauses(read, func() time.Time { return now })
+	paused, payment, err := s.ofWithReason(context.Background(), "org-unpaid")
+	if !paused || !payment || err != nil {
+		t.Fatalf("in December: paused=%t payment=%t err=%v, want true true nil", paused, payment, err)
+	}
+
+	// Advance to January while Redis is away: payment pause must NOT auto-clear.
+	now = january
+	mu.Lock()
+	away = true
+	mu.Unlock()
+	paused, payment, err = s.ofWithReason(context.Background(), "org-unpaid")
+	if !paused || !payment || err == nil {
+		t.Fatalf("in January while away: paused=%t payment=%t err=%v, want true true err", paused, payment, err)
+	}
+
+	// Payment cleared in Redis -> unpaused.
+	mu.Lock()
+	away = false
+	paymentPaused = false
+	mu.Unlock()
+	now = january.Add(2 * spendPauseRest)
+	paused, payment, err = s.ofWithReason(context.Background(), "org-unpaid")
+	if paused || payment || err != nil {
+		t.Fatalf("after payment cleared: paused=%t payment=%t err=%v, want false false nil", paused, payment, err)
+	}
+}

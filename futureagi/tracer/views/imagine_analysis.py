@@ -31,6 +31,7 @@ logger = structlog.get_logger(__name__)
 
 ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
+    402: ApiErrorResponseSerializer,
     403: ApiErrorResponseSerializer,
     404: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
@@ -70,6 +71,24 @@ class ImagineAnalysisResultSerializer(serializers.Serializer):
 class ImagineAnalysisResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = ImagineAnalysisResultSerializer()
+
+
+def _check_imagine_analysis_admission(org_id: str):
+    """Verify Falcon AI entitlement and usage allowance before starting analysis."""
+    from tfc.ee_gating import EEFeature, check_ee_feature
+
+    check_ee_feature(EEFeature.FALCON_AI, org_id=org_id)
+    try:
+        from ee.usage.exceptions import UsageLimitExceeded
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return None
+
+    usage_check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT)
+    if not usage_check.allowed:
+        return UsageLimitExceeded(usage_check)
+    return None
 
 
 def _user_can_write(user, organization, workspace) -> bool:
@@ -236,6 +255,10 @@ class ImagineAnalysisView(APIView):
             else:
                 effective_prompt = requested_prompt
             resolved_widgets.append((widget_id, effective_prompt, stored_prompt))
+
+        denial = _check_imagine_analysis_admission(str(org.id))
+        if denial is not None:
+            return denial.response(self._gm)
 
         rerun = data["rerun"]
         results = []

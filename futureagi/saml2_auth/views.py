@@ -1228,7 +1228,9 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
-        _require_saml_sso_entitlement(obj.organization_id)
+        # Allow deleting an existing SAML IdP even after Security Pack is
+        # detached so organizations can clean up and revoke IdP tokens;
+        # create, update, and SAML login remain gated on Security Pack.
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True

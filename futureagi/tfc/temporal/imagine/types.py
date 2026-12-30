@@ -38,6 +38,7 @@ class RunAnalysisInput:
     prompt: str
     trace_context: str  # formatted trace data for LLM
     org_id: str  # organization for capability gating
+    analysis_id: str = ""  # ImagineAnalysis PK for usage idempotency
 
 
 @dataclass

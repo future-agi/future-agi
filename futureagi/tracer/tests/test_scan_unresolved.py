@@ -151,9 +151,13 @@ class TestScanAndWriteMarksUnresolved:
             patch(
                 f"{self._MOD}.get_scan_config",
                 return_value=ScanConfig(
-                    sampling_rate=1.0, scan_version="v7.2", enabled=True
+                    sampling_rate=1.0,
+                    scan_version="v7.2",
+                    enabled=True,
+                    org_id="org-1",
                 ),
             ),
+            patch(f"{self._MOD}.check_scanner_admission", return_value=True),
             patch(f"{self._MOD}.apply_sampling", side_effect=lambda x, r: x),
             patch(f"{self._MOD}.filter_already_scanned", side_effect=lambda x: x),
             patch(f"{self._MOD}.fetch_trace_data", return_value=resolved_data(tids)),
@@ -202,9 +206,13 @@ class TestScanAndWriteMarksUnresolved:
             patch(
                 f"{self._MOD}.get_scan_config",
                 return_value=ScanConfig(
-                    sampling_rate=1.0, scan_version="v7.2", enabled=True
+                    sampling_rate=1.0,
+                    scan_version="v7.2",
+                    enabled=True,
+                    org_id="org-1",
                 ),
             ),
+            patch(f"{self._MOD}.check_scanner_admission", return_value=True),
             patch(f"{self._MOD}.apply_sampling", side_effect=lambda x, r: x),
             patch(f"{self._MOD}.filter_already_scanned", side_effect=lambda x: x),
             patch(f"{self._MOD}.fetch_trace_data", side_effect=fetch),

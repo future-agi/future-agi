@@ -46,8 +46,9 @@ type spendPauses struct {
 }
 
 type lastPause struct {
-	month  string // a monthly limit ends with it
-	failed error  // of the latest question, which came after that answer
+	month   string // a monthly limit ends with it
+	payment bool   // unpaid invoice pause; does not auto-clear on month roll
+	failed  error  // of the latest question, which came after that answer
 }
 
 func newSpendPauses(read func(context.Context, []string) []quotaplugin.TotalSpendPause, now func() time.Time) *spendPauses {
@@ -55,9 +56,16 @@ func newSpendPauses(read func(context.Context, []string) []quotaplugin.TotalSpen
 }
 
 // of reports whether orgID is paused, as far as is known after spendPauseWait. Without an
-// answer by then that is what was heard before, in the same month. err says that the
-// latest question failed.
+// answer by then that is what was heard before, in the same month (or always for a
+// payment pause). err says that the latest question failed.
 func (s *spendPauses) of(ctx context.Context, orgID string) (paused bool, err error) {
+	paused, _, err = s.ofWithReason(ctx, orgID)
+	return paused, err
+}
+
+// ofWithReason is like of and additionally reports whether the pause is due to an
+// unpaid invoice (pause:<org>:payment). A payment pause does not auto-clear on month roll.
+func (s *spendPauses) ofWithReason(ctx context.Context, orgID string) (paused bool, payment bool, err error) {
 	s.mu.Lock()
 	rests := s.now().Before(s.restUntil)
 	answered := s.open[orgID]
@@ -88,8 +96,14 @@ func (s *spendPauses) of(ctx context.Context, orgID string) (paused bool, err er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	last, known := s.paused[orgID]
+	if !known {
+		return false, false, nil
+	}
+	if last.payment {
+		return true, true, last.failed
+	}
 	heard = heard && last.failed == nil // the platform lifts a pause of last month itself
-	return known && (heard || last.month == s.now().UTC().Format("2006-01")), last.failed
+	return heard || last.month == s.now().UTC().Format("2006-01"), false, last.failed
 }
 
 // ask asks for the organizations in the line until there is none.
@@ -130,12 +144,18 @@ func (s *spendPauses) hear(orgID string, pause quotaplugin.TotalSpendPause) {
 			last.failed = pause.Err
 			s.paused[orgID] = last
 		}
-	case pause.Month == "":
+	case pause.Month == "" && !pause.Payment:
 		delete(s.paused, orgID)
-	case spendPauseMonth.MatchString(pause.Month):
-		s.paused[orgID] = lastPause{month: pause.Month}
-	default: // older versions of the platform did not write the month
-		s.paused[orgID] = lastPause{month: s.now().UTC().Format("2006-01")}
+	default:
+		month := ""
+		switch {
+		case pause.Month == "":
+		case spendPauseMonth.MatchString(pause.Month):
+			month = pause.Month
+		default: // older versions of the platform did not write the month
+			month = s.now().UTC().Format("2006-01")
+		}
+		s.paused[orgID] = lastPause{month: month, payment: pause.Payment}
 	}
 }
 

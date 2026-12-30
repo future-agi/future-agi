@@ -73,6 +73,59 @@ def _content_refusal_is_terminal() -> bool:
     return content_refusal_is_terminal()
 
 
+def _resolve_scanner_org_id(project_id: str) -> str | None:
+    """Look up the organization id for a project without workspace scoping."""
+    from tracer.models.project import Project
+
+    row = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return str(row) if row else None
+
+
+def check_scanner_admission(org_id: str, *, project_id: str) -> bool:
+    """Return True when the org may run Error Feed trace scans.
+
+    Verifies both the ``ERROR_FEED`` feature entitlement and
+    ``TRACE_ERROR_ANALYSIS`` usage admission (budget pause, unpaid invoice,
+    exhausted balance/allowance). Refusals return False so background scanner
+    tasks and sweeps skip without burning LLM calls.
+    """
+    from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+
+    try:
+        check_ee_feature(EEFeature.ERROR_FEED, org_id=org_id)
+    except FeatureUnavailable as exc:
+        logger.info(
+            "trace_scanner_feature_denied",
+            project_id=project_id,
+            org_id=org_id,
+            reason=str(getattr(exc, "detail", exc)),
+        )
+        return False
+
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return True
+
+    usage_check = check_usage(org_id, BillingEventType.TRACE_ERROR_ANALYSIS.value)
+    if not usage_check.allowed:
+        logger.info(
+            "trace_scanner_usage_denied",
+            project_id=project_id,
+            org_id=org_id,
+            error_code=getattr(usage_check, "error_code", None),
+            reason=getattr(usage_check, "reason", None),
+        )
+        return False
+
+    return True
+
+
 def scan_and_write(
     trace_ids: List[str], project_id: str, mark_unresolved: bool = False
 ) -> List[ScanResult]:
@@ -105,6 +158,12 @@ def scan_and_write(
     trace_ids = filter_already_scanned(trace_ids)
     if not trace_ids:
         logger.info("all_traces_already_scanned", project_id=project_id)
+        return []
+
+    # Admission: verify ERROR_FEED entitlement and usage allowance before fetching
+    # spans or invoking the scanner model.
+    org_id = getattr(config, "org_id", None) or _resolve_scanner_org_id(project_id)
+    if org_id is None or not check_scanner_admission(org_id, project_id=project_id):
         return []
 
     # Fetch
@@ -144,6 +203,15 @@ def scan_and_write(
     results: List[ScanResult] = []
     written = 0
     for i in range(0, len(traces_data), _SCAN_WRITE_CHUNK):
+        if i > 0 and not check_scanner_admission(org_id, project_id=project_id):
+            logger.info(
+                "trace_scanner_stopped_mid_batch",
+                project_id=project_id,
+                org_id=org_id,
+                scanned_so_far=len(results),
+                remaining=len(traces_data) - i,
+            )
+            break
         chunk = traces_data[i : i + _SCAN_WRITE_CHUNK]
         scanner = TraceScanner()
         chunk_results = scanner.scan_batch([t.to_dict() for t in chunk])

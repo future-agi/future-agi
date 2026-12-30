@@ -211,12 +211,142 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     return "\n".join(lines)
 
 
+def _imagine_analysis_event_id(analysis_id: str, attempt: int) -> str | None:
+    """Return a deterministic usage event id for one Imagine analysis attempt."""
+    if not analysis_id:
+        return None
+    return str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"futureagi:imagine_analysis:{analysis_id}:attempt:{attempt}",
+        )
+    )
+
+
+def _current_activity_attempt() -> int:
+    """Return the active Temporal attempt number, defaulting to 1 outside workers."""
+    try:
+        return max(1, int(activity.info().attempt))
+    except RuntimeError:
+        return 1
+
+
+def _emit_imagine_analysis_usage(
+    *,
+    org_id: str,
+    analysis_id: str,
+    attempt: int,
+    model_used: str,
+    gateway_cost_usd: float,
+    input_tokens: int,
+    output_tokens: int,
+) -> None:
+    """Emit a FALCON_AI_CHAT usage event from the Imagine analysis LLM cost."""
+    if not org_id or not (input_tokens or output_tokens or gateway_cost_usd > 0):
+        return
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+
+    try:
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+            platform_price_instant,
+        )
+
+        gateway_cost_usd = float(gateway_cost_usd or 0.0)
+        if gateway_cost_usd > 0:
+            actual_cost_usd = platform_model_cost(model_used, gateway_cost_usd)
+            pricing_source = "gateway"
+        else:
+            cost_result = calculate_total_cost(
+                model_used,
+                {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
+                at=platform_price_instant(),
+            )
+            catalog_cost = cost_result.get("total_cost")
+            if catalog_cost is not None:
+                actual_cost_usd = float(catalog_cost)
+                pricing_source = cost_result.get("pricing_source", "")
+            else:
+                actual_cost_usd = (
+                    input_tokens * 5.0 + output_tokens * 15.0
+                ) / 1_000_000.0
+                pricing_source = "unknown_ceiling"
+
+        credits = (
+            BillingConfig.get().calculate_ai_credits(actual_cost_usd)
+            if actual_cost_usd > 0
+            else 0.0
+        )
+        event_id = _imagine_analysis_event_id(analysis_id, attempt)
+        event_kwargs = {"event_id": event_id} if event_id else {}
+        emit(
+            UsageEvent(
+                **event_kwargs,
+                org_id=str(org_id),
+                event_type=BillingEventType.FALCON_AI_CHAT,
+                amount=credits,
+                properties={
+                    "source": "imagine_analysis",
+                    "source_id": str(analysis_id),
+                    "attempt": attempt,
+                    "model_used": model_used,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "prompt_tokens": input_tokens,
+                    "completion_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                    "raw_cost_usd": str(actual_cost_usd),
+                    "gateway_cost_usd": str(gateway_cost_usd),
+                    "pricing_source": pricing_source,
+                },
+            )
+        )
+    except Exception:
+        logger.exception(
+            "imagine_analysis_usage_emit_failed",
+            org_id=org_id,
+            analysis_id=analysis_id,
+            attempt=attempt,
+        )
+
+
 @activity.defn
 async def run_llm_analysis(input: RunAnalysisInput) -> str:
     """Run LLM analysis using Falcon's LLM client. Returns markdown."""
+    from channels.db import database_sync_to_async
+
     from tfc.ee_gating import EEFeature, check_ee_feature
 
     check_ee_feature(EEFeature.FALCON_AI, org_id=input.org_id, activity=True)
+
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        check_usage = None
+        BillingEventType = None
+
+    if check_usage is not None and BillingEventType is not None:
+        usage_check = await database_sync_to_async(check_usage)(
+            input.org_id, BillingEventType.FALCON_AI_CHAT
+        )
+        if not usage_check.allowed:
+            from temporalio.exceptions import ApplicationError
+
+            raise ApplicationError(
+                usage_check.reason or "Usage limit exceeded",
+                type="UsageLimitExceeded",
+                non_retryable=True,
+            )
 
     try:
         from ee.falcon_ai.llm_client import FalconLLMClient
@@ -241,16 +371,33 @@ async def run_llm_analysis(input: RunAnalysisInput) -> str:
     messages = [{"role": "user", "content": full_prompt}]
 
     content = ""
-    async for chunk in client.stream_completion(messages, tools=None):
-        choices = chunk.get("choices", [])
-        if not choices:
-            continue
-        delta = choices[0].get("delta", {})
-        text = delta.get("content", "")
-        if text:
-            content += text
-        if choices[0].get("finish_reason") == "stop":
-            break
+    input_tokens = 0
+    output_tokens = 0
+    attempt = _current_activity_attempt()
+    try:
+        async for chunk in client.stream_completion(messages, tools=None):
+            usage = chunk.get("usage")
+            if isinstance(usage, dict):
+                input_tokens += int(usage.get("prompt_tokens") or 0)
+                output_tokens += int(usage.get("completion_tokens") or 0)
+            choices = chunk.get("choices", [])
+            if not choices:
+                continue
+            delta = choices[0].get("delta", {})
+            text = delta.get("content", "")
+            if text:
+                content += text
+    finally:
+        gateway_cost_usd = float(getattr(client, "_gateway_cost", 0.0) or 0.0)
+        await database_sync_to_async(_emit_imagine_analysis_usage)(
+            org_id=input.org_id,
+            analysis_id=input.analysis_id,
+            attempt=attempt,
+            model_used=str(getattr(client, "model", "") or ""),
+            gateway_cost_usd=gateway_cost_usd,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
 
     if not content.strip():
         raise Exception("LLM returned empty response")

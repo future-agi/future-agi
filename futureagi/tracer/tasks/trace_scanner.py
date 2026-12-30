@@ -26,6 +26,7 @@ from tracer.queries.trace_scanner import (
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.query_settings import ch_query_settings
 from tracer.utils.trace_scanner import (
+    check_scanner_admission,
     cluster_issues,
     embed_trace_inputs,
     match_success_traces,
@@ -84,7 +85,13 @@ def scan_traces_task(trace_ids: list[str], project_id: str, from_sweep: bool = F
     terminal so it can't pin the sweep watermark. Inline batches leave it off —
     an unreplicated trace may just be lagging, and the sweep catches it later.
     """
-    if get_scan_config(project_id) is None:
+    config = get_scan_config(project_id)
+    if config is None:
+        return
+    org_id = getattr(config, "org_id", None)
+    if org_id is not None and not check_scanner_admission(
+        org_id, project_id=project_id
+    ):
         return
     time.sleep(SCAN_DELAY_SECONDS)
 
@@ -236,13 +243,20 @@ def sweep_scannable_traces():
         # behind projects are served before the tick's time limit — otherwise a
         # large fleet would always starve the same tail of projects.
         .order_by(F("last_swept_at").asc(nulls_first=True))
-        .values("project_id", "sampling_rate", "last_swept_at")
+        .values(
+            "project_id",
+            "project__organization_id",
+            "sampling_rate",
+            "last_swept_at",
+        )
     )
     if not configs:
         return
 
     dispatched = 0
     abandoned = 0
+    skipped_refused = 0
+    org_admitted: dict[str, bool] = {}
     with scan_ch_guardrails(), get_reader() as reader:
         now_ch = reader.ch_now()
         upper = now_ch - timedelta(seconds=_SWEEP_GRACE_SECONDS)
@@ -252,6 +266,25 @@ def sweep_scannable_traces():
         for cfg in configs:
             project_id = str(cfg["project_id"])
             try:
+                org_id = cfg.get("project__organization_id")
+                if org_id is not None:
+                    org_id_str = str(org_id)
+                    admitted = org_admitted.get(org_id_str)
+                    if admitted is None:
+                        admitted = check_scanner_admission(
+                            org_id_str, project_id=project_id
+                        )
+                        org_admitted[org_id_str] = admitted
+                    if not admitted:
+                        skipped_refused += 1
+                        # Advance the watermark past this window so lifting a
+                        # pause or cap later does not retroactively scan the
+                        # entire backlog accumulated while refused.
+                        TraceScanConfig.no_workspace_objects.filter(
+                            project_id=cfg["project_id"]
+                        ).update(last_swept_at=upper)
+                        continue
+
                 lower = cfg["last_swept_at"] or cold_floor
                 rate = cfg["sampling_rate"]
                 candidates = reader.root_trace_candidates(project_id, lower, upper)
@@ -302,4 +335,5 @@ def sweep_scannable_traces():
         projects=len(configs),
         tasks_dispatched=dispatched,
         abandoned=abandoned,
+        skipped_refused=skipped_refused,
     )
