@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: buska
+version: 1.0.0
+name: Buska
+description: 'Social listening for AI agents: search mentions, pull scored buying signals, score leads'
+vendor:
+  name: Buska
+  domains:
+  - buska.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.buska.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.buska.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: animatiq
+version: 1.0.0
+name: Animatiq
+description: 'Make and edit motion-design videos as code: projects, templates, frame checks and MP4 renders.'
+vendor:
+  name: Animatiq
+  domains:
+  - animatiq.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://animatiq.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://animatiq.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

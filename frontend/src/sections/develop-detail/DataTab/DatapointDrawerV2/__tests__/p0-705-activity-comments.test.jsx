@@ -33,7 +33,7 @@ vi.mock("src/api/develop/row-collab", async (importOriginal) => ({
   ...(await importOriginal()),
   useRowComments: (datasetId, rowId, options) => {
     calls.comments.push(options);
-    return { data: { threads } };
+    return { data: threads && { threads } };
   },
   usePostComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -167,8 +167,8 @@ describe("P0 705: RowActivityTab per claim", () => {
     );
     mount("?row=r1&rowTab=activity");
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
-    // The counts come from the history; the tab adds no comments read.
-    expect(tabCommentsRead().every((o) => o.enabled === false)).toBe(true);
+    // The counts come from the thread list's own read (every run's threads).
+    expect(tabCommentsRead().every((o) => o.enabled !== false)).toBe(true);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("activity-chip-runs")).toBeTruthy();
     const history = screen.getByTestId("history");
@@ -182,9 +182,30 @@ describe("P0 705: RowActivityTab per claim", () => {
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("threads").dataset.status).toBe("resolved");
-    // Status counts read the history's comment events (one open).
+    // Status counts read the threads (one open).
     expect(screen.getByTestId("comment-status-open").textContent).toBe(
       "Open 1",
     );
+  });
+
+  // The server's row history holds row and cell changes only, never comments.
+  it("counts the threads shown, not the history, which lists no comments", () => {
+    events = [{ id: "e1", type: "edit", at: AT }];
+    mount("?row=r1&rowTab=activity&ract=comments");
+    const text = (id) => screen.getByTestId(id).textContent;
+    expect(text("activity-chip-comments")).toBe("Comments 3");
+    expect(text("activity-chip-edits")).toBe("Edits 1");
+    expect(text("comment-status-open")).toBe("Open 1");
+    expect(text("comment-status-resolved")).toBe("Resolved 1");
+    expect(text("comment-status-all")).toBe("All 3");
+  });
+
+  it("shows no count until the threads are read", () => {
+    threads = undefined;
+    mount("?row=r1&rowTab=activity&ract=comments");
+    expect(screen.getByTestId("activity-chip-comments").textContent).toBe(
+      "Comments",
+    );
+    expect(screen.getByTestId("comment-status-open").textContent).toBe("Open");
   });
 });

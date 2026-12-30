@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: disclosures
+version: 1.0.0
+name: 0si.ai Disclosures
+description: Korean (DART/KIND) and US SEC filings with AI summaries, direction labels and market reaction.
+vendor:
+  name: 0si.ai Disclosures
+  domains:
+  - 0si.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://0si.ai/developers.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://0si.ai/developers.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

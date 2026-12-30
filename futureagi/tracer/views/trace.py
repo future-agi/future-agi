@@ -208,8 +208,10 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
     InvalidTagsError,
     SavedTagsError,
+    TagProjectError,
     clamp_redacted_tag_items,
     normalize_tag_items,
+    parse_tag_project_id,
     trace_project_in_scope,
     write_saved_tags,
 )
@@ -225,6 +227,9 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
     read_trace_detail,
+)
+from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    resolve_session_filter_values,
 )
 from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
 from tracer.services.current_tags import current_tag_names
@@ -244,6 +249,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
@@ -1536,15 +1542,20 @@ def _get_request_organization(request):
     return organization
 
 
-def _collector_trace_project(request, trace_id: Any) -> Project | None:
+def _collector_trace_project(
+    request, trace_id: Any, requested_project_id: UUID | None = None
+) -> Project | None:
     """The caller's project that holds ``trace_id`` in ClickHouse, for a trace
     with no Postgres row; ``None`` when no project the caller can write holds it
-    or the id is not a UUID."""
+    or the id is not a UUID. ``requested_project_id`` narrows the lookup to that
+    project; without it, an id several projects hold raises ``TagProjectError``."""
     try:
         parsed = UUID(str(trace_id))
     except ValueError:
         return None
     projects = _project_queryset_for_request(request).using("default")
+    if requested_project_id is not None:
+        projects = projects.filter(id=requested_project_id)
     project_id = trace_project_in_scope(
         str(parsed), projects.values_list("id", flat=True)
     )
@@ -3403,23 +3414,34 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # only in ClickHouse can be tagged too. The PII-scrubbed tags are saved
         # to the Postgres row first, when there is one, and then to the
         # saved-tags table. A failed saved-tags write answers 500 and leaves the
-        # Postgres edit in place.
+        # Postgres edit in place. An optional ``project_id`` in the body limits
+        # the edit to that project's trace, and is a 404 when the caller has no
+        # such project; a collector-only trace id that several projects hold
+        # needs it, and is a 400 without it.
         if not saved_tags_enabled():
             return self._update_tags_postgres_only(request, **kwargs)
         try:
             trace_id = kwargs.get("pk")
             tags = request.validated_data["tags"]
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": trace_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             trace = (
                 self.get_queryset()
                 .using("default")
                 .select_related("project")
-                .filter(id=trace_id)
+                .filter(**lookup)
                 .first()
             )
+            if trace is None and project_id is not None:
+                projects = _project_queryset_for_request(request).using("default")
+                if not projects.filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
             project = (
                 trace.project
                 if trace is not None
-                else _collector_trace_project(request, trace_id)
+                else _collector_trace_project(request, trace_id, project_id)
             )
             if project is None:
                 return self._gm.bad_request("Trace not found")
@@ -3454,6 +3476,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 updated_by=getattr(request.user, "id", None),
             )
             return self._gm.success_response({"id": entity_id, "tags": tags})
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             logger.exception("Error saving trace tags")
             return self._gm.internal_server_error_response("Error updating tags")
@@ -3470,8 +3494,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             trace_id = kwargs.get("pk")
             tags = request.validated_data["tags"]
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": trace_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             traces = self.get_queryset().using("default").select_related("project")
-            trace = traces.filter(id=trace_id).first()
+            trace = traces.filter(**lookup).first()
             if trace is not None:
                 row: dict[str, Any] = {"project": trace.project, "tags": tags}
                 scrub_pii_in_trace_rows([row])
@@ -3481,8 +3509,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return self._gm.success_response(
                     {"id": str(trace.id), "tags": trace.tags}
                 )
+            if project_id is not None:
+                projects = _project_queryset_for_request(request).using("default")
+                if not projects.filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
             project = (
-                _collector_trace_project(request, trace_id)
+                _collector_trace_project(request, trace_id, project_id)
                 if collector_tombstones.clickhouse_reads_enabled()
                 else None
             )
@@ -3505,6 +3537,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 return self._gm.internal_server_error_response("Error updating tags")
             return self._gm.success_response(updated)
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             logger.error("trace_tags_update_failed", error_type="SavedTagsError")
             return self._gm.internal_server_error_response("Error updating tags")
@@ -3961,6 +3995,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # trace models are never a fallback for this endpoint.
             analytics = V2AnalyticsQueryService()
             try:
+                try:
+                    filters = resolve_session_filter_values(
+                        filters,
+                        project_ids=[project_id],
+                        analytics=analytics,
+                        deadline=deadline,
+                    )
+                except (DatabaseError, ReadDeadlineExceeded) as exc:
+                    raise GraphActionUnavailable(
+                        "Graph action session filter lookup unavailable"
+                    ) from exc
                 if body.get("split_by") == "skill_version":
                     from tracer.services.clickhouse.skill_graph import (
                         fetch_skill_version_graph,
@@ -4903,7 +4948,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_clickhouse_api_read_unavailable_error(exc) or isinstance(
+                exc, ApplicationPostgresReadError
+            ):
                 logger.warning(
                     "observe_trace_list_query_unavailable",
                     project_id=str(
@@ -5056,7 +5103,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            if (
+                is_read_budget_error(exc)
+                or is_clickhouse_query_error(exc)
+                or isinstance(exc, ApplicationPostgresReadError)
+            ):
                 logger.warning(
                     "voice_call_list_query_unavailable",
                     project_id=str(project_id),
@@ -5790,12 +5841,18 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             TraceListQueryBuilderV2,
         )
 
+        resolved_filters = resolve_session_filter_values(
+            list(filters or []),
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            timeout_ms=TRACE_NAVIGATION_WALL_DEADLINE_MS,
+        )
         builder = TraceListQueryBuilderV2(
             project_id=str(project_id),
             page_number=0,
             page_size=TRACE_NAVIGATION_CANDIDATE_LIMIT,
             eval_count_mode=True,
-            filters=list(filters or []),
+            filters=resolved_filters,
             bounded_internal_scan=True,
             bounded_identity_only=True,
             bounded_bulk_scan=True,
@@ -5812,7 +5869,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
             analytics=analytics,
-            filters=list(filters or []),
+            filters=resolved_filters,
             key_field="trace_id",
             target_id=str(trace_id),
             scan_limit=TRACE_NAVIGATION_CANDIDATE_LIMIT,
@@ -6163,6 +6220,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     },
                 }
             )
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=scope_project_ids,
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         # Eval configuration metadata is small and remains in PostgreSQL. Never
         # discover data-bearing configs through PG Trace/EvalLogger telemetry:
@@ -7938,6 +8001,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             filters.append(frozen_window_filter(cursor_state))
             page_number = 0
 
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
+
         # Reject unsupported numbered-page depths before any PG or ClickHouse
         # work.  The builder's scan recommendations depend only on the request
         # shape; eval and annotation projections do not affect this bound.
@@ -8982,6 +9052,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             id=project_version_id,
         )
         project_id = str(project_version.project_id)
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[project_id],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
 
         # Eval configuration metadata is a finite project-scoped PG read. Do
         # not put a separate window-wide ClickHouse discovery query in front of

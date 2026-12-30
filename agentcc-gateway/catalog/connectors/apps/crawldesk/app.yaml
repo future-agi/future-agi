@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crawldesk
+version: 1.0.0
+name: CrawlDesk
+description: 'Read-only MCP server for CrawlDesk (crawldesk.io): SEO reports, uptime and AI visibility.'
+vendor:
+  name: CrawlDesk
+  domains:
+  - crawldesk.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://crawldesk.io/docs/mcp/?utm_source=mcp-registry&utm_medium=directory&utm_campaign=exp-1
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://crawldesk.io/docs/mcp/?utm_source=mcp-registry&utm_medium=directory&utm_campaign=exp-1
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

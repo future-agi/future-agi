@@ -1333,10 +1333,11 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   under `refused_classes`). They are named, too. Write their characters as a range,
   for Old Persian `[\x{103A0}-\x{103D5}]`.
 - `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
-  read the same way. The gateway passes over a pattern that it cannot read, and the
-  answer names it now. MCP security has patterns and limits of its own, so it is always
-  saved. In a policy on a key inside the settings it runs only when its `config` names
-  the `provider`, as before. The note says so where it does not.
+  read the same way, and the answer names one that the gateway cannot read. A
+  keyword-blocklist passes over such a pattern. An MCP security check with one is saved,
+  and fails every tool call that it validates (`validate_inputs`, `validate_outputs`)
+  until the pattern is corrected. In a policy on a key inside the settings it runs only
+  when its `config` names the `provider`, as before. The note says so where it does not.
 - In a policy on a key one such pattern of input-validation or of a keyword-blocklist
   stops the whole check, and calls with the key are refused while the policy is enforced
   and the check blocks, unless guardrails fail open. The note says so, and a new pattern
@@ -1357,8 +1358,8 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are refused there in any case, as before.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
-  call, that the rest works, or that it may let through or block other calls than you
-  mean.
+  call, that it fails every tool call that it validates, that the rest works, or that it
+  may let through or block other calls than you mean.
 - `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
   unknown field of `request` is none, because a request may have fields of its own.
   It can answer `valid: false` for a rule that a save still takes, with a note.
@@ -1366,6 +1367,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 Proof: `TestSavedRulesActAsTheAppSays`,
 `TestPatternsCompileAsTheAppSays`,
+`TestCustomInjectionPatterns_InvalidEntryRefuses`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
@@ -4935,13 +4937,12 @@ sends again after each cooldown while traffic is stopped, nights and weekends
 too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
 `==` rules.
 
-**Not with Redis yet:** each gateway counts its own requests. With several
-gateways one of them can be idle while the others work, so with
-`redis.enabled` a rule for too little traffic is still silent while traffic is
-stopped. A pause of at least two windows is reported when traffic is back, as
-soon as the first request after it begins; until now that alert came when a
-request ended. With several gateways it can mean that only the one that sends
-it was idle.
+**With Redis** (`redis.enabled`) all gateways count together for such a rule,
+and one of them sends the alert, about 10 to 15 seconds after the window without
+traffic is over. While Redis cannot be reached, these rules send nothing. Every
+other rule still counts for each gateway by itself. While gateways of an older
+version still run beside new ones, as in a rolling update, the new ones do not
+see what the old ones count.
 
 **After a restart** the cooldowns begin anew, as before. A gateway that is
 restarted while traffic is stopped sends one more alert, one window later.
@@ -5518,6 +5519,25 @@ Proof: `ee/usage/tests/test_low_balance_alerts.py`,
 first email comes when the balance is below the default level.
 **What to do:** nothing, or choose another level. A self-hosted install needs
 email delivery set up.
+
+### The downloaded credit statement adds up
+
+- In the CSV file of a month's credit statement
+  (`/agentcc/managed-credits/statement/?format=csv`) the amount of a `spend` line
+  now has a minus, as in the download of the credit entries.
+- Platform usage in the credit ledger, such as evaluations paid from credits, has
+  lines of its own: `usage_debit`, with the kind of usage under `key` and a minus.
+  Before, the file left it out. All lines before the closing balance now add up to it.
+- The page and the JSON answer stay as they are: `spend_usd` is the amount that was
+  spent, and platform usage is only part of the closing balance.
+
+Proof: `test_the_lines_add_up_to_the_closing_balance`,
+`test_spend_has_a_minus_and_no_spend_has_none`,
+`test_platform_usage_paid_from_credits_has_its_own_lines`.
+
+**Who notices:** whoever reads the file with a script or a sheet.
+**What to do:** add the spend lines instead of taking them off, and expect the new
+kind of line.
 
 ### Google's SDK works without naming the API version
 

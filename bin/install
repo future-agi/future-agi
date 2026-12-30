@@ -1160,9 +1160,10 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
   "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
 
 if [[ "$NO_UP" -eq 1 ]]; then
-  omega_catch_signals
+  omega_go_back_on_exit
   record_mode
   with_source_tags omega_check_stack
+  omega_keep
   telemetry_notice
   if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
     telemetry_containers_notice "$project_name"
@@ -1296,7 +1297,7 @@ for key in ${SOURCE_TAG_KEYS[@]+"${SOURCE_TAG_KEYS[@]}"}; do
 done
 
 # Every preflight check passed, so --distributed can be recorded now.
-omega_catch_signals
+omega_go_back_on_exit
 record_mode
 with_source_tags omega_check_stack
 
@@ -1400,9 +1401,11 @@ if (( FROM_SOURCE == 1 )); then
   # published code-executor:latest, which may not start under this checkout's
   # non-root, read-only settings.
   build_local_code_executor
-  for key in "${SOURCE_TAG_KEYS[@]}"; do
-    set_env_var "$key" local
-  done
+  record_source_tags() {
+    local key
+    for key in "${SOURCE_TAG_KEYS[@]}"; do set_env_var "$key" local; done
+  }
+  omega_writes_env record_source_tags
   ok "FUTURE_AGI_VERSION=local written to .env"
 fi
 
@@ -1582,7 +1585,11 @@ if (( DISTRIBUTED == 1 )); then
         die "docker compose build ${build_services[*]} failed; the output above names the error. Fix it, then re-run ./bin/install."
       fi
     fi
+  elif (( WITH_OMEGA == 1 )) && ! $DC build; then
+    # Before `up`, which would build too: a run that adds Omega can still go back.
+    die "docker compose build failed; the output above names the error. Fix it, then re-run $(install_retry_command)."
   fi
+  omega_keep
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
@@ -1601,6 +1608,7 @@ else
   if omega_builds_gateway && ! $DC build omega-gateway; then
     die "docker compose build omega-gateway failed; the output above names the error. Fix it, then re-run $(install_retry_command)."
   fi
+  omega_keep
   # No --wait: the app's first boot runs the migrations, and the readiness
   # loop below reports their progress and fails fast on a crash loop.
   if ! $DC up -d; then

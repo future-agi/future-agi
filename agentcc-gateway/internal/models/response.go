@@ -67,6 +67,11 @@ type Choice struct {
 	FinishReason       string           `json:"finish_reason"`
 	NativeFinishReason string           `json:"native_finish_reason,omitempty"`
 	Logprobs           *json.RawMessage `json:"logprobs,omitempty"`
+
+	// MessageTexts are the texts of the messages whose text Message has as one, in
+	// their order, for an answer of the Responses API that has more than one. Only
+	// the checks on the answer read them: they are never logged or sent.
+	MessageTexts []string `json:"-"`
 }
 
 // MarshalJSON guarantees the assistant message always carries a "content" key.
@@ -611,6 +616,10 @@ type EnrichedModelObject struct {
 	Mode              string                `json:"mode,omitempty"`
 	Deprecated        bool                  `json:"deprecated,omitempty"`
 	FallbackProviders []string              `json:"fallback_providers,omitempty"`
+	// BillingMode identifies the billing path for this model (for example, "byos").
+	BillingMode string `json:"billing_mode,omitempty"`
+	// AccountPool marks models supplied by a connected account pool.
+	AccountPool bool `json:"account_pool,omitempty"`
 }
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).

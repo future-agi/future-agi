@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: prop-firm-research
+version: 1.0.0
+name: AegisZero prop-firm research
+description: 'Dated, sourced prop-firm facts: grades, costs, drawdown, payouts, bot/AI/VPN rules, instant funding.'
+vendor:
+  name: AegisZero prop-firm research
+  domains:
+  - aegiszero.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://aegiszero.io/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aegiszero.io/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

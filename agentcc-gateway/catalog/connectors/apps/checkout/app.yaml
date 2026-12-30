@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: checkout
+version: 1.0.0
+name: 0to1pay Testnet Checkout
+description: Create testnet stablecoin payment links, check orders and read the signed webhook integration guide.
+vendor:
+  name: 0to1pay Testnet Checkout
+  domains:
+  - 0to1pay.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://0to1pay.com/docs?lang=en
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://0to1pay.com/docs?lang=en
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

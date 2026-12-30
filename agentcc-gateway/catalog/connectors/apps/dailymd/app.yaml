@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dailymd
+version: 1.0.0
+name: The Daily Markdown
+description: Free AI news, ranked stories by section, and trending topics. No authentication required.
+vendor:
+  name: The Daily Markdown
+  domains:
+  - cowerx.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://dailymd.cowerx.dev/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dailymd.cowerx.dev/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

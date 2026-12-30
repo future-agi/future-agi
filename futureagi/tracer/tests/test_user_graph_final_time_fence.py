@@ -227,6 +227,25 @@ def test_native_users_actual_paths(engine, path, minute):
             assert {r["trace_id"] for r in rows} == expected_traces
         else:
             assert len(rows) == 1 and rows[0]["end_user_id"] == UA
+            roots_by_trace = {}
+            for span_row in gold:
+                if (
+                    span_row.get("parent_span_id") in (None, "")
+                    and span_row["latency_ms"] is not None
+                ):
+                    order_key = (
+                        span_row["start_time"],
+                        span_row["id"],
+                        span_row["observation_type"],
+                        span_row["service_name"],
+                    )
+                    previous = roots_by_trace.get(span_row["trace_id"])
+                    if previous is None or order_key < previous[0]:
+                        roots_by_trace[span_row["trace_id"]] = (
+                            order_key,
+                            span_row["latency_ms"],
+                        )
+            root_latencies = [latency for _key, latency in roots_by_trace.values()]
             expected = {
                 "total_cost": total,
                 "total_tokens": 2 * total,
@@ -234,12 +253,9 @@ def test_native_users_actual_paths(engine, path, minute):
                 "output_tokens": total,
                 "num_traces": len(expected_traces),
                 "num_sessions": 0,
-                "avg_trace_latency": round(
-                    mean(
-                        [r["latency_ms"] for r in gold if r["latency_ms"] is not None]
-                    ),
-                    2,
-                ),
+                "avg_trace_latency": round(mean(root_latencies), 2)
+                if root_latencies
+                else 0,
                 "num_llm_calls": 1,
                 "num_active_days": 1,
                 "num_traces_with_errors": 0,

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fix3d
+version: 1.0.0
+name: fix3d
+description: 'Check and fix AI-made 3D models for games: size, holes, normals, UVs, textures and LODs.'
+vendor:
+  name: fix3d
+  domains:
+  - fix3d.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fix3d.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fix3d.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

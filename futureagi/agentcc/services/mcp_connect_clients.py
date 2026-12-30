@@ -15,7 +15,7 @@ matches the token's recorded issuer client id.
 import base64
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 
 import structlog
@@ -25,6 +25,7 @@ from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
 from agentcc.services import mcp_safe_fetch
 from agentcc.services import microsoft_connect_gate as microsoft
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, decrypt_token
+from agentcc.services.mcp_credentials import origin_of
 
 logger = structlog.get_logger(__name__)
 
@@ -38,6 +39,8 @@ UNRESOLVED = "unresolved"
 BASIC = "client_secret_basic"
 POST = "client_secret_post"
 NONE = "none"
+# How a catalogue record names the two.
+_DECLARED_AUTH = {"basic": BASIC, "body": POST}
 
 SERVER_KEY_PREFIX = "server:"
 GROUP_KEY_PREFIX = "group:"
@@ -118,10 +121,18 @@ class ClientRef:
     client_id: str
     source: str
     _encrypted_secret: str
+    _secret_provider: object = field(default=None, repr=False, compare=False)
 
     def reveal_secret(self) -> str | None:
+        if callable(self._secret_provider):
+            try:
+                secret = self._secret_provider()
+                return secret if isinstance(secret, str) else None
+            except Exception:  # noqa: BLE001 - fail closed on secret access
+                return None
         try:
-            return decrypt_token(self._encrypted_secret)
+            value = decrypt_token(self._encrypted_secret)
+            return str(value) if value is not None else None
         except Exception:  # noqa: BLE001 - never leak ciphertext or plaintext in frames
             return None
 
@@ -140,9 +151,24 @@ class Client:
 
 
 def _server_client(
-    org: Organization, server_id: str, *, issuing_client_id: str | None = None
+    org: Organization,
+    server_id: str,
+    *,
+    issuing_client_id: str | None = None,
+    removed: bool = False,
 ) -> ClientRef | None:
+    """``removed``: the client that went away with its server, and only the one
+    named by ``issuing_client_id``."""
     from agentcc.services.microsoft_client_identity import deny_if_excluded
+
+    if removed and not issuing_client_id:
+        return None
+    status = AgentccMCPCredential.Status
+    which = (
+        {"status": status.REVOKED, "oauth_client_id": issuing_client_id}
+        if removed
+        else {"status": status.ACTIVE}
+    )
 
     key = org_client_key(server_id=server_id)
     row = (
@@ -153,7 +179,7 @@ def _server_client(
             scope=AgentccMCPCredential.Scope.SHARED,
             user__isnull=True,
             account_label="",
-            status=AgentccMCPCredential.Status.ACTIVE,
+            **which,
         )
         .order_by("-created_at")
         .first()
@@ -196,9 +222,49 @@ def resolve(
     platform: bool = True,
     issuing_client_id: str | None = None,
 ) -> ClientRef | None:
-    """Resolve the organization's own OAuth client for ``server_id``, or None."""
+    """Resolve the organization's own OAuth client for ``server_id``, else the
+    platform's client for its catalogue app (``platform``), or None."""
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
-    return _server_client(org, server_id, issuing_client_id=issuing_client_id)
+    ref = _server_client(org, server_id, issuing_client_id=issuing_client_id)
+    if ref is not None or not isinstance(entry, Mapping):
+        return ref
+    try:
+        from agentcc.services import connector_catalog_oauth, connector_oauth_clients
+
+        record = connector_catalog_oauth.provider_record(entry)
+        auth = record.get("auth") if isinstance(record, Mapping) else None
+        oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        token_url = oauth2.get("tokenUrl") if isinstance(oauth2, Mapping) else None
+        group = oauth2.get("clientGroup") if isinstance(oauth2, Mapping) else None
+        app_id = record.get("app") if isinstance(record, Mapping) else None
+        if isinstance(token_url, str) and isinstance(app_id, str):
+            resolved = connector_oauth_clients.resolve(
+                org,
+                app_id,
+                group if isinstance(group, str) else None,
+                token_url=token_url,
+                revocation_url=None,
+                server_id=server_id,
+                platform=platform
+                and microsoft.platform_allowed(entry, server_id=server_id),
+                issuing_client_id=issuing_client_id,
+            )
+            if resolved is not None and isinstance(resolved.client_id, str):
+                return ClientRef(
+                    resolved.client_id,
+                    resolved.source,
+                    "",
+                    resolved.token_exchange_secret,
+                )
+    except (
+        ConnectorOAuthClientError,
+        ImportError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ):
+        return None
+    return None
 
 
 def preflight_identity(
@@ -233,8 +299,11 @@ def choose(
     cimd: bool,
     dcr: bool,
     auth_methods: object,
+    issuer: str | None = None,
 ) -> Client | None:
-    """Select the confidential org client for ``server_id``, or None for public."""
+    """Select the confidential client for ``server_id``, the organization's own or
+    the platform's, or None for public. The platform's is not used at an
+    ``issuer`` where the catalogue record does not sign in."""
     ref = resolve(org, server_id, entry)
     if not microsoft.platform_allowed(entry, server_id=server_id) and (
         ref is None or ref.source != ORG
@@ -242,18 +311,94 @@ def choose(
         raise OrgClientRequired(microsoft.ORG_CLIENT_MESSAGE)
     if ref is None:
         return None
-    auth = auth_method(None, auth_methods)
+    if ref.source == PLATFORM and issuer is not None and not signs_in_at(entry, issuer):
+        return None
+    auth = auth_method(declared_auth(entry), auth_methods)
     if auth is None:
         raise OAuthClientUnavailable(
             "the server's authorization server takes no client secret, so the "
             "organization's own OAuth app cannot sign in to it"
         )
-    return Client(ref.client_id, ORG, auth)
+    return Client(ref.client_id, ref.source, auth)
+
+
+def _declared_oauth2(entry: Mapping | None) -> Mapping | None:
+    """The OAuth sign-in that a server's catalogue record declares, or None."""
+    from agentcc.services import connector_catalog_oauth
+
+    if not isinstance(entry, Mapping):
+        return None
+    record = connector_catalog_oauth.provider_record(entry)
+    auth = record.get("auth") if isinstance(record, Mapping) else None
+    spec = auth.get("oauth2") if isinstance(auth, Mapping) else None
+    return spec if isinstance(spec, Mapping) else None
+
+
+def declared_auth(entry: Mapping | None) -> str | None:
+    """How a server's catalogue record says a client secret is sent, or None."""
+    spec = _declared_oauth2(entry)
+    declared = spec.get("clientAuth") if spec is not None else None
+    return _DECLARED_AUTH.get(declared) if isinstance(declared, str) else None
+
+
+def declared_origins(entry: Mapping | None) -> frozenset[str] | None:
+    """The origins where a server's catalogue record signs in, with the server's
+    own URL variables filled in; None when no record declares an address."""
+    from agentcc.services import connector_k2
+
+    spec = _declared_oauth2(entry)
+    if spec is None or entry is None:
+        return None
+    revocation = spec.get("revocation")
+    declared = [
+        url
+        for url in (
+            spec.get("authorizeUrl"),
+            spec.get("tokenUrl"),
+            revocation.get("url") if isinstance(revocation, Mapping) else None,
+        )
+        if isinstance(url, str) and url
+    ]
+    if not declared:
+        return None
+    variables = spec.get("urlVariables")
+    values = connector_k2.extract_variables(
+        entry, variables if isinstance(variables, Mapping) else {}
+    )
+    rendered = (connector_k2.render_endpoint(url, values or {}) for url in declared)
+    return frozenset(origin for url in rendered if (origin := origin_of(url)))
+
+
+def signs_in_at(entry: Mapping | None, issuer: str | None) -> bool:
+    """Whether ``issuer`` is an origin where the server's record signs in."""
+    origin = origin_of(issuer) if issuer else ""
+    return bool(origin) and origin in (declared_origins(entry) or frozenset())
+
+
+def registered_by(issuer: str | None, client_id: str) -> bool:
+    """Whether ``client_id`` is one that ``issuer`` registered for us, or the
+    address of our client metadata document: a client that never has a secret
+    of the organization's or of the platform's."""
+    from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+
+    if not issuer or not client_id:
+        return False
+    return (
+        client_id.startswith(("https://", "http://"))
+        or AgentccMCPUpstreamClient.objects.filter(
+            issuer=issuer, client_id=client_id
+        ).exists()
+    )
 
 
 def auth_method(declared: str | None, advertised: object) -> str | None:
-    """Choose HTTP Basic (RFC 6749 2.3.1 default) or form body for client secret."""
-    if declared:
+    """Choose how a client secret is sent: as the catalogue record declares,
+    unless the authorization server advertises only others; else HTTP Basic
+    (RFC 6749 2.3.1 default) or form body."""
+    if declared and (
+        advertised is None
+        or (isinstance(advertised, list | tuple) and declared in advertised)
+    ):
         return declared
     if advertised is None:
         return BASIC
@@ -273,24 +418,36 @@ def issuing(
     auth_methods: object = None,
     org_only: bool = False,
     issuer: str | None = None,
+    removed: bool = False,
 ) -> tuple[Client, ClientRef | None]:
     """Resolve the client that a token was issued to, by its ``client_id``, for
     the code exchange, a refresh and a revocation. ``issuer`` finds the one its
     authorization server registered for us with a secret; the secret of one
-    vendor's client is never sent to another."""
+    vendor's client is never sent to another. The platform's client is only
+    considered when ``issuer`` is where the server's catalogue record signs in:
+    without an issuer, or at any other one, it does not resolve. ``removed``,
+    for a revocation alone: the server is gone from the configuration, and the
+    organization's own client went with it, so the token is taken back as that
+    client."""
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
     restricted = not microsoft.platform_allowed(entry, server_id=server_id)
     microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
     ref = None
     unresolved = False
-    if entry is not None:
+    if entry is not None or removed:
         try:
-            ref = resolve(
-                org,
-                server_id,
-                entry,
-                platform=not org_only,
-                issuing_client_id=client_id if restricted else None,
+            ref = (
+                _server_client(
+                    org, server_id, issuing_client_id=client_id, removed=True
+                )
+                if entry is None
+                else resolve(
+                    org,
+                    server_id,
+                    entry,
+                    platform=not org_only and signs_in_at(entry, issuer),
+                    issuing_client_id=client_id if restricted else None,
+                )
             )
         except ConnectorOAuthClientError as refused:
             unresolved = True
@@ -300,7 +457,7 @@ def issuing(
     if restricted and (ref is None or ref.source != ORG or ref.client_id != client_id):
         raise OrgClientRequired(microsoft.ORG_CLIENT_MESSAGE)
     if ref is not None and ref.client_id == client_id:
-        auth = auth_method(None, auth_methods) or BASIC
+        auth = auth_method(declared_auth(entry), auth_methods) or BASIC
         return Client(client_id, ref.source, auth), ref
     registered = None if org_only else _registered_with_secret(issuer, client_id)
     if registered is not None:

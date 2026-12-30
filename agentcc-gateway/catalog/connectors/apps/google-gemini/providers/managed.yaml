@@ -1,0 +1,58 @@
+schema: connector-manifest/v1#provider
+app: google-gemini
+id: managed
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/google-gemini/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click Google Gemini connection managed by Future AGI. No API key required.
+  verify:
+    tool: list_models
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+    format: google-discovery
+    sha256: 05062776fc00f2966087fd84f2817dd16827e9e435331a6f2377edc43bf6be1a
+    licence: Vendor API specification at googleapis.com
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

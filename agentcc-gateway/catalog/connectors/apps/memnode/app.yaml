@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: memnode
+version: 1.0.0
+name: Memnode
+description: Persistent, inspectable memory for AI agents with lineage, correction, and a hosted MCP endpoint.
+vendor:
+  name: Memnode
+  domains:
+  - memnode.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://memnode.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://memnode.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

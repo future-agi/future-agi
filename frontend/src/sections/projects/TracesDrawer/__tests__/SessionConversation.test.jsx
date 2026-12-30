@@ -407,6 +407,24 @@ describe("The tool calls of a turn", () => {
     expect(readsOf(server)).toHaveLength(1);
   });
 
+  it("are not listed from a trace that came with only its first spans", async () => {
+    const partial = {
+      [TRACE(1)]: {
+        ...details[TRACE(1)],
+        summary: { total_spans: 3 },
+        spans_truncated: true,
+        trace_span_count: 1503,
+      },
+    };
+    open(rows, {}, { details: partial });
+    await showsTurns([1, 2]);
+    fireEvent.click(button("2 tool calls, send_email failed"));
+    expect(
+      await screen.findByText(/more spans than can be listed here/),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /find_order/ })).toBeNull();
+  });
+
   it("say that they could not be read, and are read again", async () => {
     const { server } = open(rows, {}, { details });
     await showsTurns([1, 2]);

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: microfn
+version: 1.0.0
+name: microfn
+description: Create, deploy and run serverless JavaScript functions on microfn from any MCP client.
+vendor:
+  name: microfn
+  domains:
+  - microfn.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://microfn.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://microfn.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

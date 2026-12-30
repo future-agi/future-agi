@@ -387,7 +387,7 @@
       "id": 14,
       "type": "timeseries",
       "title": "Span rows waiting to be written",
-      "description": "Rows acknowledged to clients that are neither written, dead-lettered nor lost yet: the ingest lag in rows.",
+      "description": "Rows acknowledged to clients that are neither written, dead-lettered nor lost yet: the queued rows and the rows of running writes.",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 32 },
       "fieldConfig": {
@@ -441,6 +441,158 @@
           "editorMode": "code",
           "expr": "sum(increase(fi_collector_writer_rows_lost_total[5m]))",
           "legendFormat": "lost"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Span ingest lag",
+      "description": "Age of the oldest span row waiting for its write to start, by collector. While no row waits it shows how long the last batch waited, then 0. The time of the write itself is not included.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "max by (instance) (fi_collector_writer_ingest_lag_seconds)",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Span rows queued",
+      "description": "Accepted span rows whose write has not started, by collector. Rows of a running write are not included.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "sum by (instance) (fi_collector_writer_queue_depth)",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Span batch failure rate (5m)",
+      "description": "Share of the span batches finished in the last 5 minutes that ended without a confirmed insert. A retry that works is not a failure.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "sum(increase(fi_collector_writer_batches_failed_total[5m])) / clamp_min(sum(increase(fi_collector_writer_batches_inserted_total[5m])) + sum(increase(fi_collector_writer_batches_failed_total[5m])), 1)",
+          "legendFormat": "failed"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Span batches written, retried and failed (5m)",
+      "description": "Retries count attempts, so one batch can add several. Retries that rise while failures stay at 0 are an early sign that ClickHouse is slow or refuses writes.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "sum(increase(fi_collector_writer_batches_inserted_total[5m]))",
+          "legendFormat": "written"
+        },
+        {
+          "refId": "B",
+          "editorMode": "code",
+          "expr": "sum(increase(fi_collector_writer_batches_retried_total[5m]))",
+          "legendFormat": "retries"
+        },
+        {
+          "refId": "C",
+          "editorMode": "code",
+          "expr": "sum(increase(fi_collector_writer_batches_failed_total[5m]))",
+          "legendFormat": "failed"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Last span batch flush duration",
+      "description": "Time the most recent flush took, retries included, by collector.",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "max by (instance) (fi_collector_writer_last_batch_flush_duration_seconds)",
+          "legendFormat": "{{instance}}"
         }
       ]
     }

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: poppy
+version: 1.0.0
+name: Poppy
+description: Pull transcripts, outlier scores & viral content across IG, TikTok, YouTube, X, LinkedIn, then post.
+vendor:
+  name: Poppy
+  domains:
+  - getpoppy.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getpoppy.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getpoppy.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

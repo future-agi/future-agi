@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fly-mcp
+version: 1.0.0
+name: Fly MCP
+description: Manage Fly.io apps, Machines, volumes, secrets, Managed Postgres, and Sprites with OAuth.
+vendor:
+  name: Fly MCP
+  domains:
+  - fly.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mcp.fly.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.fly.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

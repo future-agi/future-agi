@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: chorus
+version: 1.0.0
+name: Chorus Research
+description: Create surveys, launch them to real human respondents, and read the responses.
+vendor:
+  name: Chorus Research
+  domains:
+  - chorusresearch.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://chorusresearch.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chorusresearch.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

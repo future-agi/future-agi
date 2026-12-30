@@ -263,10 +263,10 @@ func (s *Server) classifyInput(cc *CallContext) meter.Input {
 		}
 	}
 	// The upstream call used its whole time budget, or the caller's deadline
-	// passed.
+	// passed. A failure that names its cause was no timeout, however long it took.
 	elapsed := cc.Timings.UpstreamEnded.Sub(cc.Timings.UpstreamStarted)
 	in.TimedOut = errors.Is(cc.Context().Err(), context.DeadlineExceeded) ||
-		(cc.Dispatched && !cc.Executed && s.toolTimeout > 0 && elapsed >= s.toolTimeout)
+		(in.Attribution == "" && cc.Dispatched && !cc.Executed && s.toolTimeout > 0 && elapsed >= s.toolTimeout)
 	return in
 }
 

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bildata
+version: 1.0.0
+name: Bildata
+description: Danish vehicle registration tax (registreringsafgift) calculator and DMR registration statistics
+vendor:
+  name: Bildata
+  domains:
+  - bildata.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://bildata.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bildata.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

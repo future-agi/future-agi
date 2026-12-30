@@ -169,12 +169,18 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("GET", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
+			if prefix == "/-/account-pools" {
+				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
+			}
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/health", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/policy", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/policy", s.handleAccountPoolUnavailable)
+			router.Handle("PUT", prefix+"/policy", s.handleAccountPoolUnavailable)
+			router.Handle("GET", prefix+"/{id}/usage", s.handleAccountPoolUnavailable)
+			router.Handle("POST", prefix+"/{id}/usage/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/test", s.handleAccountPoolUnavailable)
 			router.Handle("PATCH", prefix+"/{id}", s.handleAccountPoolUnavailable)
 			router.Handle("DELETE", prefix+"/{id}", s.handleAccountPoolUnavailable)
@@ -190,12 +196,18 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("GET", prefix+"/oauth/client-config", s.accountPoolHandler.ListOAuthClientConfigs)
 		router.Handle("POST", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
 		router.Handle("PUT", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
+		if prefix == "/-/account-pools" {
+			router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.accountPoolHandler.DeleteOAuthClientConfig)
+		}
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
 		router.Handle("POST", prefix+"/models/refresh", s.accountPoolHandler.RefreshModels)
 		router.Handle("GET", prefix+"/health", s.accountPoolHandler.Health)
 		router.Handle("GET", prefix+"/policy", s.accountPoolHandler.GetPolicy)
 		router.Handle("POST", prefix+"/policy", s.accountPoolHandler.UpdatePolicy)
+		router.Handle("PUT", prefix+"/policy", s.accountPoolHandler.UpdatePolicy)
+		router.Handle("GET", prefix+"/{id}/usage", s.accountPoolHandler.GetUsage)
+		router.Handle("POST", prefix+"/{id}/usage/refresh", s.accountPoolHandler.RefreshUsage)
 		router.Handle("POST", prefix+"/test", s.handleAccountPoolTest)
 		router.Handle("PATCH", prefix+"/{id}", s.accountPoolHandler.UpdateAccount)
 		router.Handle("DELETE", prefix+"/{id}", s.accountPoolHandler.DeleteAccount)
@@ -427,9 +439,11 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 		}
 		seen[displayID] = true
 		em := models.EnrichedModelObject{
-			ID:      displayID,
-			Object:  "model",
-			OwnedBy: pm.Provider,
+			ID:          displayID,
+			Object:      "model",
+			OwnedBy:     pm.Provider,
+			BillingMode: "byos",
+			AccountPool: true,
 		}
 		if db != nil {
 			if info, ok := db.Get(pm.ID); ok {
@@ -754,14 +768,15 @@ func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model
 	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
 }
 
-// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
+// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any. An
+// async job on a shared store may run on another replica than the one that made it.
 func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
 	if id := rc.Metadata[accountPoolReservationKey]; id != "" {
 		delete(rc.Metadata, accountPoolReservationKey)
-		h.accountPoolMgr.Quota().Release(id)
+		h.accountPoolMgr.Quota().ReleaseFor(rc.Metadata["account_pool_id"], id)
 	}
 }
 
@@ -1193,8 +1208,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
-	// The reservation is settled below by recording the actual usage; it is released on every path
-	// (success after the usage is recorded, error, cache hit, dry run).
+	// The reservation is settled below by recording the actual usage, or its own estimate when the
+	// answer has none; it is released on every path (success after the usage is recorded, error,
+	// cache hit, dry run).
 	defer h.releaseAccountPoolReservation(rc)
 	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
 		return
@@ -1235,6 +1251,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if err != nil {
 		status := explicitStatus
 		var hdrs http.Header
+		if snap := rc.SnapshotUpstreamHeaders(); len(snap) > 0 {
+			hdrs = snap
+		}
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) && apiErr != nil {
 			if status == 0 {
@@ -1244,11 +1263,28 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 					status = apiErr.Status
 				}
 			}
-			if apiErr.RetryAfter != "" {
-				hdrs = http.Header{"Retry-After": {apiErr.RetryAfter}}
-			} else if apiErr.RetryAfterSec > 0 {
-				hdrs = http.Header{"Retry-After": {strconv.Itoa(apiErr.RetryAfterSec)}}
+			if len(apiErr.UpstreamHeaders) > 0 {
+				if hdrs == nil {
+					hdrs = make(http.Header, len(apiErr.UpstreamHeaders))
+				}
+				for k, vals := range apiErr.UpstreamHeaders {
+					hdrs[k] = append([]string(nil), vals...)
+				}
 			}
+			if apiErr.RetryAfter != "" {
+				if hdrs == nil {
+					hdrs = make(http.Header)
+				}
+				hdrs.Set("Retry-After", apiErr.RetryAfter)
+			} else if apiErr.RetryAfterSec > 0 {
+				if hdrs == nil {
+					hdrs = make(http.Header)
+				}
+				hdrs.Set("Retry-After", strconv.Itoa(apiErr.RetryAfterSec))
+			}
+		}
+		if hdrs == nil {
+			hdrs = make(http.Header)
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err), status, hdrs)
@@ -1271,16 +1307,30 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	}
 
 	if explicitStatus >= 400 {
-		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, nil)
+		hdrs := rc.SnapshotUpstreamHeaders()
+		if hdrs == nil {
+			hdrs = make(http.Header)
+		}
+		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, hdrs)
 		if explicitStatus == http.StatusUnauthorized {
 			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
+	// 0 is a success with no status of its own.
+	observedStatus := explicitStatus
+	if observedStatus == 0 {
+		observedStatus = http.StatusOK
+	}
+	hdrs := rc.SnapshotUpstreamHeaders()
+	if hdrs == nil {
+		hdrs = make(http.Header)
+	}
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], observedStatus, hdrs)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
+		h.settleAccountPoolEstimate(rc, explicitStatus, 0)
 		return
 	}
 	u := rc.Response.Usage
@@ -1318,6 +1368,10 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			}
 		}
 	}
+	// A usage object without tokens says as little about them as none does.
+	if totalTokens <= 0 && h.settleAccountPoolEstimate(rc, explicitStatus, usd) {
+		return
+	}
 	h.accountPoolMgr.RecordUsage(accountID, accountpool.CacheUsage{
 		PromptTokens:     int64(u.PromptTokens),
 		CacheReadTokens:  int64(u.PromptDetails.CachedTokens),
@@ -1325,6 +1379,32 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		TotalTokens:      totalTokens,
 		USDUsed:          usd,
 	})
+}
+
+// settleAccountPoolEstimate counts what rc reserved against its account's caps as used, for an
+// answer of the account that does not say how many tokens it used. usd is the cost when that is
+// known, else 0 and the reserved cost counts. It reports whether it settled the reservation: not
+// for a status outside 2xx (0 is a success with no status of its own), a request that a plugin
+// answered before any call, a token count, which uses no quota, or an account without caps, which
+// has no reservation.
+func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status int, usd float64) bool {
+	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
+		return false
+	}
+	if rc.Flags.ShortCircuited || rc.EndpointType == "genai_count_tokens" {
+		return false
+	}
+	quota := h.accountPoolMgr.Quota()
+	id := rc.Metadata[accountPoolReservationKey]
+	tokens, reservedUSD, ok := quota.ReservationEstimate(id)
+	if !ok {
+		return false
+	}
+	if usd <= 0 {
+		usd = reservedUSD
+	}
+	quota.Settle(id, tokens, usd)
+	return true
 }
 
 func (s *Server) controlPlaneAccountPoolEndpoint() (string, string) {

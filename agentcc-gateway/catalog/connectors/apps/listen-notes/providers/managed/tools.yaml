@@ -1,0 +1,22 @@
+schema: connector-gen/rest-overlay/v1
+server: https://listen-api.listennotes.com
+serverSource: https://api.apis.guru/v2/specs/listennotes.com/2.0/openapi.json
+tools:
+- name: search_podcasts
+  title: Search podcasts
+  description: Search podcast episodes and shows by keyword.
+  operation:
+    method: GET
+    path: /api/v2/search
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      q: Search query string.
+      type: episode or podcast.
+    required:
+    - q

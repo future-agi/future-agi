@@ -40,13 +40,7 @@ export default function WorkspaceBreakdown({
   const [orderBy, setOrderBy] = useState("usage");
   const [order, setOrder] = useState("desc");
 
-  const {
-    data: workspaces,
-    isLoading,
-    isError,
-    refetch,
-    isRefetching,
-  } = useQuery({
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ["v2-workspace-breakdown", dimension, period, periodEnd],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageWorkspaceBreakdown, {
@@ -56,10 +50,14 @@ export default function WorkspaceBreakdown({
           ...(periodEnd ? { period_end: periodEnd } : {}),
         },
       }),
-    select: (res) => res.data?.result?.workspaces || [],
+    select: (res) => res.data?.result ?? {},
     enabled: !!dimension,
     meta: { errorHandled: true },
   });
+
+  const workspaces = data && (data.workspaces ?? []);
+  // A member sees the workspaces they are in, which are not the whole.
+  const isPartial = data?.is_partial === true;
 
   const sortedWorkspaces = [...(workspaces || [])].sort((a, b) => {
     const multiplier = order === "desc" ? -1 : 1;
@@ -144,7 +142,7 @@ export default function WorkspaceBreakdown({
               sx={{ fontVariantNumeric: "tabular-nums" }}
               align="right"
             >
-              % of Total
+              {isPartial ? "% of your workspaces" : "% of Total"}
             </TableCell>
           </TableRow>
         </TableHead>
@@ -182,7 +180,9 @@ export default function WorkspaceBreakdown({
           {/* Total row */}
           <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>
-              <Typography variant="subtitle2">Total</Typography>
+              <Typography variant="subtitle2">
+                {isPartial ? "Your workspaces" : "Total"}
+              </Typography>
             </TableCell>
             <TableCell
               sx={{ fontVariantNumeric: "tabular-nums" }}

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: weatherxm
+version: 1.0.0
+name: WeatherXM FACT — Forecast Accuracy & Ground-Truth.
+description: Scores 45 NWP & AI weather models (ECMWF, GFS, ICON, meteoblue, MOSAIC) against 8,927 stations.
+vendor:
+  name: WeatherXM FACT — Forecast Accuracy & Ground-Truth.
+  domains:
+  - weatherxm.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fact.weatherxm.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fact.weatherxm.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: contractor
+version: 1.0.0
+name: 3Bids Contractor
+description: 'Contractor operations on 3Bids: CRM, jobs, dispatch, estimates, invoicing, calls, and reports.'
+vendor:
+  name: 3Bids Contractor
+  domains:
+  - 3bids.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://3bids.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://3bids.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

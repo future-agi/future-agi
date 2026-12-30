@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: audd
+version: 1.0.0
+name: AudD Music Recognition
+description: 'Music recognition with AudD: identify songs, monitor streams, call the API, plus account tools'
+vendor:
+  name: AudD Music Recognition
+  domains:
+  - audd.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.audd.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.audd.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

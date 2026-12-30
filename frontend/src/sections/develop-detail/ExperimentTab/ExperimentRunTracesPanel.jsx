@@ -21,6 +21,7 @@ import {
   useExperimentRunHeader,
   useExperimentRunTraces,
 } from "src/api/develop/experiment-run-traces";
+import UploadedRunResults from "./UploadedRunResults";
 
 const PAGE = 50;
 
@@ -29,16 +30,22 @@ const shortId = (value) =>
     ? `${value.slice(0, 8)}…${value.slice(-6)}`
     : value;
 
-// The run's own uploaded results: nothing counted yet gives no score.
+// The run's own uploaded results: nothing counted yet gives no score. With no
+// pass/fail score (scored: false) the server counts every completed row as
+// passed, so only the completion is shown. A server without `scored` keeps
+// the pass rate.
 const scoreText = (summary) => {
   if (!summary || !(summary.total > 0) || summary.pass_rate == null) return "";
-  const parts = [
-    `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
-  ];
+  const unscored = summary.scored === false;
+  const parts = [];
+  if (!unscored)
+    parts.push(
+      `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
+    );
   if (
     summary.completion_rate != null &&
     summary.completed != null &&
-    summary.completed !== summary.passed
+    (unscored || summary.completed !== summary.passed)
   )
     parts.push(
       `Completed ${(summary.completion_rate * 100).toFixed(1)}% (${summary.completed}/${summary.total})`,
@@ -56,9 +63,10 @@ const traceHref = (row) =>
     : null;
 
 // The run named by the page's run= parameter (the run's app_url opens this
-// tab with it) and that run's traces, joined by run id: only traces whose root
-// span carries this run's fi.experiment.run_id are listed.
-const ExperimentRunTracesPanel = ({ runId }) => {
+// tab with it): its rows with their outputs and scores, then its traces,
+// joined by run id: only traces whose root span carries this run's
+// fi.experiment.run_id are listed.
+const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const theme = useTheme();
   // The page offset belongs to one run: moving to another run's link starts
   // that run at its first page (the call site also keys the panel by run id).
@@ -130,6 +138,10 @@ const ExperimentRunTracesPanel = ({ runId }) => {
           This run or its traces could not be loaded. It may be in another
           workspace, or the trace store may be unavailable; reload to retry.
         </Typography>
+      ) : null}
+
+      {datasetId && !header.isError ? (
+        <UploadedRunResults datasetId={datasetId} runId={runId} />
       ) : null}
 
       {traces.isLoading ? <Skeleton height={64} /> : null}
@@ -238,6 +250,8 @@ const ExperimentRunTracesPanel = ({ runId }) => {
 };
 
 ExperimentRunTracesPanel.propTypes = {
+  // the page's dataset, whose results read holds the run's rows
+  datasetId: PropTypes.string,
   runId: PropTypes.string.isRequired,
 };
 

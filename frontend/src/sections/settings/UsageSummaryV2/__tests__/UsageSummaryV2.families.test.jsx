@@ -36,8 +36,8 @@ const TEAM = {
   dimensions: [
     catalogMeter("sandbox_vcpu_hours", {
       display_name: "Sandbox Compute",
-      current_usage: 760,
-      current_usage_raw: 760,
+      current_usage: 1210,
+      current_usage_raw: 1210,
       free_allowance: 10,
       estimated_cost: 36,
       tier_breakdown: [
@@ -47,7 +47,7 @@ const TEAM = {
           usage: 10,
           cost: 0,
         },
-        { range: "Above 10 vcpu_hour", rate: "$0.048", usage: 750, cost: 36 },
+        { range: "Above 10 vcpu_hour", rate: "$0.03", usage: 1200, cost: 36 },
       ],
     }),
     catalogMeter("sandbox_minutes", { current_usage: 77 }),
@@ -93,7 +93,7 @@ const openFamily = (label) =>
     screen.getByRole("button", { name: `Show ${label} details` }),
   );
 const showUnused = () =>
-  screen.getByRole("checkbox", { name: "Show unused / $0 meters" });
+  screen.getByRole("checkbox", { name: /^Show unused \/ \$0 meters \(\d+\)$/ });
 
 beforeEach(() => {
   overview = TEAM;
@@ -125,7 +125,7 @@ describe("usage in statement families", () => {
     ]);
     const compute = screen.getByTestId("statement-family-compute");
     expect(compute).toHaveTextContent("$36.00");
-    expect(compute).not.toHaveTextContent(/vCPU-hr|837/);
+    expect(compute).not.toHaveTextContent(/vCPU-hr|1,?287/);
     expect(screen.queryByTestId(/^statement-meter-/)).toBeNull();
     expect(screen.queryByText(/View pricing tiers/)).toBeNull();
   });
@@ -135,12 +135,12 @@ describe("usage in statement families", () => {
     await screen.findByTestId("statement-families");
     openFamily("Compute");
     const vcpu = screen.getByTestId("statement-meter-sandbox_vcpu_hours");
-    expect(vcpu).toHaveTextContent("760 vCPU-hr");
+    expect(vcpu).toHaveTextContent("1,210 vCPU-hr");
     expect(vcpu).toHaveTextContent(
       "10 vCPU-hr free, shared by sandbox and deployment compute",
     );
     expect(vcpu).toHaveTextContent(
-      "Above 10 vCPU-hr: 750 vCPU-hr at $0.048/vCPU-hr, $36.00",
+      "Above 10 vCPU-hr: 1,200 vCPU-hr at $0.03/vCPU-hr, $36.00",
     );
     expect(vcpu).toHaveTextContent("$36.00");
     openFamily("Network & Operations");
@@ -205,12 +205,12 @@ describe("usage in statement families", () => {
     const eligible = screen.getByTestId("statement-group-eligible");
     expect(eligible).toHaveTextContent("$40.00");
     expect(eligible).toHaveTextContent(
-      "Covers your $29.00 plan minimum, with $11.00 above it",
+      "Your plan includes $29.00 of platform usage a month, all of it used. $11.00 is on top.",
     );
     const passthrough = screen.getByTestId("statement-group-passthrough");
     expect(passthrough).toHaveTextContent("$5.00");
     expect(passthrough).toHaveTextContent(
-      "do not count towards a plan minimum",
+      "Billed at upstream cost (0% markup), on top of platform usage",
     );
   });
 
@@ -226,8 +226,13 @@ describe("usage in statement families", () => {
     show();
     expect(
       await screen.findByTestId("statement-group-eligible"),
-    ).toHaveTextContent("$10.00 of your $29.00 plan minimum used");
-    expect(screen.getByTestId("statement-total-fees")).toHaveTextContent(
+    ).toHaveTextContent(
+      "Your plan includes $29.00 of platform usage a month. $10.00 used so far.",
+    );
+    expect(screen.getByTestId("statement-total-commitment")).toHaveTextContent(
+      "Rest of your monthly commitment",
+    );
+    expect(screen.getByTestId("statement-total-commitment")).toHaveTextContent(
       "$19.00",
     );
     expect(screen.getByTestId("statement-total-due")).toHaveTextContent(
@@ -304,13 +309,14 @@ describe("usage in statement families", () => {
     ).toBeInTheDocument();
   });
 
-  it("says nothing of the monthly plan minimum for a range of months", async () => {
+  it("says nothing of the monthly commitment for a range of months", async () => {
     show();
     await screen.findByTestId("statement-families");
-    expect(screen.getAllByText(/^Covers your/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Your plan includes/)).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "3M" }));
-    await waitFor(() => expect(screen.queryByText(/^Covers your/)).toBeNull());
-    expect(screen.getByTestId("statement-total-due")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/^Your plan includes/)).toBeNull(),
+    );
   });
 
   it("hides the kept figures of a meter while another range loads", async () => {
@@ -371,8 +377,8 @@ describe("usage in statement families", () => {
     fireEvent.click(showUnused());
     openFamily("Observability");
     const runs = screen.getByTestId("statement-meter-setup_helper_runs");
-    expect(runs).toHaveTextContent("60 runs · 50 runs free");
-    expect(runs).not.toHaveTextContent("billed");
+    expect(runs).toHaveTextContent("60 runs · Included at no charge");
+    expect(runs).not.toHaveTextContent(/billed|50 runs|\$0\/run/);
   });
 
   it("tells use at no charge from no use", async () => {
@@ -407,7 +413,7 @@ describe("usage in statement families", () => {
     };
     show();
     const label = await screen.findByText("Free tier savings");
-    expect(label.closest("div")).toHaveTextContent("$1included");
+    expect(label.closest("div")).toHaveTextContent("$1.00");
   });
 
   it("keeps the limits of a company on the earlier free plan", async () => {

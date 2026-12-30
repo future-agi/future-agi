@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: proxiima
+version: 1.0.0
+name: Proxiima
+description: Agentic memory shared across all your AI tools — source-grounded, EU-hosted, free to start.
+vendor:
+  name: Proxiima
+  domains:
+  - proxiima.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://app.proxiima.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.proxiima.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

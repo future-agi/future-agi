@@ -409,7 +409,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
-	// OME-1514: refuse unenforceable parallel_tool_calls=false (or native
+	// Refuse unenforceable parallel_tool_calls=false (or native
 	// disable_parallel_tool_use) on Gemini whenever tools are callable.
 	if len(prepared.Tools) > 0 && !geminiToolChoiceIsNone(prepared.ToolChoice) && geminiDisablesParallelTools(req) {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce parallel_tool_calls=false")
@@ -566,13 +566,16 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	return translateResponse(&gr2, model), nil
 }
 
-const maxStreamData = 1 << 20
+// maxStreamData bounds the data of one SSE event. An image arrives whole, as base64
+// in a single event, so the bound is the one that the native GenAI relay has. The
+// scanner starts with 64 KiB and grows only for an event that needs more.
+const maxStreamData = streaming.MaxEventBytes
 
-var errStreamDataTooLarge = errors.New("SSE event data exceeds 1 MiB")
+var errStreamDataTooLarge = fmt.Errorf("SSE event data exceeds %d MiB", maxStreamData>>20)
 
 // nextStreamData joins the data fields of one SSE event, ending at a blank
-// line or a clean EOF. Keep Gemini's 1 MiB bound across the whole payload
-// without buffering comments and other fields.
+// line or a clean EOF. maxStreamData bounds the whole payload, and comments and
+// other fields are not kept.
 func nextStreamData(scanner *bufio.Scanner) (string, error) {
 	var data strings.Builder
 	for scanner.Scan() {
@@ -770,6 +773,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				// Close our stream as soon as the finish reason arrives so callers
 				// receive their final message event without waiting for EOF.
 				if finished {
+					if !chunk.Usage.HasCompletionTokens() {
+						sendLateUsage(ctx, cancelUpstream, scanner, state, chunks)
+					}
 					cancelUpstream()
 					return
 				}

@@ -4,7 +4,6 @@ Business logic for granular Node / Port / NodeConnection CRUD operations.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -33,13 +32,19 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.placeholders import iter_placeholders
 from agent_playground.utils.reference_locks import (
     lock_reference_graphs,
     node_reference_unusable,
     reference_versions,
 )
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.models.run_prompt import (
+    PromptTemplate,
+    PromptVersion,
+    UserResponseSchema,
+)
 from tfc.routers import primary_required
+from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.error_codes import get_error_message
 
 if TYPE_CHECKING:
@@ -47,7 +52,6 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
-_VARIABLE_RE = re.compile(r"\{\{\s*(.+?)\s*\}\}")
 _DRAFT_INPUT_FIELDS = (
     "prompt_config_snapshot",
     "variable_names",
@@ -1130,13 +1134,13 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
     # Update output port data_schema if response_format provided
     response_format = prompt_data.get("response_format")
     if response_format is not None:
-        # No normalization needed - expect dict format directly
+        # Match on the key: display_name is user-facing (e.g. "response_1").
         output_port = Port.no_workspace_objects.filter(
-            node=node, direction=PortDirection.OUTPUT, display_name="response"
+            node=node, direction=PortDirection.OUTPUT, key="response"
         ).first()
         if output_port:
             output_port.data_schema = _output_data_schema(
-                response_format, prompt_data.get("response_schema")
+                response_format, prompt_data.get("response_schema"), node
             )
             output_port.save(skip_validation=True)
 
@@ -1174,7 +1178,7 @@ def _create_default_output_port_from_prompt(
         key=_get_port_key_for_template(node, PortDirection.OUTPUT, "response"),
         display_name="response",
         direction=PortDirection.OUTPUT,
-        data_schema=_output_data_schema(response_format, response_schema),
+        data_schema=_output_data_schema(response_format, response_schema, node),
     ).save(skip_validation=skip_validation)
 
 
@@ -1621,7 +1625,7 @@ def _extract_variables(
 
     When template_format is "jinja" or "jinja2", uses Jinja2 AST analysis to
     correctly identify input variables (excluding loop/set scoped vars).
-    Otherwise falls back to {{variable}} regex matching.
+    Otherwise falls back to {{variable}} placeholders.
 
     Handles new message format where content is an array of content items:
     [{
@@ -1649,7 +1653,7 @@ def _extract_variables(
                 all_text.append(content)
         return extract_jinja_variables("\n".join(all_text))
 
-    # Default: mustache {{ }} regex
+    # Default: mustache {{ }} placeholders
     seen: set[str] = set()
     result: list[str] = []
     for msg in messages:
@@ -1660,15 +1664,15 @@ def _extract_variables(
             for item in content:
                 if isinstance(item, dict) and item.get("type") == "text":
                     text = item.get("text", "")
-                    for match in _VARIABLE_RE.finditer(text):
-                        var = match.group(1)
+                    for placeholder in iter_placeholders(text, require_name=True):
+                        var = placeholder.name
                         if var not in seen:
                             seen.add(var)
                             result.append(var)
         # Legacy: Handle string content (should not happen with new serializer)
         elif isinstance(content, str):
-            for match in _VARIABLE_RE.finditer(content):
-                var = match.group(1)
+            for placeholder in iter_placeholders(content, require_name=True):
+                var = placeholder.name
                 if var not in seen:
                     seen.add(var)
                     result.append(var)
@@ -1754,8 +1758,33 @@ def _build_prompt_config_snapshot(prompt_data: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _saved_response_schema(schema_id: Any, node: Node) -> dict | None:
+    """Return a saved schema that belongs to the node's agent, or None.
+
+    The organization and workspace come from the graph that owns the node, so
+    a node PATCH and a prompt version sync resolve an id in the same way. A
+    graph without a workspace reads only schemas that have no workspace.
+    """
+    try:
+        schema_uuid = UUID(str(schema_id))
+    except ValueError:
+        return None
+    graph = node.graph_version.graph
+    if graph.organization_id is None:
+        return None
+    saved = UserResponseSchema.no_workspace_objects.filter(
+        workspace_scope_q(UserResponseSchema, graph.workspace),
+        id=schema_uuid,
+        organization_id=graph.organization_id,
+    )
+    schema = saved.values_list("schema", flat=True).first()
+    return schema if isinstance(schema, dict) else None
+
+
 def _output_data_schema(
-    response_format: str, response_schema: dict | None = None
+    response_format: str | dict[str, Any] | None,
+    response_schema: dict | None = None,
+    node: Node | None = None,
 ) -> dict:
     """Return the output port data_schema based on response_format.
 
@@ -1764,9 +1793,14 @@ def _output_data_schema(
             - "text": Plain text (default) → {"type": "string"}
             - "json": Free-form JSON → {"type": "object"}
             - "json_schema": Structured JSON with schema → returns response_schema
-            - UUID string: Saved schema reference (handled at runtime)
+            - dict with "schema" key: Custom schema → returns that schema
+            - UUID string, or dict with "id" and no "schema" or "type": Saved
+              schema reference → returns the saved schema
+            Anything else → {"type": "string"}
         response_schema: JSON Schema (Draft 7) for structured outputs.
             Required when response_format="json_schema".
+        node: Node that owns the port. A saved schema is read from the
+            organization and workspace of its graph, so it needs a node.
 
     Returns:
         JSON schema describing the output port's data type.
@@ -1775,7 +1809,15 @@ def _output_data_schema(
         return response_schema
     if response_format == "json":
         return {"type": "object"}
-    return {"type": "string"}
+    custom_schema: dict | None = None
+    schema_id: Any = response_format
+    if isinstance(response_format, dict):
+        custom_schema = response_format.get("schema")
+        # An explicit type decides the output format, so the id is not used.
+        schema_id = None if "type" in response_format else response_format.get("id")
+    if not custom_schema and schema_id is not None and node is not None:
+        custom_schema = _saved_response_schema(schema_id, node)
+    return custom_schema or {"type": "string"}
 
 
 def _get_next_template_version(pt: PromptTemplate) -> str:

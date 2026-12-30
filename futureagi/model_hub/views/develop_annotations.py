@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import serializers, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -66,7 +66,9 @@ from model_hub.services.annotation_label_archive import archive_label
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
+from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
+from tfc.permissions.utils import get_org_membership, is_workspace_admin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
@@ -964,9 +966,34 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 get_error_message("FAILED_TO_UPDATE_ANNOTATION")
             )
 
+    def _can_delete_annotation(self, request, annotation):
+        membership = get_org_membership(
+            request.user, organization=annotation.organization
+        )
+        org_admin = membership is not None and membership.level_or_legacy >= Level.ADMIN
+        target_workspace = (
+            annotation.workspace
+            or getattr(annotation.dataset, "workspace", None)
+            or getattr(request, "workspace", None)
+        )
+        return (
+            annotation.assigned_users.filter(id=request.user.id).exists()
+            or org_admin
+            or (
+                target_workspace is not None
+                and is_workspace_admin(request.user, target_workspace)
+            )
+        )
+
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         try:
             annotation = self.get_object()
+
+            if not self._can_delete_annotation(request, annotation):
+                return self._gm.forbidden_response(
+                    "You do not have permission to delete this annotation."
+                )
 
             rows = Row.objects.filter(dataset=annotation.dataset)
             columns_qs = Column.objects.filter(
@@ -1006,10 +1033,12 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         except Http404:
             return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except ValidationError:
+            transaction.set_rollback(True)
             return self._gm.bad_request(
                 get_error_message("FAILED_TO_DELETE_ANNOTATION")
             )
         except Exception as e:
+            transaction.set_rollback(True)
             logger.exception(f"Error in deleting annotation: {str(e)}")
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_ANNOTATION")
@@ -1036,16 +1065,40 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
             deleted_count = 0
             errors = []
+            responses = []
 
             for annotation in annotations:
                 try:
                     self.kwargs["pk"] = annotation.id
-                    self.destroy(request)
-                    deleted_count += 1
+                    response = self.destroy(request)
+                    responses.append(response)
+                    if (
+                        status.HTTP_200_OK
+                        <= response.status_code
+                        < status.HTTP_300_MULTIPLE_CHOICES
+                    ):
+                        deleted_count += 1
+                    elif response.status_code == status.HTTP_403_FORBIDDEN:
+                        errors.append(
+                            f"Not authorized to delete annotation {annotation.id}"
+                        )
+                    else:
+                        errors.append(
+                            f"Failed to delete annotation {annotation.id} "
+                            f"(status {response.status_code})"
+                        )
                 except Exception as e:
                     errors.append(
                         f"Failed to delete annotation {annotation.id}: {str(e)}"
                     )
+
+            if deleted_count == 0 and any(
+                response.status_code == status.HTTP_403_FORBIDDEN
+                for response in responses
+            ):
+                return self._gm.forbidden_response(
+                    "You do not have permission to delete these annotations."
+                )
 
             response_data = {
                 "message": f"Successfully deleted {deleted_count} annotations",

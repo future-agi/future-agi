@@ -98,6 +98,93 @@ def test_production_compose_passes_what_topics_pages_may_take_of_postgres(
         assert {key: environment.get(key) for key in expected} == expected, name
 
 
+def _render_hub_overlay(tmp_path, *settings: str) -> subprocess.CompletedProcess:
+    certificates = tmp_path / "client"
+    certificates.mkdir()
+    prod_env, admin_dir = _production_files(
+        tmp_path,
+        "OMEGA_HUB_PUBLIC_API_URL=https://api.example.com/omega-hub/v1",
+        "OMEGA_HUB_APP_URL=https://app.example.com/dashboard/hub",
+        "OMEGA_HUB_CHECKER_TOKEN=test-checker-token",
+        "OMEGA_HUB_CHECKER_VERSION=v1.0.0",
+        "OMEGA_HUB_RUNNER_IMAGE=registry.example.com/runner@sha256:" + "1" * 64,
+        "OMEGA_HUB_RUNNER_DOCKER_HOST=tcp://runner.example.com:2376",
+        f"OMEGA_HUB_RUNNER_TLS_DIR={certificates}",
+        *settings,
+    )
+    files = (
+        "docker-compose.distributed.yml",
+        "deploy/docker-compose.production.yml",
+        "deploy/docker-compose.production.hub.yml",
+    )
+    return subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--env-file",
+            str(prod_env),
+            *(arg for name in files for arg in ("-f", str(REPO_ROOT / name))),
+            "config",
+        ],
+        cwd=str(REPO_ROOT),
+        env={
+            **{k: v for k, v in os.environ.items() if k != "OMEGA_HUB_URL"},
+            "FI_ADMIN_ENV_DIR": str(admin_dir),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+# The checker's own client, with the address it is given: the request of its first claim.
+CLAIM_WITH_THE_CHECKERS_CLIENT = """
+const { registryClient } = await import(process.argv[1]);
+const fetchImpl = async (url) => { console.log(url); return new Response(null, { status: 204 }); };
+await registryClient({ baseUrl: process.argv[2], token: "t", checkerId: "c", fetchImpl }).claim();
+"""
+
+
+def test_production_hub_overlay_gives_the_checker_settings_it_accepts(tmp_path):
+    """No other Compose file has the checker, so what the overlay leaves out it
+    does not get: it would look for the Hub API on itself, and talk to the
+    runner host without TLS."""
+    proc = _render_hub_overlay(tmp_path, "OMEGA_HUB_URL=https://api.example.com")
+    assert proc.returncode == 0, proc.stderr
+    services = yaml.safe_load(proc.stdout)["services"]
+    assert "hub-runner" not in services
+    checker = services["hub-checker"]
+    environment = checker["environment"]
+    client = REPO_ROOT / "services" / "omega-hub-checker" / "src" / "client.mjs"
+    claim = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            CLAIM_WITH_THE_CHECKERS_CLIENT,
+            client.as_uri(),
+            environment["OMEGA_HUB_URL"],
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert claim.returncode == 0, claim.stderr
+    assert (
+        claim.stdout.strip()
+        == "https://api.example.com/omega-hub/internal/checker/claim"
+    )
+    assert environment["DOCKER_HOST"] == "tcp://runner.example.com:2376"
+    assert environment["DOCKER_TLS_VERIFY"] == "1"
+    mounted = {volume["target"]: volume["source"] for volume in checker["volumes"]}
+    assert mounted[environment["DOCKER_CERT_PATH"]] == str(tmp_path / "client")
+
+
+def test_production_hub_overlay_needs_the_address_of_the_api(tmp_path):
+    proc = _render_hub_overlay(tmp_path)
+    assert proc.returncode != 0
+    assert "OMEGA_HUB_URL" in proc.stderr
+    assert "HTTPS address" in proc.stderr
+
+
 def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
     tmp_path,
 ):

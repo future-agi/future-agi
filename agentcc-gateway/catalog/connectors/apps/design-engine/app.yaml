@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: design-engine
+version: 1.0.0
+name: Design Engine
+description: 'AI data-center design engine: size, validate & lay out Rubin-era data centers. Korea live.'
+vendor:
+  name: Design Engine
+  domains:
+  - aidc-ai.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://aidc-ai.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aidc-ai.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

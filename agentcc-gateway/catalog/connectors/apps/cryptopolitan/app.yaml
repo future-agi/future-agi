@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cryptopolitan
+version: 1.0.0
+name: Cryptopolitan MCP
+description: Real-time crypto news, analysis, and price predictions for AI agents via MCP.
+vendor:
+  name: Cryptopolitan MCP
+  domains:
+  - cryptopolitan.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://github.com/4dmrkey/cryptopolitan-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/4dmrkey/cryptopolitan-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

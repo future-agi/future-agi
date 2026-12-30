@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: music
+version: 1.0.0
+name: Creatune AI Music
+description: Make original songs and instrumentals, find tracks in your library, and get stems and lyrics.
+vendor:
+  name: Creatune AI Music
+  domains:
+  - creatune.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://creatune.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://creatune.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

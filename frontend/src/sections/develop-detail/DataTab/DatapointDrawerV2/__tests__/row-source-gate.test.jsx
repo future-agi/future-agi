@@ -551,6 +551,7 @@ describe("Row view source bodies", () => {
       );
       expect(h.traceRead).toHaveBeenLastCalledWith(TRACE.trace_id, {
         projectId: TRACE.project_id,
+        acceptPartial: true,
       });
       expect(h.sessionRead).toHaveBeenLastCalledWith(sessionId, {
         enabled: false,
@@ -576,6 +577,7 @@ describe("Row view source bodies", () => {
     );
     expect(h.traceRead).toHaveBeenLastCalledWith(null, {
       projectId: undefined,
+      acceptPartial: true,
     });
     expectRecordedContent();
   });

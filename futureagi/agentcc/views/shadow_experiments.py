@@ -3,9 +3,10 @@ from django.db.models import Avg, Count, Sum
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
@@ -39,6 +40,14 @@ class AgentccShadowExperimentViewSet(
     serializer_class = AgentccShadowExperimentSerializer
     queryset = AgentccShadowExperiment.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read experiments, not change them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         qs = super().get_queryset().filter(deleted=False)

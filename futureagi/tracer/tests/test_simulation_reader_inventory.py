@@ -2773,7 +2773,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="eval rows of a trace opened by id",
             table="tracer_eval_logger",
         ),
+        "TraceDetailReadBuilder.build_first_spans_query": _TRACE_DETAIL_BY_ID,
         "TraceDetailReadBuilder.build_identity_query": _TRACE_DETAIL_BY_ID,
+        "TraceDetailReadBuilder.build_large_trace_query": _TRACE_DETAIL_BY_ID,
         "TraceDetailReadBuilder.build_span_anchor_query": _TRACE_DETAIL_BY_ID,
     },
     "tracer.services.clickhouse.v2.trace_root_reads": {
@@ -2806,6 +2808,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reads root spans of one visible Observe project for the caller's "
                 "authorized project_id"
             ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.trace_session_dict_reader": {
+        "_lookup_clickhouse_session_ids": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves native session filter values against trace_sessions "
+                "and trace_session_id_remap for the caller's authorized project_ids"
+            ),
+            table="trace_sessions and trace_session_id_remap",
         ),
     },
     "tracer.services.clickhouse.v2.trajectory_lifecycle": {
@@ -4008,6 +4021,16 @@ HIDDEN_READERS = {
         frozenset({_DETAIL_FILE}),
     ),
     f"{_DETAIL}:TraceDetailReadBuilder.build_span_anchor_query": (
+        "TraceDetailReadBuilder",
+        frozenset({_DETAIL_FILE}),
+    ),
+    # The two reads of a trace over the span limit. read_trace_detail sends them
+    # for the project ids its identity read was given.
+    f"{_DETAIL}:TraceDetailReadBuilder.build_large_trace_query": (
+        "TraceDetailReadBuilder",
+        frozenset({_DETAIL_FILE}),
+    ),
+    f"{_DETAIL}:TraceDetailReadBuilder.build_first_spans_query": (
         "TraceDetailReadBuilder",
         frozenset({_DETAIL_FILE}),
     ),

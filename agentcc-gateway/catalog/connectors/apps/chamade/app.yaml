@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: chamade
+version: 1.0.0
+name: Chamade
+description: Your AI agent in chats, meetings and calls. Chamade hears and speaks for it.
+vendor:
+  name: Chamade
+  domains:
+  - chamade.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://chamade.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chamade.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -6,7 +6,10 @@
 //   causes, needs-key, refused), shows no banner and swaps the gate panel's
 //   wording and action to the shared sign-in wording and Reload page button;
 // - when the health check returns LIVE, hides the banner or restores the
-//   panel's own words and working button without restarting the frame.
+//   panel's own words and working button without restarting the frame;
+// - while the Console also asks the person to confirm it's them (or to sign in
+//   to Future AGI again), the sign-in message goes first and alone: a
+//   confirmation cannot pass the proxy, and its dialog would cover Reload page.
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -38,6 +41,10 @@ import {
 import { AssertionMintError, MINT_STATE } from "../session-assertion";
 import { CONFIRM_DELAY_MS, POLL_INTERVAL_MS } from "../useConsoleSignInExpired";
 
+vi.mock("src/sections/omega/embed/reauth-stepup", async (importOriginal) => ({
+  ...(await importOriginal()),
+  readStepUpMethods: async () => ({ password: true, passkey: false }),
+}));
 vi.mock("../console-chrome-link", () => ({
   useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
 }));
@@ -584,6 +591,159 @@ describe("ConsoleFrame sign-in expired UI", () => {
     fireEvent.click(reconnectButton);
     expect(pageState()).toBe(EMBED_STATUS.connecting);
     expect(frame()).not.toBe(refusedFrame);
+  });
+
+  describe("while the Console also asks for a confirmation", () => {
+    const CONFIRM_ACTION = "Confirm it's you";
+    const CONFIRM_TITLE = "Confirm it's you to open Omega Console";
+    const refuse = (state) => async () => {
+      throw new AssertionMintError({ state });
+    };
+    const expectOnlySignInMessage = () => {
+      expect(
+        screen.getAllByText(new RegExp(SIGN_IN_EXPIRED_TITLE)),
+      ).toHaveLength(1);
+      // `hidden` also finds what an open dialog hides from the page.
+      expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+      expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+      expect(screen.queryByTestId("omega-console-reauth")).toBeNull();
+      expect(screen.queryByText(/confirm it's you/i)).toBeNull();
+      expectNoStandardFailureCopy();
+    };
+    const openThenAskToConfirm = async (mintAssertion) => {
+      await connect();
+      mintAssertion.mockImplementation(refuse(MINT_STATE.REAUTH));
+      await say(HELLO);
+      await pass(0);
+      expect(pageState()).toBe(EMBED_STATUS.connected);
+    };
+
+    it("replaces the confirm panel and its open dialog, and brings both back on LIVE", async () => {
+      const reload = stubReload();
+      renderPage({ mintAssertion: vi.fn(refuse(MINT_STATE.REAUTH)) });
+      loadFrame();
+      const initialFrame = frame();
+      vi.spyOn(initialFrame.contentWindow, "postMessage").mockImplementation(
+        () => {},
+      );
+      await pass(0);
+      await say(HELLO);
+      await pass(0);
+      expect(pageState()).toBe(EMBED_STATUS.needsKey);
+      expect(screen.getByText(CONFIRM_TITLE)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: CONFIRM_ACTION }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+      healthzResponder = opaqueRedirect;
+      await pass(POLL_INTERVAL_MS + CONFIRM_DELAY_MS);
+      expect(pageState()).toBe(EMBED_STATUS.needsKey);
+      expectOnlySignInMessage();
+      expect(screen.getByText(SIGN_IN_EXPIRED_DESCRIPTION)).toBeInTheDocument();
+      expect(screen.queryByTestId("omega-console-sign-in-expired")).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+      );
+      expect(reload).toHaveBeenCalledTimes(1);
+
+      healthzResponder = liveHealthz;
+      await triggerResume();
+      expect(screen.queryByText(SIGN_IN_EXPIRED_TITLE)).toBeNull();
+      expect(screen.getByText(CONFIRM_TITLE)).toBeInTheDocument();
+      expect(screen.getByTestId("omega-console-reauth")).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(frame()).toBe(initialFrame);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows only the banner over an open Console that waits for a confirmation, and brings the prompt back on LIVE", async () => {
+      const reload = stubReload();
+      const mintAssertion = vi.fn(async () => ({ token: TOKEN, expiresAt: 0 }));
+      renderPage({ mintAssertion });
+      await pass(0);
+      await openThenAskToConfirm(mintAssertion);
+      const connectedFrame = frame();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("omega-console-reauth-notice"),
+      ).toBeInTheDocument();
+
+      healthzResponder = opaqueRedirect;
+      await pass(POLL_INTERVAL_MS + CONFIRM_DELAY_MS);
+      expect(
+        screen.getByTestId("omega-console-sign-in-expired"),
+      ).toBeInTheDocument();
+      expectOnlySignInMessage();
+      expect(frame()).toBe(connectedFrame);
+      expect(window.getComputedStyle(frame()).visibility).toBe("visible");
+      expect(reload).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+      );
+      expect(reload).toHaveBeenCalledTimes(1);
+
+      healthzResponder = liveHealthz;
+      await triggerResume();
+      expect(screen.queryByTestId("omega-console-sign-in-expired")).toBeNull();
+      expect(
+        screen.getByTestId("omega-console-reauth-notice"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(frame()).toBe(connectedFrame);
+      expect(pageState()).toBe(EMBED_STATUS.connected);
+    });
+
+    it("holds back a prompt that is first needed after the sign-in expired", async () => {
+      const mintAssertion = vi.fn(async () => ({ token: TOKEN, expiresAt: 0 }));
+      renderPage({ mintAssertion });
+      await pass(0);
+      await connect();
+      healthzResponder = opaqueRedirect;
+      await pass(POLL_INTERVAL_MS + CONFIRM_DELAY_MS);
+
+      mintAssertion.mockImplementation(refuse(MINT_STATE.REAUTH));
+      await say(HELLO);
+      await pass(0);
+      expect(mintAssertion).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByTestId("omega-console-sign-in-expired"),
+      ).toBeInTheDocument();
+      expectOnlySignInMessage();
+
+      healthzResponder = liveHealthz;
+      await triggerResume();
+      expect(screen.queryByTestId("omega-console-sign-in-expired")).toBeNull();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("offers Reload page, not Sign in, while a signed-out panel's site sign-in has expired", async () => {
+      healthzResponder = opaqueRedirect;
+      renderPage({ mintAssertion: vi.fn(refuse(MINT_STATE.SIGNED_OUT)) });
+      loadFrame();
+      vi.spyOn(frame().contentWindow, "postMessage").mockImplementation(
+        () => {},
+      );
+      await pass(0);
+      await say(HELLO);
+      await pass(CONFIRM_DELAY_MS);
+      expect(pageState()).toBe(EMBED_STATUS.needsKey);
+      expectOnlySignInMessage();
+      expect(
+        screen.getByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+
+      healthzResponder = liveHealthz;
+      await triggerResume();
+      expect(
+        screen.getByText("Your Future AGI session has ended"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Sign in" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+      ).toBeNull();
+    });
   });
 
   it("overrides every diagnosis cause (including all browser causes) and omits slow in consoleExpiredSignInCopy", () => {

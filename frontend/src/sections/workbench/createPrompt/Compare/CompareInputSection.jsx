@@ -98,6 +98,9 @@ const CompareInputSection = ({
     useMutation({
       mutationFn: (versions) => {
         const session_uuid = getStreamingIds(versions);
+        // The run has no session yet (its socket is already closed), so the
+        // server has nothing to stop.
+        if (!session_uuid.length) return Promise.resolve(null);
         return axios.get(endpoints.develop.runPrompt.stopGenerating(id), {
           params: {
             session_uuid,

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ragjur
+version: 1.0.0
+name: Ragjur
+description: 'Brazilian legal search and jurimetria: 115M+ court decisions from 90+ courts across 14 MCP tools.'
+vendor:
+  name: Ragjur
+  domains:
+  - ragjur.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ragjur.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ragjur.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

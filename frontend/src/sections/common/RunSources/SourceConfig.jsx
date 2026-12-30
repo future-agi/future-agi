@@ -778,7 +778,9 @@ export default function SourceConfig({
               color="primary.main"
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              {`→ step ${setup.steps.length || 5}`}
+              {setup.standalone
+                ? `→ step ${setup.steps.length || 5}`
+                : "→ status"}
             </Typography>
           </ButtonBase>
         ) : (
@@ -1044,7 +1046,6 @@ export default function SourceConfig({
           <PathTabs
             entry={entry}
             form={state.form}
-            onForm={(form) => onState({ form })}
             view={state.view}
             onView={(view) => onState({ view })}
             lang={lang}
@@ -1060,7 +1061,6 @@ export default function SourceConfig({
             connectPanel={null}
             scope={runScope}
             onScope={setRunScope}
-            connected={Boolean(live && connected)}
             reveal={reveal}
             arrived={Boolean(arrival)}
             onDone={(done, o) => setSetup({ done, ...o })}

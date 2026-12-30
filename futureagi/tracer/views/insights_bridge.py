@@ -452,7 +452,8 @@ class InsightRunSliceView(InsightsLicenseRequired, APIView):
             return self._gm.bad_request(NO_WINDOW)
         try:
             filters = insight_views._scope_filters(
-                {"filters": filters, "window": window}
+                {"filters": filters, "window": window},
+                unit=run.unit,
             )
             if run.unit == "users":
                 validate_users_filter_capabilities(filters)

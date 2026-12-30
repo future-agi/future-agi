@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -193,6 +194,136 @@ func TestCopilotUpstream_StreamAndModelsReadFallback(t *testing.T) {
 	}
 	if got.String() != "hi" {
 		t.Fatalf("streamed text = %q, want hi", got.String())
+	}
+}
+
+const (
+	copilotRole   = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"
+	copilotText   = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial answer\"}}]}\n\n"
+	copilotCall   = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{\"}}]}}]}\n\n"
+	copilotFinish = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	copilotUsage  = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}}\n\n"
+	copilotDone   = "data: [DONE]\n\n"
+)
+
+// copilotStreamed reads a stream, whose upstream answers with body, to its end: how many
+// chunks it brought, their text and its error.
+func copilotStreamed(ctx context.Context, body io.Reader) (count int, text string, err error) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r}
+		if r.URL.String() == DefaultGitHubCopilotTokenURL {
+			resp.Body = io.NopCloser(strings.NewReader(`{"token":"copilot-tok"}`))
+			return resp, nil
+		}
+		resp.Header.Set("Content-Type", "text/event-stream")
+		resp.Body = io.NopCloser(body)
+		return resp, nil
+	})}
+	provider := NewCopilotUpstreamProvider("gho_test_token", nil, "", "", client)
+	chunks, errs := provider.StreamChatCompletion(ctx, &models.ChatCompletionRequest{
+		Model:    "gpt-4o",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	})
+	for chunk := range chunks {
+		count++
+		for _, choice := range chunk.Choices {
+			if choice.Delta.Content != nil {
+				text += *choice.Delta.Content
+			}
+		}
+	}
+	return count, text, <-errs
+}
+
+// A stream that closes after a part of an answer, with neither a finish_reason nor [DONE],
+// passes that part on and then fails.
+func TestCopilotUpstream_AStreamCutShortFails(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		count      int
+		text       string
+	}{
+		{"after text", copilotRole + copilotText, 2, "partial answer"},
+		{"after a part of a call", copilotRole + copilotCall, 2, ""},
+		{"after text and usage", copilotText + copilotUsage, 2, "partial answer"},
+		{"inside an event", copilotText + "data: {\"choices\":[{\"ind", 1, "partial answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, text, err := copilotStreamed(t.Context(), strings.NewReader(tc.body))
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || !apiErr.StreamEnded() || apiErr.Status != http.StatusBadGateway {
+				t.Fatalf("error = %v, want a 502 of a stream that ended early", err)
+			}
+			if count != tc.count || text != tc.text {
+				t.Fatalf("got %d chunks with the text %q, want %d with %q", count, text, tc.count, tc.text)
+			}
+		})
+	}
+}
+
+// A finish_reason ends an answer, and so does [DONE]. A stream without any output has no
+// error of its own here: the server answers a 502 for it.
+func TestCopilotUpstream_ACompleteStreamHasNoError(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		count      int
+	}{
+		{"finish_reason and done", copilotText + copilotFinish + copilotUsage + copilotDone, 3},
+		{"finish_reason only", copilotText + copilotFinish, 2},
+		{"done only", copilotText + copilotDone, 1},
+		{"done without a space or a last line end", copilotText + "data:[DONE]", 1},
+		{"role only", copilotRole, 1},
+		{"empty", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, _, err := copilotStreamed(t.Context(), strings.NewReader(tc.body))
+			if err != nil || count != tc.count {
+				t.Fatalf("got %d chunks and the error %v, want %d and none", count, err, tc.count)
+			}
+		})
+	}
+}
+
+// A failed read keeps its own error, unless a finish_reason has completed the answer.
+// After [DONE] nothing more is read.
+func TestCopilotUpstream_AFailedReadKeepsItsError(t *testing.T) {
+	broken := iotest.ErrReader(io.ErrUnexpectedEOF)
+	_, text, err := copilotStreamed(t.Context(), io.MultiReader(strings.NewReader(copilotText), broken))
+	if !errors.Is(err, io.ErrUnexpectedEOF) || text != "partial answer" {
+		t.Fatalf("got %q and the error %v, want the text and %v", text, err, io.ErrUnexpectedEOF)
+	}
+	count, text, err := copilotStreamed(t.Context(), io.MultiReader(strings.NewReader(copilotText+copilotFinish), broken))
+	if err != nil || count != 2 || text != "partial answer" {
+		t.Fatalf("after a finish_reason: got %d chunks, %q and the error %v, want 2, the text and none", count, text, err)
+	}
+	if _, _, err := copilotStreamed(t.Context(), io.MultiReader(strings.NewReader(copilotText+copilotDone), broken)); err != nil {
+		t.Fatalf("error after [DONE] = %v, want none", err)
+	}
+}
+
+type copilotRead func(p []byte) (int, error)
+
+func (r copilotRead) Read(p []byte) (int, error) { return r(p) }
+
+// A call that its caller ended closes without an error, whether the upstream sends more
+// or closes the stream too.
+func TestCopilotUpstream_ACancelledStreamHasNoError(t *testing.T) {
+	for name, more := range map[string]string{"with more to come": copilotText, "at its end": ""} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rest := copilotRead(func(p []byte) (int, error) {
+				cancel()
+				if more == "" {
+					return 0, io.EOF
+				}
+				return copy(p, more), nil
+			})
+			count, _, err := copilotStreamed(ctx, io.MultiReader(strings.NewReader(copilotText), rest))
+			if err != nil || count != 1 {
+				t.Fatalf("got %d chunks and the error %v, want 1 and none", count, err)
+			}
+		})
 	}
 }
 

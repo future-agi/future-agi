@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: coverpin
+version: 1.0.0
+name: CoverPin
+description: Read-only access to your CoverPin entities, filings, licenses, owners and tax data.
+vendor:
+  name: CoverPin
+  domains:
+  - coverpin.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://coverpin.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://coverpin.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

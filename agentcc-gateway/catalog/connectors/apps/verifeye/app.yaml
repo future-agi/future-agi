@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: verifeye
+version: 1.0.0
+name: VerifEye
+description: 'VerifEye Face API: Identify (apparent age, gender, emotions, attention), Onboard and Compare faces.'
+vendor:
+  name: VerifEye
+  domains:
+  - realeyes.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://verifeye-docs.realeyes.ai/verifeye-apis/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://verifeye-docs.realeyes.ai/verifeye-apis/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

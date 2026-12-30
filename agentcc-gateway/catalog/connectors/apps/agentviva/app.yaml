@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentviva
+version: 1.0.0
+name: AgentViva
+description: Is an AI tool, agent or MCP server alive, and since when? Checks from the outside, with proof.
+vendor:
+  name: AgentViva
+  domains:
+  - agentviva.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentviva.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentviva.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

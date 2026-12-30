@@ -11,17 +11,19 @@ import { MCP_API } from "../api";
 export const CREDENTIALS_QUERY_KEY = "agentcc-mcp-credentials";
 
 // The org's MCP credential vault (GET /agentcc/mcp/credentials/): every
-// credential's metadata, never its value. One page of up to 200.
-export function useMCPCredentials() {
-  const features = useMCPReleaseFeatures();
+// credential's metadata, never its value. One page of up to 200. `enabled` and
+// `meta` as for useQuery; `gatewayId` is the gateway whose status the page
+// already reads, so its switches are not read a second time.
+export function useMCPCredentials({ gatewayId, enabled = true, meta } = {}) {
+  const features = useMCPReleaseFeatures(gatewayId);
   // The vault is read from Django whenever its tab is shown; a vault switch
   // that is off holds the read.
   const credentialVault =
     features.shown?.credentialVault ?? features.credentialVault;
-  const requireFeature = useMCPReleaseGuard();
+  const requireFeature = useMCPReleaseGuard(gatewayId);
   const query = useQuery({
     queryKey: [CREDENTIALS_QUERY_KEY, credentialVault],
-    enabled: credentialVault,
+    enabled: credentialVault && enabled,
     queryFn: async () => {
       requireFeature("credentialVault", { read: true });
       const { data } = await axios.get(MCP_API.credentials, {
@@ -30,6 +32,7 @@ export function useMCPCredentials() {
       return { rows: data?.results || [], count: data?.count ?? 0 };
     },
     staleTime: 15000,
+    meta,
   });
   return credentialVault ? query : { ...query, data: undefined };
 }

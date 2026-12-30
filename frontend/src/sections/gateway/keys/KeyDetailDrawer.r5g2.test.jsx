@@ -21,6 +21,7 @@ const keyState = vi.hoisted(() => ({
   refetch: vi.fn(),
 }));
 vi.mock("./hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ ...keyState, isError: Boolean(keyState.error) }),
   useCreateApiKey: () => ({ mutate: vi.fn() }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),

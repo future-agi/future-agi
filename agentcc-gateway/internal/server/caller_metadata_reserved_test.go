@@ -205,6 +205,7 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	{"internal/server/routes_account_pools.go", "key", "user_id"}:          "the API key's user_id for account pool caller identity",
 	{"internal/server/routes_account_pools.go", "key", "role"}:             "the API key's role for account pool admin check",
 	{"internal/server/routes_account_pools.go", "key", "internal_service"}: "the operator-configured API key's internal_service proxy flag",
+	{"internal/server/routes_key.go", "key", "user_id"}:                    "the API key's user_id for canonical limits account pool caller identity",
 	// A connector poll target's own metadata, which only the control plane
 	// fills (HTTPPollControlPlane.PollTargets), never a request.
 	{"internal/connectortriggers/gmail_poller.go", "target", "userId"}:  "the poll target's mailbox user",

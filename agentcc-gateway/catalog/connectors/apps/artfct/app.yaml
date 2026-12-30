@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: artfct
+version: 1.0.0
+name: Artfct
+description: 'The team context base for every AI tool: agents publish, search and cite your team''s work.'
+vendor:
+  name: Artfct
+  domains:
+  - artfct.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://artfct.dev/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://artfct.dev/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

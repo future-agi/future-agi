@@ -118,10 +118,10 @@ from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_k
 EventCallback = Callable[[str, dict], bool | None]
 
 
-# Default model — Vertex Gemini 3.6 Flash, routed through agentcc-gateway.
+# Default model — Vertex Gemini 3.8 Flash, routed through agentcc-gateway.
 # Thinking is left ENABLED (no thinking_budget=0 override) because cluster
 # RCA needs deep reasoning across many tool results.
-DEFAULT_MODEL = "vertex_ai/gemini-3.6-flash"
+DEFAULT_MODEL = "vertex_ai/gemini-3.8-flash"
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 8100
 # Native thinking is essential for this agent — with it off the loop degenerates
@@ -590,7 +590,7 @@ class ClusterAnalysisAgent:
                 and have the agent adopt it), and it preloads the project's
                 schema context into the system prompt.
             model: Gateway-resolved model name. Defaults to Vertex
-                Gemini 3.6 Flash with thinking ENABLED (cluster RCA needs
+                Gemini 3.8 Flash with thinking ENABLED (cluster RCA needs
                 deep reasoning across tool results).
             temperature: Sampling temperature for the loop.
             max_tokens: Max output tokens per turn.

@@ -385,6 +385,41 @@ describe("Unit: Workbench save-before-run", () => {
     expect(sentVersions()).toEqual(["v1"]);
   });
 
+  it("keeps the run's session between its rows, so Stop always names it", async () => {
+    await mount(false);
+    await startRun(0);
+    sentVersions();
+    const receive = (message) =>
+      act(async () => {
+        sockets[0].onmessage({
+          data: JSON.stringify({
+            type: "run_prompt",
+            version: "v1",
+            session_uuid: "session-1",
+            num_results: 3,
+            ...message,
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    // Before the server answers there is no session, and never a null one.
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+
+    await receive({ streaming_status: "started", result_index: 0 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "completed", result_index: 0 });
+    // Row 1 of 3 is done; the run is not.
+    expect(context.promptGeneratingStatus).toEqual([true]);
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+
+    await receive({ streaming_status: "started", result_index: 1 });
+    await receive({ streaming_status: "completed", result_index: 1 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "all_completed" });
+    expect(context.promptGeneratingStatus).toEqual([false]);
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+  });
+
   it("Stop on one column during Run all clears every column's spinner", async () => {
     await mount();
     act(() => context.applyCompare([savedVersion("v2", true)]));

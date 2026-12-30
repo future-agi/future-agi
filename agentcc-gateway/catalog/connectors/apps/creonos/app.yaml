@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creonos
+version: 1.0.0
+name: CreonOS
+description: Build, edit and publish real websites from a description, on your own CreonOS account.
+vendor:
+  name: CreonOS
+  domains:
+  - creonai.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.creonai.io/connect?utm_source=mcp-registry&utm_medium=listing&utm_campaign=mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.creonai.io/connect?utm_source=mcp-registry&utm_medium=listing&utm_campaign=mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

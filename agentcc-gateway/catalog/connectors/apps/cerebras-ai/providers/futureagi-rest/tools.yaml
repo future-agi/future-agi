@@ -1,0 +1,50 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.cerebras.ai
+serverSource: https://raw.githubusercontent.com/Cerebras/cerebras-cloud-sdk-python/main/openapi.yml
+tools:
+- name: list_models
+  title: List Cerebras models
+  description: List available Cerebras Inference LLM models.
+  operation:
+    method: GET
+    path: /v1/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_model
+  title: Get Cerebras model
+  description: Retrieve metadata for a specific Cerebras Inference model.
+  operation:
+    method: GET
+    path: /v1/models/{model_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      model_id: Cerebras model ID such as llama3.1-8b.
+    required:
+    - model_id
+- name: create_chat_completion
+  title: Create Cerebras chat completion
+  description: Generate an ultra-fast chat completion via Cerebras POST /v1/chat/completions.
+  operation:
+    method: POST
+    path: /v1/chat/completions
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+  params:
+    describe:
+      body: Chat completion payload with model and messages.
+    required:
+    - body

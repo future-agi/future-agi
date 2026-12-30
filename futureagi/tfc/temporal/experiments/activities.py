@@ -1780,6 +1780,29 @@ def _create_stopped_eval_cells(
         )
 
 
+def _unsettled_base_eval_row_ids(dataset: Any, score_column: Any) -> list:
+    """Rows of ``dataset`` that still need a base score, in row order.
+
+    A row is settled once its score cell is PASS or ERROR. A row whose cell was
+    reset for a rerun, was left running by a lost worker, or does not exist is
+    not.
+    """
+    from model_hub.models.choices import CellStatus
+    from model_hub.models.develop_dataset import Cell, Row
+
+    row_ids = Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
+    settled: set = set()
+    if score_column is not None:
+        settled = set(
+            Cell.objects.filter(
+                column=score_column,
+                deleted=False,
+                status__in=[CellStatus.PASS.value, CellStatus.ERROR.value],
+            ).values_list("row_id", flat=True)
+        )
+    return [rid for rid in row_ids.values_list("id", flat=True) if rid not in settled]
+
+
 def _run_base_evaluation_sync(
     experiment_id: str,
     eval_template_id: str,
@@ -1792,12 +1815,16 @@ def _run_base_evaluation_sync(
 
     Mirrors the logic of run_base_col_eval_task Celery task.
     Processes rows in batches with heartbeats to avoid timeout.
+
+    Empty ``row_ids`` means every row that is not settled yet, so a retry or a
+    replay does not score a settled row twice. Rows named in ``row_ids`` are
+    always scored.
     """
     close_old_connections()
 
     try:
         from model_hub.models.choices import SourceChoices
-        from model_hub.models.develop_dataset import Column, Row
+        from model_hub.models.develop_dataset import Column
         from model_hub.models.evals_metric import UserEvalMetric
         from model_hub.models.experiments import ExperimentsTable
         from model_hub.services.experiment_utils import (
@@ -1857,24 +1884,30 @@ def _run_base_evaluation_sync(
         dataset = experiment.snapshot_dataset
         user_eval_metric = UserEvalMetric.objects.get(id=uuid.UUID(eval_template_id))
 
-        # Check if column exists and has cells — skip re-running if already done
-        column_qs = Column.objects.filter(
-            source_id=str(user_eval_metric.id), dataset=dataset, deleted=False
-        )
-        column_exists = column_qs.exists()
-        has_cells = (
-            column_qs.first().cell_set.filter(deleted=False).exists()
-            if column_exists
-            else False
-        )
+        # The tags column of an evaluation can share its source_id, so the score
+        # column is looked up by source too.
+        score_column = Column.objects.filter(
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+            dataset=dataset,
+            deleted=False,
+        ).first()
+        if row_ids:
+            all_row_ids = [
+                uuid.UUID(rid) if not isinstance(rid, uuid.UUID) else rid
+                for rid in row_ids
+            ]
+        else:
+            all_row_ids = _unsettled_base_eval_row_ids(dataset, score_column)
 
         activity.logger.info(
-            f"Base evaluation {eval_template_id}: column_exists={column_exists}, has_cells={has_cells}"
+            f"Base evaluation {eval_template_id}: "
+            f"column_exists={score_column is not None}, "
+            f"rows_to_score={len(all_row_ids)}"
         )
 
-        # Skip if column already has cells (initial run already done).
-        # When row_ids is provided, this is a cell-level rerun — don't skip.
-        if column_exists and has_cells and not row_ids:
+        # Every row already has its score or its error: nothing to run.
+        if score_column is not None and not all_row_ids:
             return {
                 "experiment_id": experiment_id,
                 "eval_template_id": eval_template_id,
@@ -1984,18 +2017,6 @@ def _run_base_evaluation_sync(
             reason_column_name = f"{user_eval_metric.name}-reason"
             runner._create_reason_column(dataset, reason_column_name)
 
-        # Get row IDs to process — use provided row_ids or all rows
-        if row_ids:
-            all_row_ids = [
-                uuid.UUID(rid) if not isinstance(rid, uuid.UUID) else rid
-                for rid in row_ids
-            ]
-        else:
-            all_row_ids = list(
-                Row.objects.filter(dataset=dataset, deleted=False)
-                .order_by("order")
-                .values_list("id", flat=True)
-            )
         total_rows = len(all_row_ids)
         assert dataset is not None
 

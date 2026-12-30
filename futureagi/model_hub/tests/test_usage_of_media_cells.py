@@ -160,6 +160,8 @@ def test_an_import_from_hugging_face(uploads):
         uploads.in_place_of(hf),
         patch.object(hf, "load_hf_dataset_with_retries", return_value=items),
         patch.object(hf, "close_old_connections"),
+        patch.object(hf, "_stored_huggingface_cells", return_value={}),
+        patch.object(hf, "_cells_stored_as_errors", return_value=[]),
         patch.object(
             hf, "_coerce_huggingface_document_for_upload", return_value=("x", "x.pdf")
         ),

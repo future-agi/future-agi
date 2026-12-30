@@ -315,6 +315,41 @@ describe("RlTrainingView", () => {
     expect(refetch).toHaveBeenCalledTimes(2);
   });
 
+  it("says why the runs didn't load when the server gives a reason", () => {
+    const failedRead = (error) => ({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error,
+      refetch: vi.fn(),
+    });
+    reads.runs = failedRead({
+      statusCode: 409,
+      error: "not_locked",
+      message: "This environment has no active lock.",
+    });
+    const { unmount } = renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(
+      screen.getByText("This environment has no active lock."),
+    ).toBeInTheDocument();
+    unmount();
+    // The runs wait on rl-access, so its own reason stands in for theirs.
+    reads.runs = { data: undefined, isLoading: true, isError: false };
+    reads.access = failedRead({
+      statusCode: 404,
+      detail: "Environment not found",
+    });
+    const access = renderView();
+    expect(screen.getByText("Environment not found")).toBeInTheDocument();
+    access.unmount();
+    reads.access = ok({ locked: true, trainerKey: null, sessions: [] });
+    reads.runs = failedRead({ statusCode: 500, message: "KeyError: 'lock'" });
+    renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
+  });
+
   it("shows the long values without breaking", () => {
     reads.body = runsFixture.long;
     renderView();

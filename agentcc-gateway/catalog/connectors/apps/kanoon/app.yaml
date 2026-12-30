@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kanoon
+version: 1.0.0
+name: Kanoon
+description: 'Free Indian legal research for agents: 57k judgments since 1950, Constitution, BNS, BNSS, BSA, IPC.'
+vendor:
+  name: Kanoon
+  domains:
+  - kanoon.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://api.kanoon.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://api.kanoon.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

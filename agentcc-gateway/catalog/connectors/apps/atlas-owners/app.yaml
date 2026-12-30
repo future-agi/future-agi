@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: atlas-owners
+version: 1.0.0
+name: INITE Atlas Owners
+description: 'Your tool in the INITE Atlas: add it, prove the domain, run its card, coupons, premium. Signed in.'
+vendor:
+  name: INITE Atlas Owners
+  domains:
+  - inite.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://inite.ai/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://inite.ai/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

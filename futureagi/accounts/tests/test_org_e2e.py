@@ -23,6 +23,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.tests.personal_keys import session_client_for
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -114,6 +115,10 @@ def _make_client(user, workspace):
     client.set_workspace(workspace)
     _created_clients.append(client)
     return client
+
+
+def _make_browser_client(user, organization, workspace):
+    return session_client_for(user, organization, workspace)
 
 
 def _invite_user(client, emails, org_level, workspace_access=None):
@@ -1251,9 +1256,9 @@ class TestOrgUpdate:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert field_name in response.json()["details"]
 
-    def test_owner_can_update_org_name(self, owner_client, org):
+    def test_owner_can_update_org_name(self, owner, default_ws, org):
         """Owner can update organization name."""
-        resp = owner_client.patch(
+        resp = _make_browser_client(owner, org, default_ws).patch(
             "/accounts/organizations/update/",
             {"name": "Acme Inc."},
             format="json",
@@ -1262,9 +1267,9 @@ class TestOrgUpdate:
         org.refresh_from_db()
         assert org.name == "Acme Inc."
 
-    def test_owner_can_update_display_name(self, owner_client, org):
+    def test_owner_can_update_display_name(self, owner, default_ws, org):
         """Owner can update organization display name."""
-        resp = owner_client.patch(
+        resp = _make_browser_client(owner, org, default_ws).patch(
             "/accounts/organizations/update/",
             {"display_name": "ACME Corporation"},
             format="json",
@@ -1273,9 +1278,9 @@ class TestOrgUpdate:
         org.refresh_from_db()
         assert org.display_name == "ACME Corporation"
 
-    def test_update_rejects_unknown_request_fields(self, owner_client, org):
+    def test_update_rejects_unknown_request_fields(self, owner, default_ws, org):
         """Org updates reject camelCase aliases and other stray fields."""
-        resp = owner_client.patch(
+        resp = _make_browser_client(owner, org, default_ws).patch(
             "/accounts/organizations/update/",
             {
                 "display_name": "ACME Corporation",
@@ -1296,7 +1301,7 @@ class TestOrgUpdate:
         self, org, default_ws, role, level, expected_status
     ):
         user = _make_user(org, "editor@example.invalid", role, level, default_ws)
-        client = _make_client(user, default_ws)
+        client = _make_browser_client(user, org, default_ws)
         original_name = org.name
         new_name = "Updated Organization"
 
@@ -1319,7 +1324,7 @@ class TestOrgUpdate:
             Level.MEMBER,
             default_ws,
         )
-        client = _make_client(member, default_ws)
+        client = _make_browser_client(member, org, default_ws)
         resp = client.patch(
             "/accounts/organizations/update/",
             {"name": "Hacked Name"},
@@ -1355,7 +1360,7 @@ class TestOrgUpdate:
                 "organization_membership": org_membership,
             },
         )
-        other_client = _make_client(other_owner, other_ws)
+        other_client = _make_browser_client(other_owner, other, other_ws)
         original_name = org.name
 
         resp = other_client.patch(

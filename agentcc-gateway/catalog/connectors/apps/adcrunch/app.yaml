@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adcrunch
+version: 1.0.0
+name: AdCrunch
+description: Ask AI about your ads — query Meta, TikTok, and Google Ads performance in natural language.
+vendor:
+  name: AdCrunch
+  domains:
+  - adcrunch.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adcrunch.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adcrunch.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

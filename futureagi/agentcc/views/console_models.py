@@ -95,7 +95,7 @@ class ConsoleModelsView(APIView):
         else:
             workspace = getattr(request, "workspace", None)
             try:
-                result = dict(list_console_models(org, workspace))
+                result = dict(list_console_models(org, workspace, user=request.user))
                 result["attestation"] = _attestation(
                     request, org, workspace, result["models"]
                 )
