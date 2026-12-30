@@ -127,20 +127,20 @@ func got[T any](t *testing.T, what string, c <-chan T) (v T) {
 // A check waits for its turn, and has its whole time then.
 func TestTheTimeOfACheckStartsWithItsTurn(t *testing.T) {
 	eachRunner(t, func(t *testing.T, run func(context.Context, Guardrail, time.Duration) error) {
-		const limit = 200 * time.Millisecond
+		const limit, wait = 5 * time.Second, 3 * time.Second
 		p := newOnePlace()
 		ctx := p.large(t.Context())
 		leave := p.take(1)
 		<-p.asked
 		check := &turnCheck{check: func(ctx context.Context) {
-			if end, ok := ctx.Deadline(); !ok || time.Until(end) < limit/2 {
+			if end, ok := ctx.Deadline(); !ok || time.Until(end) <= limit-wait {
 				t.Errorf("the check has %v of its %v", time.Until(end), limit)
 			}
 		}}
 		ended := make(chan error, 1)
 		go func() { ended <- run(ctx, check, limit) }()
 		got(t, "check that asks for its turn", p.asked)
-		time.Sleep(2 * limit)
+		time.Sleep(wait)
 		if n := check.runs.Load(); n != 0 {
 			t.Errorf("%d runs before the turn", n)
 		}

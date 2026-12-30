@@ -794,8 +794,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 			postDiagnostics:    diagnostics,
 			responseProjection: responseProjectionSlot(ctx),
 		}
-		// What the rules rewrite here does not reach the caller, so the checks after them
-		// read the answer as it was.
+		// The checks after the rules read the answer as it was before them.
 		var rawResponse *models.ChatCompletionResponse
 		if input.InspectionOnly {
 			rawResponse = cloneResponseInTurn(ctx, view.resp)

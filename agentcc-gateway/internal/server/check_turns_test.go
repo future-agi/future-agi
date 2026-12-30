@@ -65,6 +65,7 @@ func checkedGateway(t *testing.T, by, action string, setup postBlockSetup) (*pos
 func onePlaceGateway(t *testing.T, setup postBlockSetup) *postBlockGateway {
 	before := runtime.GOMAXPROCS(1)
 	t.Cleanup(func() { runtime.GOMAXPROCS(before) })
+	setup.checkTimeout = time.Minute // a large answer on one processor
 	g := newPostBlockGateway(t, setup)
 	keepPlaces(g.srv)
 	return g
@@ -97,8 +98,10 @@ func tellsItsEnd(deltas []string) (http.HandlerFunc, chan struct{}) {
 // together, each check gets its copy, and the check reads it. No step waits for another turn
 // while it has one.
 func TestTheChecksOfAHeldStreamTakeTurns(t *testing.T) {
+	routes := append(slices.Clone(heldRoutes), heldRoute{"responses, translated", "/v1/responses",
+		strings.Replace(responsesBody(true), "gpt-4o", postBlockClaude, 1), openaiWire})
 	for _, by := range []string{byConfigRule, byOrganization, byKeyPolicy} {
-		for _, rt := range heldRoutes {
+		for _, rt := range routes {
 			if by == byKeyPolicy && rt.name != "messages, pass-through" {
 				continue
 			}
