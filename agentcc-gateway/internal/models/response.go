@@ -44,11 +44,7 @@ func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = ChatCompletionResponse(a)
-	extra, err := captureExtra(data, reflect.TypeFor[ChatCompletionResponse]())
-	if err != nil {
-		return err
-	}
-	r.Extra = extra
+	r.Extra = captureExtra(data, reflect.TypeFor[ChatCompletionResponse]())
 	return nil
 }
 
@@ -225,10 +221,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	u.usageDecoded = true
 	u.promptReported = prompt != nil && *prompt >= 0
 	u.completionReported = completion != nil && *completion >= 0
-	extra, err := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
-	if err != nil {
-		return err
-	}
+	extra := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
 	// The vendor's cost keys also stay in Extra exactly as sent, the way
 	// every other key the struct does not model does, so a reader of the
 	// usage extras (the cost plugin's reported-cost readers) sees the
@@ -474,11 +467,7 @@ func (c *StreamChunk) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = StreamChunk(a)
-	extra, err := captureExtra(data, reflect.TypeFor[StreamChunk]())
-	if err != nil {
-		return err
-	}
-	c.Extra = extra
+	c.Extra = captureExtra(data, reflect.TypeFor[StreamChunk]())
 	return nil
 }
 
@@ -730,11 +719,7 @@ func (c *CacheCreation) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	var err error
-	a.extra, err = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
-	if err != nil {
-		return err
-	}
+	a.extra = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
 	*c = CacheCreation(a)
 	return nil
 }
