@@ -21,8 +21,8 @@ from rest_framework.test import APIClient
 
 from accounts.invite_tokens import make_existing_user_invite_token
 from accounts.models import Organization, User, Workspace
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from accounts.services import builder_plan_limit as bpl
 from tfc.constants.levels import Level
@@ -224,7 +224,9 @@ def test_entitlement_service_error_fails_closed(org, env, monkeypatch):
     def boom(*a, **kw):
         raise RuntimeError("redis down")
 
-    monkeypatch.setattr(entitlements.Entitlements, "get_entitlement", staticmethod(boom))
+    monkeypatch.setattr(
+        entitlements.Entitlements, "get_entitlement", staticmethod(boom)
+    )
     with pytest.raises(FeatureUnavailable) as exc:
         bpl.enforce_builders_plan_limit(org, increment=1)
     assert exc.value.status_code == 402
@@ -270,12 +272,18 @@ def _force_cloud_builder_limit(monkeypatch, limit):
     from ee.usage import deployment
     from ee.usage.services import entitlements
 
-    monkeypatch.setattr(deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True)
+    )
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
     monkeypatch.setattr(
         entitlements.Entitlements,
         "get_entitlement",
-        staticmethod(lambda org_id, feature, use_cache=True: limit if feature == "builders_limit" else -1),
+        staticmethod(
+            lambda org_id, feature, use_cache=True: (
+                limit if feature == "builders_limit" else -1
+            )
+        ),
     )
 
 
@@ -318,7 +326,9 @@ def test_api_org_invite_refuses_second_builder_but_allows_viewer(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_api_legacy_workspace_invite_refuses_second_builder_but_allows_viewer(monkeypatch):
+def test_api_legacy_workspace_invite_refuses_second_builder_but_allows_viewer(
+    monkeypatch,
+):
     _force_cloud_builder_limit(monkeypatch, 1)
     org, ws, owner = _make_org_and_owner()
 

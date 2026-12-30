@@ -30,7 +30,9 @@ PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
 
 def is_builder_level(level: int | None) -> bool:
     """True when ``level`` is a builder role (any role above read-only Viewer)."""
-    return level is not None and not isinstance(level, bool) and int(level) > Level.VIEWER
+    return (
+        level is not None and not isinstance(level, bool) and int(level) > Level.VIEWER
+    )
 
 
 def is_builder_role_string(role: str | None) -> bool:
@@ -142,9 +144,7 @@ def enforce_builders_plan_limit(organization, *, increment: int = 1) -> None:
                 organization, current_count, increment=increment
             )
         except Exception:
-            logger.exception(
-                "builders_limit_check_failed", org_id=str(organization.id)
-            )
+            logger.exception("builders_limit_check_failed", org_id=str(organization.id))
             raise FeatureUnavailable(
                 BUILDERS_LIMIT_RESOURCE,
                 detail="Feature entitlement service is unavailable.",

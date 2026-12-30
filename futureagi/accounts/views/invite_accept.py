@@ -1,5 +1,6 @@
 """Explicit invite acceptance endpoint for existing active users."""
 
+from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -8,15 +9,13 @@ from rest_framework.views import APIView
 from accounts.authentication import is_support_session
 from accounts.invite_tokens import parse_existing_user_invite_token
 from accounts.models.organization_invite import OrganizationInvite
-from django.db import transaction
-
 from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.services.builder_plan_limit import (
     active_builder_user_ids,
     enforce_builders_plan_limit,
     is_builder_level,
 )
-from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
