@@ -329,17 +329,10 @@ def _missing_url_variable_fields(
         if isinstance(rev, Mapping) and isinstance(rev.get("url"), str):
             referenced.update(_TEMPLATE_VAR_RE.findall(rev["url"]))
 
-    raw_vars_map: Mapping[str, Any] = raw_vars if isinstance(raw_vars, Mapping) else {}
-    names = sorted(
-        referenced | {k for k in raw_vars_map if k.lower() != "connectorshost"}
-    )
+    names = sorted(referenced | {k for k in raw_vars if k.lower() != "connectorshost"})
     missing: list[dict[str, Any]] = []
     for name in names:
-        spec = (
-            raw_vars_map.get(name)
-            if isinstance(raw_vars_map.get(name), Mapping)
-            else {}
-        )
+        spec = raw_vars.get(name) if isinstance(raw_vars.get(name), Mapping) else {}
         default = spec.get("default")
         val = supplied.get(name)
         if isinstance(val, str) and val.strip():
@@ -917,10 +910,6 @@ def _quick_connect_dcr(
                 config.mcp = mcp
 
         def push(config: AgentccOrgConfig) -> bool:
-            if found is None:
-                raise connect.ConnectRefused(
-                    "dcr_discovery_missing", "OAuth discovery is unavailable"
-                )
             connect.confirm_registration_host(org, server_id, found, actor=user)
             return bool(config_push.push_org_config(str(org.pk), config))
 
@@ -954,11 +943,6 @@ def _quick_connect_dcr(
                 found = connect.discover(existing_url)
                 if connect.takes_us_by_itself(found) is not None:
                     _register_shared_dcr_client(found, provider)
-                    if found is None:
-                        raise connect.ConnectRefused(
-                            "dcr_discovery_missing",
-                            "OAuth discovery is unavailable",
-                        )
                     connect.confirm_registration_host(org, server_id, found, actor=user)
             except connect.ConnectRefused as exc:
                 logger.debug(

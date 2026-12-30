@@ -25,10 +25,10 @@ class ConnectorQuickConnectRequestSerializer(serializers.Serializer):
 class ConnectorQuickConnectFieldSerializer(serializers.Serializer):
     """Structured field descriptor returned when additional user input is needed."""
 
-    name = serializers.CharField()  # type: ignore[assignment]
-    label = serializers.CharField()  # type: ignore[assignment]
+    name = serializers.CharField()
+    label = serializers.CharField()
     type = serializers.ChoiceField(choices=["secret", "text"])
-    required = serializers.BooleanField()  # type: ignore[assignment]
+    required = serializers.BooleanField()
     help = serializers.CharField(required=False, allow_blank=True, default="")
     help_url = serializers.CharField(required=False, allow_blank=True, default="")
     default = serializers.CharField(required=False, allow_blank=True, default="")
