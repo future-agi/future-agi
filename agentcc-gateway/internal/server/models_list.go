@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -264,12 +265,13 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			// saved without explicit model IDs. Normal org providers still
 			// require their pushed Models list; we do not assume arbitrary
 			// unlisted IDs are routable.
-			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() &&
-				config.IsVercel(providerID) && h.catalog != nil {
-				if snap := vercelCatalog(h.catalog.Load(), providerID); snap != nil {
-					for _, model := range snap.Sorted() {
-						providerModels = append(providerModels, model.ID)
-					}
+			var vercel *catalog.Snapshot
+			if config.IsVercel(providerID) && h.catalog != nil {
+				vercel = vercelCatalog(h.catalog.Load(), providerID)
+			}
+			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() && vercel != nil {
+				for _, model := range vercel.Sorted() {
+					providerModels = append(providerModels, model.ID)
 				}
 			}
 			for _, m := range providerModels {
@@ -327,6 +329,16 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
+				}
+				// Vercel states the kind of a model that has no price here too.
+				if em.Mode == "" && vercel != nil {
+					listed := vercel.Models[m]
+					if listed == nil {
+						listed = vercel.Models[strings.TrimPrefix(m, providerID+"/")]
+					}
+					if listed != nil {
+						em.Mode = string(listed.Mode)
+					}
 				}
 				enrichStatedFreePricing(&em, db, m, owner, table)
 				out = append(out, em)
@@ -613,7 +625,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				Object:          "model",
 				Created:         m.Created,
 				OwnedBy:         snap.ProviderID,
-				Mode:            "chat",
+				Mode:            string(cmp.Or(m.Mode, modeldb.ModeChat)),
 				MaxInputTokens:  m.ContextLength,
 				MaxOutputTokens: m.MaxOutputTokens,
 			}

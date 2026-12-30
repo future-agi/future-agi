@@ -645,6 +645,9 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		UserModels:     userModels,
 		ExplicitModels: len(userModels) > 0,
 		ModelsVerified: req.ModelsVerified && len(discovered) > 0,
+
+		UserModelsChecked: true, // the control plane says which models a person chose
+
 		Priority:       req.Priority,
 		Weight:         weight,
 		DailyTokenCap:  req.DailyTokenCap,

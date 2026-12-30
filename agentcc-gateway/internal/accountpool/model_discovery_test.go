@@ -173,6 +173,9 @@ func TestOpenRouterKeepsOnlyChatModels(t *testing.T) {
 			{"id":"a/old:batch"},
 			{"id":"a/speaks",`+chat+`,"architecture":{"output_modalities":["text","audio"]}},
 			{"id":"a/films",`+chat+`,"architecture":{"output_modalities":["text","video"]}},
+			{"id":"a/only-speaks",`+chat+`,"architecture":{"output_modalities":["audio"]}},
+			{"id":"a/only-draws","endpoints":["/api/v1/images"],"architecture":{"output_modalities":["image"]}},
+			{"id":"a/embeds","endpoints":["/api/v1/embeddings"],"architecture":{"output_modalities":["embeddings"]}},
 			{"id":"a/draws","endpoints":["/api/v1/chat/completions","/api/v1/images"],"architecture":{"output_modalities":["text","image"]}},
 			{"id":"~a/latest",`+chat+`},
 			{"id":"a/chat",`+chat+`,"architecture":{"output_modalities":["text"]}},
@@ -180,8 +183,53 @@ func TestOpenRouterKeepsOnlyChatModels(t *testing.T) {
 			{"id":"a/plain"}]}`)
 	})
 	got := discover(t, mgr, "openrouter")
-	if want := []string{"a/chat", "openrouter/auto", "a/plain"}; !slices.Equal(got.Models, want) || got.Filtered != 6 || got.Truncated {
+	if want := []string{"a/speaks", "a/films", "a/draws", "a/chat", "openrouter/auto", "a/plain"}; !slices.Equal(got.Models, want) || got.Filtered != 6 || got.Truncated {
 		t.Errorf("discoverModels = %+v, want %v and 6 filtered", got, want)
+	}
+}
+
+// The models that OpenRouter lists for chat and that answer with text and something else,
+// with the endpoints and modalities it gives them.
+func TestOpenRouterKeepsChatModelsThatAlsoMakeMedia(t *testing.T) {
+	const chat = `"/api/v1/chat/completions","/api/v1/completions","/api/v1/messages","/api/v1/responses"`
+	var list, want []string
+	add := func(endpoints, out string, ids ...string) {
+		for _, id := range ids {
+			want = append(want, id)
+			list = append(list, fmt.Sprintf(`{"id":%q,"endpoints":[%s],"architecture":{"output_modalities":[%s]}}`, id, endpoints, out),
+				fmt.Sprintf(`{"id":"%s:batch","endpoints":["/api/v1/batches"],"architecture":{"output_modalities":[%s]}}`, id, out))
+		}
+	}
+	add(chat+`,"/api/v1/images"`, `"image","text"`, "google/gemini-nano-banana-3", "google/gemini-nano-banana-2.1", "google/gemini-3.1-flash-image",
+		"google/gemini-3.1-flash-lite-image", "google/gemini-3-pro-image", "google/gemini-2.5-flash-image", "openai/gpt-5.4-image-2")
+	add(chat, `"text","audio"`, "openai/gpt-audio", "openai/gpt-audio-mini", "google/lyria-4", "google/lyria-3-pro-preview", "google/lyria-3-clip-preview")
+	add(chat+`,"/api/v1/videos"`, `"text","video"`, "google/gemini-omni-1.2-flash", "google/gemini-omni-1.1-flash")
+	mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[`+strings.Join(list, ",")+`]}`)
+	})
+	if got := discover(t, mgr, "openrouter"); len(want) != 14 || !slices.Equal(got.Models, want) || got.Filtered != len(want) {
+		t.Errorf("discoverModels = %+v, want the %d models %v without their batch copies", got, len(want), want)
+	}
+}
+
+// A Gemini model that draws also answers a chat. Models that only draw, speak, embed or
+// serve live sessions do not.
+func TestGoogleKeepsGeminiModelsThatDraw(t *testing.T) {
+	mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"models":[
+			{"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent","countTokens","batchGenerateContent"]},
+			{"name":"models/gemini-3-pro-image","supportedGenerationMethods":["generateContent","countTokens"]},
+			{"name":"models/gemini-3.1-flash-image","supportedGenerationMethods":["generateContent","countTokens"]},
+			{"name":"models/gemini-nano-banana-2.1","supportedGenerationMethods":["generateContent","countTokens"]},
+			{"name":"models/gemini-4-neon","supportedGenerationMethods":["generateContent","countTokens"]},
+			{"name":"models/gemini-2.5-flash-preview-tts","supportedGenerationMethods":["generateContent","countTokens"]},
+			{"name":"models/gemini-embedding-001","supportedGenerationMethods":["embedContent"]},
+			{"name":"models/gemini-3.8-live","supportedGenerationMethods":["bidiGenerateContent"]},
+			{"name":"models/imagen-4.0-generate-001","supportedGenerationMethods":["predict"]}]}`)
+	})
+	want := []string{"gemini-2.5-flash-image", "gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-nano-banana-2.1", "gemini-4-neon"}
+	if got := discover(t, mgr, "google"); !slices.Equal(got.Models, want) || got.Filtered != 4 {
+		t.Errorf("discoverModels = %+v, want %v and 4 filtered", got, want)
 	}
 }
 

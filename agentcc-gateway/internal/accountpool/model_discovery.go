@@ -309,31 +309,34 @@ func usableFor(canon, prov string) func(l listedModel, id string) bool {
 		if methods := l.SupportedGenerationMethods; methods != nil && !slices.Contains(*methods, "generateContent") {
 			return false
 		}
-		return !servesNoChat(prov, id)
+		// A Gemini model that draws answers generateContent, the call behind a
+		// chat, with text too. Imagen, which only draws, does not list it.
+		draws := canon == "google" && l.SupportedGenerationMethods != nil
+		return !servesNoChat(prov, id, draws)
 	}
 }
 
-// usableOpenRouterModel leaves out the models that OpenRouter serves only in
-// batches, and those whose answer is audio, video or a picture rather than
-// text. A router such as openrouter/auto can answer with text and pictures.
+// usableOpenRouterModel keeps the models that answer a chat with text, also
+// when they can add a picture, audio or video. It leaves out the ones served
+// only in batches, and those that give no text.
 func usableOpenRouterModel(l listedModel, id string) bool {
-	if l.Endpoints == nil {
-		if strings.HasSuffix(id, ":batch") {
-			return false
-		}
-	} else if !slices.Contains(*l.Endpoints, "/api/v1/chat/completions") || slices.Contains(*l.Endpoints, "/api/v1/images") {
+	if strings.HasSuffix(id, ":batch") {
+		return false
+	}
+	if l.Endpoints != nil && !slices.Contains(*l.Endpoints, "/api/v1/chat/completions") {
 		return false
 	}
 	out := l.Architecture.OutputModalities
-	return len(out) == 0 || slices.Contains(out, "text") && !slices.Contains(out, "audio") && !slices.Contains(out, "video")
+	return len(out) == 0 || slices.Contains(out, "text")
 }
 
 // servesNoChat reports whether the model table knows id as a model of another
-// kind, such as embeddings or speech. An unknown model is not one.
-func servesNoChat(prov, id string) bool {
+// kind, such as embeddings or speech. An unknown model is not one. With
+// imagesInChat a model that makes images is not one either.
+func servesNoChat(prov, id string, imagesInChat bool) bool {
 	for _, key := range []string{prov + "/" + id, id} {
 		if info := modeldb.BundledModels[key]; info != nil && info.Mode != "" {
-			return info.Mode != modeldb.ModeChat
+			return info.Mode != modeldb.ModeChat && !(imagesInChat && info.Mode == modeldb.ModeImageGeneration)
 		}
 	}
 	return false
@@ -376,7 +379,8 @@ func oldDefaultModels(a *Account) []string {
 }
 
 // dropSavedDefaults undoes, once per account, a list of "chosen" models that
-// holds the provider's whole old default list: no person chose it.
+// is exactly the provider's old default list: no person chose it. A list with
+// any other model in it, or with fewer, is a person's choice and stays whole.
 func dropSavedDefaults(a *Account) {
 	if a.UserModelsChecked {
 		return
@@ -390,7 +394,7 @@ func dropSavedDefaults(a *Account) {
 	if len(chosen) == 0 {
 		chosen = a.Models
 	}
-	if _, missing := modelChanges(defaults, chosen); len(missing) == 0 {
+	if sameModels(defaults, sanitizeModels(chosen)) {
 		a.UserModels, a.ExplicitModels = nil, false
 	}
 }

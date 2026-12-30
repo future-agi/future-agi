@@ -151,13 +151,17 @@ func TestOldDefaultsAreNoChoice(t *testing.T) {
 		want []string // the models after a read of claude-live
 	}{
 		"the defaults":            {old, []string{"claude-live"}},
-		"the defaults and others": {append(slices.Clone(old), "claude-opus-5-5"), []string{"claude-live"}},
+		"the defaults and others": {append(slices.Clone(old), "my-custom-model"), append(slices.Clone(old), "my-custom-model", "claude-live")},
 		"a choice":                {[]string{"claude-sonnet-4-5", "claude-opus-4-6"}, []string{"claude-sonnet-4-5", "claude-opus-4-6", "claude-live"}},
 		"none":                    {nil, []string{"claude-live"}},
 	} {
 		mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, claudeList("claude-live")) })
 		if err := mgr.RehydrateAccount("ws", "alice", RehydrateAccountPayload{ID: "pool_1", Provider: "anthropic", AuthType: AuthTypeOAuth2, OAuthProvider: "anthropic-oauth",
 			Models: append(slices.Clone(tc.user), "claude-old"), UserModels: tc.user, Credentials: CredentialMaterial{AccessToken: "tok"}}); err != nil {
+			t.Fatal(err)
+		}
+		// As an account that an older gateway stored.
+		if _, err := mgr.store.Update("pool_1", func(a *Account) error { a.UserModelsChecked = false; return nil }); err != nil {
 			t.Fatal(err)
 		}
 		mgr.refreshSingleAccount(context.Background(), storedAccount(t, mgr, "pool_1"))
@@ -171,6 +175,70 @@ func TestOldDefaultsAreNoChoice(t *testing.T) {
 			if a := storedAccount(t, mgr, "pool_1"); len(a.Models) != 5 {
 				t.Errorf("models chosen later = %v, want the 4 and the live one", a.Models)
 			}
+		}
+	}
+}
+
+// Only a list that is exactly the old defaults is dropped, whatever the provider.
+func TestOnlyExactOldDefaultsAreDropped(t *testing.T) {
+	for name, a := range map[string]Account{
+		"chatgpt":    {Provider: "openai", OAuthProvider: "openai-codex", AuthType: AuthTypeOAuth2},
+		"anthropic":  {Provider: "anthropic", AuthType: AuthTypeOAuth2},
+		"openrouter": {Provider: "openrouter", AuthType: AuthTypeOAuth2},
+		"groq":       {Provider: "groq", AuthType: AuthTypeOAuth2},
+	} {
+		defaults := oldDefaultModels(&a)
+		if len(defaults) < 2 {
+			t.Fatalf("%s: old defaults = %v", name, defaults)
+		}
+		reversed := slices.Clone(defaults)
+		slices.Reverse(reversed)
+		for _, tc := range []struct {
+			kind   string
+			chosen []string
+			keep   bool
+		}{
+			{"the defaults", defaults, false},
+			{"the defaults in another order", reversed, false},
+			{"the defaults and one more", append(slices.Clone(defaults), "my-custom-model"), true},
+			{"some of the defaults", defaults[1:], true},
+			{"another model", []string{"my-custom-model"}, true},
+		} {
+			got := a
+			got.UserModels, got.ExplicitModels = slices.Clone(tc.chosen), true
+			dropSavedDefaults(&got)
+			want := tc.chosen
+			if !tc.keep {
+				want = nil
+			}
+			if !slices.Equal(got.UserModels, want) || got.ExplicitModels != tc.keep || !got.UserModelsChecked {
+				t.Errorf("%s, %s: kept %v (explicit %v), want %v", name, tc.kind, got.UserModels, got.ExplicitModels, want)
+			}
+		}
+	}
+}
+
+// A restored account keeps every model its owner chose, after any number of restores.
+func TestRestoreKeepsAPersonsChoice(t *testing.T) {
+	old := []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-4-5"}
+	for name, chosen := range map[string][]string{
+		"the defaults and one more": append(slices.Clone(old), "my-custom-model"),
+		"exactly the defaults":      old,
+		"one model":                 {"my-custom-model"},
+	} {
+		saved := chosen
+		for restore := range 2 {
+			mgr := discoveryManager(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, claudeList("claude-live")) })
+			if err := mgr.RehydrateAccount("ws", "alice", RehydrateAccountPayload{ID: "pool_1", Provider: "anthropic", AuthType: AuthTypeOAuth2, OAuthProvider: "anthropic-oauth",
+				UserModels: saved, DiscoveredModels: []string{"claude-live"}, ModelsVerified: true, Credentials: CredentialMaterial{AccessToken: "tok"}}); err != nil {
+				t.Fatal(err)
+			}
+			mgr.refreshSingleAccount(context.Background(), storedAccount(t, mgr, "pool_1"))
+			a := storedAccount(t, mgr, "pool_1")
+			if want := append(slices.Clone(chosen), "claude-live"); !slices.Equal(a.UserModels, chosen) || !a.ExplicitModels || !slices.Equal(a.Models, want) {
+				t.Errorf("%s, restore %d: chosen %v, served %v; want %v", name, restore+1, a.UserModels, a.Models, want)
+			}
+			saved = a.UserModels
 		}
 	}
 }

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"maps"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -66,6 +68,34 @@ func TestOrgModelsUsesVercelCatalogForTheConsolesName(t *testing.T) {
 			}
 			if owner != "vercel-ai-gateway" {
 				t.Errorf("the catalog's model is listed under %q, want vercel-ai-gateway", owner)
+			}
+		})
+	}
+}
+
+// Every model of Vercel's catalog is listed with its kind, also one without a price, so that
+// the console can tell which ones run a chat.
+func TestOrgModelsStateTheKindOfVercelModels(t *testing.T) {
+	list, err := sources.ParseVercel([]byte(`{"data":[
+		{"id":"a/talks","type":"language"},{"id":"a/films","type":"video"},{"id":"a/judges","type":"evaluation"},
+		{"id":"a/priced","type":"language","pricing":{"input":"0.000001","output":"0.000002"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"a/talks": "chat", "a/films": "video", "a/judges": "evaluation", "a/priced": "chat"}
+	for name, chosen := range map[string][]string{"its whole catalog": nil, "models of its own": {"a/talks", "a/films", "a/judges", "a/priced"}} {
+		t.Run(name, func(t *testing.T) {
+			org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{"vercel": {APIKey: "vercel-byok-key", Enabled: true, Models: chosen}}}
+			g := newManagedTestGateway(t, org)
+			g.srv.handlers.catalog.Put(&catalog.Snapshot{ProviderID: "vercel", CatalogSource: catalog.SourceVercel, Source: catalog.OriginLive, FetchedAt: time.Now(), Models: list})
+			got := map[string]string{}
+			for _, m := range g.srv.handlers.orgModelObjectsForID("org-m", nil, org) {
+				if _, ok := want[m.ID]; ok {
+					got[m.ID] = m.Mode
+				}
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("modes = %v, want %v", got, want)
 			}
 		})
 	}
