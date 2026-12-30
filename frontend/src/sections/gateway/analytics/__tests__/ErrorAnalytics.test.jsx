@@ -9,7 +9,7 @@ import { typography } from "src/theme/typography";
 import ErrorAnalytics from "../ErrorAnalytics";
 import { VALUE_LABEL_ROOM } from "../barLabels";
 
-const charts = vi.hoisted(() => ({ props: [], hook: null }));
+const charts = vi.hoisted(() => ({ props: [], hook: null, breakdown: null }));
 vi.mock("react-apexcharts", () => ({
   default: (props) => {
     charts.props.push(props);
@@ -23,10 +23,12 @@ vi.mock("../hooks/useAnalyticsErrors", () => ({
     return {
       isLoading: false,
       data: {
-        breakdown: Array.from({ length: 8 }, (_, i) => ({
-          name: String(500 + i),
-          error_count: 10 - i,
-        })),
+        breakdown:
+          charts.breakdown ??
+          Array.from({ length: 8 }, (_, i) => ({
+            name: String(500 + i),
+            error_count: 10 - i,
+          })),
         error_timeseries: [],
         top_errors: [],
       },
@@ -107,6 +109,28 @@ describe("Error breakdown chart", () => {
     expect(colors).not.toContain(LIGHT.palette.warning.main);
     expect(colors).not.toContain("#7C4DFF");
     expect(colors[0]).toBe("#7857FC");
+  });
+
+  it("escapes untrusted group names in bar tooltip categories", () => {
+    const payload = "<img src=x onerror=alert(1)>";
+    charts.props = [];
+    charts.breakdown = [{ name: payload, error_count: 1 }];
+    const view = render(
+      <ThemeProvider theme={LIGHT}>
+        <ErrorAnalytics
+          start="2026-10-20T00:00:00Z"
+          end="2026-10-21T00:00:00Z"
+          granularity="hour"
+        />
+      </ThemeProvider>,
+    );
+    const bar = charts.props.find((p) => p.type === "bar");
+    expect(bar.options.xaxis.categories).toEqual([payload]);
+    expect(bar.options.tooltip.x.formatter(payload)).toBe(
+      "&lt;img src=x onerror=alert(1)&gt;",
+    );
+    charts.breakdown = null;
+    view.unmount();
   });
 });
 
