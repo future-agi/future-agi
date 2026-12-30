@@ -3427,3 +3427,17 @@ class TestBundleAuthorErrorAttribution:
         assert pub is not None
         assert pub["attribution"] == Attribution.OUTSIDE_SCOPE
         assert pub["code"] == "language_unsupported"
+
+
+def test_a_failed_agent_call_is_not_blamed_on_the_platform():
+    from simulate.services.harness_failure_attribution import (
+        public_sentence_for_receipt_failure,
+    )
+
+    message = public_sentence_for_receipt_failure(
+        {"code": "target_agent_failed", "domain": "agent", "message": "guest text"}
+    )
+
+    assert message == (
+        "The agent returned an error or couldn't be reached during the trial."
+    )

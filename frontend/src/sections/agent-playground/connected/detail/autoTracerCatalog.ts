@@ -361,7 +361,7 @@ export function simulationTracesCopy({
 }): string {
   if (isEndpointOrPhoneAgent(agentKind, source, provider)) {
     const target = projectName?.trim() || "its tracing project";
-    return `Our simulated calls reach its live deployment, so they show up in ${target} too.`;
+    return `Our simulated ${source === "chat_endpoint" ? "chats" : "calls"} reach its live deployment, so they show up in ${target} too.`;
   }
   return "Simulation runs aren't sent here; each keeps its own traces.";
 }

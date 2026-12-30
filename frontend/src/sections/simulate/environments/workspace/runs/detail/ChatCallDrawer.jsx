@@ -12,6 +12,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { ShareDialog } from "src/components/share-dialog";
@@ -200,6 +201,10 @@ export default function ChatCallDrawer({
     ? chosen.visualEvidence ?? chosen.visual_evidence ?? null
     : callDetail?.visualEvidence ?? null;
   const hasVisualReplay = Boolean(visualEvidence);
+  const provider =
+    callDetail && "provider" in callDetail
+      ? callDetail.provider
+      : task.provider;
   // Auto-open Replay & Actions on browser/desktop trials unless the user picked another tab.
   // When moving to a call without visual evidence, coerce back to transcript so Tabs stays valid.
   const effectiveChosen =
@@ -631,9 +636,9 @@ export default function ChatCallDrawer({
               <Meta
                 label="Provider"
                 value={
-                  (callDetail && "provider" in callDetail
-                    ? callDetail.provider
-                    : task.provider) || "-"
+                  provider === "others" && !hasVisualReplay
+                    ? sourceLabel("chat_endpoint")
+                    : provider || "-"
                 }
               />
             </Stack>

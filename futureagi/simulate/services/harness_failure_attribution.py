@@ -278,6 +278,9 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "actor_missing": "Inconclusive: an actor required by this scenario couldn't participate.",
     "worker_limits_not_enforced": "Inconclusive: this scenario's worker limits couldn't be enforced.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
+    "target_agent_failed": (
+        "The agent returned an error or couldn't be reached during the trial."
+    ),
     "agent_stalled": "The agent stopped responding during the trial.",
     "evidence_missing": "This trial couldn't be scored because required tool evidence wasn't captured.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",

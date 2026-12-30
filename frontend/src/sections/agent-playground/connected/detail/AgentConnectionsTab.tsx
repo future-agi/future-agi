@@ -22,6 +22,7 @@ import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/pl
 import { noCodeChangesLabel } from "src/sections/common/agents/versionLabels";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import { chatTransportLabel } from "../../connect/chatTransport";
 import {
   isProviderSource,
   isTestedByEnvironment,
@@ -238,9 +239,9 @@ export default function AgentConnectionsTab() {
   const platformLogo = PLATFORM_LOGOS[platformId];
   const hostedTargetId = currentHostedTargetId(agent, displayVersion);
   const maskedKey = currentHostedMaskedKey(agent, displayVersion);
-  const hasEndpointKey = Boolean(
-    currentEndpointMaskedKey(agent, displayVersion),
-  );
+  const endpointMaskedKey = currentEndpointMaskedKey(agent, displayVersion);
+  const hasEndpointKey = Boolean(endpointMaskedKey);
+  const chatTransport = displayVersion?.chatTransport ?? null;
   const livekitUrl =
     agent.livekitUrl || displayVersion?.config?.livekit_url || null;
   const lastCheckedAt = effectiveSourceCheckedAt(agent, {
@@ -524,6 +525,28 @@ export default function AgentConnectionsTab() {
                   Write-only secret stored encrypted — never shown in full.
                 </Typography>
               </Stack>
+            </KvRow>
+          )}
+
+          {category === "endpoint" && chatTransport && (
+            <KvRow label="Transport" testId="connections-transport-row">
+              <Typography sx={{ typography: "s1" }}>
+                {chatTransportLabel(chatTransport)}
+              </Typography>
+            </KvRow>
+          )}
+
+          {editableEndpoint && (
+            <KvRow label="API key" testId="connections-endpoint-key-row">
+              <Typography
+                sx={{
+                  typography: "s1",
+                  fontFamily: endpointMaskedKey ? MONO : undefined,
+                  color: endpointMaskedKey ? "text.primary" : "text.secondary",
+                }}
+              >
+                {endpointMaskedKey || "Not saved"}
+              </Typography>
             </KvRow>
           )}
 

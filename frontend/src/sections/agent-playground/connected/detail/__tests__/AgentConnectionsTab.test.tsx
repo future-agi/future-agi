@@ -639,6 +639,38 @@ describe("AgentConnectionsTab", () => {
     );
   });
 
+  it("shows a chat endpoint's transport and masked key", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-key",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: "chat_endpoint",
+      assistant_id: null,
+      contact_number: null,
+      api_key: "sk-a...9f2c",
+      websocket_url: "wss://orders.example.com/v1/socket",
+      active_version: { id: "endpoint-key-v1", version_number: 1 },
+    };
+    const version = {
+      id: "endpoint-key-v1",
+      version_number: 1,
+      chat_transport: "websocket",
+    };
+    serveAgent(endpointAgent, version, undefined, [version]);
+
+    renderTab(endpointAgent.id);
+
+    expect(
+      await screen.findByTestId("connections-transport-row"),
+    ).toHaveTextContent("TransportWebSocket");
+    expect(
+      screen.getByTestId("connections-endpoint-key-row"),
+    ).toHaveTextContent("API keysk-a...9f2c");
+    expect(screen.queryByTestId("connections-key-row")).toBeNull();
+  });
+
   it("resets inline endpoint editor draft and errors when cancelled and reopened", async () => {
     const endpointAgent = {
       ...HOSTED_AGENT_DETAIL,
