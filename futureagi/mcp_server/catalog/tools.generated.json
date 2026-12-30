@@ -653,6 +653,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "pinned_version_id": {
+            "anyOf": [
+              {
+                "title": "Pinned version id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "composite_weight_overrides": {
             "anyOf": [
               {
@@ -698,6 +709,7 @@
             "run",
             "save_as_template",
             "experiment_id",
+            "pinned_version_id",
             "composite_weight_overrides"
           ]
         }

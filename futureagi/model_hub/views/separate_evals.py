@@ -8325,17 +8325,11 @@ class EvalUsageStatsView(APIView):
             # than defaulting to 100 whenever a run exists.  Numeric and
             # unrecognised outputs are intentionally excluded from the
             # denominator, matching the chart's pass/fail counters.
-            pass_count = sum(
-                int(point.get("pass_count") or 0) for point in chart_data
-            )
-            fail_count = sum(
-                int(point.get("fail_count") or 0) for point in chart_data
-            )
+            pass_count = sum(int(point.get("pass_count") or 0) for point in chart_data)
+            fail_count = sum(int(point.get("fail_count") or 0) for point in chart_data)
             verdict_count = pass_count + fail_count
             pass_rate = (
-                round(pass_count * 100.0 / verdict_count, 2)
-                if verdict_count
-                else 0.0
+                round(pass_count * 100.0 / verdict_count, 2) if verdict_count else 0.0
             )
             stats_response = {
                 "total_runs": total_runs,

@@ -132,7 +132,9 @@ class TestEvalTemplateCreateV2API:
             format="json",
         )
         assert response.status_code == 400
-        assert not EvalTemplate.objects.filter(name__startswith="invalid-choice-").exists()
+        assert not EvalTemplate.objects.filter(
+            name__startswith="invalid-choice-"
+        ).exists()
 
     def test_create_sets_backward_compat_fields(self, auth_client):
         """New eval also sets backward-compatible config fields."""

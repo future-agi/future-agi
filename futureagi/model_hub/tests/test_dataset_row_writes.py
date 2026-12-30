@@ -6,12 +6,12 @@ import pytest
 from django.db import DatabaseError
 from rest_framework import status
 
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry as falcon_registry
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry as mcp_registry
-from accounts.models import Organization, User
-from accounts.models.workspace import Workspace
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
@@ -244,9 +244,7 @@ def test_add_columns_rejects_missing_column_fields_without_500(auth_client, data
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-def test_add_rows_rejects_dataset_from_another_organization(
-    auth_client, user, billing
-):
+def test_add_rows_rejects_dataset_from_another_organization(auth_client, user, billing):
     foreign_org = Organization.objects.create(name="Foreign row-write org")
     foreign_user = User.objects.create_user(
         email="foreign-row-write@example.com",

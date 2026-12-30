@@ -56,9 +56,7 @@ def _validate_eval_choice_labels(value):
     if not labels:
         return value
     if len(labels) < 2:
-        raise serializers.ValidationError(
-            "At least two distinct choices are required."
-        )
+        raise serializers.ValidationError("At least two distinct choices are required.")
     normalized = [str(label).strip().casefold() for label in labels]
     if any(not label for label in normalized):
         raise serializers.ValidationError("Choices must not be blank.")
@@ -67,6 +65,7 @@ def _validate_eval_choice_labels(value):
             "Choices must be unique ignoring case and surrounding whitespace."
         )
     return value
+
 
 _EVAL_LOG_DEFAULT_PAGE_SIZE = settings.EVAL_LOG_DEFAULT_PAGE_SIZE
 _EVAL_LOG_MAX_PAGE_SIZE = settings.INTERACTIVE_READ_DEFAULT_MAX_PAGE_SIZE
@@ -2004,10 +2003,7 @@ class ExperimentDatasetTableQuerySerializer(StrictInputSerializer):
         # ``current_page_index`` has a default, so inspect the raw request to
         # distinguish an omitted value from an explicit one.  Explicit modern
         # callers always win when both aliases are supplied.
-        if (
-            "page" in attrs
-            and "current_page_index" not in self.initial_data
-        ):
+        if "page" in attrs and "current_page_index" not in self.initial_data:
             attrs["current_page_index"] = max(0, int(attrs["page"]) - 1)
         attrs.pop("page", None)
         return attrs
@@ -3652,7 +3648,7 @@ class CreateDatasetFromLocalFileRequestSerializer(serializers.Serializer):
     file = serializers.FileField()
     new_dataset_name = serializers.CharField(required=False, allow_blank=True)
     model_type = serializers.CharField(required=False, allow_blank=True)
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class CreateDatasetFromExperimentRequestSerializer(serializers.Serializer):
@@ -3691,8 +3687,10 @@ class DatasetAddColumnRequestSerializer(serializers.Serializer):
     """
 
     name = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
-    data_type = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
-    source = serializers.CharField(required=False, allow_blank=True)
+    data_type = serializers.CharField(
+        required=True, allow_blank=False, trim_whitespace=True
+    )
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
@@ -3718,7 +3716,7 @@ DATASET_COLUMN_ROLES = ("input", "expected", "metadata", "id")
 class DatasetStaticColumnRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField()
     column_type = serializers.CharField()
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class DatasetMultipleStaticColumnsRequestSerializer(serializers.Serializer):
@@ -3921,7 +3919,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
     # Accepted for compatibility; the view records its own usage source.
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     protect_flash = serializers.BooleanField(required=False, default=False)
 
 

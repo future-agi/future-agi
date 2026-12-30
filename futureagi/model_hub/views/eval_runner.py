@@ -3841,10 +3841,13 @@ class EvaluationRunner:
 
             org_id = self.organization_id
             workspace_id = self.workspace_id
-            dataset = self.optimize.dataset if self.optimize is not None else self.dataset
+            dataset = (
+                self.optimize.dataset if self.optimize is not None else self.dataset
+            )
             if dataset is not None:
                 org_id = dataset.organization_id
                 workspace_id = dataset.workspace_id
+            raw_pass_threshold = getattr(self.eval_template, "pass_threshold", None)
             self.eval_instance = DecisionTreeEvaluator(
                 dag=self._get_effective_eval_config().get("dag") or {},
                 organization_id=org_id,
@@ -3852,9 +3855,7 @@ class EvaluationRunner:
                 tree_name=getattr(self.eval_template, "name", "decision-tree"),
                 tree_model=getattr(self.eval_template, "model", None),
                 pass_threshold=(
-                    self.eval_template.pass_threshold
-                    if self.eval_template.pass_threshold is not None
-                    else 0.5
+                    raw_pass_threshold if raw_pass_threshold is not None else 0.5
                 ),
             )
             return self.eval_instance

@@ -285,8 +285,7 @@ class LeaderboardDetailView(BoardView):
                     # exposed its ranking metric. Keep that definition so the
                     # deleted source can be removed or restored later.
                     allow_missing_columns=(
-                        "columns" not in changes
-                        and (preserve_ids or deleted_removed)
+                        "columns" not in changes and (preserve_ids or deleted_removed)
                     ),
                 )
                 board.save(update_fields=["definition", "updated_at"])

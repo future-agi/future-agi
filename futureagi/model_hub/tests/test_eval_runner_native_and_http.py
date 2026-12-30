@@ -133,7 +133,8 @@ class TestEvalRunnerHelpersAndHttpCells:
             return SimpleNamespace(), None
 
         monkeypatch.setattr(
-            "evaluations.engine.instance.create_eval_instance", fake_create_eval_instance
+            "evaluations.engine.instance.create_eval_instance",
+            fake_create_eval_instance,
         )
         runner._create_eval_instance(config={}, eval_class=object)
 

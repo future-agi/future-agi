@@ -1009,14 +1009,16 @@ def test_dataset_table_system_split_filter_and_projection(dataset_filter_seed, u
     DatasetSplitMembership.objects.create(split=split, row=rows[0])
     selected = _apply(
         dataset,
-        [{
-            "column_id": "system:splits",
-            "filter_config": {
-                "filter_type": "categorical",
-                "filter_op": "in",
-                "filter_value": [str(split.id)],
-            },
-        }],
+        [
+            {
+                "column_id": "system:splits",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": [str(split.id)],
+                },
+            }
+        ],
         [text_col, bool_col],
     )
     assert selected == [rows[0]]
@@ -1038,28 +1040,57 @@ def test_dataset_table_system_collaboration_filters(dataset_filter_seed, user):
     comments = view._apply_filters(
         Cell.objects.filter(dataset=dataset),
         Row.objects.filter(dataset=dataset),
-        [{"column_id": "system:open_comments", "filter_config": {
-            "filter_type": "categorical", "filter_op": "in", "filter_value": ["open"]
-        }}], [], {str(text_col.id): text_col, str(bool_col.id): bool_col},
-        dataset=dataset, user_id=user.id,
+        [
+            {
+                "column_id": "system:open_comments",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": ["open"],
+                },
+            }
+        ],
+        [],
+        {str(text_col.id): text_col, str(bool_col.id): bool_col},
+        dataset=dataset,
+        user_id=user.id,
     )
     assert list(comments.values_list("id", flat=True)) == [rows[0].id]
     assigned = view._apply_filters(
         Cell.objects.filter(dataset=dataset),
         Row.objects.filter(dataset=dataset),
-        [{"column_id": "system:assigned_to", "filter_config": {
-            "filter_type": "categorical", "filter_op": "in", "filter_value": [str(user.id)]
-        }}], [], {str(text_col.id): text_col, str(bool_col.id): bool_col},
-        dataset=dataset, user_id=user.id,
+        [
+            {
+                "column_id": "system:assigned_to",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": [str(user.id)],
+                },
+            }
+        ],
+        [],
+        {str(text_col.id): text_col, str(bool_col.id): bool_col},
+        dataset=dataset,
+        user_id=user.id,
     )
     assert list(assigned.values_list("id", flat=True)) == [rows[1].id]
 
 
 def test_dataset_row_data_serializer_accepts_system_comment_filter():
-    serializer = DatasetRowDataRequestSerializer(data={
-        "row_id": "00000000-0000-4000-8000-000000000001",
-        "filters": [{"column_id": "system:open_comments", "filter_config": {
-            "filter_type": "categorical", "filter_op": "in", "filter_value": ["open"]
-        }}],
-    })
+    serializer = DatasetRowDataRequestSerializer(
+        data={
+            "row_id": "00000000-0000-4000-8000-000000000001",
+            "filters": [
+                {
+                    "column_id": "system:open_comments",
+                    "filter_config": {
+                        "filter_type": "categorical",
+                        "filter_op": "in",
+                        "filter_value": ["open"],
+                    },
+                }
+            ],
+        }
+    )
     assert serializer.is_valid(), serializer.errors

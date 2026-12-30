@@ -256,12 +256,12 @@ from model_hub.services.bounded_dataset_read import (
 )
 from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_failed_filters import apply_collab_filter
+from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_splits import (
     filter_split_rows,
     project_split_membership,
     validate_split_filter,
 )
-from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -3662,7 +3662,9 @@ class GetDatasetTableView(APIView):
             # row-data reader render the same split chips as the split APIs.
             row_split_ids = {}
             if paginated_rows and not snapshot_bound:
-                projected = [{"row_id": str(row.id)} for row in paginated_rows]
+                projected: list[dict[str, Any]] = [
+                    {"row_id": str(row.id)} for row in paginated_rows
+                ]
                 project_split_membership(
                     projected,
                     dataset,
@@ -4283,15 +4285,15 @@ class GetRowDataView(APIView):
                 )
 
                 row_data_array = {"next": {"row_id": next_row_ids or []}}
-                row_data = {"row_id": str(row_id)}
-                projected = [{"row_id": str(row_id)}]
+                row_data: dict[str, Any] = {"row_id": str(row_id)}
+                projected_row: list[dict[str, Any]] = [{"row_id": str(row_id)}]
                 project_split_membership(
-                    projected,
+                    projected_row,
                     dataset,
                     request,
                     lambda **kwargs: deadline.before_query(),
                 )
-                row_data["row_meta"] = projected[0].get("row_meta", {})
+                row_data["row_meta"] = projected_row[0].get("row_meta", {})
                 for cell in current_cells:
                     deadline.checkpoint()
                     response_time_ms = None

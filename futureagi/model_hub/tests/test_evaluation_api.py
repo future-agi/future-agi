@@ -269,8 +269,15 @@ class TestAddUserEvalView:
         assert response.status_code == status.HTTP_200_OK
 
     def test_add_user_eval_persists_selected_pinned_version(
-        self, auth_client, dataset, output_column, valid_eval_config, eval_template,
-        user, organization, workspace
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        user,
+        organization,
+        workspace,
     ):
         version = EvalTemplateVersion.objects.create_version(
             eval_template=eval_template,

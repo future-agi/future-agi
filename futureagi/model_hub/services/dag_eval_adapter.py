@@ -8,7 +8,9 @@ tree result to the normal ``BatchRunResult`` shape consumed by those callers.
 
 from __future__ import annotations
 
-from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
+from typing import Any, cast
+
+from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
 
 
 class DecisionTreeEvaluator:
@@ -64,7 +66,7 @@ class DecisionTreeEvaluator:
 
         passed = result.get("passed")
         skipped = result.get("skipped")
-        metadata = {
+        metadata: dict[str, Any] = {
             "dag": {
                 "path": result.get("path", []),
                 "path_key": result.get("path_key"),
@@ -81,7 +83,7 @@ class DecisionTreeEvaluator:
         # dataset and playground formatters; ``failure`` is the inverse of the
         # tree verdict and therefore preserves a false/zero score correctly.
         data = {"result": value, "passed": passed, **metadata["dag"]}
-        entry = {
+        entry: dict[str, Any] = {
             "name": self.name,
             "display_name": self.display_name,
             "data": data,
@@ -93,4 +95,4 @@ class DecisionTreeEvaluator:
             "metrics": metrics,
             "datapoint_field_annotations": None,
         }
-        return BatchRunResult(eval_results=[entry])
+        return BatchRunResult(eval_results=[cast(EvalResult, entry)])

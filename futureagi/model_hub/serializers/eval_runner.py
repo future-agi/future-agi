@@ -16,9 +16,7 @@ def _validate_legacy_choice_labels(value):
         return value
     labels = [str(label).strip().casefold() for label in value]
     if len(labels) < 2:
-        raise serializers.ValidationError(
-            "At least two distinct choices are required."
-        )
+        raise serializers.ValidationError("At least two distinct choices are required.")
     if any(not label for label in labels):
         raise serializers.ValidationError("Choices must not be blank.")
     if len(labels) != len(set(labels)):
