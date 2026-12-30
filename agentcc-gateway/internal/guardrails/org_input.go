@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // InputRemediator is implemented by checks that intentionally rewrite content.
@@ -113,6 +116,18 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	return &owned, nil
 }
 
+// cloneInTurn is cloneCheckInput in a turn of the answer (answer.CheckTurn).
+func cloneInTurn(ctx context.Context, input *CheckInput) (*CheckInput, error) {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckInput(input)
+}
+
+// cloneResponseInTurn is cloneCheckResponse in a turn of the answer.
+func cloneResponseInTurn(ctx context.Context, response *models.ChatCompletionResponse) *models.ChatCompletionResponse {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckResponse(response)
+}
+
 func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
 	var action Action
 	if input != nil {
@@ -130,6 +145,8 @@ func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, in
 }
 
 func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {
+	leave := answer.CheckTurn(ctx, 0)
+	defer leave() // when there is no copy
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
@@ -158,8 +175,10 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			beforeResponse, _ = json.Marshal(owned.Response.Choices)
 		}
 	}
+	leave()
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
 	if messages, descriptions := published(g, cr, applyThreshold, threshold); mutates && (messages || descriptions) {
+		defer answer.CheckTurn(ctx, 0)() // to compare the answer and take the rewrite over
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
 		rewroteWire := false

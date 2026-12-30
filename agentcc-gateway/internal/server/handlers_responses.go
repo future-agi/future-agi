@@ -1246,7 +1246,7 @@ relay:
 				"line_over_limit", usage.skipped, "last_event_over_limit", usage.finalSkipped)
 		}
 	}
-	answer.giveTo(rc)
+	answer.giveTo(checksContext(ctx, held, false), rc)
 	held.beforeChecks(rc, answer.complete())
 	// Keep post-plugin settlement alive after a client leaves, including when
 	// this answer is not held. Held answers also finish their blocking checks.

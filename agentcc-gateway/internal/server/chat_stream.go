@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -104,8 +105,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// failed check would pass text the client then gets unread. Each check
 	// keeps its own timeout.
 	checkerCtx := streamCtx
-	if held != nil || (streamChecker != nil && streamChecker.Redacts()) {
+	if held != nil || streamChecker.Redacts() {
 		checkerCtx = context.WithoutCancel(ctx)
+	}
+	// Only the check at the end of a held stream waits for its turn: the relay does not
+	// stop for the others.
+	lastCheckCtx := checkerCtx
+	if held != nil {
+		lastCheckCtx = checksContext(ctx, held, false)
 	}
 
 	// Track the last usage from stream chunks so we can populate rc.Response
@@ -225,13 +232,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
 			rc.Flags.NoAnswerToCheck = true
 		}
-		capture.applyTo(rc.Response)
+		checks := checksContext(ctx, held, detach)
+		capture.giveTo(checks, rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
-		postCtx := checksContext(ctx, held, detach)
-		if streamChecker != nil && streamChecker.Redacts() {
-			postCtx = guardrails.WithStreamRulesChecked(postCtx)
+		if streamChecker.Redacts() {
+			checks = guardrails.WithStreamRulesChecked(checks)
 		}
-		h.engine.RunPostPlugins(postCtx, rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
@@ -264,13 +271,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return
 		}
 		redactionFlushed = true
-		if result := streamChecker.Finish(checkerCtx); result.Blocked {
+		if result := streamChecker.Finish(lastCheckCtx); result.Blocked {
 			if !rc.Flags.StreamGuardrailBlocked {
 				markStreamBlocked(rc, result)
 			}
 			return
 		}
 		streamChecker.StoreMatches(rc)
+		// What a held stream writes here stays in the gateway, so it has a turn too.
+		defer answer.CheckTurn(checksContext(ctx, held, false), 0)()
 		for _, chunk := range streamChecker.Flush() {
 			capture.observe(chunk)
 			if !clientGetsStreamChunk(chunk) {
@@ -328,7 +337,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if held == nil || !checkerBlocks {
 			return nil
 		}
-		if res := streamChecker.Finish(checkerCtx); res.Blocked {
+		if res := streamChecker.Finish(lastCheckCtx); res.Blocked {
 			return markStreamBlocked(rc, res)
 		}
 		return nil
@@ -545,7 +554,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				answered := false
 				var blockErr *models.APIError
 				if streamChecker != nil {
-					if res := streamChecker.Finish(checkerCtx); res.Blocked {
+					if res := streamChecker.Finish(lastCheckCtx); res.Blocked {
 						blockErr = markStreamBlocked(rc, res)
 						if held == nil && !hold.pending() {
 							sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))

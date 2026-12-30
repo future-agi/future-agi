@@ -642,9 +642,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			Usage:            metered,
 			UpstreamProvider: streamed.provider,
 		}
-		capture.applyTo(rc.Response)
+		checks := checksContext(ctx, held, detach)
+		capture.giveTo(checks, rc.Response)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, nil)
 		return billedUsage(rc, metered)
 	}

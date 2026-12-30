@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -162,7 +163,7 @@ func (e *Engine) runWithFailureAction(ctx context.Context, stage Stage, rules []
 	// latest rewrite in a private projection and publish it after the loop.
 	var rawResponse, projectedResponse *models.ChatCompletionResponse
 	if stage == StagePost && input != nil && input.InspectionOnly && input.Response != nil {
-		rawResponse = cloneCheckResponse(input.Response)
+		rawResponse = cloneResponseInTurn(ctx, input.Response)
 		if input.responseProjection == nil {
 			input.responseProjection = &projectedResponse
 		}
@@ -527,6 +528,11 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	cloned := false
 	var beforeRequest, beforeResponse []byte
 	var before definitions
+	leave := func() {}
+	if inspectionOnly || mutates {
+		leave = answer.CheckTurn(ctx, 0) // to copy the answer
+		defer leave()                    // when that fails
+	}
 	if inspectionOnly {
 		// Static remediators and inspection-only checks must not modify the
 		// shared projection: org and key policies run after them against the
@@ -590,7 +596,9 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		before = definitionsOf(checkInput.Request)
 		own, inTime = settling(checkInput)
 	}
+	leave()
 
+	leave, wanted := checkTurn(ctx, rule.guardrail) // the time of the check starts with its turn
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
 
@@ -602,6 +610,10 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	ch := make(chan result, 1)
 
 	go func() {
+		defer leave() // when the check has ended, which can be after its time
+		if !wanted {
+			return
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				logDiagnostic(input, slog.LevelError, "guardrail panicked",
@@ -659,6 +671,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		}
 		commit()
 	} else if messages, descriptions := published(rule.guardrail, res.cr, true, effectiveThreshold); cloned && mutates && (messages || descriptions) {
+		defer answer.CheckTurn(ctx, 0)() // to compare the answer and take the rewrite over
 		if input != nil && input.Request != nil && checkInput.Request != nil {
 			after, _ := json.Marshal(checkInput.Request.Messages)
 			described := descriptions && before.rewrittenIn(checkInput.Request)

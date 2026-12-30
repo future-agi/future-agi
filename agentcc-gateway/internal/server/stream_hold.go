@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
@@ -214,7 +215,8 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 // values: the request's deadline, or a client gone, may end the request
 // before the checks start or while one is still running, and the checks
 // that decide whether a held answer goes out must then run to their end,
-// each within its own timeout. On ctx, a check cut off by the request's end
+// each within its own timeout. They wait for their turns there
+// (answer.WithCheckTurns). On ctx, a check cut off by the request's end
 // fails, and under fail_open (off by default; an operator or an org may
 // set it) a failed check lets the answer through unread. A stream that is
 // not held runs them on ctx, or
@@ -223,7 +225,7 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 func checksContext(ctx context.Context, held *heldStream, detach bool) context.Context {
 	switch {
 	case held != nil:
-		return context.WithoutCancel(ctx)
+		return answer.WithCheckTurns(context.WithoutCancel(ctx))
 	case detach:
 		return context.Background()
 	}

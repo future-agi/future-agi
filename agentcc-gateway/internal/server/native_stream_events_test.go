@@ -257,7 +257,7 @@ func TestNativeStreamsSayThatTheyMakeCalls(t *testing.T) {
 		a := newSSEAnswer(true, tc.reader)
 		readStream(a, tc.stream)
 		rc := &models.RequestContext{Metadata: map[string]string{}}
-		a.giveTo(rc)
+		a.giveTo(t.Context(), rc)
 		choice := rc.Response.Choices[0]
 		arguments := ""
 		if calls := choice.Message.ToolCalls; len(calls) == 1 {

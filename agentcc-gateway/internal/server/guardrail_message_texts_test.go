@@ -250,7 +250,7 @@ func TestResponsesStreamKeepsTheTextOfEachMessage(t *testing.T) {
 			readStream(a, tc.stream)
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
-			a.giveTo(rc)
+			a.giveTo(t.Context(), rc)
 			if !a.complete() || rc.Response == nil || len(rc.Response.Choices) != 1 {
 				t.Fatalf("read whole %t, answer %+v, want one choice", a.complete(), rc.Response)
 			}
