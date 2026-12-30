@@ -139,7 +139,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	era := protocol.Classify(msg.Method, msg.Params, r.Header)
-	if perr := s.checkEra(app, msg, era, r); perr != nil {
+	if perr := s.checkEra(app, msg, era, r, cred); perr != nil {
 		refuse(perr.HTTPStatus, msg.ID, perr.Code, perr.Message, "era_refused", perr.Data)
 		return
 	}
@@ -187,7 +187,7 @@ func readMessage(r *http.Request) (*message, *badMessage) {
 
 // checkEra applies the era's rules: the served versions, Accept, and on the
 // stateless era the per-request _meta and the mirrored headers.
-func (s *Server) checkEra(app *App, msg *message, era protocol.Era, r *http.Request) *protocol.Error {
+func (s *Server) checkEra(app *App, msg *message, era protocol.Era, r *http.Request, cred *credential) *protocol.Error {
 	if perr := era.Validate(ServedVersions); perr != nil {
 		return perr
 	}
@@ -199,7 +199,7 @@ func (s *Server) checkEra(app *App, msg *message, era protocol.Era, r *http.Requ
 		return nil
 	}
 	return protocol.CheckHeaders(r.Header, msg.Method, msg.Params, era.Meta, func(name string) (json.RawMessage, bool) {
-		if t := app.Tool(name); t != nil {
+		if t := app.toolFor(name, cred); t != nil {
 			return t.schema.listed, true
 		}
 		return nil, false
