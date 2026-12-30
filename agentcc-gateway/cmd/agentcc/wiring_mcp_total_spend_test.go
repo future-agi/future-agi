@@ -361,3 +361,39 @@ func (h *paymentPauseHook) ProcessPipelineHook(next redis.ProcessPipelineHook) r
 		return nil
 	}
 }
+
+// On the first of a month the tools and the connector proxy, which both ask this check,
+// are open again although last month's limit is still written. An unpaid invoice holds,
+// whatever its key says.
+func TestMCPSpendPauseEndsWithItsMonthButNotForAnUnpaidInvoice(t *testing.T) {
+	pauses := map[string]string{
+		"pause:org-limit:total_spend":     "2026-12",
+		"pause:org-unpaid:payment":        "2026-12",
+		"pause:org-both:payment":          "unpaid",
+		"pause:org-both:total_spend":      "2026-12",
+		"pause:org-credits:managed_spend": "2026-12",
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client.AddHook(&paymentPauseHook{keys: pauses})
+	t.Cleanup(func() { _ = client.Close() })
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	check := mcpSpendPause(client, func() time.Time { return now })
+	ask := func(org string) *mcp.Denial {
+		return check(&mcp.CallContext{Principal: mcp.Principal{OrgID: org}})
+	}
+	if d := ask("org-limit"); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.TotalSpendPausedMessage {
+		t.Errorf("in December the spend limit answers %+v", d)
+	}
+
+	now = now.Add(time.Second)
+	for _, org := range []string{"org-limit", "org-credits"} {
+		if d := ask(org); d != nil {
+			t.Errorf("in January %s is still refused: %+v", org, d)
+		}
+	}
+	for _, org := range []string{"org-unpaid", "org-both"} {
+		if d := ask(org); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.PaymentPausedMessage {
+			t.Errorf("in January %s answers %+v, want the unpaid invoice's refusal", org, d)
+		}
+	}
+}

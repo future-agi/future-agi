@@ -28,6 +28,7 @@ from tracer.queries.trace_scanner import (
     write_scan_results,
 )
 from tracer.types.scan_types import ScanConfig, TraceData
+from tracer.utils.trace_scanner import ScannerAdmission
 
 
 @pytest.mark.django_db
@@ -157,7 +158,10 @@ class TestScanAndWriteMarksUnresolved:
                     org_id="org-1",
                 ),
             ),
-            patch(f"{self._MOD}.check_scanner_admission", return_value=True),
+            patch(
+                f"{self._MOD}.check_scanner_admission",
+                return_value=ScannerAdmission.ALLOWED,
+            ),
             patch(f"{self._MOD}.apply_sampling", side_effect=lambda x, r: x),
             patch(f"{self._MOD}.filter_already_scanned", side_effect=lambda x: x),
             patch(f"{self._MOD}.fetch_trace_data", return_value=resolved_data(tids)),
@@ -212,7 +216,10 @@ class TestScanAndWriteMarksUnresolved:
                     org_id="org-1",
                 ),
             ),
-            patch(f"{self._MOD}.check_scanner_admission", return_value=True),
+            patch(
+                f"{self._MOD}.check_scanner_admission",
+                return_value=ScannerAdmission.ALLOWED,
+            ),
             patch(f"{self._MOD}.apply_sampling", side_effect=lambda x, r: x),
             patch(f"{self._MOD}.filter_already_scanned", side_effect=lambda x: x),
             patch(f"{self._MOD}.fetch_trace_data", side_effect=fetch),

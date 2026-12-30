@@ -11,6 +11,11 @@ from typing import Any
 import structlog
 from temporalio import activity
 
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from tfc.temporal.imagine.types import (
     CONTENT_UNAVAILABLE_ERROR_TYPE,
     FetchTraceInput,
@@ -212,18 +217,6 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     return "\n".join(lines)
 
 
-def _imagine_analysis_event_id(analysis_id: str, attempt: int) -> str | None:
-    """Return a deterministic usage event id for one Imagine analysis attempt."""
-    if not analysis_id:
-        return None
-    return str(
-        uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"futureagi:imagine_analysis:{analysis_id}:attempt:{attempt}",
-        )
-    )
-
-
 def _current_activity_attempt() -> int:
     """Return the active Temporal attempt number, defaulting to 1 outside workers."""
     try:
@@ -236,13 +229,19 @@ def _emit_imagine_analysis_usage(
     *,
     org_id: str,
     analysis_id: str,
+    event_id: str | None,
     attempt: int,
     model_used: str,
     gateway_cost_usd: float,
     input_tokens: int,
     output_tokens: int,
 ) -> None:
-    """Emit a FALCON_AI_CHAT usage event from the Imagine analysis LLM cost."""
+    """Emit a FALCON_AI_CHAT usage event from the Imagine analysis LLM cost.
+
+    ``event_id`` names the scheduled activity, not the attempt or the analysis:
+    a Temporal retry reports under the same id and is billed once, while a rerun
+    is a new workflow run of the same analysis row and is billed again.
+    """
     if not org_id or not (input_tokens or output_tokens or gateway_cost_usd > 0):
         return
     try:
@@ -289,8 +288,6 @@ def _emit_imagine_analysis_usage(
         )
         emit(
             UsageEvent(
-                event_id=_imagine_analysis_event_id(analysis_id, attempt)
-                or str(uuid.uuid4()),
                 org_id=str(org_id),
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
@@ -308,6 +305,7 @@ def _emit_imagine_analysis_usage(
                     "gateway_cost_usd": str(gateway_cost_usd),
                     "pricing_source": pricing_source,
                 },
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:
@@ -378,6 +376,10 @@ async def run_llm_analysis(input: RunAnalysisInput) -> str:
     input_tokens = 0
     output_tokens = 0
     attempt = _current_activity_attempt()
+    # Read here: the usage is emitted from another thread.
+    event_id = activity_event_id(
+        scheduled_activity(), "imagine_analysis", input.analysis_id or None
+    )
     try:
         async for chunk in client.stream_completion(messages, tools=None):
             usage = chunk.get("usage")
@@ -396,6 +398,7 @@ async def run_llm_analysis(input: RunAnalysisInput) -> str:
         await database_sync_to_async(_emit_imagine_analysis_usage)(
             org_id=input.org_id,
             analysis_id=input.analysis_id,
+            event_id=event_id,
             attempt=attempt,
             model_used=str(getattr(client, "model", "") or ""),
             gateway_cost_usd=gateway_cost_usd,

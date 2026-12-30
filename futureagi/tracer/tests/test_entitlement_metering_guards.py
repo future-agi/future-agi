@@ -2,29 +2,32 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db.utils import OperationalError
+from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework.test import APIRequestFactory, force_authenticate
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from accounts.authentication import custom_exception_handler
 from agentcc.views.shadow_experiments import AgentccShadowExperimentViewSet
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import CheckResult
 from model_hub.views.dataset_result_reviews import DatasetResultReviewsView
+from tfc.capabilities.errors import CapabilityDenied
 from tfc.ee_gating import EEFeature, EEResource, FeatureUnavailable
-from tfc.temporal.imagine.activities import (
-    _imagine_analysis_event_id,
-    run_llm_analysis,
-)
+from tfc.temporal.imagine.activities import run_llm_analysis
 from tfc.temporal.imagine.types import RunAnalysisInput
 from tracer.tasks import trace_scanner as scanner_tasks
 from tracer.types.scan_types import ScanConfig, TraceData
 from tracer.utils import trace_scanner as scanner_utils
+from tracer.utils.trace_scanner import ScannerAdmission
 from tracer.views.imagine_analysis import ImagineAnalysisView
 
 # ---------------------------------------------------------------------------
@@ -155,7 +158,9 @@ def test_scan_traces_task_skips_refused_org_before_sleep_and_embed():
             ),
         ),
         patch.object(
-            scanner_tasks, "check_scanner_admission", return_value=False
+            scanner_tasks,
+            "check_scanner_admission",
+            return_value=ScannerAdmission.DENIED,
         ) as admit,
         patch.object(scanner_tasks.time, "sleep") as sleep_fn,
         patch.object(scanner_tasks, "scan_and_write") as scan_fn,
@@ -169,39 +174,30 @@ def test_scan_traces_task_skips_refused_org_before_sleep_and_embed():
     embed_task.apply_async.assert_not_called()
 
 
-@pytest.mark.unit
-def test_sweep_skips_refused_orgs_and_advances_watermark():
-    now = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)
-    upper = now - timedelta(seconds=scanner_tasks._SWEEP_GRACE_SECONDS)
-    old_wm = now - timedelta(hours=2)
+_SWEEP_NOW = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)
+_SWEEP_UPPER = _SWEEP_NOW - timedelta(seconds=scanner_tasks._SWEEP_GRACE_SECONDS)
+_OLD_WATERMARK = _SWEEP_NOW - timedelta(hours=2)
 
+
+def _sweep_row(project_id, org_id):
+    return {
+        "project_id": project_id,
+        "project__organization_id": org_id,
+        "sampling_rate": 1.0,
+        "last_swept_at": _OLD_WATERMARK,
+    }
+
+
+def _sweep(rows, *patches):
+    """Run one sweep over ``rows`` with one pending trace per project. Returns
+    the reader, the scan task and the watermark written per project."""
+    now = _SWEEP_NOW
     reader = MagicMock()
     reader.ch_now.return_value = now
     reader.root_trace_candidates.return_value = [("t-ok", now - timedelta(minutes=5))]
     cm = MagicMock()
     cm.__enter__.return_value = reader
     cm.__exit__.return_value = False
-
-    rows = [
-        {
-            "project_id": "proj-paused-1",
-            "project__organization_id": "org-paused",
-            "sampling_rate": 1.0,
-            "last_swept_at": old_wm,
-        },
-        {
-            "project_id": "proj-paused-2",
-            "project__organization_id": "org-paused",
-            "sampling_rate": 1.0,
-            "last_swept_at": old_wm,
-        },
-        {
-            "project_id": "proj-ok",
-            "project__organization_id": "org-ok",
-            "sampling_rate": 1.0,
-            "last_swept_at": old_wm,
-        },
-    ]
 
     cfg_model = MagicMock()
     cfg_model.no_workspace_objects.filter.return_value.order_by.return_value.values.return_value = rows
@@ -230,23 +226,163 @@ def test_sweep_skips_refused_orgs_and_advances_watermark():
                 scanner_tasks, "is_trace_sampled", side_effect=lambda tid, r: True
             )
         )
-        admit = stack.enter_context(
-            patch.object(
-                scanner_tasks,
-                "check_scanner_admission",
-                side_effect=lambda org_id, **_: org_id == "org-ok",
-            )
-        )
+        for extra in patches:
+            stack.enter_context(extra)
         task = stack.enter_context(patch.object(scanner_tasks, "scan_traces_task"))
         scanner_tasks.sweep_scannable_traces._original_func()
+    return reader, task, updated_watermarks
+
+
+@pytest.mark.unit
+def test_sweep_skips_refused_orgs_and_advances_watermark():
+    admit = MagicMock(
+        side_effect=lambda org_id, **_: (
+            ScannerAdmission.ALLOWED if org_id == "org-ok" else ScannerAdmission.DENIED
+        )
+    )
+    reader, task, watermarks = _sweep(
+        [
+            _sweep_row("proj-paused-1", "org-paused"),
+            _sweep_row("proj-paused-2", "org-paused"),
+            _sweep_row("proj-ok", "org-ok"),
+        ],
+        patch.object(scanner_tasks, "check_scanner_admission", admit),
+    )
 
     # Refused org checked once across its two projects, never queried in CH,
     # never dispatched, and both project watermarks advanced to upper.
     assert admit.call_count == 2
-    reader.root_trace_candidates.assert_called_once_with("proj-ok", old_wm, upper)
+    reader.root_trace_candidates.assert_called_once_with(
+        "proj-ok", _OLD_WATERMARK, _SWEEP_UPPER
+    )
     task.apply_async.assert_called_once_with(args=(["t-ok"], "proj-ok", True))
-    assert updated_watermarks["proj-paused-1"] == {"last_swept_at": upper}
-    assert updated_watermarks["proj-paused-2"] == {"last_swept_at": upper}
+    assert watermarks["proj-paused-1"] == {"last_swept_at": _SWEEP_UPPER}
+    assert watermarks["proj-paused-2"] == {"last_swept_at": _SWEEP_UPPER}
+
+
+def _usage_refusal(error_code):
+    return {
+        "return_value": CheckResult(
+            allowed=False, error_code=error_code, reason=error_code
+        )
+    }
+
+
+_ANSWERED = {"return_value": None}
+_USABLE = {"return_value": CheckResult(allowed=True)}
+
+_ADMISSION_CASES = [
+    pytest.param(_ANSWERED, _USABLE, ScannerAdmission.ALLOWED, id="allowed"),
+    pytest.param(
+        {"side_effect": FeatureUnavailable(EEFeature.ERROR_FEED, detail="not enabled")},
+        _USABLE,
+        ScannerAdmission.DENIED,
+        id="feature-not-in-plan",
+    ),
+    *(
+        pytest.param(_ANSWERED, _usage_refusal(code), ScannerAdmission.DENIED, id=code)
+        for code in (
+            "BUDGET_PAUSED",
+            "PAYMENT_REQUIRED",
+            "FREE_TIER_LIMIT",
+            "BALANCE_EXHAUSTED",
+        )
+    ),
+    *(
+        pytest.param(_ANSWERED, _usage_refusal(code), ScannerAdmission.ERROR, id=code)
+        for code in ("BUDGET_CHECK_UNAVAILABLE", "PAUSE_CHECK_UNAVAILABLE")
+    ),
+    pytest.param(
+        {
+            "side_effect": FeatureUnavailable(
+                EEFeature.ERROR_FEED,
+                detail="Feature entitlement service is unavailable.",
+            )
+        },
+        _USABLE,
+        ScannerAdmission.ERROR,
+        id="entitlement-service-down",
+    ),
+    pytest.param(
+        {
+            "side_effect": CapabilityDenied(
+                feature_id="error_feed", reason_code="RESOLVER_UNAVAILABLE"
+            )
+        },
+        _USABLE,
+        ScannerAdmission.ERROR,
+        id="resolver-unavailable",
+    ),
+    pytest.param(
+        {"side_effect": OperationalError("database is away")},
+        _USABLE,
+        ScannerAdmission.ERROR,
+        id="feature-check-raises",
+    ),
+    pytest.param(
+        _ANSWERED,
+        {"side_effect": RedisConnectionError("redis is away")},
+        ScannerAdmission.ERROR,
+        id="usage-check-raises",
+    ),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("feature", "usage", "expected"), _ADMISSION_CASES)
+def test_sweep_moves_the_watermark_only_for_an_answered_check(feature, usage, expected):
+    """The real admission decides: a refusal skips the window for good, a check
+    that failed leaves the watermark, so the traces are still due next tick."""
+    with (
+        patch("tfc.ee_gating.check_ee_feature", **feature),
+        patch("ee.usage.services.metering.check_usage", **usage),
+    ):
+        assert (
+            scanner_utils.check_scanner_admission("org-1", project_id="proj-1")
+            is expected
+        )
+        reader, task, watermarks = _sweep([_sweep_row("proj-1", "org-1")])
+
+    if expected is ScannerAdmission.ALLOWED:
+        task.apply_async.assert_called_once_with(args=(["t-ok"], "proj-1", True))
+        assert watermarks == {
+            "proj-1": {"last_swept_at": _SWEEP_NOW - timedelta(minutes=5)}
+        }
+        return
+    task.apply_async.assert_not_called()
+    reader.root_trace_candidates.assert_not_called()
+    if expected is ScannerAdmission.DENIED:
+        assert watermarks == {"proj-1": {"last_swept_at": _SWEEP_UPPER}}
+    else:
+        assert watermarks == {}
+
+
+@pytest.mark.unit
+def test_sweep_scans_the_window_of_a_redis_outage_on_the_next_tick():
+    """Through the real usage check: Redis is away for one tick, then back."""
+    redis = MagicMock()
+    redis.get.side_effect = RedisConnectionError("redis is away")
+    row = _sweep_row("proj-1", "org-1")
+    with (
+        patch("tfc.ee_gating.check_ee_feature", return_value=None),
+        patch("ee.usage.services.metering.get_redis", return_value=redis),
+    ):
+        _, task, watermarks = _sweep([row])
+    task.apply_async.assert_not_called()
+    assert watermarks == {}
+
+    with (
+        patch("tfc.ee_gating.check_ee_feature", return_value=None),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=CheckResult(allowed=True),
+        ),
+    ):
+        reader, task, _ = _sweep([row])
+    reader.root_trace_candidates.assert_called_once_with(
+        "proj-1", _OLD_WATERMARK, _SWEEP_UPPER
+    )
+    task.apply_async.assert_called_once_with(args=(["t-ok"], "proj-1", True))
 
 
 # ---------------------------------------------------------------------------
@@ -343,8 +479,9 @@ def test_imagine_analysis_activity_blocks_before_llm_when_usage_denied():
     llm_cls.assert_not_called()
 
 
-@pytest.mark.unit
-def test_imagine_analysis_activity_drains_cost_and_emits_deterministic_usage():
+def _run_imagine_activity(*, run_id="run-1", attempt=1, reply=("Hello ", "world")):
+    """Run the activity as one attempt of one workflow run of the same analysis.
+    Returns its content (None when it failed) and the usage events it emitted."""
     allowed = CheckResult(allowed=True)
     emitted = []
 
@@ -355,12 +492,9 @@ def test_imagine_analysis_activity_drains_cost_and_emits_deterministic_usage():
             self._gateway_cost = 0.0
 
         async def stream_completion(self, messages, tools=None):
-            yield {
-                "choices": [{"delta": {"content": "Hello "}, "finish_reason": None}],
-            }
-            yield {
-                "choices": [{"delta": {"content": "world"}, "finish_reason": "stop"}],
-            }
+            for text in reply:
+                yield {"choices": [{"delta": {"content": text}}]}
+            yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
             # Final metadata frame arrives AFTER finish_reason == "stop".
             self._gateway_cost += 0.0125
             yield {
@@ -374,24 +508,39 @@ def test_imagine_analysis_activity_drains_cost_and_emits_deterministic_usage():
         org_id="org-1",
         analysis_id="analysis-abc",
     )
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(
+        env.info,
+        workflow_id="imagine-analysis-analysis-abc",
+        workflow_run_id=run_id,
+        activity_id="2",
+        attempt=attempt,
+    )
+    content = None
     with (
         patch("tfc.ee_gating.check_ee_feature", return_value=None),
         patch("ee.usage.services.metering.check_usage", return_value=allowed),
         patch("ee.falcon_ai.llm_client.FalconLLMClient", _FakeFalconClient),
-        patch(
-            "tfc.temporal.imagine.activities._current_activity_attempt", return_value=2
-        ),
         patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        contextlib.nullcontext()
+        if any(reply)
+        else pytest.raises(Exception, match="LLM returned empty response"),
     ):
-        content = asyncio.run(run_llm_analysis(inp))
+        content = asyncio.run(env.run(run_llm_analysis, inp))
+    return content, emitted
+
+
+@pytest.mark.unit
+def test_imagine_analysis_activity_drains_cost_and_emits_usage():
+    content, emitted = _run_imagine_activity(attempt=2)
 
     assert content == "Hello world"
     assert len(emitted) == 1
     ev = emitted[0]
     assert ev.org_id == "org-1"
     assert ev.event_type == BillingEventType.FALCON_AI_CHAT
-    assert ev.event_id == _imagine_analysis_event_id("analysis-abc", 2)
-    assert ev.event_id != _imagine_analysis_event_id("analysis-abc", 1)
+    # Given, not generated: ``emit`` keeps only such an event while Redis is away.
+    assert "event_id" in ev.model_fields_set
     assert ev.amount > 0
     assert ev.properties["source"] == "imagine_analysis"
     assert ev.properties["source_id"] == "analysis-abc"
@@ -399,6 +548,33 @@ def test_imagine_analysis_activity_drains_cost_and_emits_deterministic_usage():
     assert ev.properties["input_tokens"] == 120
     assert ev.properties["output_tokens"] == 45
     assert float(ev.properties["gateway_cost_usd"]) == pytest.approx(0.0125)
+
+
+@pytest.mark.unit
+def test_imagine_analysis_retries_of_one_run_are_billed_once():
+    """The consumer keeps one event per id, so every attempt has to share it,
+    also those that paid for an empty reply before the one that worked."""
+    events = []
+    for attempt in range(1, 5):
+        content, emitted = _run_imagine_activity(attempt=attempt, reply=())
+        assert content is None
+        events += emitted
+    content, emitted = _run_imagine_activity(attempt=5)
+    assert content == "Hello world"
+    events += emitted
+
+    assert [ev.properties["attempt"] for ev in events] == [1, 2, 3, 4, 5]
+    assert len({ev.event_id for ev in events}) == 1
+
+
+@pytest.mark.unit
+def test_imagine_analysis_rerun_is_billed_again():
+    """A rerun reuses the analysis row and its workflow id, but is a new run."""
+    _, first = _run_imagine_activity(run_id="run-1")
+    _, rerun = _run_imagine_activity(run_id="run-2")
+
+    assert first[0].properties["source_id"] == rerun[0].properties["source_id"]
+    assert first[0].event_id != rerun[0].event_id
 
 
 # ---------------------------------------------------------------------------

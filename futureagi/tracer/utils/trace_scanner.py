@@ -7,6 +7,7 @@ Orchestrates:
 Queries live in tracer/queries/trace_scanner.py and tracer/queries/scan_clustering.py.
 """
 
+from enum import StrEnum
 from typing import List
 
 import structlog
@@ -85,35 +86,94 @@ def _resolve_scanner_org_id(project_id: str) -> str | None:
     return str(row) if row else None
 
 
-def check_scanner_admission(org_id: str, *, project_id: str) -> bool:
-    """Return True when the org may run Error Feed trace scans.
+class ScannerAdmission(StrEnum):
+    """Whether an org may run Error Feed scans. Compare with ``is``: every member
+    is truthy."""
+
+    ALLOWED = "allowed"
+    # The platform answered no: feature not included, pause, unpaid invoice, quota.
+    DENIED = "denied"
+    # Nobody answered (Redis, database or entitlement service away). Says nothing
+    # about the org, so its traces must stay due for a later sweep.
+    ERROR = "error"
+
+
+# ``check_usage`` refuses with these when it could not read a pause.
+_UNANSWERED_USAGE_CODES = frozenset(
+    {"BUDGET_CHECK_UNAVAILABLE", "PAUSE_CHECK_UNAVAILABLE"}
+)
+
+
+def check_scanner_admission(org_id: str, *, project_id: str) -> ScannerAdmission:
+    """Say whether the org may run Error Feed trace scans.
 
     Verifies both the ``ERROR_FEED`` feature entitlement and
     ``TRACE_ERROR_ANALYSIS`` usage admission (budget pause, unpaid invoice,
-    exhausted balance/allowance). Refusals return False so background scanner
-    tasks and sweeps skip without burning LLM calls.
+    exhausted balance/allowance). Only ALLOWED may scan. A check that failed is
+    ERROR, never DENIED, and does not raise.
     """
-    from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+    from tfc.ee_gating import (
+        EEFeature,
+        FeatureUnavailable,
+        check_ee_feature,
+        entitlements_unavailable,
+    )
 
     try:
         check_ee_feature(EEFeature.ERROR_FEED, org_id=org_id)
     except FeatureUnavailable as exc:
+        if entitlements_unavailable(exc):
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="feature",
+                reason=str(getattr(exc, "detail", exc)),
+            )
+            return ScannerAdmission.ERROR
         logger.info(
             "trace_scanner_feature_denied",
             project_id=project_id,
             org_id=org_id,
             reason=str(getattr(exc, "detail", exc)),
         )
-        return False
+        return ScannerAdmission.DENIED
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="feature",
+        )
+        return ScannerAdmission.ERROR
 
     try:
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.services.metering import check_usage
     except ImportError:
-        return True
+        return ScannerAdmission.ALLOWED
 
-    usage_check = check_usage(org_id, BillingEventType.TRACE_ERROR_ANALYSIS.value)
+    try:
+        usage_check = check_usage(org_id, BillingEventType.TRACE_ERROR_ANALYSIS.value)
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="usage",
+        )
+        return ScannerAdmission.ERROR
     if not usage_check.allowed:
+        if usage_check.error_code in _UNANSWERED_USAGE_CODES:
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="usage",
+                error_code=usage_check.error_code,
+                reason=usage_check.reason,
+            )
+            return ScannerAdmission.ERROR
         logger.info(
             "trace_scanner_usage_denied",
             project_id=project_id,
@@ -121,9 +181,9 @@ def check_scanner_admission(org_id: str, *, project_id: str) -> bool:
             error_code=getattr(usage_check, "error_code", None),
             reason=getattr(usage_check, "reason", None),
         )
-        return False
+        return ScannerAdmission.DENIED
 
-    return True
+    return ScannerAdmission.ALLOWED
 
 
 def scan_and_write(
@@ -163,7 +223,11 @@ def scan_and_write(
     # Admission: verify ERROR_FEED entitlement and usage allowance before fetching
     # spans or invoking the scanner model.
     org_id = getattr(config, "org_id", None) or _resolve_scanner_org_id(project_id)
-    if org_id is None or not check_scanner_admission(org_id, project_id=project_id):
+    if (
+        org_id is None
+        or check_scanner_admission(org_id, project_id=project_id)
+        is not ScannerAdmission.ALLOWED
+    ):
         return []
 
     # Fetch
@@ -203,7 +267,11 @@ def scan_and_write(
     results: List[ScanResult] = []
     written = 0
     for i in range(0, len(traces_data), _SCAN_WRITE_CHUNK):
-        if i > 0 and not check_scanner_admission(org_id, project_id=project_id):
+        if (
+            i > 0
+            and check_scanner_admission(org_id, project_id=project_id)
+            is not ScannerAdmission.ALLOWED
+        ):
             logger.info(
                 "trace_scanner_stopped_mid_batch",
                 project_id=project_id,

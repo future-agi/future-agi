@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,8 +57,9 @@ func newSpendPauses(read func(context.Context, []string) []quotaplugin.TotalSpen
 }
 
 // of reports whether orgID is paused, as far as is known after spendPauseWait. Without an
-// answer by then that is what was heard before, in the same month (or always for a
-// payment pause). err says that the latest question failed.
+// answer by then that is what was heard before. A monthly limit's pause ends with its own
+// UTC month, also while its key is still there; a payment pause does not. err says that
+// the latest question failed.
 func (s *spendPauses) of(ctx context.Context, orgID string) (paused bool, err error) {
 	paused, _, err = s.ofWithReason(ctx, orgID)
 	return paused, err
@@ -79,13 +81,11 @@ func (s *spendPauses) ofWithReason(ctx context.Context, orgID string) (paused bo
 	}
 	s.mu.Unlock()
 
-	heard := false
 	if !rests {
 		wait := time.NewTimer(spendPauseWait)
 		defer wait.Stop()
 		select {
 		case <-answered:
-			heard = true
 		case <-ctx.Done():
 		case <-wait.C:
 			s.mu.Lock()
@@ -102,8 +102,12 @@ func (s *spendPauses) ofWithReason(ctx context.Context, orgID string) (paused bo
 	if last.payment {
 		return true, true, last.failed
 	}
-	heard = heard && last.failed == nil // the platform lifts a pause of last month itself
-	return heard || last.month == s.now().UTC().Format("2006-01"), false, last.failed
+	// The platform deletes last month's key only when it closes the month. Model calls
+	// go by the same rule (quota.isMonthlyPauseActive).
+	if last.month < s.now().UTC().Format("2006-01") {
+		return false, false, last.failed
+	}
+	return true, false, last.failed
 }
 
 // ask asks for the organizations in the line until there is none.
@@ -138,20 +142,21 @@ func (s *spendPauses) ask() {
 // hear keeps the answer for orgID. s.mu is held.
 func (s *spendPauses) hear(orgID string, pause quotaplugin.TotalSpendPause) {
 	last, known := s.paused[orgID]
+	value := strings.TrimSpace(pause.Month)
 	switch {
 	case pause.Err != nil:
 		if s.rest(pause.Err.Error(), orgID); known {
 			last.failed = pause.Err
 			s.paused[orgID] = last
 		}
-	case pause.Month == "" && !pause.Payment:
+	case value == "" && !pause.Payment:
 		delete(s.paused, orgID)
 	default:
 		month := ""
 		switch {
-		case pause.Month == "":
-		case spendPauseMonth.MatchString(pause.Month):
-			month = pause.Month
+		case value == "":
+		case spendPauseMonth.MatchString(value):
+			month = value
 		default: // older versions of the platform did not write the month
 			month = s.now().UTC().Format("2006-01")
 		}
