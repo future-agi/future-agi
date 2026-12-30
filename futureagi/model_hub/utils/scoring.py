@@ -195,6 +195,26 @@ def validate_choice_scores(choice_scores: dict) -> list[str]:
     return errors
 
 
+def choice_label_error(choice_scores: dict[str, float] | None) -> str | None:
+    """Why these labels cannot tell results apart, or None when they can.
+
+    Labels are compared as a user reads them, ignoring case and surrounding
+    whitespace: ``Yes``/``yes`` and ``Yes``/``Yes `` are ambiguous. Missing or
+    empty scores are not checked here. Decision models have their own rules
+    (``ee.jev.mapping``), so callers skip this check for them.
+    """
+    if not choice_scores:
+        return None
+    if len(choice_scores) < 2:
+        return "At least two distinct choices are required."
+    labels = [str(label).strip().casefold() for label in choice_scores]
+    if not all(labels):
+        return "Choices must not be blank."
+    if len(set(labels)) != len(labels):
+        return "Choices must be unique ignoring case and surrounding whitespace."
+    return None
+
+
 class ChoiceScoreOverrideError(ValueError):
     """A binding's per-evaluation choice score override is invalid (a 400)."""
 

@@ -9,6 +9,7 @@ from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from agent_playground.templates.code_execution import CODE_LANGUAGES, MAX_CODE_CHARS
+from evaluations.decision_models import is_decision_model
 from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
     MAX_EMPTY_DATASET_ROWS,
@@ -28,6 +29,7 @@ from model_hub.services.ai_eval_writer_service import (
     OUTPUT_FORMAT_PROMPTS,
 )
 from model_hub.services.dataset_validators import MAX_PAGE_SIZE as DATASET_MAX_PAGE_SIZE
+from model_hub.utils.scoring import choice_label_error
 from model_hub.utils.SQL_queries import EVAL_TEMPLATE_SORT_COLUMNS
 from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
@@ -41,31 +43,9 @@ from tracer.serializers.filters import (
 )
 
 
-def _validate_eval_choice_labels(value):
-    """Validate evaluator choices by their user-visible labels.
-
-    Choice labels are persisted as JSON keys, so Django's normal field
-    validators cannot enforce uniqueness.  Treat labels case-insensitively and
-    ignore surrounding whitespace to prevent ambiguous evaluators such as
-    ``Yes``/``yes`` or ``Yes``/``Yes ``.  A choice evaluator needs at least two
-    distinct labels to produce a meaningful result.
-    """
-
+def _validate_choice_scores_object(value: Any) -> None:
     if not isinstance(value, dict):
         raise serializers.ValidationError("choice_scores must be an object.")
-    labels = list(value.keys())
-    if not labels:
-        return value
-    if len(labels) < 2:
-        raise serializers.ValidationError("At least two distinct choices are required.")
-    normalized = [str(label).strip().casefold() for label in labels]
-    if any(not label for label in normalized):
-        raise serializers.ValidationError("Choices must not be blank.")
-    if len(normalized) != len(set(normalized)):
-        raise serializers.ValidationError(
-            "Choices must be unique ignoring case and surrounding whitespace."
-        )
-    return value
 
 
 _EVAL_LOG_DEFAULT_PAGE_SIZE = settings.EVAL_LOG_DEFAULT_PAGE_SIZE
@@ -2803,7 +2783,7 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
     )
     pass_threshold = serializers.FloatField(required=False, min_value=0, max_value=1)
     choice_scores = serializers.JSONField(
-        required=False, allow_null=True, validators=[_validate_eval_choice_labels]
+        required=False, allow_null=True, validators=[_validate_choice_scores_object]
     )
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, trim_whitespace=False
@@ -2855,6 +2835,16 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         required=False,
         default="mustache",
     )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        # A decision model has its own label rules and typed error codes
+        # (validate_jev_template_save); one label is valid for most of them.
+        if not is_decision_model(attrs.get("model")):
+            error = choice_label_error(attrs.get("choice_scores"))
+            if error:
+                raise serializers.ValidationError({"choice_scores": [error]})
+        return attrs
 
 
 class EvaluatorDocumentConfigSerializer(serializers.Serializer):
@@ -2928,7 +2918,7 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
         max_value=1,
     )
     choice_scores = serializers.JSONField(
-        required=False, allow_null=True, validators=[_validate_eval_choice_labels]
+        required=False, allow_null=True, validators=[_validate_choice_scores_object]
     )
     multi_choice = serializers.BooleanField(required=False, allow_null=True)
     description = serializers.CharField(

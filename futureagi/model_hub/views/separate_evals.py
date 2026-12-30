@@ -4464,8 +4464,10 @@ class EvalTemplateUpdateView(APIView):
     def put(self, request, template_id, *args, **kwargs):
         import re
 
+        from evaluations.decision_models import is_decision_model
         from model_hub.types import EvalUpdateRequest, EvalUpdateResponse
         from model_hub.utils.scoring import (
+            choice_label_error,
             validate_choice_scores,
             validate_pass_threshold,
         )
@@ -4963,9 +4965,16 @@ class EvalTemplateUpdateView(APIView):
                         template.config = {}
                     template.config["input_data_types"] = req.input_data_types
                 jev_config = template.config if template.config is not None else {}
+                effective_model = template.model or jev_config.get("model")
+                # The request may leave the model out, so the stored one decides
+                # who checks the labels: a decision model does it itself, below.
+                if not is_decision_model(effective_model):
+                    label_error = choice_label_error(req.choice_scores)
+                    if label_error:
+                        return self._gm.bad_request(label_error)
                 jev_error = validate_jev_template_save(
                     jev_config,
-                    model=template.model or jev_config.get("model"),
+                    model=effective_model,
                     previous_model=_original_field_values.get("model")
                     or (_original_field_values.get("config") or {}).get("model"),
                     mapping_provided="jev_mapping" in request.validated_data
