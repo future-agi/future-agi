@@ -19523,17 +19523,12 @@ def _index_authoring_scenario_media(
 
     missing_paths = {path for group in missing_docs_candidates for path in group}
     media_files: dict[str, bytes] = {}
-    if frozen_key and missing_paths:
-        if frozen_archive is None:
-            frozen_archive = _download_frozen_authoring_archive(frozen_key)
-        if frozen_archive is not None:
-            media_files.update(
-                _extract_archive_files_for_paths(frozen_archive, missing_paths)
-            )
     # P2-3: Cap total buffered bytes per live-poll batch (256 MiB) so large multi-page
     # suites cannot exhaust worker memory in a single poll.
     _max_batch_bytes = 256 * 1024 * 1024
-    buffered_bytes = sum(len(b) for b in media_files.values())
+    # Read from the live authoring sandbox FIRST so re-materialized files are not shadowed
+    # by a stale previous frozen_key archive in object storage (causing sha256 mismatch aborts).
+    buffered_bytes = 0
     if sandbox is not None:
         for group in missing_docs_candidates:
             if buffered_bytes >= _max_batch_bytes:
@@ -19542,14 +19537,14 @@ def _index_authoring_scenario_media(
                 continue
             for candidate in group:
                 remaining = _max_batch_bytes - buffered_bytes
-                if remaining <= 0:
+                if remaining < _SCENARIO_MEDIA_MAX_BYTES and buffered_bytes > 0:
                     break
                 try:
                     data = read_confined_file_head(
                         sandbox,
                         "/work/authoring",
                         candidate,
-                        min(_SCENARIO_MEDIA_MAX_BYTES, remaining),
+                        _SCENARIO_MEDIA_MAX_BYTES,
                         timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
                     )
                     media_files[candidate] = data
@@ -19575,6 +19570,14 @@ def _index_authoring_scenario_media(
                         exc_info=True,
                     )
                     continue
+    still_missing_paths = missing_paths - set(media_files.keys())
+    if frozen_key and still_missing_paths:
+        if frozen_archive is None:
+            frozen_archive = _download_frozen_authoring_archive(frozen_key)
+        if frozen_archive is not None:
+            media_files.update(
+                _extract_archive_files_for_paths(frozen_archive, still_missing_paths)
+            )
     if not media_files and missing_paths and not has_invalid_media_path:
         return docs_with_existing
     return _index_scenario_media_artifacts_from_files(
