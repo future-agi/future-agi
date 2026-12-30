@@ -72,7 +72,7 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import Scenarios
+from simulate.models import AgentVersion, Scenarios
 from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creation; Graph Scenario Sub-Activity Types (v2+v3)
     AddScenarioColumnsInput,
     CategorizeAndValidateInput,
@@ -1399,6 +1399,50 @@ def _resolve_scenario_agent(scenario, source_type):
     return scenario.agent_definition
 
 
+def _scoped_agent_version(scenario, validated_data):
+    """Return the agent version chosen in the workflow input, if there is one.
+
+    Graph generation also reads a version id from the scenario's metadata. Both
+    ids must name a version of the scenario's own organization and agent. Any
+    other id raises ValueError, so callers run this ahead of generation.
+    """
+    metadata = scenario.metadata or {}
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    key = "agent_definition_version_id"
+    chosen_id, stored_id = (
+        uuid.UUID(str(source[key])) if source.get(key) else None
+        for source in (validated_data, metadata)
+    )
+    wanted = {version_id for version_id in (chosen_id, stored_id) if version_id}
+    if not wanted:
+        return None
+
+    agent_ids = {
+        uuid.UUID(str(agent_id))
+        for agent_id in (
+            scenario.agent_definition_id,
+            validated_data.get("agent_definition_id"),
+        )
+        if agent_id
+    }
+    versions = {}
+    if len(agent_ids) == 1:
+        versions = AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=agent_ids.pop(),
+            organization_id=scenario.organization_id,
+        ).in_bulk(wanted)
+    if len(versions) != len(wanted):
+        raise ValueError("Agent version not found or not accessible.")
+    return versions.get(chosen_id)
+
+
 def _create_dataset_scenario_sync(
     user_id: str,
     scenario_id: str,
@@ -1441,6 +1485,8 @@ def _create_dataset_scenario_sync(
         )
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
+
+        _scoped_agent_version(scenario, validated_data)
 
         # Scope by scenario.organization: the workspace-context thread-local is
         # unset inside Temporal workers, and user.organization can differ from it.
@@ -2193,6 +2239,8 @@ def _create_script_scenario_sync(
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
 
+        _scoped_agent_version(scenario, validated_data)
+
         no_of_rows = validated_data.get("no_of_rows", 20)
         script_url = validated_data.get("script_url")
         agent_definition_id = validated_data.get("agent_definition_id")
@@ -2613,6 +2661,8 @@ def _create_graph_scenario_sync(
         usage_check = check_synthetic_data_usage("_create_graph_scenario_sync", _org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
+
+        _scoped_agent_version(scenario, validated_data)
 
         agent_definition_id = validated_data.get("agent_definition_id")
         source_type = validated_data.get("source_type", "agent_definition")
@@ -3062,6 +3112,8 @@ def _setup_graph_scenario_sync(
                 "error": "agent_definition_id is required.",
             }
 
+        agent_version = _scoped_agent_version(scenario, validated_data)
+
         property_list = convert_personas_to_property_list(persona_ids)
 
         # Build agent_definition object
@@ -3219,15 +3271,9 @@ def _setup_graph_scenario_sync(
             "mode": mode,
         }
 
-        # Load configuration_snapshot from AgentVersion if available
-        configuration_snapshot = None
-        version_id = validated_data.get("agent_definition_version_id")
-        if version_id:
-            from simulate.models.agent_version import AgentVersion
-
-            version = AgentVersion.objects.filter(id=version_id).first()
-            if version:
-                configuration_snapshot = version.configuration_snapshot
+        configuration_snapshot = (
+            agent_version.configuration_snapshot if agent_version else None
+        )
 
         # Usage emit (graph generation LLM cost)
         try:
