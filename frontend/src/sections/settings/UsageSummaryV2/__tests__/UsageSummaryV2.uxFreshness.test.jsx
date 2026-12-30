@@ -29,7 +29,7 @@ vi.mock("src/utils/format-number", async (importOriginal) => {
   };
 });
 
-vi.mock("src/auth/hooks/use-safe-auth-context", () => ({
+vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => ({
     user: { organization_role: "Owner" },
   }),
