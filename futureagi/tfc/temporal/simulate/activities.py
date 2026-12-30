@@ -34,6 +34,7 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     usage_cost as _usage_cost,
 )
+from simulate.models import AgentVersion, Scenarios
 from simulate.services.scenario_failure import (
     apply_failure_reason,
     record_failure_reason,
@@ -72,7 +73,6 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import AgentVersion, Scenarios
 from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creation; Graph Scenario Sub-Activity Types (v2+v3)
     AddScenarioColumnsInput,
     CategorizeAndValidateInput,
