@@ -4756,7 +4756,9 @@ def test_a_removed_member_revokes_created_gateway_keys_in_scope(
         return key
 
     shared_here = gateway_key(org, target, "shared")
-    shared_elsewhere = gateway_key(second_workspace.organization, target, "shared-elsewhere")
+    shared_elsewhere = gateway_key(
+        second_workspace.organization, target, "shared-elsewhere"
+    )
     teammate_key = gateway_key(org, tool_context.user, "teammate")
     own_agent = agent_key(tool_context.workspace, "agent")
     agent_elsewhere = agent_key(second_workspace, "agent-elsewhere")
