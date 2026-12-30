@@ -43,7 +43,7 @@ func resolveVirtualServer(s *Server, cc *CallContext) *Denial {
 	} else {
 		view = s.registry.compose(cc.Principal.OrgID, vs, configured)
 	}
-	if access := cc.OrgConfig.MCPAccess(); !configured && access.Default != "allow" {
+	if access := cc.OrgConfig.MCPAccess(); access.Default != "allow" {
 		view.denyAll = ruleAccessDefault
 		view.denyAllStored = access.Stored
 		if cc.Method == MethodToolsList {
