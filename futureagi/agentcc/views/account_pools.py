@@ -603,13 +603,15 @@ class AccountPoolsCollectionView(APIView):
         payload["auth_type"] = str(data["auth_type"]).strip().lower()
         # Ownership is always the verified caller, never a client-supplied id.
         payload["owner_user_id"] = user_id
-        if _is_codex_provider(payload.get("provider")):
-            payload["provider"] = "openai"
-            payload.setdefault("oauth_provider", "openai-codex")
+        original_provider = payload.get("provider")
+        original_oauth_provider = payload.get("oauth_provider")
         payload["scope"] = _account_scope(payload.get("scope"))
         blocked = _codex_workspace_sharing_error(
-            org_id, payload.get("provider"), payload.get("scope")
+            org_id, original_provider or original_oauth_provider, payload.get("scope")
         )
+        if _is_codex_provider(original_provider) or _is_codex_provider(original_oauth_provider):
+            payload["provider"] = "openai"
+            payload.setdefault("oauth_provider", "openai-codex")
         if blocked is not None:
             return blocked
         gw_status, body = _forward_gateway(

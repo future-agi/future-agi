@@ -1980,10 +1980,14 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
-    pilot_result = connector_k2.sign_in(org, server_id, entry)
-    if pilot_result is not None:
-        found, client = pilot_result
-        return found, client, client.kind == connect_clients.ORG, callback_url()
+    # K2 only owns the sign-in path when the gateway explicitly serves this
+    # catalogue provider. Unsupported catalogue apps must continue through the
+    # org-app/discovery paths instead of returning sign_in_not_served.
+    if connector_k2.gateway_serves(entry):
+        pilot_result = connector_k2.sign_in(org, server_id, entry)
+        if pilot_result is not None:
+            found, client = pilot_result
+            return found, client, client.kind == connect_clients.ORG, callback_url()
     try:
         org_app_result = connector_org_app_oauth.resolve_org_app_sign_in(
             org, server_id, entry

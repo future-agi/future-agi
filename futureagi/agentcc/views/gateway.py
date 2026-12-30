@@ -3794,9 +3794,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         payload["access_default"] = live["access_default"]
                     if isinstance(live.get("servers"), list):
                         live_by_id = {
-                            str(item.get("id")): item
+                            str(item.get("server_id") or item.get("server") or item.get("id")): item
                             for item in live["servers"]
-                            if isinstance(item, dict) and item.get("id")
+                            if isinstance(item, dict)
+                            and (item.get("server_id") or item.get("server") or item.get("id"))
                         }
                         merged = []
                         for saved_id in servers:
@@ -3804,16 +3805,26 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             if info is None:
                                 merged.append({"id": saved_id, "status": "configured"})
                             else:
+                                health = info.get("mcp_server_health")
+                                server_status = (
+                                    health.get("server_status")
+                                    if isinstance(health, dict)
+                                    else None
+                                )
                                 merged.append(
                                     {
                                         **info,
                                         "id": saved_id,
-                                        "status": "connected"
-                                        if info.get("healthy") is True
-                                        else (
-                                            "error"
-                                            if info.get("last_error")
-                                            else "connecting"
+                                        "server_id": saved_id,
+                                        "status": server_status
+                                        or (
+                                            "connected"
+                                            if info.get("healthy") is True
+                                            else (
+                                                "error"
+                                                if info.get("last_error")
+                                                else "connecting"
+                                            )
                                         ),
                                     }
                                 )

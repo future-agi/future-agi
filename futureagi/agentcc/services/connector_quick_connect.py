@@ -946,8 +946,13 @@ def _quick_connect_dcr(
                 if connect.takes_us_by_itself(found) is not None:
                     _register_shared_dcr_client(found, provider)
                     if found is None:
-                raise ConnectRefused("dcr_discovery_missing", "OAuth discovery is unavailable")
-            connect.confirm_registration_host(org, server_id, found, actor=user)
+                        raise ConnectRefused(
+                            "dcr_discovery_missing",
+                            "OAuth discovery is unavailable",
+                        )
+                    connect.confirm_registration_host(
+                        org, server_id, found, actor=user
+                    )
             except connect.ConnectRefused as exc:
                 logger.debug(
                     "quick_connect_dcr_reconfirm_skipped",

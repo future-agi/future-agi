@@ -453,6 +453,11 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
     ):
         if rec.gateway_account_id in present or not rec.encrypted_credentials:
             continue
+        # Rehydration is an organization-admin recovery path. Personal records
+        # belong to their original member and must never be replayed into the
+        # shared gateway pool during another member's visit.
+        if (str(rec.scope or "").strip().lower() or "personal") == "personal":
+            continue
         if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
             continue
         user_models = _normalize_model_ids(getattr(rec, "user_models", None))
