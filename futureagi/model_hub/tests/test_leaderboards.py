@@ -9,6 +9,7 @@ from django.urls import resolve
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.develop_dataset import Dataset
+from model_hub.models.leaderboards import Leaderboard
 
 pytestmark = [
     pytest.mark.django_db,
@@ -297,8 +298,9 @@ def test_deleted_source_can_be_renamed_and_removed(auth_client, source):
     assert renamed.data["result"]["definition"]["name"] == "Retired release"
     assert renamed.data["result"]["definition"]["dataset_ids"] == []
     assert renamed.data["result"]["unavailable_dataset_count"] == 1
-    board.refresh_from_db()
-    assert board.definition["dataset_ids"] == [str(source[0].id)]
+    persisted = Leaderboard.objects.get(pk=board["definition"]["id"])
+    persisted.refresh_from_db()
+    assert persisted.definition["dataset_ids"] == [str(source[0].id)]
 
     # Removing the unavailable source is still a valid edit, even though the
     # source was the only one that advertised the board's ranking metric.
