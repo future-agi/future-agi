@@ -692,7 +692,12 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 	// unconfirmed is the result of c when err kept it from confirming its
 	// rewrite and that blocks.
 	unconfirmed := func(c wireRewriter, err error) *CheckResult {
-		cr := &CheckResult{FailureAdmitted: failOpen && !redacts(c), Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
+		cr := &CheckResult{
+			FailureAdmitted: failOpen && !redacts(c) && !errors.Is(err, ErrMisconfigured),
+			Score:           1,
+			Message:         failureMessage(c.name, err),
+			Err:             err,
+		}
 		if orgCheckBlocks(c.orgCheck, cr) {
 			return cr
 		}

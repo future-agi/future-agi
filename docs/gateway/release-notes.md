@@ -4584,11 +4584,11 @@ script must follow `next_before_version`, or leave `limit` out.
   a CIDR range, such as `203.0.113.*`, and names it. An entry that the active version
   already has in force can be saved again, alone or with others, and an older version with
   one can be activated.
-- The gateway passes over such an entry, as in v1.68: the other entries of the list count,
-  and an allow list with no other entry restricts nobody. The gateway writes a warning then,
-  with the organization.
+- The gateway enforces all valid entries in the list; if an enabled allow list contains
+  entries and none of them is a valid IP address or CIDR range, the gateway fails closed,
+  logs a warning with the organization, and denies all requests.
 
-Proof: `TestPlugin_AllowListWithNoUsableEntry_RestrictsNobody`,
+Proof: `TestPlugin_AllowListWithNoUsableEntry_Denies`,
 `TestPlugin_OrgAllowListWithOneBadEntry_EnforcesTheGoodOne`,
 `test_org_ip_acl_validation.py`.
 
@@ -4603,15 +4603,14 @@ that you have.
   redaction is on and goes by patterns. A pattern that the active version already has in
   force can be saved again, alone or with others, and an older version with one can be
   activated.
-- The gateway passes over such a pattern, as in v1.68: the other patterns still mask, and
-  the rest of the text stays in the request log. The gateway writes a warning then, with the
-  organization.
+- If a patterns-mode redactor contains a pattern that does not compile, the gateway logs a
+  warning and fails closed by redacting all content until every pattern compiles.
 
-Proof: `TestRedact_InvalidPattern_SkipsIt`,
-`TestRedactor_PatternThatDoesNotCompile_IsPassedOver`, `test_org_redaction_patterns.py`.
+Proof: `TestRedact_InvalidPattern_RedactsEverything`,
+`TestRedactor_PatternThatDoesNotCompile_RedactsEverything`, `test_org_redaction_patterns.py`.
 
-**Who notices:** organizations with a pattern written for another regex engine; it masks
-nothing in the request log. **What to do:** write it in Go's syntax (RE2), such as
+**Who notices:** organizations with a pattern written for another regex engine; requests
+are redacted in full until fixed. **What to do:** write it in Go's syntax (RE2), such as
 `\b\d{16}\b` in place of `(?<!\d)\d{16}(?!\d)`.
 
 ### Email alerts say when a mail server's certificate cannot be verified

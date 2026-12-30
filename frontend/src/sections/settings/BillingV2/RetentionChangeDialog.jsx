@@ -159,6 +159,8 @@ export default function RetentionChangeDialog({
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
+  const [previewedDays, setPreviewedDays] = useState(null);
+  const [previewRetryNonce, setPreviewRetryNonce] = useState(0);
   const previewSeqRef = useRef(0);
 
   const windowOptions = buildWindowOptions(
@@ -184,6 +186,9 @@ export default function RetentionChangeDialog({
   const isExtending = effectiveSelectedDays > currentDays && !isShortening;
   const confirmRequired = isShortening;
   const confirmValid = !confirmRequired || confirmText.trim() === "CONFIRM";
+  const waitingForDayPreview =
+    daysChanged &&
+    (previewLoading || previewError || previewedDays !== effectiveSelectedDays);
   const selectedLogOption = logStorageOptions.find(
     (opt) => opt.key === effectiveSelectedLogMode,
   );
@@ -196,6 +201,7 @@ export default function RetentionChangeDialog({
     setPreview(null);
     setPreviewLoading(false);
     setPreviewError(false);
+    setPreviewedDays(null);
   };
 
   useEffect(() => {
@@ -210,6 +216,7 @@ export default function RetentionChangeDialog({
     setPreview(null);
     setPreviewLoading(false);
     setPreviewError(false);
+    setPreviewedDays(null);
   }, [open, row, currentDays, currentLogMode]);
 
   useEffect(() => {
@@ -217,6 +224,7 @@ export default function RetentionChangeDialog({
       setPreview(null);
       setPreviewLoading(false);
       setPreviewError(false);
+      setPreviewedDays(null);
       return;
     }
     if (daysChanged && !allowCustomDays) {
@@ -231,6 +239,7 @@ export default function RetentionChangeDialog({
         setPreview(null);
         setPreviewLoading(false);
         setPreviewError(false);
+        setPreviewedDays(null);
         return;
       }
     }
@@ -238,6 +247,9 @@ export default function RetentionChangeDialog({
     const seq = ++previewSeqRef.current;
     setPreviewLoading(true);
     setPreviewError(false);
+    if (daysChanged) {
+      setPreviewedDays(null);
+    }
 
     const previewUrl = getBillingV2Endpoint("retentionPreview");
     const now = new Date();
@@ -261,11 +273,17 @@ export default function RetentionChangeDialog({
         if (previewSeqRef.current !== seq) return;
         const result = res?.data?.result ?? res?.data ?? null;
         setPreview(result && typeof result === "object" ? result : null);
+        if (daysChanged) {
+          setPreviewedDays(effectiveSelectedDays);
+        }
       })
       .catch(() => {
         if (previewSeqRef.current !== seq) return;
         setPreview(null);
         setPreviewError(true);
+        if (daysChanged) {
+          setPreviewedDays(null);
+        }
       })
       .finally(() => {
         if (previewSeqRef.current === seq) setPreviewLoading(false);
@@ -281,6 +299,7 @@ export default function RetentionChangeDialog({
     logModeChanged,
     effectiveSelectedDays,
     effectiveSelectedLogMode,
+    previewRetryNonce,
   ]);
 
   // The gateway pages show the mode from the config they keep.
@@ -703,9 +722,25 @@ export default function RetentionChangeDialog({
                   sx={{ minHeight: 48 }}
                 />
               ) : previewError ? (
-                <Typography typography="s3" color="text.secondary">
-                  Live cost preview is unavailable right now.
-                </Typography>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                >
+                  <Typography typography="s3" color="text.secondary">
+                    Live cost preview is unavailable right now.
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setPreviewRetryNonce((n) => n + 1)}
+                    disabled={busy}
+                    data-testid="retention-preview-retry-btn"
+                  >
+                    Retry
+                  </Button>
+                </Stack>
               ) : preview ? (
                 <Stack spacing={0.5}>
                   {daysChanged && (
@@ -854,7 +889,10 @@ export default function RetentionChangeDialog({
           onClick={() => updateMutation.mutate()}
           loading={busy}
           disabled={
-            !hasChanges || !confirmValid || (isDeveloper && !isGatewayLogs)
+            !hasChanges ||
+            !confirmValid ||
+            waitingForDayPreview ||
+            (isDeveloper && !isGatewayLogs)
           }
           data-testid="retention-save-btn"
         >

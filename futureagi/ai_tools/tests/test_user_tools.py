@@ -4721,15 +4721,16 @@ def test_an_account_active_in_another_organization_stays_on(tool_context, tool_n
 
 @pytest.mark.parametrize("stays_elsewhere", [True, False])
 @pytest.mark.parametrize("tool_name", ["deactivate_user", "remove_user"])
-def test_a_removed_member_leaves_the_gateway_keys_of_the_organization(
+def test_a_removed_member_revokes_created_gateway_keys_in_scope(
     tool_context,
     tool_name,
     stays_elsewhere,
     mocker,
     django_capture_on_commit_callbacks,
 ):
-    """The organization's applications go on with the keys the person created;
-    the keys of the person's agents stop."""
+    """Removing or deactivating a member revokes the gateway keys they created
+    in the target organization (or globally when no active seat remains), while
+    leaving teammates' keys and other organizations' keys untouched."""
     from agentcc.models import AgentccAPIKey, AgentccEEAgentKey
 
     org = tool_context.organization
@@ -4754,11 +4755,9 @@ def test_a_removed_member_leaves_the_gateway_keys_of_the_organization(
         )
         return key
 
-    shared_keys = [
-        gateway_key(org, target, "shared"),
-        gateway_key(second_workspace.organization, target, "shared-elsewhere"),
-        gateway_key(org, tool_context.user, "teammate"),
-    ]
+    shared_here = gateway_key(org, target, "shared")
+    shared_elsewhere = gateway_key(second_workspace.organization, target, "shared-elsewhere")
+    teammate_key = gateway_key(org, tool_context.user, "teammate")
     own_agent = agent_key(tool_context.workspace, "agent")
     agent_elsewhere = agent_key(second_workspace, "agent-elsewhere")
     revoke_on_gateway = mocker.patch(
@@ -4772,17 +4771,28 @@ def test_a_removed_member_leaves_the_gateway_keys_of_the_organization(
         revoke_on_gateway.assert_not_called()
 
     assert not result.is_error, result.content
-    for key in (*shared_keys, own_agent, agent_elsewhere):
+    for key in (
+        shared_here,
+        shared_elsewhere,
+        teammate_key,
+        own_agent,
+        agent_elsewhere,
+    ):
         key.refresh_from_db()
-    assert {key.status for key in shared_keys} == {AgentccAPIKey.ACTIVE}
+    assert teammate_key.status == AgentccAPIKey.ACTIVE
+    assert shared_here.status == AgentccAPIKey.REVOKED
     assert own_agent.status == AgentccAPIKey.REVOKED
-    # An agent key of another organization goes only with the account itself.
-    assert agent_elsewhere.status == (
+    # Keys in another organization go only when the whole account is turned off.
+    expected_elsewhere = (
         AgentccAPIKey.ACTIVE if stays_elsewhere else AgentccAPIKey.REVOKED
     )
+    assert shared_elsewhere.status == expected_elsewhere
+    assert agent_elsewhere.status == expected_elsewhere
     revoked = {call.args[0] for call in revoke_on_gateway.call_args_list}
     assert revoked == (
-        {"gw-agent"} if stays_elsewhere else {"gw-agent", "gw-agent-elsewhere"}
+        {"gw-shared", "gw-agent"}
+        if stays_elsewhere
+        else {"gw-shared", "gw-shared-elsewhere", "gw-agent", "gw-agent-elsewhere"}
     )
     revoke_grants.assert_any_call(user_id=target.id, organization_id=org.id)
 

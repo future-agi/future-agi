@@ -226,22 +226,22 @@ func TestPlugin_InvalidEntries_Skipped(t *testing.T) {
 	}
 }
 
-// Only valid entries restrict: an allow list without one lets every address
-// through, and the log says so.
-func TestPlugin_AllowListWithNoUsableEntry_RestrictsNobody(t *testing.T) {
-	bad := []string{"203.0.113.*", "203.0.113.0/33", ""}
+// An allow list that is on and has entries, none of them usable, still
+// restricts: it denies every address instead of reading as "no allow list".
+func TestPlugin_AllowListWithNoUsableEntry_Denies(t *testing.T) {
+	bad := []string{"203.0.113.0/33", ""}
 	cases := []struct {
 		name string
 		node config.IPACLConfig
 		org  *tenant.IPACLConfig
-		warn int
+		want pipeline.Action
 	}{
-		{"org list", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Allow: bad}, 1},
-		{"org list turned off", config.IPACLConfig{}, &tenant.IPACLConfig{Allow: bad}, 0},
-		{"org list with no entry", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true}, 0},
-		{"org deny list only", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Deny: bad}, 0},
-		{"node list", config.IPACLConfig{Enabled: true, Allow: bad}, nil, 1},
-		{"node list turned off", config.IPACLConfig{Allow: bad}, nil, 0},
+		{"org list", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Allow: bad}, pipeline.ShortCircuit},
+		{"org list turned off", config.IPACLConfig{}, &tenant.IPACLConfig{Allow: bad}, pipeline.Continue},
+		{"org list with no entry", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true}, pipeline.Continue},
+		{"org deny list only", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Deny: bad}, pipeline.Continue},
+		{"node list", config.IPACLConfig{Enabled: true, Allow: bad}, nil, pipeline.ShortCircuit},
+		{"node list turned off", config.IPACLConfig{Allow: bad}, nil, pipeline.Continue},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,13 +254,17 @@ func TestPlugin_AllowListWithNoUsableEntry_RestrictsNobody(t *testing.T) {
 			tenants.Set("org-a", &tenant.OrgConfig{IPACL: tc.org})
 			p := New(tc.node, tenants)
 			for range 2 {
-				if got := orgAction(p, "8.8.8.8"); got != pipeline.Continue {
-					t.Fatalf("action = %d, want %d", got, pipeline.Continue)
+				if got := orgAction(p, "8.8.8.8"); got != tc.want {
+					t.Fatalf("action = %d, want %d", got, tc.want)
 				}
 			}
 			// Said once per list, not on every request.
-			if got := strings.Count(logs.String(), "restricts nobody"); got != tc.warn {
-				t.Fatalf("%d warnings that the list restricts nobody, want %d:\n%s", got, tc.warn, logs.String())
+			warnings := 0
+			if tc.want == pipeline.ShortCircuit {
+				warnings = 1
+			}
+			if got := strings.Count(logs.String(), "denying all requests"); got != warnings {
+				t.Fatalf("%d warnings that all requests are denied, want %d:\n%s", got, warnings, logs.String())
 			}
 		})
 	}

@@ -489,7 +489,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     // Other days can be saved beside it, and the mode is not touched.
     fireEvent.click(within(dialog).getByTestId("retention-window-180"));
-    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(saveBtn);
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         data_type: "gateway_logs",
@@ -621,13 +623,71 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
       });
     });
 
-    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(saveBtn);
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         data_type: "simulation_recordings",
         days: 180,
       });
     });
+  });
+
+  it("disables Save while retention preview is loading or fails and recovers on Retry", async () => {
+    let rejectPreview;
+    let previewAttempt = 0;
+    mockPost.mockImplementation((url) => {
+      if (url.includes("/retention/preview/")) {
+        previewAttempt += 1;
+        if (previewAttempt === 1) {
+          return new Promise((_, reject) => {
+            rejectPreview = reject;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              retention: {
+                data_type: "simulation_recordings",
+                current_days: 90,
+                days: 180,
+                shortening: true,
+                requires_confirmation: true,
+                grace_days: 7,
+                deletes_on: "2026-12-16",
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { ok: true } } });
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(
+      await screen.findByTestId("retention-change-simulation_recordings"),
+    );
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    fireEvent.click(within(dialog).getByTestId("retention-window-180"));
+
+    // Save stays disabled while preview is in flight.
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    expect(saveBtn).toBeDisabled();
+
+    // If preview fails, Save remains disabled and Retry is shown.
+    rejectPreview(new Error("Preview failed"));
+    const retryBtn = await screen.findByTestId("retention-preview-retry-btn");
+    expect(saveBtn).toBeDisabled();
+
+    // Retrying loads the confirmation prompt cleanly without a dead end.
+    fireEvent.click(retryBtn);
+    await screen.findByTestId("retention-shorten-warning");
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(screen.getByTestId("retention-confirm-input"), {
+      target: { value: "CONFIRM" },
+    });
+    expect(saveBtn).toBeEnabled();
   });
 
   it("shows Team 30d/90d enabled and 180d/365d disabled with Business hint", async () => {

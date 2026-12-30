@@ -13,12 +13,12 @@ def revoke_personal_keys(
     organization_id=None,
     *,
     using: str = "default",
-    revoke_ordinary_gateway_keys=False,
+    revoke_ordinary_gateway_keys=True,
     actor=None,
 ):
-    """Revoke a departing user's service grants, OrgApiKeys, gateway agent and
-    grant keys, and MCP grants. The ordinary gateway keys the user created stay
-    with the organization unless ``revoke_ordinary_gateway_keys`` is set."""
+    """Revoke a departing user's service grants, OrgApiKeys, gateway keys, and
+    MCP grants. Pass ``revoke_ordinary_gateway_keys=False`` to keep ordinary
+    organization gateway keys active."""
     from accounts import api_key_revocation
     from accounts.models import OrgApiKey
     from accounts.services.gateway_key_refs import (

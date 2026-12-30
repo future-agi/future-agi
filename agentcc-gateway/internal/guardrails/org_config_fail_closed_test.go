@@ -20,13 +20,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// An organization's fail_open decides about a check that cannot run whatever
-// the cause is: a timeout of its service, a key the service rejects, or a
-// setting the check lacks. On, the request goes on and the log entry names the
-// cause; off, a check that blocks refuses the request. The same holds for a
-// key policy's check. A rule of the config file that is misconfigured refuses
-// in both cases.
-func TestFailOpenDecidesAboutACheckThatCannotRun(t *testing.T) {
+// Misconfigured blocking checks (missing eval_id, missing credentials, or a
+// key rejected by the provider) must always fail closed with 503
+// guardrail_misconfigured regardless of fail_open, across organization,
+// key-policy, and config-file guardrails. Transient provider timeouts continue
+// to honor fail_open.
+func TestOrgGuardrailConfigErrorNeverFailsOpen(t *testing.T) {
 	rejects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
@@ -91,7 +90,7 @@ func TestFailOpenDecidesAboutACheckThatCannotRun(t *testing.T) {
 
 					res := p.ProcessRequest(context.Background(), rc)
 					goesOn, outcome := failOpen, "blocked"
-					if owner == "config file" && check.code == "guardrail_misconfigured" {
+					if check.code == "guardrail_misconfigured" {
 						goesOn = false
 					}
 					if goesOn {

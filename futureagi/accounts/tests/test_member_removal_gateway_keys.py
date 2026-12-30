@@ -1,7 +1,6 @@
-"""Tests that the gateway API keys a person created keep working when the person is
-removed, deleted or deactivated: they belong to the organization, whose applications
-use them. The answer names them without secret material. The person's own access
-(agent keys, MCP grants) ends."""
+"""Tests that gateway API keys created by a member are revoked when the member is
+removed, deleted, or deactivated, reported without secret material, and audited
+individually while other members' and other organizations' keys stay active."""
 
 from __future__ import annotations
 
@@ -231,11 +230,10 @@ class TestMemberRemovalGatewayKeys:
         ):
             assert secret_material not in raw_body
 
-        # Org-shared gateway keys remain active so org traffic is not interrupted,
-        # and no other key changes.
+        # Removed member's active keys in this org are revoked in DB and on gateway.
         for key in (active_key_a, active_key_b, past_expiry_key, deleted_key):
             key.refresh_from_db()
-            assert key.status == AgentccAPIKey.ACTIVE
+            assert key.status == AgentccAPIKey.REVOKED
         for key, unchanged in (
             (already_revoked, AgentccAPIKey.REVOKED),
             (expired_status, AgentccAPIKey.EXPIRED),
@@ -244,7 +242,16 @@ class TestMemberRemovalGatewayKeys:
         ):
             key.refresh_from_db()
             assert key.status == unchanged
-        mock_gw_revoke.assert_not_called()
+        revoked_gw_ids = {call.args[0] for call in mock_gw_revoke.call_args_list}
+        assert revoked_gw_ids == {
+            "gw-active-alpha",
+            "gw-active-zeta",
+            "gw-past-expiry",
+            "gw-deleted",
+        }
+        assert "gw-owner-key" not in revoked_gw_ids
+        assert "gw-other-org" not in revoked_gw_ids
+        assert "gw-revoked" not in revoked_gw_ids
 
         # MCP OAuth grants for this member in this organization were revoked.
         assert any(
@@ -395,12 +402,12 @@ class TestMemberRemovalGatewayKeys:
 
         active_key.refresh_from_db()
         owner_key.refresh_from_db()
-        assert active_key.status == AgentccAPIKey.ACTIVE
+        assert active_key.status == AgentccAPIKey.REVOKED
         assert active_key.user_id is None
         assert owner_key.status == AgentccAPIKey.ACTIVE
-        mock_gw_revoke.assert_not_called()
+        mock_gw_revoke.assert_called_once_with("gw-shared-prod")
 
-    def test_deactivate_user_keeps_shared_keys_and_revokes_agent_keys(
+    def test_deactivate_user_revokes_gateway_keys_and_leaves_others_active(
         self,
         auth_client,
         member_user,
@@ -443,10 +450,11 @@ class TestMemberRemovalGatewayKeys:
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         for key in (member_key, agent_key, owner_key):
             key.refresh_from_db()
-        assert member_key.status == AgentccAPIKey.ACTIVE
+        assert member_key.status == AgentccAPIKey.REVOKED
         assert agent_key.status == AgentccAPIKey.REVOKED
         assert owner_key.status == AgentccAPIKey.ACTIVE
-        mock_gw_revoke.assert_called_once_with("gw-deact-agent")
+        revoked = {call.args[0] for call in mock_gw_revoke.call_args_list}
+        assert revoked == {"gw-deact-member", "gw-deact-agent"}
 
     @pytest.mark.parametrize("revoke_ordinary", [False, True])
     def test_ordinary_keys_are_revoked_only_on_request(
@@ -559,14 +567,18 @@ class TestMemberRemovalAuditsEachGatewayKey:
             assert resp.status_code == status.HTTP_200_OK, resp.json()
 
         shared.refresh_from_db()
-        assert shared.status == AgentccAPIKey.ACTIVE
+        assert shared.status == AgentccAPIKey.REVOKED
         entries = _revocation_entries(organization)
-        assert {entry.target_id for entry in entries} == {key.id for key in keys}
-        assert len(entries) == len(keys)
+        expected_keys = [*keys, shared]
+        assert {entry.target_id for entry in entries} == {
+            key.id for key in expected_keys
+        }
+        assert len(entries) == len(expected_keys)
         assert {entry.changes["name"] for entry in entries} == {
             "Member Agent 0",
             "Member Agent 1",
             "Member Agent 2",
+            "Member Shared Key",
         }
         for entry in entries:
             assert entry.actor_id == user.id

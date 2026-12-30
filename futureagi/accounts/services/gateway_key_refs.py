@@ -47,17 +47,16 @@ def revoke_member_gateway_keys_in_atomic(
     user_id,
     *,
     report_organization=None,
-    revoke_ordinary=False,
+    revoke_ordinary=True,
     actor=_CURRENT_ACTOR,
 ) -> list[dict[str, str]]:
-    """Lock and mark REVOKED the active agent and deployment grant keys of
-    ``user_id`` inside the caller's ``transaction.atomic()`` block, write one
-    audit entry per revoked key, and schedule best-effort gateway revocation on
-    commit.
+    """Lock and mark REVOKED the active gateway keys (ordinary, agent, and
+    deployment grant keys) of ``user_id`` inside the caller's
+    ``transaction.atomic()`` block, write one audit entry per revoked key, and
+    schedule best-effort gateway revocation on commit.
 
-    An ordinary gateway key belongs to the organization whose applications use
-    it, so it stays active when the person who created it leaves. With
-    ``revoke_ordinary=True`` (full account deletion) those keys are revoked too.
+    Passing ``revoke_ordinary=False`` limits revocation to agent and deployment
+    grant keys, leaving ordinary organization gateway keys active.
 
     When ``organization`` is provided, only keys in that organization are
     revoked (preserving keys in other organizations). When ``organization`` is
@@ -66,9 +65,9 @@ def revoke_member_gateway_keys_in_atomic(
 
     Returns the non-secret ``[{"id", "name"}]`` list of the active, non-deleted,
     non-expired keys the person had in ``report_organization`` (defaulting to
-    ``organization``), revoked or not, preserving the existing member-removal
-    response contract without exposing secrets, prefixes, hashes, or gateway key
-    IDs. Safe and idempotent when called repeatedly or when no active keys exist.
+    ``organization``), preserving the existing member-removal response contract
+    without exposing secrets, prefixes, hashes, or gateway key IDs. Safe and
+    idempotent when called repeatedly or when no active keys exist.
 
     ``actor`` is who ended the member's access; without it the audit entries
     name the current request's user.

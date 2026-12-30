@@ -9,8 +9,9 @@ import (
 )
 
 // ErrMisconfigured marks an execution failure caused by the check's own
-// configuration rather than by the service it calls. It fails like any other
-// execution failure; only the reply code differs (guardrail_misconfigured).
+// configuration rather than by the service it calls. A misconfigured blocking
+// check always fails closed (503 guardrail_misconfigured), even when fail_open
+// is enabled.
 var ErrMisconfigured = errors.New("guardrail misconfigured")
 
 // errUnwritten is the failure of a check whose action is redact and that
