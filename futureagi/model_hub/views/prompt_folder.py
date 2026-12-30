@@ -5,8 +5,9 @@ from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.prompt_folder import (
@@ -18,6 +19,7 @@ from model_hub.services.prompt_label import release_prompts
 from model_hub.utils.workspace_scope import (
     request_workspace_filter,
 )
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
@@ -32,6 +34,12 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     serializer_class = PromptFolderSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
 
     def _duplicate_name_response(self):
         return self._gm.bad_request(
