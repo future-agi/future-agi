@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1178,6 +1179,16 @@ func normalizeCodexResponsesPayload(reqBody []byte) ([]byte, error) {
 			}
 		}
 	}
+	// The Codex backend takes only a list of items, not the plain string that
+	// the Responses API also accepts.
+	var text string
+	if raw, ok := payload["input"]; ok && json.Unmarshal(raw, &text) == nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		payload["input"], _ = json.Marshal([]map[string]any{{
+			"type":    "message",
+			"role":    "user",
+			"content": []map[string]any{{"type": "input_text", "text": text}},
+		}})
+	}
 	payload["store"], _ = json.Marshal(false)
 	payload["stream"], _ = json.Marshal(true)
 	if raw, ok := payload["instructions"]; !ok || strings.TrimSpace(extractMessagePlainText(raw)) == "" {
@@ -1205,6 +1216,36 @@ func applyCodexUpstreamHeaders(req *http.Request, accountID string) {
 	}
 }
 
+// codexDoneItem is one finished item of a streamed answer's output.
+type codexDoneItem struct {
+	Index int             `json:"output_index"`
+	Item  json.RawMessage `json:"item"`
+}
+
+// withStreamedOutput is response with items as its output when it has none of
+// its own: the Codex backend can finish with an empty or null output after it
+// has streamed every item.
+func withStreamedOutput(response json.RawMessage, items []codexDoneItem) json.RawMessage {
+	var fields map[string]json.RawMessage
+	var output []json.RawMessage
+	if len(items) == 0 || json.Unmarshal(response, &fields) != nil || fields == nil {
+		return response
+	}
+	if raw, ok := fields["output"]; ok && (json.Unmarshal(raw, &output) != nil || len(output) > 0) {
+		return response
+	}
+	slices.SortStableFunc(items, func(a, b codexDoneItem) int { return a.Index - b.Index })
+	for _, it := range items {
+		output = append(output, it.Item)
+	}
+	fields["output"], _ = json.Marshal(output)
+	filled, err := json.Marshal(fields)
+	if err != nil {
+		return response
+	}
+	return filled
+}
+
 func aggregateCodexResponsesSSE(body []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -1216,6 +1257,7 @@ func aggregateCodexResponsesSSE(body []byte) ([]byte, error) {
 	if !bytes.Contains(body, []byte("data:")) {
 		return nil, codexStreamCutShort()
 	}
+	var items []codexDoneItem
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if !bytes.HasPrefix(line, []byte("data:")) {
@@ -1229,14 +1271,19 @@ func aggregateCodexResponsesSSE(body []byte) ([]byte, error) {
 			Type     string          `json:"type"`
 			Response json.RawMessage `json:"response"`
 			Error    *codexSSEError  `json:"error"`
+			codexDoneItem
 		}
 		if json.Unmarshal(data, &ev) != nil {
 			continue
 		}
 		switch ev.Type {
+		case "response.output_item.done":
+			if len(ev.Item) > 0 {
+				items = append(items, ev.codexDoneItem)
+			}
 		case "response.completed":
 			if len(ev.Response) > 0 {
-				return ev.Response, nil
+				return withStreamedOutput(ev.Response, items), nil
 			}
 		case "response.failed", "error":
 			evErr := ev.Error

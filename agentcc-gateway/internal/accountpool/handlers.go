@@ -612,6 +612,11 @@ func sanitizeUsageProbeError(source string, err error) string {
 	case "unsupported_provider":
 		return "provider has no live usage endpoint"
 	case "upstream_probe_error":
+		// Any other failure can name a host or an address.
+		var refused *upstreamRefusal
+		if errors.As(err, &refused) {
+			return "upstream usage probe failed: " + refused.Error()
+		}
 		return "upstream usage probe failed"
 	case "probe_error":
 		return "unable to refresh account usage"
@@ -719,12 +724,12 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", refusalOf(acct, "usage", resp))
+	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 	if readErr != nil {
 		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", readErr)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", fmt.Errorf("upstream usage returned HTTP %d", resp.StatusCode))
 	}
 	upd, parseErr := parseUsageProbePayload(body, isAnthropic, isCodex, now)
 	if parseErr != nil {

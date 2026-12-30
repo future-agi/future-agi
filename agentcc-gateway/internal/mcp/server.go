@@ -76,6 +76,8 @@ type Server struct {
 	legacySSE             map[string]*legacySSESession
 	legacySSEByKey        map[string]int
 	legacySSEByOrg        map[string]int
+	streamsByKey          map[string]int // open GET streams of sessions (admitStream)
+	streamsByOrg          map[string]int
 	guard                 ToolCallGuard    // optional static pre/post tool call guardrail
 	orgGuardFactory       OrgGuardFactory  // optional per-org input/output guardrail builder
 	orgRateCounters       sync.Map         // "<org>\x00<tool>" → *orgToolRateCounter

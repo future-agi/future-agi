@@ -34,6 +34,46 @@ type legacySSESession struct {
 	doneOnce     sync.Once
 }
 
+// admitStream counts a GET stream of session against its key and its
+// organization, each held to the limits of the legacy SSE sessions but counted
+// apart from them. It returns the function that gives the place back, or the
+// refusal. A caller that no key or person names counts by its session.
+func (s *Server) admitStream(r *http.Request, session string) (release func(), refusal string) {
+	owner := principalOfRequest(r)
+	key := s.legacySSEKeyBucket(r, owner)
+	if key == "" {
+		key = "session:" + session
+	}
+	org := owner.OrgID
+	s.sseMu.Lock()
+	defer s.sseMu.Unlock()
+	if s.streamsByKey[key] >= maxLegacySSESessionsPerKey {
+		return nil, "too many concurrent SSE streams for this key"
+	}
+	if org != "" && s.streamsByOrg[org] >= maxLegacySSESessionsPerOrg {
+		return nil, "too many concurrent SSE streams for this organization"
+	}
+	if s.streamsByKey == nil {
+		s.streamsByKey, s.streamsByOrg = map[string]int{}, map[string]int{}
+	}
+	s.streamsByKey[key]++
+	if org != "" {
+		s.streamsByOrg[org]++
+	}
+	return func() {
+		s.sseMu.Lock()
+		defer s.sseMu.Unlock()
+		giveBackStream(s.streamsByKey, key)
+		giveBackStream(s.streamsByOrg, org)
+	}, ""
+}
+
+func giveBackStream(open map[string]int, bucket string) {
+	if open[bucket]--; open[bucket] <= 0 {
+		delete(open, bucket)
+	}
+}
+
 func (sess *legacySSESession) end() { sess.doneOnce.Do(func() { close(sess.done) }) }
 
 func samePrincipal(a, b Principal) bool {

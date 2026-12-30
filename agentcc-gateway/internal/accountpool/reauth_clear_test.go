@@ -3,8 +3,10 @@ package accountpool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,5 +151,52 @@ func TestFailedRefreshKeepsReauthRequired(t *testing.T) {
 	}
 	if !view.ReauthRequired {
 		t.Fatalf("reauth_required cleared by a failed refresh")
+	}
+}
+
+// An account whose refresh token is dead does not end the request: the next
+// account serves it. When there is none, the answer is that of any request
+// without an eligible account, so that the workspace's fallback policy applies.
+func TestSelectMovesOnFromADeadRefreshToken(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Form.Get("refresh_token") != "refresh-c-live" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"new-live","refresh_token":"new-refresh","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokenSrv.Close()
+	req := SelectRequest{Model: "gpt-4o-mini", Strategy: StrategyPriorityFallback, EstimatedTokens: 10}
+
+	mgr, caller := newReauthClearFixture(t, tokenSrv, "a-dead", "b-dead", "c-live")
+	for _, id := range []string{"a-dead", "b-dead", "c-live"} {
+		mgr.MarkReauthRequired(id, false)
+	}
+	sel, err := mgr.Select(context.Background(), caller, req)
+	if err != nil {
+		t.Fatalf("Select: %v, want the account that still works", err)
+	}
+	if sel.Account.ID != "c-live" || sel.Credentials.ActiveSecret() != "new-live" {
+		t.Errorf("selected %s with %q", sel.Account.ID, sel.Credentials.ActiveSecret())
+	}
+	if req.ExcludeIDs != nil {
+		t.Errorf("the caller's request was changed: %v", req.ExcludeIDs)
+	}
+
+	mgr, caller = newReauthClearFixture(t, tokenSrv, "a-dead")
+	mgr.MarkReauthRequired("a-dead", false)
+	_, err = mgr.Select(context.Background(), caller, req)
+	if !errors.Is(err, ErrNoEligibleAccount) || !strings.Contains(err.Error(), "invalid_grant") {
+		t.Errorf("err = %v, want ErrNoEligibleAccount with the reason", err)
+	}
+	hold := mgr.Hold(caller, "gpt-4o-mini", func(string) bool { return true })
+	if hold.Reason != HoldReauth {
+		t.Errorf("hold = %+v, want a sign-in", hold)
 	}
 }
