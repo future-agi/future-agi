@@ -233,6 +233,54 @@ def test_a_pinned_transport_decides_whether_the_url_is_reached(
         assert harness_fit.is_chat_endpoint_agent(version) is reached
 
 
+@pytest.mark.parametrize(
+    ("payload", "served"),
+    [
+        ({"connector": "http", "config": {"url": "https://a.example.com"}}, "http"),
+        (
+            {
+                "connector": "http",
+                "config": {"url": "https://a.example.com", "transport": "sse"},
+            },
+            "sse",
+        ),
+        (
+            {
+                "connector": "http",
+                "config": {"url": "wss://a.example.com", "transport": "websocket"},
+            },
+            "websocket",
+        ),
+        ({"connector": "vapi", "config": {"assistant_id": "a1"}}, None),
+    ],
+)
+def test_the_version_detail_says_how_a_chat_endpoint_is_talked_to(payload, served):
+    from simulate.serializers.response.agent_version import (
+        AgentVersionDetailResponseSerializer,
+    )
+
+    provider = "others" if payload["connector"] == "http" else payload["connector"]
+    version = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_definition=SimpleNamespace(
+            provider=provider,
+            agent_type="text" if provider == "others" else "voice",
+            websocket_url=payload["config"].get("url"),
+            model="",
+            description="",
+        ),
+    )
+    with patch(
+        "simulate.services.harness_releases.HarnessAgentVersionRuntime"
+    ) as runtimes:
+        runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = SimpleNamespace(
+            agent_payload=payload
+        )
+        assert (
+            AgentVersionDetailResponseSerializer().get_chat_transport(version) == served
+        )
+
+
 def _job(config):
     return HarnessJobCreateSerializer(
         data={

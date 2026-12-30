@@ -316,6 +316,7 @@ export default function AgentConnectionsTab() {
   const deleteBlocked = deleteBlockedReason(agent, environments);
   const testedByEnvs = isTestedByEnvironment(agent);
 
+  const isChat = agent.agentType != null && agent.agentType !== "voice";
   const callSummaryParts = [
     typeof agent.inbound === "boolean"
       ? agent.inbound
@@ -324,8 +325,10 @@ export default function AgentConnectionsTab() {
       : null,
     typeof agent.targetSpeaksFirst === "boolean"
       ? agent.targetSpeaksFirst
-        ? "Agent speaks first"
-        : "Caller speaks first"
+        ? `Agent ${isChat ? "writes" : "speaks"} first`
+        : isChat
+          ? "User writes first"
+          : "Caller speaks first"
       : null,
   ].filter(Boolean);
 
@@ -638,7 +641,7 @@ export default function AgentConnectionsTab() {
 
           {(isHosted || category === "phone") &&
             callSummaryParts.length > 0 && (
-              <KvRow label="Calls">
+              <KvRow label={isChat ? "Chat" : "Calls"}>
                 <Typography sx={{ typography: "s1" }}>
                   {callSummaryParts.join(" · ")}
                 </Typography>

@@ -371,6 +371,11 @@ export default function AgentDefinitionTab() {
     } else {
       configuration = <Note>No definition stored for this version</Note>;
     }
+    if (isPlatformSource(source) || isEnteredSource(source)) {
+      configRows = hostedConfigurationRows({
+        description: agent?.description,
+      });
+    }
   } else if (isError && !version) {
     configuration = <Note>Couldn&apos;t load this version</Note>;
   } else if (stored.isError) {

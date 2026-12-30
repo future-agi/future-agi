@@ -25,6 +25,7 @@ import { getSurface } from "src/api/simulate-environments/_fixtures/surfaces";
 import { contractFor } from "src/api/simulate-environments/_fixtures/contract";
 import {
   AGENT_SUMMARY_COPY,
+  CHAT_CONNECTORS,
   CONNECTOR_LABEL,
   DIRECTION_LABEL,
   ENV_SHAPE,
@@ -310,9 +311,11 @@ export default function OverviewPanel({
     !design &&
     !benchmarkAwaitingAgent &&
     Boolean(env.versioning?.enabled);
-  const surface = getSurface(env.surface);
   const contract = contractFor(env);
   const connector = env.connector || envState?.agent?.typeId;
+  const surface =
+    getSurface(env.surface) ||
+    (CHAT_CONNECTORS.includes(connector) ? getSurface("chat") : null);
   const connectorLabel = connector
     ? CONNECTOR_LABEL[connector] || connector
     : null;

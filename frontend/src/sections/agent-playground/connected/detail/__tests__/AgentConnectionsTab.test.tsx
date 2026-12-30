@@ -373,6 +373,26 @@ describe("AgentConnectionsTab", () => {
     );
   });
 
+  it.each([
+    ["voice", "Calls", "Inbound · Agent speaks first"],
+    ["text", "Chat", "Inbound · Agent writes first"],
+  ])("names a %s agent's direction row %s", async (agentType, label, value) => {
+    serveAgent({
+      ...HOSTED_AGENT_DETAIL,
+      agent_type: agentType,
+      inbound: true,
+      target_speaks_first: true,
+    });
+
+    renderTab(HOSTED_AGENT_DETAIL.id);
+
+    expect(await screen.findByText(value)).toBeInTheDocument();
+    expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+    expect(
+      screen.queryByText(label === "Chat" ? "Calls" : "Chat", { exact: true }),
+    ).toBeNull();
+  });
+
   it("renders Phone agent reach with phone number and no Move…", async () => {
     serveAgent({
       ...HOSTED_AGENT_DETAIL,
