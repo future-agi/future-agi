@@ -66,6 +66,7 @@ admin GET /-/telemetry-drops
 public GET /.well-known/agent.json
 unsupported GET /cap-mcp
 unsupported GET /cap-mcp/approvals/{approval_id}
+unsupported GET /cap-mcp/sse
 unsupported GET /cap-mcp/v/{vs_id}
 unsupported GET /cap-mcp/v/{vs_id}/approvals/{approval_id}
 unsupported GET /cartesia/stt/turns/websocket
@@ -144,6 +145,7 @@ admin POST /-/orgs/{org_id}/stored-content/resume
 admin POST /-/reload
 unsupported POST /a2a
 unsupported POST /cap-mcp
+unsupported POST /cap-mcp/messages
 unsupported POST /cap-mcp/v/{vs_id}
 unsupported POST /v1/a2a
 unsupported POST /v1/assistants
