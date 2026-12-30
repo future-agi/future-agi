@@ -201,7 +201,7 @@ const PromptActions = () => {
 
   const handleSave = (e) => {
     e.preventDefault();
-    if (!title.length) {
+    if (!title.trim()) {
       enqueueSnackbar("Name cannot be empty", { variant: "error" });
       resetEdit();
       return;
@@ -212,7 +212,7 @@ const PromptActions = () => {
   const handleNameChange = (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      if (!title.length) {
+      if (!title.trim()) {
         enqueueSnackbar("Name cannot be empty", { variant: "error" });
         resetEdit();
         return;
@@ -228,6 +228,9 @@ const PromptActions = () => {
     }
   };
 
+  const openIdRef = useRef(id);
+  openIdRef.current = id;
+  const renameRef = useRef(null);
   const { mutate: changeName } = useMutation({
     /**
      *
@@ -236,10 +239,39 @@ const PromptActions = () => {
      */
     mutationFn: async (data) => {
       const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
-      return axios.post(
-        endpoints.develop.runPrompt.getNameChange(resolvedId),
-        data,
-      );
+      const isOpen = () => openIdRef.current === resolvedId;
+      // Enter and the blur that follows it can both send the same rename.
+      // Renames that overlap share one record, so a refused one goes back to
+      // the name the server holds, not to another unconfirmed name.
+      let rename = renameRef.current;
+      const isFirst = !rename?.pending || rename.id !== resolvedId;
+      if (isFirst) {
+        rename = { id: resolvedId, pending: 0 };
+        renameRef.current = rename;
+      }
+      rename.pending += 1;
+      if (isOpen()) {
+        setPromptName((current) => {
+          if (isFirst) rename.before = current;
+          return data.name;
+        });
+      }
+      try {
+        const response = await axios.post(
+          endpoints.develop.runPrompt.getNameChange(resolvedId),
+          data,
+        );
+        rename.accepted = response?.data?.result?.name || data.name;
+        return response;
+      } finally {
+        rename.pending -= 1;
+        // Every save and run sends promptName, so a refused name must not stay.
+        if (!rename.pending && isOpen()) {
+          setPromptName(
+            (current) => rename.accepted ?? rename.before ?? current,
+          );
+        }
+      }
     },
     onSuccess: () => {
       resetEdit();
@@ -251,9 +283,6 @@ const PromptActions = () => {
       });
 
       // enqueueSnackbar("Name Changed successfully", { variant: "success" });
-    },
-    onMutate: ({ name }) => {
-      setPromptName(name);
     },
   });
 

@@ -6,6 +6,8 @@ with and without ``ee/`` on the path.
 """
 
 import json
+import sys
+import types
 import uuid
 
 import pytest
@@ -518,6 +520,45 @@ class TestLegacyKbSdkSnippet:
         code = response.json()["result"]["code"]
         assert "create_kb(name=" not in code
         assert "snippet-kb" in code
+
+    @pytest.mark.parametrize("kind", ["create", "update"])
+    def test_snippet_runs_against_the_sdk_signatures(
+        self, auth_client, monkeypatch, kind
+    ):
+        """The snippet is executed. The class copies the signatures of
+        ``fi.kb.client.KnowledgeBase`` (futureagi-sdk), which is not installed
+        here; its real ``__init__`` also hides unknown names in ``**kwargs``."""
+        calls = []
+
+        class KnowledgeBase:
+            def __init__(
+                self,
+                kb_name=None,
+                fi_api_key=None,
+                fi_secret_key=None,
+                fi_base_url=None,
+            ):
+                assert fi_api_key and fi_secret_key
+
+            def create_kb(self, name=None, file_paths=None):
+                calls.append(("create", name, None, file_paths))
+
+            def update_kb(self, kb_name, new_name=None, file_paths=None):
+                calls.append(("update", kb_name, new_name, file_paths))
+
+        client_module = types.ModuleType("fi.kb.client")
+        client_module.__dict__["KnowledgeBase"] = KnowledgeBase
+        monkeypatch.setitem(sys.modules, "fi", types.ModuleType("fi"))
+        monkeypatch.setitem(sys.modules, "fi.kb", types.ModuleType("fi.kb"))
+        monkeypatch.setitem(sys.modules, "fi.kb.client", client_module)
+
+        response = auth_client.get(KB_URL, {"name": "snippet-kb", "type": kind})
+        exec(response.json()["result"]["code"], {})  # noqa: S102
+
+        new_name = "UPDATED_KB_NAME" if kind == "update" else None
+        assert calls == [
+            (kind, "snippet-kb", new_name, ["PATH_TO_FILE_1", "PATH_TO_FILE_2"])
+        ]
 
     def test_defaults_to_create_branch_without_type(self, auth_client):
         default = auth_client.get(KB_URL, {"name": "snippet-kb"})

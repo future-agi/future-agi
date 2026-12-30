@@ -135,6 +135,7 @@ def test_changed_upload_fingerprint_and_rights_refused(principal, make_skill_fil
         ("nested.zip", b"PK\x03\x04bad"),
         ("../escape", b"bad"),
         ("sub/SKILL.md", b"nested"),
+        ("sub/skill.md", b"nested"),
     ],
 )
 def test_rejected_member_blocks_surviving_bundle(

@@ -151,10 +151,12 @@ export default function PromptNodePopper({
         return;
       }
 
-      // Build form-compatible config from version's promptConfigSnapshot
+      // Copy the version into the node's own prompt, as library templates do.
+      // A link would make node edits write drafts and versions into the
+      // workbench prompt, which production fetches by name.
       const config = {
-        prompt_template_id: prompt.id,
-        prompt_version_id: version?.id ?? null,
+        prompt_template_id: null,
+        prompt_version_id: null,
         ...mapVersionToFormConfig(version),
       };
       if (onNodeSelect) {
