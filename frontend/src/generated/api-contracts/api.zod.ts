@@ -6097,80 +6097,25 @@ export const AgentccAccountPoolsRefreshCreateParams = zod.object({
 
 export const AgentccAccountPoolsRefreshCreateBody = zod.object({});
 
-export const agentccAccountPoolsRefreshCreateResponseAccountModelsDefault = [];
-export const agentccAccountPoolsRefreshCreateResponseAccountUserModelsDefault =
-  [];
-export const agentccAccountPoolsRefreshCreateResponseAccountDiscoveredModelsDefault =
-  [];
-export const agentccAccountPoolsRefreshCreateResponseAccountModelsVerifiedDefault =
-  false;
-export const agentccAccountPoolsRefreshCreateResponseAccountDefault = {
-  models: [],
-  user_models: [],
-  discovered_models: [],
-  models_verified: false,
-  quota: null,
-  token_expires_at: null,
-  last_models_sync_at: null,
-  last_models_sync_error: null,
-  created_at: null,
-};
-
 export const AgentccAccountPoolsRefreshCreateResponse = zod.object({
   account: zod
     .object({
-      id: zod.string().optional(),
-      provider: zod.string().optional(),
-      label: zod.string().optional(),
-      auth_type: zod.string().optional(),
-      scope: zod.string().optional(),
-      owner_user_id: zod.string().optional(),
-      paused: zod.boolean().optional(),
-      models: zod
-        .array(zod.string().min(1))
-        .default(agentccAccountPoolsRefreshCreateResponseAccountModelsDefault),
-      user_models: zod
-        .array(zod.string().min(1))
-        .default(
-          agentccAccountPoolsRefreshCreateResponseAccountUserModelsDefault,
-        ),
-      discovered_models: zod
-        .array(zod.string().min(1))
-        .default(
-          agentccAccountPoolsRefreshCreateResponseAccountDiscoveredModelsDefault,
-        ),
-      models_verified: zod
-        .boolean()
-        .default(
-          agentccAccountPoolsRefreshCreateResponseAccountModelsVerifiedDefault,
-        ),
-      models_status: zod.string().optional(),
+      id: zod.string().min(1).optional(),
+      status: zod.string().optional(),
+      models: zod.array(zod.string().min(1)).optional(),
+      discovered_models: zod.array(zod.string().min(1)).optional(),
+      models_verified: zod.boolean().optional(),
       models_sync: zod.string().optional(),
-      oauth_provider: zod.string().optional(),
-      owner_name: zod.string().optional(),
-      owner_email: zod.string().optional(),
-      priority: zod.number().optional(),
-      weight: zod.number().optional(),
-      daily_token_cap: zod.number().optional(),
-      monthly_usd_cap: zod.number().optional(),
-      needs_reconnect: zod.boolean().optional(),
+      last_models_sync_at: zod.string().min(1).optional(),
+      last_models_sync_error: zod.string().optional(),
       quota: zod
         .record(
           zod.string(),
           zod.looseObject({}).describe("Any valid JSON value."),
         )
         .optional(),
-      status: zod.string().optional(),
-      reauth_required: zod.boolean().optional(),
-      key_fingerprint: zod.string().optional(),
-      plan_type: zod.string().optional(),
-      email: zod.string().optional(),
-      token_expires_at: zod.string().optional(),
-      last_models_sync_at: zod.string().optional(),
-      last_models_sync_error: zod.string().optional(),
-      created_at: zod.string().optional(),
     })
-    .default(agentccAccountPoolsRefreshCreateResponseAccountDefault),
+    .optional(),
   credentials: zod.string().optional(),
   models: zod
     .object({

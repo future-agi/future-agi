@@ -3635,6 +3635,24 @@ export interface AccountPoolLimitResetResultApi {
   detail?: string;
 }
 
+export type AccountPoolRefreshedAccountApiQuota = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface AccountPoolRefreshedAccountApi {
+  /** @minLength 1 */
+  id?: string;
+  status?: string;
+  models?: string[];
+  discovered_models?: string[];
+  models_verified?: boolean;
+  models_sync?: string;
+  /** @minLength 1 */
+  last_models_sync_at?: string;
+  last_models_sync_error?: string;
+  quota?: AccountPoolRefreshedAccountApiQuota;
+}
+
 export interface AccountPoolRefreshModelsApi {
   status?: string;
   count?: number;
@@ -3649,7 +3667,7 @@ export interface AccountPoolRefreshUsageApi {
 }
 
 export interface AccountPoolRefreshResponseApi {
-  account?: AccountPoolItemApi;
+  account?: AccountPoolRefreshedAccountApi;
   credentials?: string;
   models?: AccountPoolRefreshModelsApi;
   usage?: AccountPoolRefreshUsageApi;

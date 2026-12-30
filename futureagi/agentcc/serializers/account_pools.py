@@ -148,10 +148,28 @@ class AccountPoolRefreshUsageSerializer(serializers.Serializer):
     error = serializers.CharField(required=False, allow_blank=True)
 
 
+class AccountPoolRefreshedAccountSerializer(serializers.Serializer):
+    """What a refresh can change on an account."""
+
+    id = serializers.CharField(required=False)
+    status = serializers.CharField(required=False, allow_blank=True)
+    models = serializers.ListField(child=serializers.CharField(), required=False)
+    discovered_models = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    models_verified = serializers.BooleanField(required=False)
+    models_sync = serializers.CharField(required=False, allow_blank=True)
+    last_models_sync_at = serializers.CharField(required=False, allow_null=True)
+    last_models_sync_error = serializers.CharField(required=False, allow_blank=True)
+    quota = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, allow_null=True
+    )
+
+
 class AccountPoolRefreshResponseSerializer(serializers.Serializer):
     """One refreshed account, with a result for each part of the refresh."""
 
-    account = AccountPoolItemSerializer(required=False)
+    account = AccountPoolRefreshedAccountSerializer(required=False)
     credentials = serializers.CharField(required=False, allow_blank=True)
     models = AccountPoolRefreshModelsSerializer(required=False)
     usage = AccountPoolRefreshUsageSerializer(required=False)

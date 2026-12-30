@@ -187537,6 +187537,63 @@
                 }
             }
         },
+        "AccountPoolRefreshedAccount": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "discovered_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models_verified": {
+                    "title": "Models verified",
+                    "type": "boolean"
+                },
+                "models_sync": {
+                    "title": "Models sync",
+                    "type": "string"
+                },
+                "last_models_sync_at": {
+                    "title": "Last models sync at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_models_sync_error": {
+                    "title": "Last models sync error",
+                    "type": "string"
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
         "AccountPoolRefreshModels": {
             "type": "object",
             "properties": {
@@ -187585,7 +187642,7 @@
             "type": "object",
             "properties": {
                 "account": {
-                    "$ref": "#/definitions/AccountPoolItem"
+                    "$ref": "#/definitions/AccountPoolRefreshedAccount"
                 },
                 "credentials": {
                     "title": "Credentials",
