@@ -263,7 +263,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
                 metadata={"denial": denial.as_dict()},
                 runtime=0,  # No evaluator executed; SDK runtime is non-nullable.
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - evaluator errors become stored failures
             return _save_failure(
                 evaluation,
                 evaluation_id,
@@ -344,7 +344,7 @@ async def run_single_evaluation_activity(
             error=_failure_message(e),
         )
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - activity failures must remain retryable
         # The error class only: the text can quote a judge's reply.
         activity.logger.error(
             "Error running evaluation %s: %s",
