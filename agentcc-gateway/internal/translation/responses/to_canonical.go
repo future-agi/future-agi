@@ -174,6 +174,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 	}
 
 	var msgs []models.Message
+	// openCalls has the IDs of the calls that still wait for their output. An
+	// output names its call by ID alone, so no two calls may wait under one ID.
+	// Some servers use an ID again in a later turn: an answered call frees its ID.
+	openCalls := make(map[string]bool)
 	var pendingReasoning strings.Builder
 	flushReasoningToAssistant := func() {
 		if pendingReasoning.Len() == 0 {
@@ -228,6 +232,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if callID == "" {
 				callID = models.NewToolCallID()
 			}
+			if openCalls[callID] {
+				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call repeats the call_id of an earlier function_call that has no function_call_output yet", i))
+			}
+			openCalls[callID] = true
 			args := item.Arguments
 			if strings.TrimSpace(args) == "" {
 				args = "{}"
@@ -268,6 +276,10 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if callID == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output requires call_id", i))
 			}
+			if !openCalls[callID] {
+				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output must have the call_id of an earlier function_call that has no output yet", i))
+			}
+			delete(openCalls, callID)
 			outStr, err := extractFunctionCallOutput(item.Output)
 			if err != nil {
 				return nil, err
