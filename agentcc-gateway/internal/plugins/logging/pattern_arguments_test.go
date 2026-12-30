@@ -57,7 +57,7 @@ func TestW2B1PatternToolArgumentsControls(t *testing.T) {
 							}})
 							global = privacy.New(privacy.ModeNone, nil)
 						}
-						trace, entry := w2B1Log(t, rc, store, global)
+						record, entry := w2B1Log(t, rc, store, global)
 						want, wantBenign := fixture.masked, benign
 						if mode == privacy.ModeNone {
 							want = fixture.arguments
@@ -79,10 +79,10 @@ func TestW2B1PatternToolArgumentsControls(t *testing.T) {
 								t.Errorf("%s benign arguments = %q, want %q", label, got, wantBenign)
 							}
 						}
-						if trace.ResponseBody == nil || len(trace.ResponseBody.Choices) != 1 {
-							t.Fatal("missing trace response")
+						if record.ResponseBody == nil || len(record.ResponseBody.Choices) != 1 {
+							t.Fatal("missing record response")
 						}
-						check("trace response", trace.ResponseBody.Choices[0].Message)
+						check("record response", record.ResponseBody.Choices[0].Message)
 						respBytes, _ := json.Marshal(entry["response_body"])
 						var response models.ChatCompletionResponse
 						if err := json.Unmarshal(respBytes, &response); err != nil || len(response.Choices) != 1 {
@@ -90,10 +90,10 @@ func TestW2B1PatternToolArgumentsControls(t *testing.T) {
 						}
 						check("webhook response", response.Choices[0].Message)
 						if !responseOnly {
-							if trace.RequestBody == nil || len(trace.RequestBody.Messages) != 1 {
-								t.Fatal("missing trace request")
+							if record.RequestBody == nil || len(record.RequestBody.Messages) != 1 {
+								t.Fatal("missing record request")
 							}
-							check("trace request", trace.RequestBody.Messages[0])
+							check("record request", record.RequestBody.Messages[0])
 							reqBytes, _ := json.Marshal(entry["request_body"])
 							var request models.ChatCompletionRequest
 							if err := json.Unmarshal(reqBytes, &request); err != nil || len(request.Messages) != 1 {
@@ -105,7 +105,7 @@ func TestW2B1PatternToolArgumentsControls(t *testing.T) {
 						if mode == privacy.ModeNone {
 							wantRedacted = ""
 						}
-						if entry["model"] != rc.Model || entry["content_mode"] != "full" || trace.Metadata["privacy_redacted"] != wantRedacted {
+						if entry["model"] != rc.Model || entry["content_mode"] != "full" || record.Metadata["privacy_redacted"] != wantRedacted {
 							t.Error("incorrect retained request metadata")
 						}
 						afterReq, _ := json.Marshal(rc.Request)
