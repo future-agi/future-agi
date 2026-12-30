@@ -329,32 +329,7 @@ def issuing(
     microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
     ref = None
     unresolved = False
-    # A catalogue/client record is scoped to the authorization-server origin
-    # it declares. Never resolve a platform secret for a replaced issuer.
-    entry_origin = None
-    if isinstance(entry, Mapping):
-        from urllib.parse import urlsplit
-
-        raw_url = entry.get("url") or entry.get("authorizeUrl")
-        if isinstance(raw_url, str):
-            parts = urlsplit(raw_url)
-            entry_origin = (
-                f"{parts.scheme}://{parts.netloc}"
-                if parts.scheme and parts.netloc
-                else None
-            )
-    issuer_origin = None
-    if isinstance(issuer, str):
-        from urllib.parse import urlsplit
-
-        parts = urlsplit(issuer)
-        issuer_origin = (
-            f"{parts.scheme}://{parts.netloc}"
-            if parts.scheme and parts.netloc
-            else None
-        )
-    # The authorization server may legitimately live on a separate host from
-    # the MCP resource; the catalog entry itself remains the trust anchor.
+    # The catalogue entry is the trust anchor; its issuer may be hosted on another origin.
     issuer_matches_entry = entry is not None
     if entry is not None and issuer_matches_entry:
         try:
