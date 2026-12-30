@@ -12,7 +12,7 @@ import { seedRuleChangeOffer } from './rule-change-kind.seed';
 //
 // Deliberate failures, one run per check:
 // 1. seed the environment offer with no rule_changes: the listing's asks_change_kind is false.
-// 2. post answer "no" in place of change_kind "fix": the version's rule_change_kind stays null.
+// 2. post answer "no" in place of change_kind "fix": the offer's change_kind stays null.
 // 3. post the second answer before the first: it is accepted (200), not refused.
 
 // Routes, pinned from simulate/views/harness_environment.py (nudges, answer_nudge).
@@ -34,14 +34,14 @@ interface Nudge {
 interface Kept { kind: string | null; state: string }
 
 test(
-  'SIM-E2E-150: a person marks a changed prompt rule a fix, the offer is skipped and the version keeps the answer',
+  'SIM-E2E-150: a person marks a changed prompt rule a fix, the offer is skipped and keeps the answer',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-150',
       area: 'simulate',
       userGoal:
-        'A person whose new agent version changed a prompt rule a sub-goal grades answers the rebuild offer\'s "fix or policy change" question with fix: the offer is skipped without a rebuild, the answer is kept on the agent version, and the question is not asked again',
+        'A person whose new agent version changed a prompt rule a sub-goal grades answers the rebuild offer\'s "fix or policy change" question with fix: the offer is skipped without a rebuild, the answer is kept on that offer, and the question is not asked again',
       steps: [
         'seed a built, versioned environment whose agent has a saved version (lib/environment-seed.ts)',
         'seed its pending environment and suite rebuild offers listing one changed rule (rule-change-kind.seed.ts)',
@@ -51,7 +51,7 @@ test(
       ],
       backendChecks: [
         'the listing asks on the environment offer only, has no answer yet, and lists the rule change without its scenario keys',
-        'the fix answers 200 with the offer skipped (answered_no) and change_kind fix; simulate_agent_version holds rule_change_kind fix and simulate_harness_nudge state answered_no',
+        'the fix answers 200 with the offer skipped (answered_no) and change_kind fix; simulate_harness_nudge holds change_kind fix and state answered_no',
         'the second answer is refused 409 change_kind_not_asked and the recorded answer stays fix',
       ],
     }),
@@ -82,9 +82,7 @@ test(
 
     const readKept = async (): Promise<Kept> => {
       const [row] = await probe.pg<Kept>(
-        `SELECT v.rule_change_kind AS kind, n.state
-           FROM simulate_harness_nudge n JOIN simulate_agent_version v ON v.id = n.trigger_agent_version_id
-          WHERE n.id = $1`,
+        'SELECT change_kind AS kind, state FROM simulate_harness_nudge WHERE id = $1',
         [offer.environmentNudgeId]);
       return row;
     };

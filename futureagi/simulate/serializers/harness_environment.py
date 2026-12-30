@@ -4345,7 +4345,7 @@ class HarnessNudgeSerializer(serializers.Serializer):
     change_kind = serializers.ChoiceField(
         choices=("fix", "policy"),
         allow_null=True,
-        help_text="What the trigger version's changed rules were recorded as.",
+        help_text="What this offer's changed rules were recorded as.",
     )
     replaced_by = HarnessNudgeReplacementSerializer(allow_null=True)
     card_message_id = serializers.UUIDField(

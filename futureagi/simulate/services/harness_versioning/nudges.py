@@ -2031,17 +2031,16 @@ def _missing_values(nudge: HarnessNudge) -> list[str]:
 
 def asks_change_kind(nudge: HarnessNudge) -> bool:
     """Whether the card asks if the prompt rules its version changed are a fix or a
-    policy change: once, on a pending environment offer that lists changed rules."""
+    policy change: once per offer, on a pending environment offer that lists changed
+    rules."""
     from simulate.services.harness_versioning.first_build import is_first_build_card
 
-    version = nudge.trigger_agent_version
     return (
         nudge.target == Target.ENVIRONMENT
         and nudge.state == State.PENDING
         and not is_first_build_card(nudge)
         and bool((nudge.facts or {}).get("rule_changes"))
-        and version is not None
-        and version.rule_change_kind is None
+        and nudge.change_kind is None
     )
 
 
@@ -2053,12 +2052,12 @@ def change_kind_not_asked() -> HostedHarnessError:
     )
 
 
-def record_change_kind(version_id: Any, change_kind: str) -> None:
-    """Record the answer on the version, only while it has none; run inside the
+def record_change_kind(nudge_id: Any, change_kind: str) -> None:
+    """Record the answer on the offer, only while it has none; run inside the
     answer's transaction, so a refusal rolls the answer back."""
-    recorded = AgentVersion._base_manager.filter(
-        id=version_id, rule_change_kind__isnull=True
-    ).update(rule_change_kind=change_kind, updated_at=timezone.now())
+    recorded = HarnessNudge._base_manager.filter(
+        id=nudge_id, change_kind__isnull=True
+    ).update(change_kind=change_kind, updated_at=timezone.now())
     if not recorded:
         raise change_kind_not_asked()
 
@@ -2092,11 +2091,7 @@ def nudge_item(
         "queued_behind_input": _queued_behind_input(nudge),
         "can_stop": nudge.state in _IN_FLIGHT,
         "asks_change_kind": asks_change_kind(nudge),
-        "change_kind": (
-            nudge.trigger_agent_version.rule_change_kind
-            if nudge.trigger_agent_version is not None
-            else None
-        ),
+        "change_kind": nudge.change_kind,
         "replaced_by": (
             {"id": str(replaced_by.id), "trigger_label": _trigger_label(replaced_by)}
             if replaced_by is not None
@@ -2203,13 +2198,11 @@ def _answer_change_kind(
     nudge = _nudges(environment).filter(id=nudge_id).first()
     if nudge is None:
         raise nudge_not_found()
-    version = nudge.trigger_agent_version
-    answered = version is not None and version.rule_change_kind is not None
-    if not answered and nudge.state not in (State.PENDING, State.FAILED):
+    if nudge.change_kind is None and nudge.state != State.PENDING:
         raise _closed(nudge)
     if not asks_change_kind(nudge):
         raise change_kind_not_asked()
-    if change_kind == AgentVersion.RuleChangeKind.POLICY:
+    if change_kind == HarnessNudge.ChangeKind.POLICY:
         from simulate.services.harness_versioning.rebuild import answer_rebuild
 
         nudge = answer_rebuild(
@@ -2243,7 +2236,7 @@ def _skip(
         nudge.answered_at = timezone.now()
         nudge.save(update_fields=["state", "answered_by", "answered_at", "updated_at"])
         if change_kind is not None:
-            record_change_kind(nudge.trigger_agent_version_id, change_kind)
+            record_change_kind(nudge.id, change_kind)
         if (nudge.facts or {}).get("agent_default_moved"):
             # An offer held behind this card can be raised now.
             schedule_reconcile(environment.id)

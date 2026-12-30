@@ -8,8 +8,8 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.AddField(
-            model_name="agentversion",
-            name="rule_change_kind",
+            model_name="harnessnudge",
+            name="change_kind",
             field=models.CharField(
                 blank=True,
                 choices=[("fix", "Fix"), ("policy", "Policy change")],

@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from simulate.models import (
-    AgentVersion,
     HarnessEnvironmentVersion,
+    HarnessNudge,
     HarnessSuiteMember,
     HarnessSuiteVersion,
 )
@@ -323,33 +323,45 @@ def changed_sub_goals(
 def policy_changes_between(
     environment_version_ids: Iterable[Any],
 ) -> dict[frozenset[str], dict[str, set[str]]]:
-    """For each pair of these environment versions one rebuild went between, with its
-    trigger's rule changes marked a policy change: the sub-goals it changed the
-    criteria of, by scenario key."""
+    """For each pair of these environment versions on one ``parent`` line: the
+    sub-goals, by scenario key, whose criteria a policy rebuild on the path between
+    them changed (each version from the newer back to, not including, the older)."""
     ids = {str(one) for one in environment_version_ids if one}
     if len(ids) < 2:
         return {}
     rows = HarnessEnvironmentVersion.no_workspace_objects.filter(
-        id__in=ids,
-        nudge__base_environment_version_id__in=ids,
-        nudge__trigger_agent_version__rule_change_kind=(
-            AgentVersion.RuleChangeKind.POLICY
-        ),
-    ).values_list(
-        "id", "nudge__base_environment_version_id", "nudge__facts__rule_changes"
-    )
-    found: dict[frozenset[str], dict[str, set[str]]] = {}
-    for version_id, base_id, changes in rows:
-        if str(version_id) == str(base_id):
+        job_id__in=HarnessEnvironmentVersion.no_workspace_objects.filter(
+            id__in=ids
+        ).values("job_id")
+    ).values_list("id", "parent_id", "nudge__change_kind", "nudge__facts__rule_changes")
+    parents: dict[str, str | None] = {}
+    touched: dict[str, dict[str, set[str]]] = {}
+    for version_id, parent_id, kind, changes in rows:
+        parents[str(version_id)] = str(parent_id) if parent_id else None
+        if kind != HarnessNudge.ChangeKind.POLICY or not isinstance(changes, list):
             continue
-        touched = found.setdefault(frozenset({str(version_id), str(base_id)}), {})
-        for change in changes if isinstance(changes, list) else []:
+        own = touched.setdefault(str(version_id), {})
+        for change in changes:
             if not isinstance(change, Mapping):
                 continue
             for key in change.get("scenario_keys") or []:
-                touched.setdefault(str(key), set()).update(
+                own.setdefault(str(key), set()).update(
                     str(name) for name in change.get("sub_goals") or []
                 )
+    found: dict[frozenset[str], dict[str, set[str]]] = {}
+    for newer in ids:
+        path: list[str] = []
+        current = newer if newer in parents else None
+        while current and current not in path:
+            path.append(current)
+            current = parents.get(current)
+            if current in ids:
+                union: dict[str, set[str]] = {}
+                for one in path:
+                    for key, names in touched.get(one, {}).items():
+                        union.setdefault(key, set()).update(names)
+                if union:
+                    found[frozenset({newer, current})] = union
     return found
 
 

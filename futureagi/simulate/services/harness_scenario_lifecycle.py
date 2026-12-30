@@ -1538,22 +1538,40 @@ def _prompt_change(
     quote: str, old_prompt: str, new_prompt: str
 ) -> Literal["added", "removed", "edited"] | None:
     """How a prompt change touched a quote's words: only the new prompt holds them, only the old one does, or both do
-    on different lines (the sentence around them was rewritten); None when it did not touch them."""
+    on different lines (the sentence around them was rewritten); None when it did not touch them. A quote may span a
+    line break: its lines are every line its words fall on."""
     from simulate.services.harness_scenario_sources import normalise
 
     wanted = normalise(quote)
     if not wanted:
         return None
-    before, after = wanted in normalise(old_prompt), wanted in normalise(new_prompt)
-    if before != after:
-        return "added" if after else "removed"
-    if not before:
-        return None
 
-    def lines(prompt: str) -> set[str]:
-        return {line for line in map(normalise, prompt.splitlines()) if wanted in line}
+    def spans(prompt: str) -> set[tuple[str, ...]]:
+        """For each place the words appear, the normalised lines they fall on."""
+        lines = [line for line in map(normalise, prompt.splitlines()) if line]
+        text = " ".join(lines)
+        starts, offset = [], 0
+        for line in lines:
+            starts.append(offset)
+            offset += len(line) + 1
+        found: set[tuple[str, ...]] = set()
+        at = text.find(wanted)
+        while at != -1:
+            end = at + len(wanted)
+            found.add(
+                tuple(
+                    line
+                    for line, start in zip(lines, starts, strict=True)
+                    if start < end and at < start + len(line)
+                )
+            )
+            at = text.find(wanted, at + 1)
+        return found
 
-    return "edited" if lines(old_prompt) != lines(new_prompt) else None
+    old, new = spans(old_prompt), spans(new_prompt)
+    if bool(old) != bool(new):
+        return "added" if new else "removed"
+    return "edited" if old != new else None
 
 
 def prompt_rule_changes(
@@ -1566,7 +1584,7 @@ def prompt_rule_changes(
     with the citing scenarios' keys and the sub-goals they grade. Only the contract's rule text is returned, never
     prompt text."""
     from simulate.services.harness_versioning.review_items import rule_key
-    from simulate.services.hosted_harness import _goal_names
+    from simulate.services.hosted_harness import goal_names
 
     documents = environment_version.documents or {}
     rules = rules_of(documents)
@@ -1603,7 +1621,7 @@ def prompt_rule_changes(
         if key not in entry["scenario_keys"]:
             entry["scenario_keys"].append(key)
         entry["sub_goals"] = sorted(
-            {*entry["sub_goals"], *(_goal_names(content.get("sub_goals")) or [])}
+            {*entry["sub_goals"], *(goal_names(content.get("sub_goals")) or [])}
         )
     return [found[rule] for rule in dict.fromkeys(rules) if rule in found]
 

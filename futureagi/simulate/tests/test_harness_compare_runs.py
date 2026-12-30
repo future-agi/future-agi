@@ -1898,25 +1898,26 @@ class TestEditedRuns:
         goal,
         *,
         kind="policy",
-        base_number=1,
         numbers=(1, 2),
+        landed=None,
         trigger=None,
         keys=None,
-        landed=None,
     ):
-        """Pin the runs to versions ``numbers``, equal in every sub-goal digest; a
-        rebuild landed the last from version ``base_number``, its rule changes marked
-        ``kind``, citing only ``keys`` (``KEY``). Returns the trigger version."""
+        """Pin the runs to versions ``numbers`` of one ``parent`` line from v1, equal
+        in every sub-goal digest; the rebuild that landed version ``landed`` (the last
+        of ``numbers``) has its rule changes marked ``kind``, citing only ``keys``
+        (``KEY``). Returns the trigger version."""
         from simulate.models import HarnessNudge
         from simulate.models.harness_versioning import HarnessEnvironmentVersion
 
-        versions = {
-            number: HarnessEnvironmentVersion.no_workspace_objects.create(
+        landed = landed or numbers[-1]
+        versions = {}
+        for number in range(1, max({*numbers, landed}) + 1):
+            versions[number] = HarnessEnvironmentVersion.no_workspace_objects.create(
                 **_version_fields(environment, number),
                 documents={"sub_goal_digests": {goal: "sha256:same"}},
+                parent=versions.get(number - 1),
             )
-            for number in {*numbers, base_number, landed or numbers[-1]}
-        }
         if trigger is None:
             agent = AgentDefinition.no_workspace_objects.create(
                 agent_name=f"agent-{uuid.uuid4().hex[:6]}",
@@ -1932,7 +1933,6 @@ class TestEditedRuns:
                 version_number=1,
                 description="base",
                 commit_message="base",
-                rule_change_kind=kind,
             )
         nudge = HarnessNudge.no_workspace_objects.create(
             job=environment,
@@ -1940,7 +1940,8 @@ class TestEditedRuns:
             target="environment",
             state="applied",
             trigger_agent_version=trigger,
-            base_environment_version=versions[base_number],
+            base_environment_version=versions.get(landed - 1),
+            change_kind=kind,
             facts={
                 "rule_changes": [
                     {
@@ -1954,7 +1955,7 @@ class TestEditedRuns:
             },
         )
         HarnessEnvironmentVersion.no_workspace_objects.filter(
-            id=versions[landed or numbers[-1]].id
+            id=versions[landed].id
         ).update(nudge=nudge)
         for run, number in zip(runs, numbers, strict=True):
             HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
@@ -1973,13 +1974,22 @@ class TestEditedRuns:
         assert holds[self.KEY] and sum(holds.values()) > 1
         return holds
 
+    @pytest.mark.parametrize(
+        ("numbers", "landed"),
+        [
+            # v1 to v2, the rebuild landed v2.
+            ((1, 2), None),
+            # v1 to v3, the rebuild landed v2 on the way.
+            ((1, 3), 2),
+        ],
+    )
     def test_a_policy_change_marks_only_the_citing_scenario_edited(
-        self, auth_client, played
+        self, auth_client, played, numbers, landed
     ):
         environment, runs, authored = played
         goal = authored.sub_goals[0]
         holds = self._holds(environment, goal)
-        self._policy_rebuild(environment, runs, goal)
+        self._policy_rebuild(environment, runs, goal, numbers=numbers, landed=landed)
 
         edited = self._edited(auth_client, environment, runs)
         backwards = self._edited(auth_client, environment, list(reversed(runs)))
@@ -1991,16 +2001,15 @@ class TestEditedRuns:
             key: [[str(runs[0].id)] if key == self.KEY else []] for key in holds
         }
 
-    def test_a_page_reads_only_its_own_environments_policy_rebuild(
+    def test_a_page_reads_only_its_own_environments_answer(
         self, auth_client, workspace, played
     ):
         environment, runs, authored = played
         goal = authored.sub_goals[0]
         holds = self._holds(environment, goal)
-        other_key = next(key for key, held in holds.items() if held and key != self.KEY)
-        # The same version answered "policy"; another environment's rebuild cites
-        # both scenarios, this one's only KEY.
-        trigger = self._policy_rebuild(environment, runs, goal)
+        # Unanswered here; another environment on the same agent version answered
+        # "policy" for a rebuild citing every scenario.
+        trigger = self._policy_rebuild(environment, runs, goal, kind=None)
         elsewhere = _job(workspace, "t-cmp elsewhere", 1)
         self._policy_rebuild(
             elsewhere,
@@ -2009,38 +2018,31 @@ class TestEditedRuns:
             numbers=(),
             landed=2,
             trigger=trigger,
-            keys=[self.KEY, other_key],
+            keys=list(holds),
         )
 
         edited = self._edited(auth_client, environment, runs)
 
-        assert edited == {
-            key: [[str(runs[1].id)] if key == self.KEY else []] for key in holds
-        }
+        assert edited == dict.fromkeys(holds, [[]])
 
     @pytest.mark.parametrize(
-        ("kind", "base_number", "numbers"),
+        ("kind", "numbers", "landed"),
         [
             # Not marked a policy change: equal digests stay unedited.
-            (None, 1, (1, 2)),
+            (None, (1, 2), None),
             # A fix keeps the versions: both runs on one version.
-            ("fix", 1, (1, 1)),
-            # The rebuild landed v3 from v2: v1 to v3 bands by digest drift.
-            ("policy", 2, (1, 3)),
+            ("fix", (1, 1), 2),
+            # The policy rebuild landed v3, after both runs' versions.
+            ("policy", (1, 2), 3),
         ],
     )
     def test_no_policy_rebuild_between_the_runs_marks_nothing(
-        self, auth_client, played, kind, base_number, numbers
+        self, auth_client, played, kind, numbers, landed
     ):
         environment, runs, authored = played
         goal = authored.sub_goals[0]
         self._policy_rebuild(
-            environment,
-            runs,
-            goal,
-            kind=kind,
-            base_number=base_number,
-            numbers=numbers,
+            environment, runs, goal, kind=kind, numbers=numbers, landed=landed
         )
 
         edited = self._edited(auth_client, environment, runs)

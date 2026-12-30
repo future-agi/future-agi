@@ -126030,7 +126030,7 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
   change_kind: zod.union([
     zod
       .enum(["fix", "policy"])
-      .describe("What the trigger version's changed rules were recorded as."),
+      .describe("What this offer's changed rules were recorded as."),
     zod.null(),
   ]),
   replaced_by: zod
@@ -126292,7 +126292,7 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
     change_kind: zod.union([
       zod
         .enum(["fix", "policy"])
-        .describe("What the trigger version's changed rules were recorded as."),
+        .describe("What this offer's changed rules were recorded as."),
       zod.null(),
     ]),
     replaced_by: zod
@@ -126543,7 +126543,7 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
     change_kind: zod.union([
       zod
         .enum(["fix", "policy"])
-        .describe("What the trigger version's changed rules were recorded as."),
+        .describe("What this offer's changed rules were recorded as."),
       zod.null(),
     ]),
     replaced_by: zod

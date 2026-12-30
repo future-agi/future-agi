@@ -331864,7 +331864,7 @@
                 },
                 "change_kind": {
                     "title": "Change kind",
-                    "description": "What the trigger version's changed rules were recorded as.",
+                    "description": "What this offer's changed rules were recorded as.",
                     "type": "string",
                     "enum": [
                         "fix",

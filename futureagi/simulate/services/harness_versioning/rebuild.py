@@ -375,7 +375,7 @@ def answer_rebuild(
     change_kind: str | None = None,
 ) -> HarnessNudge:
     """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers; with
-    ``change_kind``, record it on the trigger version only if the rebuild is queued."""
+    ``change_kind``, record it on this nudge only if the rebuild is queued."""
     from simulate.services.harness_agent_versions import (
         _busy,
         _outside_production,
@@ -443,7 +443,9 @@ def answer_rebuild(
                     error={"code": "stopped_by_newer", "by": str(nudge.id)},
                 )
             if change_kind is not None:
-                nudges.record_change_kind(nudge.trigger_agent_version_id, change_kind)
+                nudges.record_change_kind(nudge.id, change_kind)
+                # ``_queue`` saves the whole row.
+                nudge.change_kind = change_kind
             _queue(
                 locked, nudge, facts, user=user, outside_production=outside_production
             )
@@ -1125,17 +1127,12 @@ def _patches(facts: Mapping[str, Any]) -> list[str]:
 
 
 def _policy_line(nudge: HarnessNudge, facts: Mapping[str, Any]) -> str | None:
-    """For a trigger whose changed prompt rules were marked a policy change: the rules,
+    """For a nudge whose changed prompt rules were marked a policy change: the rules,
     and the sub-goals that grade them."""
-    version = nudge.trigger_agent_version
     changes = [
         one for one in facts.get("rule_changes") or [] if isinstance(one, Mapping)
     ]
-    if (
-        version is None
-        or version.rule_change_kind != AgentVersion.RuleChangeKind.POLICY
-        or not changes
-    ):
+    if nudge.change_kind != HarnessNudge.ChangeKind.POLICY or not changes:
         return None
     rules = "; ".join(f'"{one.get("rule")}" ({one.get("kind")})' for one in changes)
     sub_goals = sorted({name for one in changes for name in one.get("sub_goals") or []})

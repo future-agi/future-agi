@@ -1321,7 +1321,7 @@ class TestLanding:
         auth_client,
         django_capture_on_commit_callbacks,
     ):
-        from simulate.models import AgentVersion
+        from simulate.models import HarnessNudge
 
         environment, nudge, _a1, a2 = _queued(
             user,
@@ -1347,12 +1347,22 @@ class TestLanding:
         line = "These prompt rules changed on purpose"
         assert line not in rebuild.briefing(environment, nudge)
 
-        AgentVersion._base_manager.filter(id=a2.id).update(rule_change_kind="fix")
-        nudge.trigger_agent_version.refresh_from_db()
+        nudge.change_kind = "fix"
         assert line not in rebuild.briefing(environment, nudge)
 
-        AgentVersion._base_manager.filter(id=a2.id).update(rule_change_kind="policy")
-        nudge.trigger_agent_version.refresh_from_db()
+        # Another offer of the same version answered policy: not this nudge's answer.
+        nudge.change_kind = None
+        HarnessNudge.no_workspace_objects.create(
+            job=environment,
+            organization_id=environment.organization_id,
+            trigger_agent_version=a2,
+            target="environment",
+            state="answered_no",
+            change_kind="policy",
+        )
+        assert line not in rebuild.briefing(environment, nudge)
+
+        nudge.change_kind = "policy"
         text = rebuild.briefing(environment, nudge)
         assert f'"{rule}" (edited)' in text
         assert "grade them: Asked for the code, Refunded." in text
