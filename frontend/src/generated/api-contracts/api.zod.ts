@@ -4631,9 +4631,14 @@ export const agentccAccountPoolsListResponseAccountsItemDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 export const agentccAccountPoolsListResponseAccountsDefault = [];
+export const agentccAccountPoolsListResponseOauthClientConfigsDefault = [];
 
 export const AgentccAccountPoolsListResponse = zod.object({
   accounts: zod
@@ -4674,6 +4679,20 @@ export const AgentccAccountPoolsListResponse = zod.object({
           daily_token_cap: zod.number().optional(),
           monthly_usd_cap: zod.number().optional(),
           needs_reconnect: zod.boolean().optional(),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          status: zod.string().optional(),
+          reauth_required: zod.boolean().optional(),
+          key_fingerprint: zod.string().optional(),
+          plan_type: zod.string().optional(),
+          email: zod.string().optional(),
+          token_expires_at: zod.string().optional(),
+          last_models_sync_at: zod.string().optional(),
+          last_models_sync_error: zod.string().optional(),
           created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
@@ -4681,6 +4700,14 @@ export const AgentccAccountPoolsListResponse = zod.object({
     .default(agentccAccountPoolsListResponseAccountsDefault),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
+  oauth_client_configs: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    )
+    .default(agentccAccountPoolsListResponseOauthClientConfigsDefault),
 });
 
 /**
@@ -4695,10 +4722,18 @@ export const AgentccAccountPoolsCreateBody = zod.object({
   auth_type: zod.string().optional(),
   scope: zod.string().default(agentccAccountPoolsCreateBodyScopeDefault),
   owner_user_id: zod.string().optional(),
-  credentials: zod.record(zod.string(), zod.string()).optional(),
+  credentials: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
   models: zod.array(zod.string().min(1)).optional(),
   user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
+  oauth_access_token: zod.string().min(1).optional(),
+  access_token: zod.string().min(1).optional(),
+  oauth_refresh_token: zod.string().min(1).optional(),
+  refresh_token: zod.string().min(1).optional(),
+  oauth_expires_at: zod.string().min(1).optional(),
+  token_expires_at: zod.string().min(1).optional(),
 });
 
 export const agentccAccountPoolsCreateResponseAccountModelsDefault = [];
@@ -4712,6 +4747,10 @@ export const agentccAccountPoolsCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -4750,6 +4789,20 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsCreateResponseAccountDefault),
@@ -4868,6 +4921,10 @@ export const agentccAccountPoolsHealthListResponseAccountsItemDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 export const agentccAccountPoolsHealthListResponseAccountsDefault = [];
@@ -4914,6 +4971,20 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
           daily_token_cap: zod.number().optional(),
           monthly_usd_cap: zod.number().optional(),
           needs_reconnect: zod.boolean().optional(),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          status: zod.string().optional(),
+          reauth_required: zod.boolean().optional(),
+          key_fingerprint: zod.string().optional(),
+          plan_type: zod.string().optional(),
+          email: zod.string().optional(),
+          token_expires_at: zod.string().optional(),
+          last_models_sync_at: zod.string().optional(),
+          last_models_sync_error: zod.string().optional(),
           created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsHealthListResponseAccountsItemDefault),
@@ -4931,6 +5002,7 @@ export const agentccAccountPoolsModelsListResponseModelsItemAuthTypesDefault =
 export const agentccAccountPoolsModelsListResponseModelsItemDefault = {
   scopes: [],
   auth_types: [],
+  quota: null,
 };
 export const agentccAccountPoolsModelsListResponseModelsDefault = [];
 export const agentccAccountPoolsModelsListResponseDataItemScopesDefault = [];
@@ -4938,6 +5010,7 @@ export const agentccAccountPoolsModelsListResponseDataItemAuthTypesDefault = [];
 export const agentccAccountPoolsModelsListResponseDataItemDefault = {
   scopes: [],
   auth_types: [],
+  quota: null,
 };
 export const agentccAccountPoolsModelsListResponseDataDefault = [];
 
@@ -4963,6 +5036,12 @@ export const AgentccAccountPoolsModelsListResponse = zod.object({
             .default(
               agentccAccountPoolsModelsListResponseModelsItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(agentccAccountPoolsModelsListResponseModelsItemDefault),
     )
@@ -4987,6 +5066,12 @@ export const AgentccAccountPoolsModelsListResponse = zod.object({
             .default(
               agentccAccountPoolsModelsListResponseDataItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(agentccAccountPoolsModelsListResponseDataItemDefault),
     )
@@ -5016,6 +5101,7 @@ export const agentccAccountPoolsModelsRefreshCreateResponseModelsItemAuthTypesDe
 export const agentccAccountPoolsModelsRefreshCreateResponseModelsItemDefault = {
   scopes: [],
   auth_types: [],
+  quota: null,
 };
 export const agentccAccountPoolsModelsRefreshCreateResponseModelsDefault = [];
 
@@ -5089,6 +5175,12 @@ export const AgentccAccountPoolsModelsRefreshCreateResponse = zod.object({
             .default(
               agentccAccountPoolsModelsRefreshCreateResponseModelsItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(
           agentccAccountPoolsModelsRefreshCreateResponseModelsItemDefault,
@@ -5119,6 +5211,10 @@ export const agentccAccountPoolsOauthCallbackListResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5161,6 +5257,20 @@ export const AgentccAccountPoolsOauthCallbackListResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthCallbackListResponseAccountDefault),
@@ -5313,6 +5423,7 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
     .string()
     .default(agentccAccountPoolsOauthExchangeCreateBodyScopeDefault),
   redirect_uri: zod.string().optional(),
+  callback_url: zod.string().optional(),
 });
 
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault =
@@ -5328,6 +5439,10 @@ export const agentccAccountPoolsOauthExchangeCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5372,6 +5487,20 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthExchangeCreateResponseAccountDefault),
@@ -5386,16 +5515,36 @@ export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
     .string()
     .default(agentccAccountPoolsOauthStartCreateBodyScopeDefault),
   redirect_uri: zod.string().optional(),
+  callback_url: zod.string().optional(),
+  client_id: zod.string().optional(),
+  base_url: zod.string().optional(),
+  strategy: zod.string().optional(),
+  flow: zod.string().optional(),
   auth_url: zod.string().optional(),
   token_url: zod.string().optional(),
   scopes: zod.array(zod.string().min(1)).optional(),
 });
 
 export const AgentccAccountPoolsOauthStartCreateResponse = zod.object({
+  flow: zod.string().optional(),
+  verification_uri: zod.string().optional(),
+  verification_uri_complete: zod.string().optional(),
+  user_code: zod.string().optional(),
+  device_code: zod.string().optional(),
+  expires_in: zod.number().optional(),
+  interval: zod.number().optional(),
   authorization_url: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
+  redirect_uri: zod.string().optional(),
+  needs_manual_callback: zod.boolean().optional(),
 });
+
+export const agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyListResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5405,8 +5554,25 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
+
+export const agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   strategy: zod.string().optional(),
@@ -5416,7 +5582,24 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMax)
+    .optional(),
 });
+
+export const agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5426,8 +5609,25 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
+
+export const agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   strategy: zod.string().optional(),
@@ -5437,7 +5637,24 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMax)
+    .optional(),
 });
+
+export const agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5447,6 +5664,17 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
 
@@ -5543,6 +5771,10 @@ export const agentccAccountPoolsPartialUpdateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5585,6 +5817,20 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsPartialUpdateResponseAccountDefault),
@@ -5608,6 +5854,10 @@ export const agentccAccountPoolsDeleteResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5646,6 +5896,20 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsDeleteResponseAccountDefault),
@@ -5670,6 +5934,10 @@ export const agentccAccountPoolsOauthRefreshCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5714,9 +5982,71 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * Proxy one pooled account usage snapshot to the gateway.
+ */
+export const AgentccAccountPoolsUsageListParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageListResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  usage: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
+});
+
+/**
+ * Proxy one pooled account usage refresh to the gateway.
+ */
+export const AgentccAccountPoolsUsageRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageRefreshCreateBody = zod.object({});
+
+export const AgentccAccountPoolsUsageRefreshCreateResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  usage: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
 });
 
 /**
@@ -7065,6 +7395,47 @@ export const AgentccApiKeysEndGracePeriodResponse = zod.object({
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
     warning: zod.string().min(1).optional(),
+  }),
+});
+
+export const AgentccApiKeysLimitsParams = zod.object({
+  id: zod.guid().describe("A UUID string identifying this agentcc api key."),
+});
+
+export const AgentccApiKeysLimitsResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().optional(),
+    key_id: zod.string().optional(),
+    rate_limits: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional(),
+    budgets: zod
+      .array(
+        zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      )
+      .optional(),
+    credits: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional(),
+    account_pools: zod
+      .array(
+        zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      )
+      .optional(),
+    resets_at: zod.string().optional(),
   }),
 });
 
@@ -9592,6 +9963,8 @@ export const AgentccGatewaysConfigResponse = zod.object({
       mcp_enabled: zod.boolean().optional(),
       tools_enabled: zod.boolean().optional(),
       triggers_enabled: zod.boolean().optional(),
+      max_request_timeout_ms: zod.number().optional(),
+      default_request_timeout_ms: zod.number().optional(),
     }),
   }),
 });
@@ -9844,6 +10217,8 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     reason: zod.string().min(1).optional(),
     deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
     gateway_mcp_enabled: zod.boolean().optional(),
+    live_status_unavailable: zod.boolean().optional(),
+    access_default: zod.string().optional(),
     gateway_tools_enabled: zod.boolean().optional(),
     gateway_triggers_enabled: zod.boolean().optional(),
     features: zod
@@ -10765,6 +11140,9 @@ export const AgentccGatewaysUpdateMcpGuardrailsBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
+  base: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
@@ -10864,7 +11242,15 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
     config_saved: zod.boolean(),
-    connection_state: zod.enum(["not_attempted"]),
+    connection_state: zod.enum([
+      "configured",
+      "connecting",
+      "connected",
+      "error",
+      "not_attempted",
+    ]),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
   }),
 });
 
@@ -12517,6 +12903,19 @@ export const AgentccManagedCreditsStatementListResponse = zod.object({
           ),
       }),
     ),
+    platform_usage_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Platform usage debited from the credit wallet during the month.",
+      ),
+    platform_usage_count: zod.number().optional(),
+    other_adjustments_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Net amount of any other ledger entries (expiries, reversals, disputes).",
+      ),
     closing_balance: zod
       .number()
       .describe("opening_balance plus every entry of the month."),
@@ -12540,6 +12939,7 @@ export const AgentccManagedModelsListResponse = zod.object({
         "This organization has enabled managed models on its usage balance.",
       ),
     balance_usd: zod.number(),
+    allow_data_collection: zod.boolean().optional(),
   }),
 });
 
@@ -219600,10 +220000,23 @@ export const UsageV2UsageOverviewListResponse = zod.object({
     plan_display_name: zod.string().min(1),
     platform_fee: zod.number(),
     period: zod.string().min(1),
+    period_end: zod.string().min(1).optional(),
+    is_multi_month_range: zod.boolean().optional(),
+    months_in_range: zod.number().optional(),
     billing_period_start: zod.string().min(1),
     billing_period_end: zod.string().min(1),
+    is_annual_prepaid: zod.boolean().optional(),
+    prepaid_minimum_usd: zod.number().optional(),
+    prepaid_minimum_covered_usd: zod.number().optional(),
     total_estimated_cost: zod.number(),
     total_with_platform: zod.number(),
+    free_tier_savings_usd: zod.number().optional(),
+    billed_families: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    billed_families_total: zod.number().optional(),
+    active_billed_families: zod.number().optional(),
+    is_billing_admin: zod.boolean().optional(),
     dimensions: zod.array(
       zod.object({
         key: zod.string().min(1),
@@ -219713,6 +220126,7 @@ export const UsageV2UsageWorkspaceBreakdownListResponse = zod.object({
     dimension: zod.string().min(1),
     period: zod.string().min(1),
     period_end: zod.string().min(1),
+    is_partial: zod.boolean().optional(),
     workspaces: zod.array(
       zod.object({
         workspace_id: zod.guid().optional(),
@@ -221846,60 +222260,5 @@ export const WorkspaceConfigStateListResponse = zod.object({
         }),
       )
       .optional(),
-  }),
-});
-
-/**
- * Proxy one pooled account usage snapshot to the gateway.
- */
-export const AgentccAccountPoolsUsageListParams = zod.object({
-  account_id: zod.string(),
-});
-
-export const AgentccAccountPoolsUsageListResponse = zod.object({
-  id: zod.string().optional(),
-  provider: zod.string().optional(),
-  label: zod.string().optional(),
-  status: zod.string().optional(),
-  paused: zod.boolean().optional(),
-  quota: zod.record(zod.string(), zod.string()).optional(),
-  usage: zod.record(zod.string(), zod.string()).optional(),
-  updated_at: zod.string().optional(),
-  last_updated_at: zod.string().optional(),
-});
-
-/**
- * Proxy one pooled account usage refresh to the gateway.
- */
-export const AgentccAccountPoolsUsageRefreshCreateParams = zod.object({
-  account_id: zod.string(),
-});
-
-export const AgentccAccountPoolsUsageRefreshCreateResponse = zod.object({
-  id: zod.string().optional(),
-  provider: zod.string().optional(),
-  label: zod.string().optional(),
-  status: zod.string().optional(),
-  paused: zod.boolean().optional(),
-  quota: zod.record(zod.string(), zod.string()).optional(),
-  usage: zod.record(zod.string(), zod.string()).optional(),
-  updated_at: zod.string().optional(),
-  last_updated_at: zod.string().optional(),
-});
-
-export const AgentccApiKeysLimitsParams = zod.object({
-  id: zod.guid().describe("A UUID string identifying this agentcc api key."),
-});
-
-export const AgentccApiKeysLimitsResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    object: zod.string().optional(),
-    key_id: zod.string().optional(),
-    rate_limits: zod.record(zod.string(), zod.string()).optional(),
-    budgets: zod.array(zod.record(zod.string(), zod.string())).optional(),
-    credits: zod.record(zod.string(), zod.string()).optional(),
-    account_pools: zod.array(zod.record(zod.string(), zod.string())).optional(),
-    resets_at: zod.string().optional(),
   }),
 });

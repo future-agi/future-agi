@@ -10749,6 +10749,81 @@
                 }
             ]
         },
+        "/agentcc/account-pools/{account_id}/usage/": {
+            "get": {
+                "operationId": "agentcc_account-pools_usage_list",
+                "description": "Proxy one pooled account usage snapshot to the gateway.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/usage/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_usage_refresh_create",
+                "description": "Proxy one pooled account usage refresh to the gateway.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/agent-keys/{parent_id}/adopt/": {
             "post": {
                 "operationId": "agentcc_agent-keys_adopt_create",
@@ -11999,6 +12074,40 @@
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc api key.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
+        "/agentcc/api-keys/{id}/limits/": {
+            "get": {
+                "operationId": "agentcc_api-keys_limits",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
             },
             "parameters": [
                 {
@@ -16417,6 +16526,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -177053,104 +177168,6 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
-        },
-        "/agentcc/account-pools/{account_id}/usage/": {
-            "get": {
-                "operationId": "agentcc_account-pools_usage_list",
-                "description": "Proxy one pooled account usage snapshot to the gateway.",
-                "parameters": [],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agentcc"
-                ]
-            },
-            "parameters": [
-                {
-                    "name": "account_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/agentcc/account-pools/{account_id}/usage/refresh/": {
-            "post": {
-                "operationId": "agentcc_account-pools_usage_refresh_create",
-                "description": "Proxy one pooled account usage refresh to the gateway.",
-                "parameters": [],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agentcc"
-                ]
-            },
-            "parameters": [
-                {
-                    "name": "account_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/agentcc/api-keys/{id}/limits/": {
-            "get": {
-                "operationId": "agentcc_api-keys_limits",
-                "description": "",
-                "parameters": [],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentccAPIKeyLimitsResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agentcc"
-                ]
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "description": "A UUID string identifying this agentcc api key.",
-                    "required": true,
-                    "type": "string",
-                    "format": "uuid"
-                }
-            ]
         }
     },
     "definitions": {
@@ -187002,6 +187019,63 @@
                 }
             }
         },
+        "AccountPoolUsageSnapshot": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "usage": {
+                    "title": "Usage",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_updated_at": {
+                    "title": "Last updated at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "AdoptParentKeyRequest": {
             "type": "object",
             "properties": {}
@@ -188647,6 +188721,84 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AgentccAPIKeyWithWarning"
+                }
+            }
+        },
+        "AgentccAPIKeyLimitsResult": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string"
+                },
+                "rate_limits": {
+                    "title": "Rate limits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "budgets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "account_pools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "resets_at": {
+                    "title": "Resets at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccAPIKeyLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyLimitsResult"
                 }
             }
         },
@@ -196415,6 +196567,22 @@
                     "items": {
                         "$ref": "#/definitions/SpendByModel"
                     }
+                },
+                "platform_usage_usd": {
+                    "title": "Platform usage usd",
+                    "description": "Platform usage debited from the credit wallet during the month.",
+                    "type": "number",
+                    "format": "decimal"
+                },
+                "platform_usage_count": {
+                    "title": "Platform usage count",
+                    "type": "integer"
+                },
+                "other_adjustments_usd": {
+                    "title": "Other adjustments usd",
+                    "description": "Net amount of any other ledger entries (expiries, reversals, disputes).",
+                    "type": "number",
+                    "format": "decimal"
                 },
                 "closing_balance": {
                     "title": "Closing balance",
@@ -426743,6 +426911,19 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "period_end": {
+                    "title": "Period end",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "is_multi_month_range": {
+                    "title": "Is multi month range",
+                    "type": "boolean"
+                },
+                "months_in_range": {
+                    "title": "Months in range",
+                    "type": "integer"
+                },
                 "billing_period_start": {
                     "title": "Billing period start",
                     "type": "string",
@@ -426753,6 +426934,18 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "is_annual_prepaid": {
+                    "title": "Is annual prepaid",
+                    "type": "boolean"
+                },
+                "prepaid_minimum_usd": {
+                    "title": "Prepaid minimum usd",
+                    "type": "number"
+                },
+                "prepaid_minimum_covered_usd": {
+                    "title": "Prepaid minimum covered usd",
+                    "type": "number"
+                },
                 "total_estimated_cost": {
                     "title": "Total estimated cost",
                     "type": "number"
@@ -426760,6 +426953,32 @@
                 "total_with_platform": {
                     "title": "Total with platform",
                     "type": "number"
+                },
+                "free_tier_savings_usd": {
+                    "title": "Free tier savings usd",
+                    "type": "number"
+                },
+                "billed_families": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "billed_families_total": {
+                    "title": "Billed families total",
+                    "type": "integer"
+                },
+                "active_billed_families": {
+                    "title": "Active billed families",
+                    "type": "integer"
+                },
+                "is_billing_admin": {
+                    "title": "Is billing admin",
+                    "type": "boolean"
                 },
                 "dimensions": {
                     "type": "array",
@@ -426908,6 +427127,10 @@
                     "title": "Period end",
                     "type": "string",
                     "minLength": 1
+                },
+                "is_partial": {
+                    "title": "Is partial",
+                    "type": "boolean"
                 },
                 "workspaces": {
                     "type": "array",
@@ -429829,141 +430052,6 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
-                }
-            }
-        },
-        "AgentccAPIKeyLimitsResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/AgentccAPIKeyLimitsResult"
-                }
-            }
-        },
-        "AccountPoolUsageSnapshot": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string"
-                },
-                "provider": {
-                    "title": "Provider",
-                    "type": "string"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string"
-                },
-                "paused": {
-                    "title": "Paused",
-                    "type": "boolean"
-                },
-                "quota": {
-                    "title": "Quota",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    },
-                    "x-nullable": true
-                },
-                "usage": {
-                    "title": "Usage",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    },
-                    "x-nullable": true
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "last_updated_at": {
-                    "title": "Last updated at",
-                    "type": "string",
-                    "x-nullable": true
-                }
-            }
-        },
-        "AgentccAPIKeyLimitsResult": {
-            "type": "object",
-            "properties": {
-                "object": {
-                    "title": "Object",
-                    "type": "string"
-                },
-                "key_id": {
-                    "title": "Key id",
-                    "type": "string"
-                },
-                "rate_limits": {
-                    "title": "Rate limits",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
-                },
-                "budgets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
-                        }
-                    }
-                },
-                "credits": {
-                    "title": "Credits",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
-                },
-                "account_pools": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
-                        }
-                    }
-                },
-                "resets_at": {
-                    "title": "Resets at",
-                    "type": "string",
-                    "x-nullable": true
                 }
             }
         }
