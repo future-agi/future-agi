@@ -255,10 +255,10 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 	expected := map[string]ProviderPreset{
 		"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
 		"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
+		"together":    {BaseURL: "https://api.together.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
 		"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
-		"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: ""},
 		"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"huggingface": {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
@@ -353,7 +353,7 @@ func TestPreset_AllKnownProviders_ApplyDefaults(t *testing.T) {
 				if *cfg.APIPathPrefix != preset.PathPrefix {
 					t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, preset.PathPrefix)
 				}
-				if preset.PathPrefix == "" {
+				if preset.PathPrefix == "" && name != "perplexity" {
 					t.Errorf("preset %q states no PathPrefix; an openai-format preset "+
 						"must state one explicitly, or every URL loses its version segment", name)
 				}

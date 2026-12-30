@@ -10,7 +10,8 @@ type ProviderPreset struct {
 	BaseURL   string
 	APIFormat string
 
-	// An explicit prefix prevents an omitted row from silently stripping /v1.
+	// An explicit prefix prevents an omitted row from silently stripping /v1. "" is
+	// for a host whose chat completions have no version segment (Perplexity).
 	PathPrefix string
 }
 
@@ -18,10 +19,10 @@ type ProviderPreset struct {
 var KnownProviders = map[string]ProviderPreset{
 	"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
 	"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
-	"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
+	"together":    {BaseURL: "https://api.together.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
 	"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
-	"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
+	"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: ""},
 	"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"huggingface": {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
@@ -67,6 +68,10 @@ func ApplyProviderPreset(cfg *ProviderConfig) {
 	}
 	if cfg.APIPathPrefix == nil && preset.APIFormat == "openai" {
 		prefix := preset.PathPrefix
+		if prefix == "" && cfg.BaseURL != preset.BaseURL {
+			// That is so at the vendor's own address, not at a proxy's.
+			prefix = DefaultAPIPathPrefix
+		}
 		cfg.APIPathPrefix = &prefix
 	}
 }

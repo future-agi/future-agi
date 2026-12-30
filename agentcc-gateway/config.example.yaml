@@ -371,7 +371,7 @@ providers:
 
   # together:
   #   api_key: "${TOGETHER_API_KEY}"
-  #   base_url: "https://api.together.xyz"
+  #   base_url: "https://api.together.ai"
   #   api_format: "openai"
   #   type: "together"
   #   models:

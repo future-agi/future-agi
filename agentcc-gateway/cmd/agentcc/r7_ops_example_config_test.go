@@ -95,10 +95,9 @@ func TestR7ExampleConfigValidates(t *testing.T) {
 	if pcfg.BaseURL != "https://api.perplexity.ai" || pcfg.APIFormat != "openai" {
 		t.Errorf("perplexity block: base_url %q api_format %q", pcfg.BaseURL, pcfg.APIFormat)
 	}
-	// A stated api_path_prefix (even "") wins over the preset's /v1: the
-	// registry fills it from the preset only when unset.
+	// The preset states "": its chat completions have no version segment.
 	if pcfg.APIPathPrefix == nil {
-		t.Errorf("perplexity block states no api_path_prefix: the preset's /v1 would send chat to /v1/chat/completions")
+		t.Errorf("perplexity block has no api_path_prefix after its preset")
 	}
 	if got := pcfg.EndpointURL("/v1/chat/completions"); got != "https://api.perplexity.ai/chat/completions" {
 		t.Errorf("perplexity chat endpoint = %q, want https://api.perplexity.ai/chat/completions", got)

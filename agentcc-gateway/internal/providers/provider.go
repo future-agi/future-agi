@@ -166,6 +166,8 @@ var vendorsByHost = sync.OnceValue(func() map[string]string {
 			hosts[host] = vendor
 		}
 	}
+	// Together's older address serves the same API, and saved providers have it.
+	hosts["api.together.xyz"] = "together"
 	return hosts
 })
 

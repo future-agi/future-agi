@@ -294,7 +294,7 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 	case "deepseek":
 		return "https://api.deepseek.com/v1", "openai", true
 	case "together", "together_ai":
-		return "https://api.together.xyz/v1", "openai", true
+		return "https://api.together.ai/v1", "openai", true
 	case "fireworks", "fireworks_ai":
 		return "https://api.fireworks.ai/inference/v1", "openai", true
 	case "perplexity":

@@ -821,10 +821,10 @@ names are exact, lowercase matches.
 | ------------- | ------------------------------------ | -------------------- | ------------------------- |
 | `groq`        | `https://api.groq.com/openai`        | `openai`             | `/v1`                     |
 | `mistral`     | `https://api.mistral.ai`             | `openai`             | `/v1`                     |
-| `together`    | `https://api.together.xyz`           | `openai`             | `/v1`                     |
+| `together`    | `https://api.together.ai`            | `openai`             | `/v1`                     |
 | `fireworks`   | `https://api.fireworks.ai/inference` | `openai`             | `/v1`                     |
 | `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1/openai`              |
-| `perplexity`  | `https://api.perplexity.ai`          | `openai`             | `/v1`                     |
+| `perplexity`  | `https://api.perplexity.ai`          | `openai`             | `""` (no version)         |
 | `cerebras`    | `https://api.cerebras.ai`            | `openai`             | `/v1`                     |
 | `xai`         | `https://api.x.ai`                   | `openai`             | `/v1`                     |
 | `huggingface` | `https://router.huggingface.co`      | `openai`             | `/v1`                     |
