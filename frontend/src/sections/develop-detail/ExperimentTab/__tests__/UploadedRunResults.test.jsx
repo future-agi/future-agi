@@ -13,8 +13,11 @@ import axios, { endpoints } from "src/utils/axios";
 import UploadedRunResults from "../UploadedRunResults";
 import {
   errorText,
+  inputColumnsOf,
+  inputValue,
   rowNumberOf,
   scoreCell,
+  scoredMetricsOf,
   valueText,
 } from "../uploadedRunResultsModel";
 
@@ -25,11 +28,26 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 
 const DATASET = "11111111-1111-4111-8111-111111111111";
 const RUN = "22222222-2222-4222-8222-222222222222";
-const METRIC = { key: "eval:one_line", name: "One line", type: "eval" };
+// As results_catalog.metric_definitions answers: `type` is the output type.
+const METRIC = {
+  key: "33333333-3333-4333-8333-333333333333",
+  name: "One line",
+  type: "pass_fail",
+  kind: "eval",
+  output_type: "pass_fail",
+};
+// As results_grid.result_cell answers: a verdict per try, none on the cell.
+const scored = (value, trials) => ({
+  value,
+  trials,
+  n: trials.length,
+  status: "assessed",
+  rule: "assessed_trial_mean",
+});
 const row = (n, cell) => ({
   example_id: `ex-${n}`,
   row_label: String(n),
-  inputs: { values: { "c-q": `question ${n}`, gone: "old" } },
+  inputs: { question: `question ${n}` },
   results: { [RUN]: cell },
   // The dataset's own order: row 1 of the results is row 8 of the dataset.
   metadata: { order: n + 6 },
@@ -39,7 +57,7 @@ const page = (rows, extra = {}) => ({
     status: true,
     result: {
       rows,
-      summary: { metrics: [METRIC, { key: "ops:cost", type: "system" }] },
+      summary: { metrics: [METRIC], system_metrics: [] },
       pagination: { total: rows.length, has_more: false, ...extra },
     },
   },
@@ -75,9 +93,7 @@ describe("an uploaded run's results", () => {
             status: "completed",
             output: { text: "answer one" },
             latency_ms: 101.4,
-            scores: {
-              [METRIC.key]: { value: 1, passed: true, explanation: "One line" },
-            },
+            scores: { [METRIC.key]: scored(1, [true]) },
           }),
           // As the server answers a failed row: no message here.
           row(2, { status: "error", error: null, scores: {} }),
@@ -138,6 +154,62 @@ describe("an uploaded run's results", () => {
         screen.getByText("This run has no uploaded results yet."),
       ).toBeVisible(),
     );
+  });
+
+  it("shows every evaluation, whatever its output type", () => {
+    const metrics = ["pass_fail", "percentage", "deterministic", null].map(
+      (type, i) => ({ key: `m${i}`, type, kind: "eval" }),
+    );
+    const cost = { key: "ops:cost", type: "system" };
+    expect(scoredMetricsOf({ metrics: [...metrics, cost] })).toEqual(metrics);
+    expect(scoredMetricsOf(undefined)).toEqual([]);
+  });
+
+  it("finds inputs by column name, and by id where the row keeps ids", () => {
+    const id = "44444444-4444-4444-8444-444444444444";
+    const columns = [
+      { id: "c-a", name: "answer" },
+      { id: "c-q", name: "question" },
+      { id: "c-q2", name: "question" },
+      { id: "c-x", name: "unused" },
+    ];
+    const rows = [
+      { inputs: { question: "q", "question (c-q2)": "q2", old: "o", [id]: 1 } },
+      { inputs: { values: { "c-a": "a", "c-q": "by id", [id]: 1 } } },
+    ];
+    const found = inputColumnsOf(rows, columns);
+    expect(found.map((c) => c.name)).toEqual([
+      "answer",
+      "question",
+      "question",
+      "old",
+    ]);
+    expect(rows.map((r) => found.map((c) => inputValue(r, c)))).toEqual([
+      [undefined, "q", "q2", "o"],
+      ["a", "by id", undefined, undefined],
+    ]);
+    // The dataset's columns are still loading: the names are in the rows.
+    expect(
+      inputColumnsOf([{ inputs: { question: "q" } }]).map((c) => c.name),
+    ).toEqual(["question"]);
+  });
+
+  it("reads a verdict from the tries", () => {
+    expect(scoreCell(scored(0, [false]))).toMatchObject({
+      label: "Fail",
+      role: "danger",
+    });
+    expect(scoreCell(scored(0.5, [true, false]))).toMatchObject({
+      label: "1 of 2 passed",
+      role: "warning",
+    });
+    expect(scoreCell(scored(0.9, [null]))).toMatchObject({
+      label: "0.90",
+      role: null,
+    });
+    expect(
+      scoreCell({ value: null, trials: [null], status: "not_assessed" }),
+    ).toMatchObject({ label: "Not scored" });
   });
 
   it("reads values as they were uploaded", () => {

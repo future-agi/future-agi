@@ -22,6 +22,7 @@ import {
 import {
   errorText,
   inputColumnsOf,
+  inputValue,
   rowNumberOf,
   scoreCell,
   scoredMetricsOf,
@@ -134,9 +135,7 @@ export default function UploadedRunResults({ datasetId, runId }) {
                   <TableCell>{rowNumberOf(row) ?? first + i}</TableCell>
                   {inputs.map((column) => (
                     <TableCell key={column.id}>
-                      <LongText
-                        text={valueText(row.inputs?.values?.[column.id])}
-                      />
+                      <LongText text={valueText(inputValue(row, column))} />
                     </TableCell>
                   ))}
                   <TableCell>
