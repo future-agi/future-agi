@@ -1,5 +1,7 @@
-const errorStatus = (error) =>
+export const errorStatus = (error) =>
   error?.statusCode ?? error?.response?.status ?? error?.status;
+
+export const isPermissionError = (error) => errorStatus(error) === 403;
 
 // The server refused a create because the resource already has an active
 // link (e.g. a duplicate of a create whose response was lost).
@@ -15,7 +17,10 @@ export function describeLinkError(error, action) {
   if (status === 401) {
     return "Your session has expired. Sign in again to share this item.";
   }
-  if (status === 403 || status === 404) {
+  if (status === 403) {
+    return "You don't have permission to share this link.";
+  }
+  if (status === 404) {
     return "This item can't be shared from here.";
   }
   return action === "create"

@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { keyGate } from "src/sections/common/agents/keyGate";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();
@@ -138,6 +139,11 @@ const pick = (name) =>
   );
 
 beforeEach(() => {
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canCreate: true,
+    canEdit: true,
+    canRun: true,
+  });
   checkState.ready = true;
   checkState.keys = null;
   checkState.status = "idle";
@@ -1245,5 +1251,23 @@ describe("UploadConnectFlow", () => {
         folderName: "direct-agent.zip",
       }),
     );
+  });
+
+  it("locks upload and Continue with ViewerLock for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    renderUpload();
+
+    expect(screen.getByTestId("connect-upload-dropzone")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
+    const continueBtn = screen.getByRole("button", { name: /^Continue/ });
+    expect(continueBtn).toBeDisabled();
+    fireEvent.mouseOver(continueBtn.parentElement);
+    expect(
+      await screen.findByText("You don't have permission to connect agents."),
+    ).toBeInTheDocument();
   });
 });

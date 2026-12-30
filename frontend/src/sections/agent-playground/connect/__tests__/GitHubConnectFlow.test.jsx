@@ -9,6 +9,7 @@ import {
 } from "src/utils/test-utils";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import { keyGate } from "src/sections/common/agents/keyGate";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
@@ -163,6 +164,11 @@ const connectBody = () => {
 };
 
 beforeEach(() => {
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canCreate: true,
+    canEdit: true,
+    canRun: true,
+  });
   sessionStorage.clear();
   checkState.ready = true;
   checkState.keys = null;
@@ -1572,5 +1578,32 @@ describe("GitHubConnectFlow", () => {
     expect(
       within(linkBranchPicker).getByDisplayValue(longBranch),
     ).toBeInTheDocument();
+  });
+
+  it("locks Connect GitHub, Paste a repo link, Install GitHub App, and Continue for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    startAt({ mode: "app", stage: "pick" });
+
+    expect(
+      screen.getByRole("radio", { name: /Connect GitHub/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("radio", { name: /Paste a repo link/ }),
+    ).toBeDisabled();
+    const installButton = screen.getByRole("button", {
+      name: "Install GitHub App",
+    });
+    expect(installButton).toBeDisabled();
+    expect(continueButton()).toBeDisabled();
+
+    fireEvent.mouseOver(continueButton().parentElement);
+    expect(
+      await screen.findByText("You don't have permission to connect agents."),
+    ).toBeInTheDocument();
+    expect(mockStartScan).not.toHaveBeenCalled();
   });
 });

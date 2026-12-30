@@ -3,6 +3,10 @@ import PropTypes from "prop-types";
 import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+
+const VIEWER_SHARE_LOCK = "You don't have permission to share calls.";
 
 const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
@@ -70,11 +74,14 @@ const VoiceDrawerHeader = ({
   onOpenNewTab,
   onDownload,
   onShare,
+  canShare,
   idLabel = "Call ID",
   copyTooltip = "Copy Call ID",
   copyToastMessage = "Call ID copied",
   leading = null,
 }) => {
+  const { canEdit } = useSimulationAccess();
+  const shareAllowed = canShare ?? canEdit;
   // Keyboard: ArrowUp = previous call, ArrowDown = next call.
   // Arrows (not j/k) because TranscriptView owns j/k for turn-level nav inside a call.
   const handleKeyDown = useCallback(
@@ -222,13 +229,33 @@ const VoiceDrawerHeader = ({
               onClick={onDownload}
             />
           )}
-          {onShare && (
-            <HeaderButton
-              icon="solar:share-linear"
-              tooltip="Share call"
-              onClick={onShare}
-            />
-          )}
+          {onShare &&
+            (shareAllowed ? (
+              <HeaderButton
+                icon="solar:share-linear"
+                tooltip="Share call"
+                onClick={onShare}
+              />
+            ) : (
+              <ViewerLock locked title={VIEWER_SHARE_LOCK}>
+                <IconButton
+                  size="small"
+                  disabled
+                  aria-label="Share call"
+                  sx={{
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                  }}
+                >
+                  <Iconify
+                    icon="solar:share-linear"
+                    width={14}
+                    sx={{ color: "text.disabled" }}
+                  />
+                </IconButton>
+              </ViewerLock>
+            ))}
         </Stack>
 
         <Tooltip title="Close (Esc)" arrow placement="bottom">
@@ -257,6 +284,7 @@ VoiceDrawerHeader.propTypes = {
   onOpenNewTab: PropTypes.func,
   onDownload: PropTypes.func,
   onShare: PropTypes.func,
+  canShare: PropTypes.bool,
   idLabel: PropTypes.string,
   copyTooltip: PropTypes.string,
   copyToastMessage: PropTypes.string,

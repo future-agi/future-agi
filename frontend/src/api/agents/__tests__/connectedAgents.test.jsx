@@ -64,6 +64,23 @@ describe("buildConnectedAgentsParams", () => {
     ).toEqual({ page: 1, limit: 25 });
   });
 
+  it("sends the ordering only when there is one", () => {
+    expect(
+      buildConnectedAgentsParams({
+        page: 0,
+        pageSize: 25,
+        ordering: "-agent_name",
+      }),
+    ).toEqual({ page: 1, limit: 25, ordering: "-agent_name" });
+    expect(
+      buildConnectedAgentsParams({
+        page: 0,
+        pageSize: 25,
+        ordering: undefined,
+      }),
+    ).toEqual({ page: 1, limit: 25 });
+  });
+
   it("sends each filter that has values and nothing else", () => {
     expect(
       buildConnectedAgentsParams({

@@ -18,6 +18,7 @@ import {
   isActiveLinkConflict,
   isIssuanceSuperseded,
   isLinkActive,
+  isPermissionError,
   readToken,
   readTokenRevision,
 } from "./shareLinkHelpers";
@@ -145,6 +146,10 @@ export default function useShareLink({
     activeLink || (createdLink && !createdSuperseded ? createdLink : null);
   const createError = Boolean(createMutation.isError);
   const creating = Boolean(createMutation.isPending);
+  const permissionDenied =
+    (linksError && isPermissionError(linksErrorDetail)) ||
+    (createError && isPermissionError(createMutation.error)) ||
+    Boolean(lifecycleError?.permissionDenied);
 
   const refetch = useCallback(async () => {
     if (typeof refetchLinks !== "function") return null;
@@ -167,26 +172,23 @@ export default function useShareLink({
     }
   }, [refetchLinks, generation, contextKey]);
 
-  // An uncertain create that settled is rechecked once by a read that starts
-  // after it settled, in whichever open session shows that resource.
-  useEffect(() => {
-    if (!open || !resourceType || !resourceId) return;
-    if (createSettledSeq === null) return;
-    if (recheckedFor.current.get(contextKey) === createSettledSeq) return;
-    recheckedFor.current.set(contextKey, createSettledSeq);
-    refetch();
-  }, [open, resourceType, resourceId, contextKey, createSettledSeq, refetch]);
-
-  useEffect(() => {
-    setCreatedSeenAt(createdLink ? Date.now() : null);
-  }, [createdLink]);
-
-  // An automatic create whose response reached this mounted dialog settles
-  // its resource's record; one that lands after unmount stays uncertain.
+  // An automatic create whose response (success or error) reached this mounted
+  // dialog settles its resource's record; one that lands after unmount stays
+  // uncertain until a later read.
   const autoCreateData = createMutation.data;
+  const autoCreateError = createMutation.isError;
   const autoCreateVariables = createMutation.variables;
+  const autoCreateObservedHere =
+    Boolean(autoCreateData || autoCreateError) &&
+    Boolean(autoCreateVariables) &&
+    createGuardKey(
+      autoCreateVariables.resource_type,
+      autoCreateVariables.resource_id,
+      autoCreateVariables.project_id,
+    ) === contextKey;
   useEffect(() => {
-    if (!autoCreateData || !autoCreateVariables) return;
+    if ((!autoCreateData && !autoCreateError) || !autoCreateVariables) return;
+    if (autoCreateError) autoCreated.current = true;
     markCreateSettled(
       createGuardKey(
         autoCreateVariables.resource_type,
@@ -195,7 +197,30 @@ export default function useShareLink({
       ),
       true,
     );
-  }, [autoCreateData, autoCreateVariables]);
+  }, [autoCreateData, autoCreateError, autoCreateVariables]);
+
+  // An uncertain create that settled is rechecked once by a read that starts
+  // after it settled, in whichever open session shows that resource.
+  useEffect(() => {
+    if (!open || !resourceType || !resourceId) return;
+    if (createSettledSeq === null) return;
+    if (autoCreateObservedHere) return;
+    if (recheckedFor.current.get(contextKey) === createSettledSeq) return;
+    recheckedFor.current.set(contextKey, createSettledSeq);
+    refetch();
+  }, [
+    open,
+    resourceType,
+    resourceId,
+    contextKey,
+    createSettledSeq,
+    autoCreateObservedHere,
+    refetch,
+  ]);
+
+  useEffect(() => {
+    setCreatedSeenAt(createdLink ? Date.now() : null);
+  }, [createdLink]);
 
   useGenerationReset(generation, ({ contextChanged }) => {
     autoCreated.current = false;
@@ -269,6 +294,7 @@ export default function useShareLink({
   // an error state or a cached list left over from an earlier open.
   useEffect(() => {
     if (!open || !resourceType || !resourceId) return;
+    if (permissionDenied) return;
     if (discovery.gen !== generation.current || !discovery.empty) return;
     if (noAutoCreate.current.has(contextKey)) return;
     if (createState) return;
@@ -296,6 +322,7 @@ export default function useShareLink({
     linksLoading,
     linksFetching,
     linksError,
+    permissionDenied,
     resourceType,
     resourceId,
     scopedProjectId,
@@ -341,9 +368,19 @@ export default function useShareLink({
     });
   }, [links]);
 
-  const loading = linksLoading || creating || verifying;
+  const loading = !permissionDenied && (linksLoading || creating || verifying);
+  const generating =
+    !permissionDenied &&
+    !linksError &&
+    !createError &&
+    (linksLoading || creating);
   const blocked =
-    loading || linksError || createError || retryBusy || lifecycleBusy;
+    loading ||
+    linksError ||
+    createError ||
+    permissionDenied ||
+    retryBusy ||
+    lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
       (resourceType === "trace" || allLinksExpired) &&
@@ -419,17 +456,29 @@ export default function useShareLink({
         });
       }
       refetch();
-    } catch {
-      settleCreate(false);
+    } catch (error) {
+      const forbidden = isPermissionError(error);
+      settleCreate(forbidden);
       if (!current()) return;
       // DELETE may have committed despite a lost response. Hide its bearer
       // until the next explicit action; don't infer rollback from an error.
       setIssued({ ...ticket, token: null });
       setLifecycleError(
-        "Couldn't confirm the change. Recheck the link before trying again.",
+        forbidden
+          ? {
+              message: describeLinkError(error, "create"),
+              action: null,
+              permissionDenied: true,
+            }
+          : {
+              message:
+                "Couldn't confirm the change. Recheck the link before trying again.",
+              action: "Recheck",
+              permissionDenied: false,
+            },
       );
       // An uncertain create is rechecked by the effect above.
-      if (operation !== "create") refetch();
+      if (operation !== "create" && !forbidden) refetch();
     } finally {
       if (operationRef.current.get(contextKey) === ticket) {
         operationRef.current.delete(contextKey);
@@ -464,17 +513,30 @@ export default function useShareLink({
 
   let notice = null;
   if (lifecycleError) {
-    notice = { message: lifecycleError, action: "Recheck" };
+    notice = {
+      message: lifecycleError.message,
+      action: lifecycleError.action,
+      ...(lifecycleError.permissionDenied && { severity: "error" }),
+    };
   } else if (linksError) {
+    const forbidden = isPermissionError(linksErrorDetail);
     notice = {
       message: describeLinkError(linksErrorDetail, "load"),
-      action: "Retry",
+      action: forbidden ? null : "Retry",
+      ...(forbidden && { severity: "error" }),
     };
   } else if (createError) {
+    const forbidden = isPermissionError(createMutation.error);
     // A 409 means the resource already has an active link: reread, not retry.
+    // A 403 means the caller lacks permission: retrying only fires another 403.
     notice = {
       message: describeLinkError(createMutation.error, "create"),
-      action: isActiveLinkConflict(createMutation.error) ? "Recheck" : "Retry",
+      action: forbidden
+        ? null
+        : isActiveLinkConflict(createMutation.error)
+          ? "Recheck"
+          : "Retry",
+      ...(forbidden && { severity: "error" }),
     };
   } else if (createSettledSeq !== null) {
     notice = {
@@ -497,8 +559,9 @@ export default function useShareLink({
     linksUpdatedAt,
     // Still reading or creating: nothing about the link is settled yet.
     loading,
-    generating: linksLoading || creating,
-    verifying,
+    generating,
+    permissionDenied,
+    verifying: !permissionDenied && verifying,
     retryBusy,
     // The link can't be used until a read or create succeeds.
     blocked,

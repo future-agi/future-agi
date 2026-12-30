@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from simulate.constants.agent_filters import (
     AGENT_ENVIRONMENT_FILTERS,
+    AGENT_LIST_ORDERINGS,
     AGENT_LIST_VIEWS,
     AGENT_OBSERVE_FILTERS,
     AGENT_SOURCE_FILTERS,
@@ -793,6 +794,12 @@ class AgentDefinitionFilterSerializer(serializers.Serializer):
         choices=AGENT_LIST_VIEWS,
         required=False,
         help_text="options: only each agent's id and agent_name, for a picker.",
+    )
+    ordering = serializers.ChoiceField(
+        choices=AGENT_LIST_ORDERINGS,
+        required=False,
+        help_text="Agents with no value come last either way. Without it, the last "
+        "updated first.",
     )
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1)

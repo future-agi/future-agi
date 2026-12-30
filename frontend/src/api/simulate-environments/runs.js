@@ -200,6 +200,11 @@ export function executionToRun(raw) {
     lockedVersion: raw?.locked_version ?? null,
     agentDiffers: Boolean(raw?.agent_differs),
     durationS: raw?.duration ?? null,
+    tokens:
+      typeof raw?.total_tokens === "number" && Number.isFinite(raw.total_tokens)
+        ? raw.total_tokens
+        : null,
+    cost: raw?.cost ?? null,
   };
 }
 

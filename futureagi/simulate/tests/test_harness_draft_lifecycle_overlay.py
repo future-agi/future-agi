@@ -80,6 +80,9 @@ def test_draft_amend_must_pass_and_negative_controls_reflect_immediately_before_
     listing = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
     by_key = {row["scenario_key"]: row for row in listing["results"]}
     assert by_key[keys[0]]["draft_change"] == "changed"
+    # Toggling must_pass alone is non-behavioural: the proved scenario keeps its active
+    # lifecycle view (not stamped as draft/Not proved) while overlaying must_pass=True.
+    assert by_key[keys[0]]["lifecycle"]["state"] == "active"
     assert by_key[keys[0]]["lifecycle"]["must_pass"] is True
     assert by_key[keys[1]]["lifecycle"]["must_pass"] is True
     assert by_key[keys[2]]["lifecycle"]["must_pass"] is False
@@ -87,9 +90,18 @@ def test_draft_amend_must_pass_and_negative_controls_reflect_immediately_before_
         "total": 2,
         "not_protected": 1,
         "failing_now": 0,
-        "not_proved": 1,
+        "not_proved": 0,
         "unrun": 1,
     }
+
+    active_only = auth_client.get(
+        f"{JOBS_BASE}/{environment.id}/scenarios/?lifecycle=active"
+    ).json()
+    assert keys[0] in {row["scenario_key"] for row in active_only["results"]}
+    draft_only = auth_client.get(
+        f"{JOBS_BASE}/{environment.id}/scenarios/?lifecycle=draft"
+    ).json()
+    assert keys[0] not in {row["scenario_key"] for row in draft_only["results"]}
 
     only_must_pass = auth_client.get(
         f"{JOBS_BASE}/{environment.id}/scenarios/?must_pass=true"
@@ -116,14 +128,19 @@ def test_draft_amend_must_pass_and_negative_controls_reflect_immediately_before_
 
     after_controls = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
     by_key = {row["scenario_key"]: row for row in after_controls["results"]}
+    # A behavioural/re-proof edit (negative_controls) DOES drop the scenario to draft/Not proved.
+    assert by_key[keys[0]]["lifecycle"]["state"] == "draft"
+    assert by_key[keys[0]]["lifecycle"]["reason"] == "in_draft"
     assert by_key[keys[0]]["lifecycle"]["must_pass"] is True
     assert by_key[keys[0]]["lifecycle"]["negative_controls"] == [control]
+    assert after_controls["must_pass_summary"]["not_proved"] == 1
 
     unset_response = _amend(auth_client, environment, NAMES[1], "must_pass", False)
     assert unset_response["receipts"][0]["outcome"] == "applied"
 
     after_unset = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
     by_key = {row["scenario_key"]: row for row in after_unset["results"]}
+    assert by_key[keys[1]]["lifecycle"]["state"] == "active"
     assert by_key[keys[1]]["lifecycle"]["must_pass"] is False
     assert after_unset["must_pass_summary"] == {
         "total": 1,
@@ -161,7 +178,7 @@ def test_draft_dropped_must_pass_scenario_excluded_from_must_pass_summary(
         "total": 1,
         "not_protected": 1,
         "failing_now": 0,
-        "not_proved": 1,
+        "not_proved": 0,
         "unrun": 1,
     }
 
@@ -265,3 +282,121 @@ def test_must_pass_toggle_and_save_carries_proof_and_keeps_pins_reviews_and_runs
     assert by_key[keys[0]]["quality_review"]["stale"] is True
     assert by_key[keys[0]]["named_suites"][0]["behind_latest"] is True
     assert after_behav["quality_review_counts"]["stale"] == 1
+
+
+def test_must_pass_toggle_keeps_unproved_scenario_draft_and_new_scenario_draft(
+    user, workspace, storage, auth_client
+):
+    from simulate.services.harness_provider import _effective_lifecycle_views
+    from simulate.tests.test_harness_must_pass_summary import FAILED_PROOF
+
+    environment, keys = _seed_versioned_environment(
+        user, workspace, auth_client, "mp-unproved-stays-draft"
+    )
+    # Mark keys[2] as unproved (proof failed) while keys[0] remains proved (active).
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=environment.suite_version,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": "partial",
+            "proved_at": timezone.now(),
+            "job": environment,
+            "proofs": {
+                keys[0]: PROVED_PROOF,
+                keys[1]: PROVED_PROOF,
+                keys[2]: FAILED_PROOF,
+            },
+        },
+    )
+    cache.clear()
+
+    # Toggling must_pass on unproved keys[2] must keep it draft (Not proved).
+    amend_unproved = _amend(auth_client, environment, NAMES[2], "must_pass", True)
+    assert amend_unproved["receipts"][0]["outcome"] == "applied"
+    # Toggling must_pass on proved keys[0] keeps it active.
+    amend_proved = _amend(auth_client, environment, NAMES[0], "must_pass", True)
+    assert amend_proved["receipts"][0]["outcome"] == "applied"
+
+    listing = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
+    by_key = {row["scenario_key"]: row for row in listing["results"]}
+    assert by_key[keys[0]]["lifecycle"]["state"] == "active"
+    assert by_key[keys[0]]["lifecycle"]["must_pass"] is True
+    assert by_key[keys[2]]["lifecycle"]["state"] == "draft"
+    assert by_key[keys[2]]["lifecycle"]["reason"] == "no_negative_control"
+    assert by_key[keys[2]]["lifecycle"]["must_pass"] is True
+    assert listing["must_pass_summary"]["not_proved"] == 1
+
+    # Behavioural edit (`tests`) on proved keys[0] drops it to draft/Not proved immediately.
+    amend_behav = _amend(
+        auth_client, environment, NAMES[0], "tests", "New behavioural requirement"
+    )
+    assert amend_behav["receipts"][0]["outcome"] == "applied"
+    after_behav = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
+    by_key = {row["scenario_key"]: row for row in after_behav["results"]}
+    assert by_key[keys[0]]["lifecycle"]["state"] == "draft"
+    assert by_key[keys[0]]["lifecycle"]["reason"] == "in_draft"
+    assert after_behav["must_pass_summary"]["not_proved"] == 2
+
+    # Direct unit verification of _effective_lifecycle_views and _with_lifecycle
+    # for non-behavioural change vs behavioural change vs added scenario.
+    from types import SimpleNamespace
+
+    active_view = {
+        "state": "active",
+        "reason": None,
+        "held_by": None,
+        "reason_text": None,
+        "warning": None,
+        "warning_text": None,
+        "legacy": False,
+        "proof": None,
+        "sources": [],
+        "source_changed": [],
+        "source_changed_version": None,
+        "source_changed_version_id": None,
+        "must_pass": False,
+        "negative_controls": [],
+    }
+    lifecycle = {
+        "views": {"case-meta": active_view, "case-behav": active_view},
+        "archived_views": {},
+        "resolve_sources": lambda by_key: {},
+    }
+    rows = [
+        SimpleNamespace(
+            scenario_key="case-meta",
+            draft_change="changed",
+            draft_behavioural_change=False,
+            draft_must_pass=True,
+        ),
+        SimpleNamespace(
+            scenario_key="case-behav",
+            draft_change="changed",
+            draft_behavioural_change=True,
+            draft_must_pass=True,
+        ),
+        SimpleNamespace(
+            scenario_key="case-new",
+            draft_change="added",
+            draft_behavioural_change=False,
+            draft_must_pass=True,
+        ),
+    ]
+    effective = _effective_lifecycle_views(lifecycle, rows)
+    assert effective["case-meta"]["state"] == "active"
+    assert effective["case-meta"]["must_pass"] is True
+    assert active_view["must_pass"] is False  # original view not mutated
+    assert effective["case-behav"]["state"] == "draft"
+    assert effective["case-behav"]["reason"] == "in_draft"
+    assert effective["case-new"]["state"] == "draft"
+    assert effective["case-new"]["reason"] == "in_draft"
+
+    non_behav_row = _with_lifecycle(
+        {"scenario_key": "case-meta", "draft_change": "changed"},
+        lifecycle,
+        draft_must_pass=True,
+        draft_behavioural_change=False,
+    )
+    assert non_behav_row["lifecycle"]["state"] == "active"
+    assert non_behav_row["lifecycle"]["must_pass"] is True
+    assert active_view["must_pass"] is False
