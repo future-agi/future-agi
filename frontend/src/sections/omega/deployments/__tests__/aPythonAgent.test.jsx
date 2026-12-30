@@ -282,6 +282,6 @@ describe("the page of a new deployment", () => {
     await userEvent.paste(project({ entries: [ENTRY] }));
     expect(
       await screen.findByTestId("any-agent-detect-evidence"),
-    ).toHaveTextContent("Omega: you can deploy this.");
+    ).toHaveTextContent("This is an Omega project file.");
   });
 });
