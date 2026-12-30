@@ -3905,23 +3905,32 @@ class EvaluationRunner:
         # version-build rollout is off.  The old gate only passed a resolved
         # version for version-copy templates, causing pinned dataset evals to
         # execute the mutable V1/template definition on the legacy path.
+        # NativeEvaluationRunner overlays its live pin onto self.eval_template
+        # while keeping the metric's selected/charged model, so it must not
+        # trigger create_eval_instance's pinned_run model override.
+        resolved_version = getattr(self, "_resolved_version", None)
+        pinned_version_id = getattr(
+            getattr(self, "user_eval_metric", None),
+            "pinned_version_id",
+            None,
+        )
         if (
             not getattr(self, "use_working_copy", False)
-            and getattr(self, "_resolved_version", None) is not None
+            and resolved_version is not None
             and (
-                getattr(
-                    getattr(self, "user_eval_metric", None),
-                    "pinned_version_id",
-                    None,
+                (
+                    not isinstance(self, NativeEvaluationRunner)
+                    and pinned_version_id is not None
+                    and getattr(resolved_version, "id", None) == pinned_version_id
+                    and not getattr(resolved_version, "deleted", False)
                 )
-                is not None
                 or (
                     build_from_version_enabled()
                     and is_template_version_copy(self.eval_template)
                 )
             )
         ):
-            create_kwargs["resolved_version"] = self._resolved_version
+            create_kwargs["resolved_version"] = resolved_version
 
         sig = inspect.signature(create_eval_instance)
         if not any(

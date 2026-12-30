@@ -3722,9 +3722,9 @@ class GetDatasetTableView(APIView):
 
                 row_data = {"row_id": str(row.id), "order": row.order}
                 if not snapshot_bound:
-                    row_data["row_meta"] = {
-                        "split_ids": row_split_ids.get(str(row.id), [])
-                    }
+                    split_ids = row_split_ids.get(str(row.id), [])
+                    if split_ids:
+                        row_data["row_meta"] = {"split_ids": split_ids}
                 row_cells = cells_by_row.get(row.id, [])
 
                 for cell in row_cells:
