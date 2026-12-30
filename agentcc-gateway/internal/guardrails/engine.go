@@ -586,6 +586,11 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		}
 	} else if input != nil {
 		copied := *input
+		if input.Response != nil { // the check can run longer than its limit
+			resp := *input.Response
+			resp.Choices = slices.Clone(resp.Choices)
+			copied.Response = &resp
+		}
 		copied.Action = effectiveAction
 		copied.RewriteResponse = !request && (input == nil || input.RewriteResponse || effectiveAction == ActionRedact && !input.InspectionOnly)
 		checkInput = &copied

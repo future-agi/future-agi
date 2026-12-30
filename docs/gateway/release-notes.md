@@ -472,16 +472,20 @@ Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
 
-### The checks on an answer copy it with less processor time
+### The checks on an answer share its text
 
-- Each check on an answer reads a copy of its own. The text of the answer is now copied in
-  one step. What the checks read does not change.
+- Each check on an answer reads a copy of its own. The text of the answer is no longer copied
+  for it, so the checks take less processor time and memory. What the checks read does not
+  change, and a check that rewrites the text still puts a new one in its place.
+- A check of the config file that runs longer than its limit now has its own list of the
+  answer's choices.
 
 **Who notices:** people who run a gateway with checks on answers. **What to do:** nothing.
 
 Proof: `TestCloneOfAnAnswerEqualsTheCopyThroughJSON`,
-`TestCloneOfAnAnswerCopiesEveryField`, `TestCloneOfALongAnswerWritesItsTextOnce`,
-`TestCloneCheckInputOwnsItsAnswer`.
+`TestCloneOfAnAnswerCopiesEveryField`, `TestCloneOfALongAnswerDoesNotWriteItsText`,
+`TestCloneCheckInputOwnsItsAnswer`, `TestNoCheckWritesIntoTheTextOfAnAnswer`,
+`TestALateCheckReadsTheSameTextToItsEnd`, `TestALateRuleReadsTheAnswerItWasGiven`.
 
 ### A Messages request takes less processor time
 
@@ -3017,9 +3021,11 @@ memory.
 
 ### A large event of a streamed answer shares that memory
 
-- An event of more than 64 KiB in a streamed answer now counts in the memory for large
+- An event of 64 KiB or more in a streamed answer now counts in the memory for large
   answers, from its arrival until it has gone to the client. When there is no room, the
-  stream waits and then goes on. Events that arrive together with it can wait too.
+  stream waits and then goes on. It waits before it makes room for the rest of the event,
+  unless it still holds the memory of the large event before.
+  Events that arrive together with it can wait too.
 - The stream waits as long as its call may last. When that time ends first, the stream
   ends as it does for a slow provider. The wait says nothing about the provider in its
   circuit breaker, its health and its latency.
@@ -3028,7 +3034,8 @@ memory.
 - A stream that ends while a large event waits for memory no longer decodes that event.
 - Smaller events go on as before. Without a Go memory limit no event waits for memory.
 
-Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
+Proof: `TestAStreamWaitsBeforeItsBufferGrows`, `TestAStreamWaitsAtTheEdgeOfALargeEvent`,
+`TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
 `TestAnAnswerThatBeginsWithALargeEventWaitsForMemory`,
 `TestALargeEventHoldsUpNoneBeforeIt`,
 `TestAStreamThatWaitsForMemoryEndsWithItsCaller`,

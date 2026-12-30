@@ -126,8 +126,10 @@ type CheckInput struct {
 	SentFields models.SentFields `json:"-"`
 	// Route is set where Request has the model that the caller asked for and it is sent
 	// under another name (routeOf).
-	Route    Route                          `json:"-"`
-	Response *models.ChatCompletionResponse // nil for pre-stage
+	Route Route `json:"-"`
+	// Response is nil for pre-stage. Its texts are the answer's own bytes: a check that
+	// rewrites one puts a new Content in its place and never writes into the old one.
+	Response *models.ChatCompletionResponse
 	Metadata map[string]string
 
 	// Action is the effective rule action for this invocation. Remediating
