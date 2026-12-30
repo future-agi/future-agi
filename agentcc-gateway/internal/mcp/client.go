@@ -100,6 +100,7 @@ type Client struct {
 	era      atomic.Pointer[string]       // the negotiated protocol version
 	settings atomic.Pointer[CallSettings] // the server's per-call settings
 	tokens   *wire.Tokens                 // progress tokens of the calls in flight
+	answers  atomic.Int32                 // answers to the server's own requests being sent
 	reinitMu sync.Mutex                   // one re-initialize at a time
 	listMu   sync.Mutex                   // one list refresh at a time
 	refresh  chan struct{}                // a coalesced list refresh request
@@ -1393,12 +1394,22 @@ func (c *Client) handleMessage(m *Message) {
 	}
 }
 
+// maxServerAnswers is how many answers to one server's own requests are sent
+// at a time. Each holds a goroutine and a POST until the server takes it.
+const maxServerAnswers = 8
+
 // answerServerRequest answers a legacy server's own request: ping, and a
 // refusal for everything else (elicitation and sampling belong to the translation step), so the
-// server never waits on the gateway.
+// server never waits on the gateway. A server that sends requests faster than
+// it takes the answers gets no answer to those past maxServerAnswers.
 func (c *Client) answerServerRequest(m *Message) {
 	t := c.currentTransport()
 	if t == nil {
+		return
+	}
+	if c.answers.Add(1) > maxServerAnswers {
+		c.answers.Add(-1)
+		slog.Debug("mcp server request dropped: too many answers are waiting on the server", "server", c.serverID, "method", m.Method)
 		return
 	}
 	resp := NewErrorResponse(m.ID, ErrCodeMethodNotFound, "the gateway does not serve "+m.Method)
@@ -1406,6 +1417,7 @@ func (c *Client) answerServerRequest(m *Message) {
 		resp, _ = NewResponse(m.ID, struct{}{})
 	}
 	go func() {
+		defer c.answers.Add(-1)
 		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		if _, err := t.Send(ctx, resp); err != nil {

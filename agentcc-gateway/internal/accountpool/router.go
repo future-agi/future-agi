@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -1390,7 +1391,20 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 					return nil
 				})
 				m.quota.Release(reservationID)
-				return nil, err
+				// Another account may still serve. When none does, the caller is told as for
+				// any request without an eligible account (Hold), so its fallback policy
+				// applies to this first request too.
+				rest := maps.Clone(req.ExcludeIDs)
+				if rest == nil {
+					rest = make(map[string]bool, 1)
+				}
+				rest[acctID] = true
+				req.ExcludeIDs = rest
+				next, nextErr := m.Select(ctx, caller, req)
+				if errors.Is(nextErr, ErrNoEligibleAccount) {
+					return nil, fmt.Errorf("%w: %w", nextErr, err)
+				}
+				return next, nextErr
 			}
 		}
 	}
@@ -2506,7 +2520,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return codexFallbackModels(), true, fmt.Errorf("codex models returned HTTP %d", resp.StatusCode)
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned %w", refusalOf(acct, "models", resp))
 		}
 		body, reqErr := answer.Read(ctx2, resp, maxModelsResponseBytes)
 		if reqErr != nil {
@@ -2633,7 +2647,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("upstream /models returned HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("upstream /models returned %w", refusalOf(acct, "models", resp))
 	}
 	body, err := answer.Read(reqCtx, resp, maxModelsResponseBytes)
 	if err != nil {
@@ -3092,8 +3106,9 @@ func accountModelKey(a *Account, model string) string {
 			continue
 		}
 		// Match exact entry (including aggregator-qualified IDs like
-		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form.
-		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) {
+		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form,
+		// whichever of the two has the prefix ("openrouter/auto" asked as "auto").
+		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) || strings.EqualFold(m, a.Provider+"/"+model) {
 			found = m
 			break
 		}

@@ -147,6 +147,93 @@ describe("useWorkflowExecution", () => {
       );
     });
 
+    it.each([
+      ["never filled", null],
+      ["missing", undefined],
+      ["cleared", ""],
+      ["whitespace only", " \n "],
+    ])("does not run when a later row's cell is %s", async (_, value) => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset.mockResolvedValue({
+        rows: [
+          { id: "r1", cells: [{ value: "a" }, { value: "b" }] },
+          { id: "r2", cells: [{ value: "c" }, { value }] },
+          { id: "r3", cells: [{ value: "d" }, { value: "e" }] },
+        ],
+        metadata: { next_page: null },
+      });
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      const drawer = useGlobalVariablesDrawerStore.getState();
+      expect(drawer).toMatchObject({
+        open: true,
+        pendingRun: true,
+        targetRow: { id: "r2", number: 2 },
+      });
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+        "Fill in all variables in row 2 before running",
+        expect.objectContaining({ variant: "warning" }),
+      );
+      expect(result.current.isInitiating).toBe(false);
+    });
+
+    it("checks the rows of every page", async () => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset.mockImplementation(async (_g, _v, params) =>
+        params.page_number === 1
+          ? {
+              rows: [{ id: "r1", cells: [{ value: "ok" }] }],
+              metadata: { next_page: 2 },
+            }
+          : {
+              rows: [{ id: "r101", cells: [{ value: "" }] }],
+              metadata: { next_page: null },
+            },
+      );
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      expect(useGlobalVariablesDrawerStore.getState().targetRow).toEqual({
+        id: "r101",
+        number: 101,
+        params: { page_number: 2, page_size: 100 },
+      });
+    });
+
+    it("runs once when every row of every page is filled", async () => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset
+        .mockResolvedValueOnce({
+          rows: [{ id: "r1", cells: [{ value: "ok" }] }],
+          metadata: { next_page: 2 },
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: "r101", cells: [{ value: "0" }] }],
+          metadata: { next_page: null },
+        });
+      mockExecuteDataset.mockResolvedValue({
+        data: { result: { execution_ids: ["exec-1", "exec-2"] } },
+      });
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockFetchGraphDataset).toHaveBeenCalledTimes(2);
+      expect(mockExecuteDataset).toHaveBeenCalledTimes(1);
+      expect(useGlobalVariablesDrawerStore.getState().open).toBe(false);
+    });
+
     it("shows error snackbar when variable fetch fails", async () => {
       const nodes = [createPromptNode("n1")];
       setupNodes(nodes);

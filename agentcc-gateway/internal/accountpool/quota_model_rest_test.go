@@ -156,6 +156,17 @@ func TestAccountModelKey(t *testing.T) {
 			t.Fatalf("a made-up prefix gives the key %q", got)
 		}
 	}
+	// An entry listed with its provider's prefix is found without it too.
+	router := &Account{Provider: "openrouter", Models: []string{"openrouter/auto", "anthropic/claude-sonnet-5.5"}}
+	for asked, want := range map[string]string{
+		"openrouter/auto": "auto", "auto": "auto", "OpenRouter/Auto": "auto",
+		"openrouter/anthropic/claude-sonnet-5.5": "anthropic/claude-sonnet-5.5",
+		"claude-sonnet-5.5":                      "", "xai/auto": "",
+	} {
+		if got := accountModelKey(router, asked); got != want {
+			t.Errorf("key of %q on OpenRouter = %q, want %q", asked, got, want)
+		}
+	}
 	// An exact entry wins over one that only matches without the prefix.
 	acct.Models = []string{"m", "other/m"}
 	if got := accountModelKey(acct, "other/m"); got != "other/m" {
