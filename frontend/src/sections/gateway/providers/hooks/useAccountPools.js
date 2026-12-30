@@ -309,10 +309,9 @@ export function useRefreshPoolUsage() {
     mutationFn: async (accountId) => {
       try {
         const res = await axios.post(
-          uncontractedApiPath(
-            "/agentcc/account-pools/{account_id}/usage/refresh/",
-            { account_id: accountId },
-          ),
+          apiPath("/agentcc/account-pools/{account_id}/usage/refresh/", {
+            account_id: accountId,
+          }),
           {},
           POOL_REQUEST_CONFIG,
         );
