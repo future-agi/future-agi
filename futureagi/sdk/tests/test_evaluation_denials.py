@@ -12,11 +12,13 @@ from django.utils import timezone
 from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
 from sdk.tests import test_evaluations as evaluation_fixtures
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 
 api_key = evaluation_fixtures.api_key
 eval_template = evaluation_fixtures.eval_template
 sdk_client = evaluation_fixtures.sdk_client
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture

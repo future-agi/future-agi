@@ -38,6 +38,7 @@ from simulate.services.call_evidence import (
     kind_for_key,
 )
 from simulate.tests import test_ask_engine as typed
+from tfc.tests import usage_refusal_fixtures
 
 # The agent evaluator and the decision model's client ship in ee/ (the typed
 # question's tests skip themselves without them too).
@@ -60,6 +61,7 @@ selection = typed.selection
 decision_model = typed.decision_model
 gate_passes = typed.gate_passes
 queued = typed.queued
+usage_refusals = usage_refusal_fixtures.usage_refusals
 # The launch also queues a later settle; no test reaches a real queue.
 _settle_not_queued = typed._settle_not_queued
 

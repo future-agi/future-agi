@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.tests import usage_refusal_fixtures
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
 from tracer.utils.external_eval import (
     _execute_evaluation_on_external_platform,
@@ -16,6 +17,8 @@ from tracer.utils.external_eval import (
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture

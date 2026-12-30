@@ -34,7 +34,10 @@ from model_hub.views import eval_runner as eval_runner_module
 from model_hub.views.develop_dataset import run_evaluation_task
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils.error_codes import get_error_for_api_status
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 # Literal text: this is what users see in the cell.
 PLAN_MESSAGE = "Rate limit reached. Please try again later or upgrade your plan."

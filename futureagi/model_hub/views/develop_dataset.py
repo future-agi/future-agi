@@ -14351,7 +14351,9 @@ def run_evaluation_task(evaluation_data):
                                 )
                                 failed_metric_ids.add(str(metric_id))
                                 _mark_cells_usage_limit_error(metric, usage_check)
-                                record_usage_limit_denial(organization.id, usage_check)
+                                record_usage_limit_denial(
+                                    metric.organization_id, usage_check
+                                )
                                 logger.warning(
                                     "dataset_eval_rerun_usage_limit_exceeded",
                                     eval_id=str(metric_id),

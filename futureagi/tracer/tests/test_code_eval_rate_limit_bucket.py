@@ -8,11 +8,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tfc.constants.api_calls import APICallTypeChoices
+from tfc.tests import usage_refusal_fixtures
 from tracer.services.eval_tasks.run_entry import _usage_refusal
 from tracer.utils.eval import (
     _enforce_tracer_routed_usage_limit,
     _tracer_eval_api_call_type,
 )
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 def test_tracer_eval_api_call_type_buckets_code_eval_under_code_evaluator():

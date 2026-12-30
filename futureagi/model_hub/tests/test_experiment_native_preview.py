@@ -22,8 +22,11 @@ from model_hub.tests.test_native_run_binding import (
 )
 from model_hub.views import eval_runner
 from model_hub.views.separate_evals import EvalPlayGroundAPIView
+from tfc.tests import usage_refusal_fixtures
 
 pytestmark = pytest.mark.django_db
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 def post(world, body, *, user=None):

@@ -21,7 +21,10 @@ from tfc.temporal.evaluations.activities import (
     _failure_message,
     _run_single_evaluation_sync,
 )
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils.general_methods import GeneralMethods
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 MARKER = "synthetic-judge-reply-marker-91b7c3"
 

@@ -4,6 +4,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tfc.tests import usage_refusal_fixtures
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
+
 
 @pytest.mark.django_db
 class TestMarkCellsUsageLimitErrorCreatesMissingCells:

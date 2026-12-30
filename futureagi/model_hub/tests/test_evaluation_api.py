@@ -49,6 +49,9 @@ from tfc.constants.api_calls import (
     FIX_CHECK_RUN_EVAL_SOURCE,
 )
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.tests import usage_refusal_fixtures
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture

@@ -13,6 +13,7 @@ import pytest
 from redis.exceptions import RedisError
 
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.tests import usage_refusal_fixtures
 from tracer.models.observation_span import (
     EvalEntryStatus,
     EvalLogger,
@@ -22,6 +23,8 @@ from tracer.models.observation_span import (
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.run_entry import run_entry
 from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace_sessions
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 _CHECK_USAGE = "ee.usage.services.metering.check_usage"
 

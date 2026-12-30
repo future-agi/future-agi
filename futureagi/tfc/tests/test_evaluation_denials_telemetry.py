@@ -5,8 +5,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils import evaluation_denials
 from tfc.utils.evaluation_denials import EvaluationRateLimited, raise_if_rate_limited
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 class _FakeCache:
