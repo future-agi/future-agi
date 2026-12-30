@@ -89483,6 +89483,16 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       }),
     )
     .optional(),
+  chat_transport: zod
+    .union([
+      zod
+        .enum(["http", "sse", "websocket", "process"])
+        .describe(
+          "How a chat endpoint is talked to; null for any other agent.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**

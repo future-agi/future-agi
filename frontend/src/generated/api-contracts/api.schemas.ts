@@ -44701,6 +44701,7 @@ export interface AgentVersionDetailResponseApi {
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];
+  chat_transport?: "http" | "sse" | "websocket" | "process" | null;
 }
 
 export interface AgentVersionActivateResponseApi {

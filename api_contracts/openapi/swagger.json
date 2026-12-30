@@ -299139,6 +299139,19 @@
                         "$ref": "#/definitions/HarnessEnvironmentWorker"
                     },
                     "readOnly": true
+                },
+                "chat_transport": {
+                    "title": "Chat transport",
+                    "description": "How a chat endpoint is talked to; null for any other agent.",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "sse",
+                        "websocket",
+                        "process"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
