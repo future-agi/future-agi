@@ -17,7 +17,8 @@ import (
 // the caller naming that provider, with a well-formed code and the
 // provider's own message under metadata.provider_message, so it is never
 // mistaken for the gateway's own refusal. A provider that rejects the
-// credential the gateway called it with (HTTP 401 or 403) is answered 502
+// credential the gateway called it with (HTTP 401, or a 403 that does not
+// name the model, the account's plan or its billing) is answered 502
 // provider_auth_failed: the caller's gateway key was accepted, and a 401
 // would send them rotating it (and carry the gateway's own Bearer
 // challenge). That answer is the gateway's own sentence for whoever owns
@@ -211,7 +212,8 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		return out
 	}
 
-	if status == http.StatusUnauthorized || status == http.StatusForbidden ||
+	// A 403 about the account's credits or billing is answered as a 402 is.
+	if status == http.StatusUnauthorized || (status == http.StatusForbidden && !routing.IsBillingForbidden(e)) ||
 		(status == http.StatusBadRequest && isBadRequestAuthFailure(e)) {
 		meta["error_class"] = routing.ClientClassProviderAuth
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed

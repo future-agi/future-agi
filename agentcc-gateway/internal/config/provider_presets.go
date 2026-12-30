@@ -1,6 +1,9 @@
 package config
 
-import "log/slog"
+import (
+	"log/slog"
+	"strings"
+)
 
 // ProviderPreset contains known defaults for a provider type.
 type ProviderPreset struct {
@@ -35,6 +38,12 @@ var KnownProviders = map[string]ProviderPreset{
 	"greenpt":     {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"azure":       {APIFormat: "azure"},
 	"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs"},
+}
+
+// IsVercel reports whether a provider's name or type is Vercel AI Gateway's: "vercel" in
+// config.yaml, "vercel-ai-gateway" as the console saves it.
+func IsVercel(name string) bool {
+	return strings.EqualFold(name, "vercel") || strings.EqualFold(name, "vercel-ai-gateway")
 }
 
 // ApplyProviderPreset fills in known defaults without replacing explicit config.
