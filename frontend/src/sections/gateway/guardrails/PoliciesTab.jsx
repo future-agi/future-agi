@@ -265,7 +265,6 @@ export default function PoliciesTab({ gatewayId }) {
         onClose={() => setMenu(null)}
       >
         <MenuItem
-          disabled={!canEdit}
           onClick={() => {
             setEditing(menu.policy);
             setMenu(null);
@@ -274,7 +273,7 @@ export default function PoliciesTab({ gatewayId }) {
           <ListItemIcon>
             <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
-          Edit
+          {canEdit ? "Edit" : "View"}
         </MenuItem>
         <MenuItem
           disabled={!canEdit}

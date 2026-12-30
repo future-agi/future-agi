@@ -41,7 +41,14 @@ vi.mock("./hooks/useGuardrailPolicies", () => ({
   useUpdateGuardrailPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteGuardrailPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
-vi.mock("./PolicyDialog", () => ({ default: () => null }));
+vi.mock("./PolicyDialog", () => ({
+  default: ({ open, policy, canEdit }) =>
+    open ? (
+      <div role="dialog">
+        {policy?.name} {canEdit ? "editable" : "read-only"}
+      </div>
+    ) : null,
+}));
 vi.mock("./hooks/useGuardrailsOff", () => ({ useGuardrailsOff: () => false }));
 
 describe("PoliciesTab", () => {
@@ -70,10 +77,25 @@ describe("PoliciesTab", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Actions for Staging policy" }),
     );
-    for (const name of ["Edit", "Delete"]) {
-      const item = screen.getByRole("menuitem", { name });
-      if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
-      else expect(item).not.toHaveAttribute("aria-disabled");
-    }
+    const remove = screen.getByRole("menuitem", { name: "Delete" });
+    if (disabled) expect(remove).toHaveAttribute("aria-disabled", "true");
+    else expect(remove).not.toHaveAttribute("aria-disabled");
+  });
+
+  it.each([
+    [8, "Edit", "editable"],
+    [3, "View", "read-only"],
+    [1, "View", "read-only"],
+  ])("level %i can open a policy: %s, %s", async (level, label, access) => {
+    mockOrgLevel = level;
+    render(<PoliciesTab gatewayId="gateway" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Staging policy" }),
+    );
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    const item = screen.getByRole("menuitem", { name: label });
+    expect(item).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(item);
+    expect(await screen.findByText(`Staging policy ${access}`)).toBeVisible();
   });
 });

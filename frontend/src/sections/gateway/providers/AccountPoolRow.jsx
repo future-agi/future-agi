@@ -327,14 +327,9 @@ export default function AccountPoolRow({
               ? onReconnect(account)
               : onRefreshOAuth?.(account)
           }
-          title={
-            needsReauth
-              ? undefined
-              : "Renews this account's sign-in. It does not update usage or limits."
-          }
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
-          {needsReauth ? "Reconnect" : "Refresh token"}
+          {needsReauth ? "Reconnect" : "Refresh"}
         </Button>
       )}
       {onEditLimits && (

@@ -183,11 +183,11 @@ describe("Connected Accounts > Refresh usage", () => {
     ]);
   });
 
-  it("names the row's button for what it renews", () => {
+  it("labels the row's button Refresh", () => {
     renderPanel({ user: { id: "admin-1" }, canEdit: true });
     expect(
       screen.getByTestId("pool-refresh-oauth-btn-acc-me"),
-    ).toHaveTextContent("Refresh token");
+    ).toHaveTextContent(/^Refresh$/);
   });
 });
 
