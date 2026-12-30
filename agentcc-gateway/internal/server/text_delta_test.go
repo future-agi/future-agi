@@ -1,10 +1,15 @@
 package server
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
@@ -97,6 +102,66 @@ func TestALargeTextDeltaIsReadAsTheLongWayReadsIt(t *testing.T) {
 		for size := limit - 200; size < limit+20; size += 5 {
 			if sameAsTheLongWay(t, messagesText(strings.Repeat("a", size))) != 1 {
 				t.Errorf("a text of %d bytes was not read in one pass", size)
+			}
+		}
+	}
+}
+
+// A cut can leave a large event without its end. Its text was never sent and is not counted,
+// so the count keeps nothing of it while the relay ends the stream.
+func TestTheCountKeepsNothingOfAnEventWithoutItsEnd(t *testing.T) {
+	whole := messagesText("Hello")
+	for _, cut := range []string{
+		strings.TrimRight(messagesText(strings.Repeat("a", 200_000)), "\n"),
+		messagesText(strings.Repeat("a", 200_000))[:100_000],
+		strings.TrimSuffix(whole, "\n") + "data: " + strings.Repeat("a", 100_000),
+	} {
+		output := responsesStreamOutput{blocks: true}
+		events := streaming.NewEventReader(strings.NewReader(whole + cut))
+		for {
+			ev, err := events.Next()
+			ev.TextDelta = false // as an event of any other form
+			output.event(ev)
+			if err != nil {
+				break
+			}
+		}
+		want := len("Hello")
+		if strings.HasPrefix(cut, strings.TrimSuffix(whole, "\n")) {
+			want *= 2 // its first line is whole
+		}
+		if output.chars != want || cap(output.line) > 4*len(whole) {
+			t.Errorf("%.60q: counted %d, want %d, and keeps %d bytes", cut, output.chars, want, cap(output.line))
+		}
+	}
+}
+
+// The relay of a Messages stream gets only the start of a large event that a cut has left. What
+// it then knows of the usage is what it knows from all that has arrived.
+func TestTheUsageOfACutEventIsThatOfItsWholeBytes(t *testing.T) {
+	text := strings.Repeat("word ", 50_000)
+	for name, event := range map[string]string{
+		"text":                messagesText(text),
+		"usage at the start":  `data: {"type":"message_start","message":{"model":"m","usage":{"input_tokens":77,"output_tokens":3},"content":"` + text + `"}}` + "\n\n",
+		"usage at the end":    `data: {"type":"message_delta","delta":{"text":"` + text + `"},"usage":{"input_tokens":77,"output_tokens":99}}` + "\n\n",
+		"usage in the middle": `data: {"type":"message_delta","a":"` + text + `","usage":{"input_tokens":77,"output_tokens":99},"b":"` + text + `"}` + "\n\n",
+	} {
+		for cut := 1; cut < len(event); cut = min(cut+3989, max(cut+1, len(event)-40)) {
+			usage := func(short bool) string {
+				events := streaming.NewEventReader(io.MultiReader(strings.NewReader(event[:cut]), iotest.ErrReader(io.ErrUnexpectedEOF)))
+				if short {
+					events.CutShort()
+				}
+				ev, _ := events.Next()
+				var scanner anthropicfmt.StreamUsageScanner
+				scanner.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n"))
+				scanner.Write(ev.Raw)
+				in, out, ok := scanner.Usage()
+				evidence, _ := json.Marshal(scanner.UsageEvidence())
+				return fmt.Sprint(in, out, ok, scanner.Finished(), scanner.Model(), scanner.ServiceTier(), string(evidence), keepsAlive(ev))
+			}
+			if whole, short := usage(false), usage(true); whole != short {
+				t.Fatalf("%s, cut at %d: %s from the start, %s from all of it", name, cut, short, whole)
 			}
 		}
 	}
