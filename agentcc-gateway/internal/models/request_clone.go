@@ -76,8 +76,8 @@ func (r *ChatCompletionRequest) cloneJSON() (*ChatCompletionRequest, error) {
 
 // Clone is a copy of the answer that shares no memory with it: the answer as
 // encoding and decoding it gives it. A content that is one text is copied
-// directly, because it can be long and JSON reads it many times. All other
-// fields go through JSON, so a new field cannot be forgotten here.
+// by itself (cloneText), because it can be long and JSON reads it many times. All
+// other fields go through JSON, so a new field cannot be forgotten here.
 // Choice.MessageTexts, which no JSON has, are copied too.
 func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 	if r == nil {
@@ -92,7 +92,7 @@ func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 				continue
 			}
 			var err error
-			if texts[i], err = json.Marshal(*content); err != nil {
+			if texts[i], err = cloneText(*content); err != nil {
 				return nil, err
 			}
 			*content = nil
@@ -113,6 +113,80 @@ func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
 		out.Choices[i].MessageTexts = slices.Clone(r.Choices[i].MessageTexts)
 	}
 	return &out, nil
+}
+
+// cloneText is a copy of content, which begins like a text, with the bytes that encoding
+// gives it.
+func cloneText(content json.RawMessage) (json.RawMessage, error) {
+	if isEncodedText(content) {
+		return slices.Clone(content), nil
+	}
+	return json.Marshal(content)
+}
+
+// isEncodedText says whether content is one JSON text that encoding does not change. It
+// reads a long text much faster than JSON does.
+func isEncodedText(content []byte) bool {
+	if len(content) == 0 || content[0] != '"' {
+		return false
+	}
+	for i := 1; i < len(content); i++ {
+		c := content[i]
+		if !lookAt[c] {
+			continue
+		}
+		switch c {
+		case '"':
+			return i == len(content)-1
+		case '\\':
+			n := escapeLen(content[i+1:])
+			if n == 0 {
+				return false
+			}
+			i += n
+		case 0xE2: // encoding escapes U+2028 and U+2029
+			if i+2 < len(content) && content[i+1] == 0x80 && content[i+2]&^1 == 0xA8 {
+				return false
+			}
+		default: // a control character is an error, and encoding escapes the others
+			return false
+		}
+	}
+	return false
+}
+
+// lookAt has the bytes that a JSON text cannot always have as they are.
+var lookAt = func() (at [256]bool) {
+	for c := range 0x20 {
+		at[c] = true
+	}
+	for _, c := range []byte("\"\\<>&\xE2") {
+		at[c] = true
+	}
+	return at
+}()
+
+// escapeLen is the length of the escape that rest begins with, without its backslash; 0
+// when it is none.
+func escapeLen(rest []byte) int {
+	if len(rest) == 0 {
+		return 0
+	}
+	switch rest[0] {
+	case 'b', 'f', 'n', 'r', 't', '\\', '/', '"':
+		return 1
+	case 'u':
+		if len(rest) < 5 {
+			return 0
+		}
+		for _, c := range rest[1:5] {
+			if (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'f') {
+				return 0
+			}
+		}
+		return 5
+	}
+	return 0
 }
 
 // extraMessages says whether an extra field takes the place of the messages
