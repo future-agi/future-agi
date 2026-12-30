@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   extractPoolError,
@@ -7,6 +9,7 @@ import {
   normalizeOAuthProviderId,
   parseOAuthCallbackInput,
 } from "../accountPoolOAuthUtils";
+import { oauthProviderMetaFor, providerBrandFor } from "../providerBrands";
 
 describe("accountPoolOAuthUtils", () => {
   it("recognizes loopback hostnames", () => {
@@ -97,12 +100,6 @@ describe("accountPoolOAuthUtils", () => {
     expect(normalizeOAuthProviderId("qwen-oauth")).toBe("qwen-oauth");
     expect(normalizeOAuthProviderId("dashscope")).toBe("qwen-oauth");
     expect(normalizeOAuthProviderId("alibaba")).toBe("qwen-oauth");
-    expect(normalizeOAuthProviderId("devin")).toBe("devin-oauth");
-    expect(normalizeOAuthProviderId("cognition")).toBe("devin-oauth");
-    expect(normalizeOAuthProviderId("devin-oauth")).toBe("devin-oauth");
-    expect(normalizeOAuthProviderId("meta")).toBe("meta-oauth");
-    expect(normalizeOAuthProviderId("llama")).toBe("meta-oauth");
-    expect(normalizeOAuthProviderId("meta-oauth")).toBe("meta-oauth");
     expect(normalizeOAuthProviderId("azure")).toBe("azure-entra");
     expect(normalizeOAuthProviderId("azure-entra")).toBe("azure-entra");
     expect(normalizeOAuthProviderId("custom")).toBe("custom-oidc");
@@ -115,6 +112,23 @@ describe("accountPoolOAuthUtils", () => {
     expect(hasSavedOAuthClient(configs, "google-oauth")).toBe(true);
     expect(hasSavedOAuthClient(configs, "github-models")).toBe(false);
     expect(hasSavedOAuthClient([], "google-oauth")).toBe(false);
+  });
+
+  it("has no Devin or Meta sign-in", () => {
+    const removed = ["devin-oauth", "meta-oauth"];
+    ["devin", "cognition", "meta", "llama"].forEach((alias) => {
+      expect(normalizeOAuthProviderId(alias)).toBe(alias);
+    });
+    const source = readFileSync(
+      resolve(import.meta.dirname, "../accountPoolOAuthUtils.js"),
+      "utf8",
+    );
+    removed.forEach((id) => {
+      expect(source).not.toContain(id);
+      expect(oauthProviderMetaFor(id)).toBeNull();
+    });
+    expect(providerBrandFor("devin")).toBeNull();
+    expect(providerBrandFor("cognition")).toBeNull();
   });
 
   it("parses pasted callback URLs and bare authorization codes", () => {
