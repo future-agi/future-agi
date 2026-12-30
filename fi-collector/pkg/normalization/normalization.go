@@ -147,7 +147,7 @@ func RequiresAdmission(td ptrace.Traces) bool {
 		for j := 0; j < scopes.Len(); j++ {
 			spans := scopes.At(j).Spans()
 			for k := 0; k < spans.Len(); k++ {
-				if v, ok := spans.At(k).Attributes().Get("fi.usage.contribution"); ok && (v.Type() != pcommon.ValueTypeStr || v.Str() != "none") {
+				if v, ok := spans.At(k).Attributes().Get("fi.usage.contribution"); ok && (v.Type() != pcommon.ValueTypeStr || (v.Str() != "none" && v.Str() != "additive")) {
 					return true
 				}
 				for _, key := range registry.AdmissionKeys {

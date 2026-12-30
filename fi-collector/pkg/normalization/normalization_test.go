@@ -72,6 +72,30 @@ func TestNonAdditiveMovesEveryUsageAliasWithoutFakeCost(t *testing.T) {
 	}
 }
 
+func TestAdditivePreservesCanonicalUsage(t *testing.T) {
+	attrs := pcommon.NewMap()
+	attrs.PutStr("fi.usage.contribution", "additive")
+	attrs.PutInt("gen_ai.usage.input_tokens", 21)
+	attrs.PutInt("gen_ai.usage.output_tokens", 8)
+
+	Normalize(attrs, nil)
+	for _, item := range []struct {
+		key  string
+		want int64
+	}{
+		{key: "gen_ai.usage.input_tokens", want: 21},
+		{key: "gen_ai.usage.output_tokens", want: 8},
+	} {
+		value, ok := attrs.Get(item.key)
+		if !ok || value.Int() != item.want {
+			t.Fatalf("canonical usage %s = %v, want %d", item.key, value, item.want)
+		}
+		if _, ok := attrs.Get("fi.source.summary." + item.key); ok {
+			t.Fatalf("additive usage moved to summary: %s", item.key)
+		}
+	}
+}
+
 func TestExplicitSessionAndKindWin(t *testing.T) {
 	scope := pcommon.NewInstrumentationScope()
 	scope.SetName("gemini-cli")
@@ -165,17 +189,53 @@ func TestImmutableContractIsHeld(t *testing.T) {
 		td := ptrace.NewTraces()
 		sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
 		sp.Attributes().PutStr(k, "") // even malformed/empty identity must not bypass
-		if !RequiresAdmission(td) {
+		sp.Attributes().PutStr("fi.usage.contribution", "additive")
+		if !RequiresAdmission(td) || IngestionHold(td) == "" {
 			t.Fatalf("not held: %s", k)
 		}
 	}
-	for _, v := range []string{"turn", "request", "attempt", "invalid"} {
+	for _, v := range []string{"turn", "request", "attempt", "explicit", "invalid", ""} {
 		td := ptrace.NewTraces()
 		sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
 		sp.Attributes().PutStr("fi.usage.contribution", v)
-		if !RequiresAdmission(td) {
+		if !RequiresAdmission(td) || IngestionHold(td) == "" {
 			t.Fatalf("not held: %s", v)
 		}
+	}
+	for name, put := range map[string]func(pcommon.Map){
+		"int":  func(attrs pcommon.Map) { attrs.PutInt("fi.usage.contribution", 1) },
+		"bool": func(attrs pcommon.Map) { attrs.PutBool("fi.usage.contribution", true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			td := ptrace.NewTraces()
+			sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+			put(sp.Attributes())
+			if !RequiresAdmission(td) || IngestionHold(td) == "" {
+				t.Fatal("non-string contribution was accepted")
+			}
+		})
+	}
+	for _, v := range []string{"none", "additive"} {
+		t.Run(v, func(t *testing.T) {
+			td := ptrace.NewTraces()
+			sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+			sp.Attributes().PutStr("fi.usage.contribution", v)
+			if RequiresAdmission(td) || IngestionHold(td) != "" {
+				t.Fatalf("supported contribution held: %s", v)
+			}
+			attrs := pcommon.NewMap()
+			attrs.PutStr("fi.usage.contribution", v)
+			attrs.PutInt("gen_ai.usage.input_tokens", 21)
+			Normalize(attrs, nil)
+			_, hasCanonical := attrs.Get("gen_ai.usage.input_tokens")
+			_, hasSummary := attrs.Get("fi.source.summary.gen_ai.usage.input_tokens")
+			if v == "none" && (hasCanonical || !hasSummary) {
+				t.Fatal("none contribution did not move canonical usage")
+			}
+			if v == "additive" && (!hasCanonical || hasSummary) {
+				t.Fatal("additive contribution did not preserve canonical usage")
+			}
+		})
 	}
 }
 

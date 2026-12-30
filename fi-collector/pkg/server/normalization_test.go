@@ -199,3 +199,88 @@ func TestIngestionHoldSurvivesRoutingDrop(t *testing.T) {
 		}
 	}
 }
+
+type additiveUsagePricer struct{}
+
+func (*additiveUsagePricer) TokenCost(context.Context, string, string, int32, int32, string) (float64, bool) {
+	return 0.0042, true
+}
+
+func (p *additiveUsagePricer) OpenRouterTokenCost(ctx context.Context, org, model string, in, out int32, projectID string) (float64, bool) {
+	return p.TokenCost(ctx, org, model, in, out, projectID)
+}
+
+func TestAdditiveUsageAcceptedHTTPAndGRPC(t *testing.T) {
+	for _, transport := range []string{"http", "grpc"} {
+		t.Run(transport, func(t *testing.T) {
+			td := calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetName("invoke_agent")
+				attrs := sp.Attributes()
+				attrs.PutStr("fi.span.kind", "LLM")
+				attrs.PutStr("gen_ai.operation.name", "invoke_agent")
+				attrs.PutStr("gen_ai.request.model", "agent-model")
+				attrs.PutInt("gen_ai.usage.input_tokens", 123)
+				attrs.PutInt("gen_ai.usage.output_tokens", 45)
+				attrs.PutStr("fi.usage.contribution", "additive")
+			})
+			ss := td.ResourceSpans().At(0).ScopeSpans().At(0)
+			ss.Scope().SetName("vscode.agent-host")
+			ss.Scope().SetVersion("")
+			ch, writer := newCHBodies(t)
+			s := New(Config{}, writer, nil, nil, nil, WithPricer(&additiveUsagePricer{}))
+
+			var response ptraceotlp.ExportResponse
+			if transport == "grpc" {
+				var err error
+				response, err = (&otlpHandler{s: s}).Export(
+					context.Background(), ptraceotlp.NewExportRequestFromTraces(td),
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				req := httptest.NewRequest(
+					http.MethodPost,
+					"/v1/traces",
+					bytes.NewReader(calBody(t, td, false)),
+				)
+				req.Header.Set("Content-Type", "application/x-protobuf")
+				rec := httptest.NewRecorder()
+				s.handleHTTPTraces(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", rec.Code, rec.Body)
+				}
+				response = ptraceotlp.NewExportResponse()
+				if err := response.UnmarshalProto(rec.Body.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if response.PartialSuccess().RejectedSpans() != 0 || response.PartialSuccess().ErrorMessage() != "" {
+				t.Fatalf("additive usage rejected: %s", response.PartialSuccess().ErrorMessage())
+			}
+
+			s.drainNow(context.Background())
+			ch.mu.Lock()
+			defer ch.mu.Unlock()
+			rows := 0
+			for _, batch := range ch.tables["spans"] {
+				for _, line := range bytes.Split(bytes.TrimSpace(batch), []byte("\n")) {
+					if len(line) == 0 {
+						continue
+					}
+					var row map[string]any
+					if err := json.Unmarshal(line, &row); err != nil {
+						t.Fatal(err)
+					}
+					rows++
+					if row["prompt_tokens"] != float64(123) || row["completion_tokens"] != float64(45) || row["cost"] != 0.0042 {
+						t.Fatalf("usage or cost changed: prompt=%v completion=%v cost=%v", row["prompt_tokens"], row["completion_tokens"], row["cost"])
+					}
+				}
+			}
+			if rows != 1 {
+				t.Fatalf("stored rows = %d, want 1", rows)
+			}
+		})
+	}
+}

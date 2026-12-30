@@ -67,6 +67,25 @@ def test_none_suppresses_all_accounting_aliases_and_fallback():
     assert attrs["fi.cost.kind"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("attributes", "held"),
+    [
+        ({"fi.usage.contribution": "none"}, False),
+        ({"fi.usage.contribution": "additive"}, False),
+        ({"fi.usage.contribution": "turn"}, True),
+        ({"fi.usage.contribution": ""}, True),
+        ({"fi.usage.contribution": 123}, True),
+        ({"fi.usage.contribution": True}, True),
+        (
+            {"fi.usage.contribution": "additive", "fi.usage.plan.id": "p1"},
+            True,
+        ),
+    ],
+)
+def test_admission_matches_supported_usage_contributions(attributes, held):
+    assert requires_immutable_admission(attributes) is held
+
+
 def test_parent_only_usage_without_summary_profile_is_not_discarded():
     attrs = {"fi.span.kind": "AGENT", "gen_ai.usage.input_tokens": 100}
     assert normalize_attributes(attrs) == attrs
