@@ -10,12 +10,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func testRow(version string, value string) map[string]any {
 	return map[string]any{"observation_type": "span", "service_name": "service", "trace_id": "trace", "id": "span", "_version": version, "attrs_string": map[string]any{"key": value}, "is_deleted": json.Number("0")}
+}
+
+func sourceReaderRequestHandler(username, password string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUsername, gotPassword, ok := r.BasicAuth()
+		if r.Method != http.MethodPost || !ok || gotUsername != username || gotPassword != password {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func TestLatestSourceVersionsAndTombstones(t *testing.T) {
@@ -74,16 +86,24 @@ func TestLatestSourceIgnoresObsoleteConflictsInAnyOrder(t *testing.T) {
 }
 
 func TestSourceClientIsSelectOnlyAndDoesNotLeakServerData(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+	var calls atomic.Int32
+	server := httptest.NewServer(sourceReaderRequestHandler("readonly", "test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		if r.URL.Query().Get("readonly") != "1" || r.URL.Query().Get("result_overflow_mode") != "throw" {
 			t.Error("unbounded/non-readonly query")
 		}
 		w.WriteHeader(http.StatusForbidden)
 		fmt.Fprint(w, "private source value")
-	}))
+	})))
 	defer server.Close()
+	stray, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray.Body.Close()
+	if stray.StatusCode != http.StatusNotFound {
+		t.Fatalf("stray request status: got %d, want %d", stray.StatusCode, http.StatusNotFound)
+	}
 	reader, err := newSourceReader(server.URL, "source", "readonly", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -93,12 +113,15 @@ func TestSourceClientIsSelectOnlyAndDoesNotLeakServerData(t *testing.T) {
 			t.Fatal("accepted a write")
 		}
 	}
-	if calls != 0 {
+	if calls.Load() != 0 {
 		t.Fatal("write attempted")
 	}
 	_, err = reader.selectRows(context.Background(), "SELECT 1", nil)
 	if err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("raw server error exposed", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("reader request was not checked: got %d calls", calls.Load())
 	}
 	if _, err := reader.selectRows(context.Background(), "SELECT 1", url.Values{"readonly": {"0"}}); err == nil {
 		t.Fatal("settings override accepted")
@@ -119,7 +142,9 @@ func TestSourceClientAcceptsResultAbove32MiBWithBoundedSettings(t *testing.T) {
 		t.Fatal("source response limit must be 512 MiB")
 	}
 	value := strings.Repeat("x", 33<<20)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var calls atomic.Int32
+	server := httptest.NewServer(sourceReaderRequestHandler("readonly", "test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		for key, want := range map[string]string{
 			"max_result_bytes": "536870912", "max_memory_usage": "536870912",
 			"max_bytes_to_read": "1073741824", "max_threads": "1",
@@ -131,8 +156,16 @@ func TestSourceClientAcceptsResultAbove32MiBWithBoundedSettings(t *testing.T) {
 			}
 		}
 		fmt.Fprintf(w, "{\"value\":\"%s\"}\n", value)
-	}))
+	})))
 	defer server.Close()
+	stray, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray.Body.Close()
+	if stray.StatusCode != http.StatusNotFound {
+		t.Fatalf("stray request status: got %d, want %d", stray.StatusCode, http.StatusNotFound)
+	}
 	reader, err := newSourceReader(server.URL, "source", "readonly", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +173,9 @@ func TestSourceClientAcceptsResultAbove32MiBWithBoundedSettings(t *testing.T) {
 	rows, err := reader.selectRows(context.Background(), "SELECT value", nil)
 	if err != nil || len(rows) != 1 || rows[0]["value"] != value {
 		t.Fatalf("complete result above the previous limit was not accepted: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("reader request was not checked: got %d calls", calls.Load())
 	}
 }
 
