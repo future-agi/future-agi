@@ -4,11 +4,12 @@ Two credentials, never combined in one request:
 
 - A browser access token (``Authorization: Bearer``). It must be an active ACCESS row of an
   active user whose ``interactive_auth_at`` (the last password, passkey or second-factor
-  check in that session) is at most ``OMEGA_SESSION_MAX_AUTH_AGE_SECONDS`` old (default 12
-  hours). A Google, GitHub or Microsoft sign-in counts from the moment its callback created
-  the row. A session with neither (a refresh, a SAML or invite sign-in, a support session, a
-  reset link) or an older one is refused ``401 omega_reauthentication_required``: the person
-  signs in again.
+  check in that session, or the password set as it began) is at most
+  ``OMEGA_SESSION_MAX_AUTH_AGE_SECONDS`` old (default 12 hours). A Google, GitHub or Microsoft
+  sign-in counts from the moment its callback created the row. A session with no such check
+  (a refresh, an SSO sign-in, an invite accepted by an account already in use, a support
+  session, a reset link) or an older one is refused ``401 omega_reauthentication_required``:
+  the person signs in again.
 - A personal API key (``X-Api-Key`` and ``X-Secret-Key``), admitted by
   ``accounts.omega_api_key``. An ``X-Organization-Id`` that is not the key's organization is
   refused ``401 exchange_refused``.

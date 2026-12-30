@@ -60,3 +60,37 @@ func TestTranslateRequest_NormalizesEmptyAndMalformedToolCallArgs(t *testing.T) 
 		})
 	}
 }
+
+// The arguments are put in order, and the thought signature of the call stays, which
+// Gemini 3 wants back with it.
+func TestTranslateRequest_SignedCallWithoutReadableArgs(t *testing.T) {
+	for _, args := range []string{"", "null", "{bad", `{"city":`} {
+		gr, _ := translateRequest(&models.ChatCompletionRequest{
+			Model: "gemini-3.8-flash",
+			Messages: []models.Message{
+				{Role: "user", Content: json.RawMessage(`"weather?"`)},
+				{Role: "assistant", ToolCalls: []models.ToolCall{{ID: packToolCallID("call_0123456789abcdef", "c2lnbmVk"), Type: "function",
+					Function: models.FunctionCall{Name: "get_weather", Arguments: args}}}},
+			},
+		})
+		raw, err := json.Marshal(gr)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		calls := 0
+		for _, c := range gr.Contents {
+			for _, p := range c.Parts {
+				if p.FunctionCall == nil {
+					continue
+				}
+				calls++
+				if string(p.FunctionCall.Args) != "{}" || p.ThoughtSignature != "c2lnbmVk" {
+					t.Errorf("%q: sent %s", args, raw)
+				}
+			}
+		}
+		if calls != 1 {
+			t.Errorf("%q: %d calls in %s", args, calls, raw)
+		}
+	}
+}

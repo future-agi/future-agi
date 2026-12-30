@@ -462,7 +462,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	messages := models.MessagesFor(models.RouteResponses, req)
+	messages := common.WithJSONWord(req, models.MessagesFor(models.RouteResponses, req))
 	// The result of a custom call is an item of its own kind, and a tool message does
 	// not say of which kind its call was. Hosts use an id again: the latest call counts.
 	customCalls := map[string]bool{}

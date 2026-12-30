@@ -561,9 +561,11 @@ type AssistantsConfig struct {
 
 // MCPConfig controls the MCP (Model Context Protocol) gateway.
 type MCPConfig struct {
-	Enabled         bool                         `yaml:"enabled" json:"enabled"`
-	Endpoint        string                       `yaml:"endpoint" json:"endpoint"`
-	MaxAgentDepth   int                          `yaml:"max_agent_depth" json:"max_agent_depth"`
+	Enabled       bool   `yaml:"enabled" json:"enabled"`
+	Endpoint      string `yaml:"endpoint" json:"endpoint"`
+	MaxAgentDepth int    `yaml:"max_agent_depth" json:"max_agent_depth"`
+	// ToolCallTimeout bounds a tool call whose server sets no timeout_ms. 0, the default,
+	// is 30 seconds, and up to 290 while there is a place (ServerConfig.LongToolCalls).
 	ToolCallTimeout time.Duration                `yaml:"tool_call_timeout" json:"tool_call_timeout"`
 	SessionTTL      time.Duration                `yaml:"session_ttl" json:"session_ttl"`
 	Separator       string                       `yaml:"separator" json:"separator"`
@@ -1525,7 +1527,7 @@ type GuardrailsConfig struct {
 type StreamingGuardrailConfig struct {
 	Enabled       bool   `yaml:"enabled" json:"enabled"`
 	CheckInterval int    `yaml:"check_interval" json:"check_interval"` // chars between checks
-	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop" or "disclaimer"
+	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop", "disclaimer" or "redact"
 }
 
 // GuardrailRuleConfig defines a single guardrail rule.
@@ -2362,6 +2364,23 @@ func (s ServerConfig) MaxBatchItemsInFlight() (all, ofOrg int) {
 	return max(s.MaxInFlight/2, 1), ofOrg
 }
 
+// LongToolCalls is how many tool calls may go on past the 30 seconds that a call has
+// when nobody set its time: a quarter of MaxInFlight, and of one organization a 32nd,
+// or a quarter of a smaller MaxInFlightPerOrg that is set. Tools that hang so leave the
+// requests of everybody else their places.
+func (s ServerConfig) LongToolCalls() (all, ofOrg int) {
+	inFlight := s.MaxInFlight
+	if inFlight <= 0 {
+		inFlight = DefaultMaxInFlight()
+	}
+	all = inFlight / 4
+	ofOrg = min(max(inFlight/32, 1), all)
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = min(ofOrg, s.EffectiveMaxInFlightPerOrg()/4)
+	}
+	return all, ofOrg
+}
+
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
 // request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
 // when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
@@ -2498,7 +2517,6 @@ func loadDefaults() *Config {
 			Enabled:               false,
 			Endpoint:              "/mcp",
 			MaxAgentDepth:         10,
-			ToolCallTimeout:       30 * time.Second,
 			SessionTTL:            30 * time.Minute,
 			Separator:             "_",
 			MaxBodyBytes:          4 << 20,

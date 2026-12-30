@@ -8,7 +8,10 @@ records this when it is stored (``oauth_org_only``, passed here as
 under its server id cannot turn it into a platform client's grant. A grant
 stored before that column also counts as K2 while its server's current entry
 is a pilot's. While that registration is gone, replaced or unreadable,
-nothing is sent and the revocation stays pending (Disconnect retries it).
+nothing is sent and the revocation stays pending (Disconnect and the schedule
+retry it). Removing a server takes the organization's own client away with it:
+while the server is absent, its grants are still revoked as the client that
+issued them.
 A grant from a vendor MCP server that signs in only with the organization's
 own OAuth app (``connector_org_app_oauth``) is revoked the same way, at the
 endpoint its provider declares. While that declared server cannot be read,
@@ -63,6 +66,7 @@ def revoke(
         from agentcc.services.microsoft_client_identity import deny_if_excluded
 
         entry = connect.server_entry(org.pk, server_id, include_hidden=True)
+        removed = entry is None
         microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
         origins = [issuer, (entry or {}).get("url")]
         if not client_id:
@@ -103,6 +107,7 @@ def revoke(
             auth_methods=auth_methods,
             org_only=org_only,
             issuer=issuer,
+            removed=removed,
         )
         if org_only and client.kind != clients.ORG:
             return Revocation("pending", _registration_gone(org, server_id, entry))
@@ -139,12 +144,21 @@ def _another_app(entry, issuer, origin) -> bool:
     the grant came from. Never for a server that the organization added by URL."""
     from agentcc.services import connector_catalog_oauth
 
-    if entry is None or connector_catalog_oauth.provider_record(entry) is None:
+    record = (
+        connector_catalog_oauth.provider_record(entry) if entry is not None else None
+    )
+    if entry is None or record is None:
+        return False
+    if bool(origin) and origin_of(entry.get("url")) != origin:
+        return True
+    # A discovery-based MCP app learns its authorization server from the
+    # resource server itself (RFC 9728), so a grant whose server origin still
+    # matches may legitimately carry an issuer outside the catalogue's static
+    # endpoints.
+    if bool(origin) and connector_catalog_oauth.oauth2_by_discovery(record):
         return False
     declared = clients.declared_origins(entry)
-    if declared is not None and origin_of(issuer) not in declared:
-        return True
-    return bool(origin) and origin_of(entry.get("url")) != origin
+    return declared is not None and origin_of(issuer) not in declared
 
 
 def _registration_gone(org, server_id, entry) -> str:

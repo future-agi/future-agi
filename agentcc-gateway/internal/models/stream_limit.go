@@ -21,7 +21,15 @@ import (
 //
 // A stream whose reader reports no waits is ended timeout after its start.
 func WithStreamLimit(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return WithStreamLimitGoOn(parent, timeout, nil)
+}
+
+// WithStreamLimitGoOn is WithStreamLimit that asks goOn, once, when timeout has passed:
+// the call goes on for the time it returns, and ends when that is 0. goOn does not run
+// any more once the returned cancel has returned, and must not use the context.
+func WithStreamLimitGoOn(parent context.Context, timeout time.Duration, goOn func() time.Duration) (context.Context, context.CancelFunc) {
 	l := &streamLimit{
+		goOn:    goOn,
 		Context: parent,
 		outer:   streamLimitOf(parent),
 		timeout: timeout,
@@ -62,6 +70,7 @@ type streamLimit struct {
 	resting bool          // the timer is off: nothing waits for the provider
 	paused  int           // streams that the gateway lets wait now (StreamPaused)
 	cut     bool          // the time of the call ended while its stream waited so
+	goOn    func() time.Duration
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -167,8 +176,19 @@ func (l *streamLimit) timeIsUp() bool {
 		return false
 	}
 	// The parent's time is up too: its end says whose limit it was.
-	deadline, ok := l.Context.Deadline()
-	return !ok || deadline.After(l.until)
+	if deadline, ok := l.Context.Deadline(); ok && !deadline.After(l.until) {
+		return false
+	}
+	if l.goOn != nil {
+		more := l.goOn()
+		l.goOn = nil
+		if more > 0 {
+			l.until = l.until.Add(more)
+			l.timer.Reset(time.Until(l.until))
+			return false
+		}
+	}
+	return true
 }
 
 // moveOnLocked gives the provider the whole timeout again.
@@ -314,6 +334,27 @@ func StreamStartDeadline(ctx context.Context) (time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.until, !l.started
+}
+
+// StreamTimeLeft is how long ctx's stream may still wait for its provider before a limit
+// ends the call, and whether it has one: the time by which the whole call is over, and each
+// WithStreamLimit that ctx is under.
+func StreamTimeLeft(ctx context.Context) (left time.Duration, limited bool) {
+	if deadline, ok := ctx.Deadline(); ok {
+		left, limited = time.Until(deadline), true
+	}
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		own := time.Until(l.until)
+		if l.started && l.read && l.waits == 0 {
+			own = l.timeout // the next wait has the whole of it
+		}
+		l.mu.Unlock()
+		if !limited || own < left {
+			left, limited = own, true
+		}
+	}
+	return left, limited
 }
 
 // StreamCutWhileArriving reports whether a limit on the whole call ended ctx

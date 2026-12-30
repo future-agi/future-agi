@@ -151,9 +151,24 @@ class Client:
 
 
 def _server_client(
-    org: Organization, server_id: str, *, issuing_client_id: str | None = None
+    org: Organization,
+    server_id: str,
+    *,
+    issuing_client_id: str | None = None,
+    removed: bool = False,
 ) -> ClientRef | None:
+    """``removed``: the client that went away with its server, and only the one
+    named by ``issuing_client_id``."""
     from agentcc.services.microsoft_client_identity import deny_if_excluded
+
+    if removed and not issuing_client_id:
+        return None
+    status = AgentccMCPCredential.Status
+    which = (
+        {"status": status.REVOKED, "oauth_client_id": issuing_client_id}
+        if removed
+        else {"status": status.ACTIVE}
+    )
 
     key = org_client_key(server_id=server_id)
     row = (
@@ -164,7 +179,7 @@ def _server_client(
             scope=AgentccMCPCredential.Scope.SHARED,
             user__isnull=True,
             account_label="",
-            status=AgentccMCPCredential.Status.ACTIVE,
+            **which,
         )
         .order_by("-created_at")
         .first()
@@ -403,26 +418,36 @@ def issuing(
     auth_methods: object = None,
     org_only: bool = False,
     issuer: str | None = None,
+    removed: bool = False,
 ) -> tuple[Client, ClientRef | None]:
     """Resolve the client that a token was issued to, by its ``client_id``, for
     the code exchange, a refresh and a revocation. ``issuer`` finds the one its
     authorization server registered for us with a secret; the secret of one
     vendor's client is never sent to another. The platform's client is only
     considered when ``issuer`` is where the server's catalogue record signs in:
-    without an issuer, or at any other one, it does not resolve."""
+    without an issuer, or at any other one, it does not resolve. ``removed``,
+    for a revocation alone: the server is gone from the configuration, and the
+    organization's own client went with it, so the token is taken back as that
+    client."""
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
     restricted = not microsoft.platform_allowed(entry, server_id=server_id)
     microsoft.require_org_client_identity(client_id, entry, server_id=server_id)
     ref = None
     unresolved = False
-    if entry is not None:
+    if entry is not None or removed:
         try:
-            ref = resolve(
-                org,
-                server_id,
-                entry,
-                platform=not org_only and signs_in_at(entry, issuer),
-                issuing_client_id=client_id if restricted else None,
+            ref = (
+                _server_client(
+                    org, server_id, issuing_client_id=client_id, removed=True
+                )
+                if entry is None
+                else resolve(
+                    org,
+                    server_id,
+                    entry,
+                    platform=not org_only and signs_in_at(entry, issuer),
+                    issuing_client_id=client_id if restricted else None,
+                )
             )
         except ConnectorOAuthClientError as refused:
             unresolved = True

@@ -135,7 +135,10 @@ describe("Publisher note visibility and named confirmations", () => {
         );
       }
       await waitFor(() => expect(posted(path)).toHaveLength(1));
-      expect(posted(path)[0].data).toEqual({ note: "Action-specific note." });
+      expect(posted(path)[0].data).toEqual({
+        note: "Action-specific note.",
+        ...(action === "unsuspend" ? { shownEntries: [] } : {}),
+      });
     },
   );
 

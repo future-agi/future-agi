@@ -761,8 +761,9 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 }
 
 // writeAnthropicShortCircuit renders a plugin-produced response in Anthropic
-// wire format.
-func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+// wire format. A translated request gives the tool names that were shortened for
+// it (takeToolNameMapping), for the client to get its own back.
+func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext, mappings ...map[string]string) {
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
 		return
@@ -775,7 +776,13 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 		return
 	}
 	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
-	out, err := translator.ResponseFromCanonical(rc.Response)
+	var out []byte
+	var err error
+	if mr, ok := translator.(MappingRestorer); ok && len(mappings) > 0 && mappings[0] != nil {
+		out, err = mr.ResponseFromCanonicalWithMapping(rc.Response, mappings[0])
+	} else {
+		out, err = translator.ResponseFromCanonical(rc.Response)
+	}
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
 		var upstream *models.APIError
@@ -1233,7 +1240,8 @@ func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID 
 		wantThinkingDrop = intent.FirstHadThinkingDrop
 	}
 	changed := setReasoningEffort(req, level)
-	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+	setTranslationDrop(rc, "thinking_unsupported", wantThinkingDrop)
+	setTranslationDrop(rc, effortDrop, intent.SentEffort && level == "")
 	return changed
 }
 
@@ -1267,17 +1275,21 @@ func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
 	return true
 }
 
-func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {
-	has := slices.Contains(rc.TranslationDrops, "thinking_unsupported")
+// effortDrop names an output_config.effort that the model is not sent. Only an attempt sets
+// it: a stored answer is served without one and can be a fallback model's.
+const effortDrop = "effort_unsupported"
+
+func setTranslationDrop(rc *models.RequestContext, name string, want bool) {
+	has := slices.Contains(rc.TranslationDrops, name)
 	if want == has {
 		return
 	}
 	if want {
-		rc.TranslationDrops = append(rc.TranslationDrops, "thinking_unsupported")
+		rc.TranslationDrops = append(rc.TranslationDrops, name)
 	} else {
 		out := make([]string, 0, len(rc.TranslationDrops))
 		for _, d := range rc.TranslationDrops {
-			if d != "thinking_unsupported" {
+			if d != name {
 				out = append(out, d)
 			}
 		}
@@ -1446,6 +1458,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return
@@ -1468,7 +1481,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// Answered by a plugin, returned as JSON — the canonical chat handler
 		// does the same for a cache hit on a streaming request.
-		h.writeAnthropicShortCircuit(w, rc)
+		h.writeAnthropicShortCircuit(w, rc, mapping)
 		return
 	}
 	if opened == nil {

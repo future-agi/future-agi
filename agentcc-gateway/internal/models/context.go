@@ -452,6 +452,7 @@ type MessagesThinkingIntent struct {
 	AskedLow             bool
 	SentThinking         bool
 	NonGemini3Level      string
+	SentEffort           bool // output_config.effort
 	FirstHadThinkingDrop bool
 	DirectOffModel       string
 }

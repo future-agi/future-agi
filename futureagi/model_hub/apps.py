@@ -127,6 +127,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "agentcc_mcp_migrate_secrets",
         # Sends the SIEM exports that are due; no schedule runs it.
         "agentcc_siem_deliver",
+        # Drops a registered upstream OAuth client so the next sign-in registers a new one.
+        "forget_upstream_client",
         # The monitor credential part of the post-rollout backfill, alone.
         "encrypt_monitor_webhooks",
         # Prepares the full history of Error Feed escalation for one workspace.

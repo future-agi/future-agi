@@ -35,7 +35,7 @@ const MetaKeyUpstreamError = "io.futureagi/upstream_error"
 
 // callUpstream sends the call to the upstream server and keeps the result,
 // raw, in cc.Result. The call is bounded by the server's timeout_ms, else
-// tool_call_timeout, and by the caller's deadline; an upstream's JSON-RPC
+// tool_call_timeout, else longCalls, and by the caller's deadline; an upstream's JSON-RPC
 // error keeps its code (in-band upstream_error, attribution upstream), a
 // failure is attributed to the network or a timeout.
 //
@@ -188,6 +188,16 @@ func (s *Server) longestLeft(cc *CallContext) time.Duration {
 // per-call credential is the credential resolver's.
 func (s *Server) upstreamCallOptions(cc *CallContext, client dispatchClient, method string) CallOptions {
 	opts := CallOptions{Timeout: s.toolTimeout, Longest: s.longestLeft(cc)}
+	// Try a tool in the platform waits 45 seconds for the gateway's answer.
+	if s.long != nil && method == MethodToolsCall && cc.Principal.Kind != PrincipalAdmin {
+		opts.GoOn = func() (time.Duration, func(), string) {
+			leave, full := s.long.enter(cc.Principal.OrgID)
+			if leave == nil {
+				return 0, nil, full
+			}
+			return longToolTimeout - defaultToolTimeout, leave, ""
+		}
+	}
 	if msg := cc.Message(); msg != nil {
 		if tok, ok := wire.MetaOf(msg.Params)[wire.MetaProgressToken]; ok && len(tok) > 0 {
 			opts.ProgressToken = string(tok)

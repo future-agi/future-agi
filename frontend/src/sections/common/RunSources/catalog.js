@@ -228,15 +228,15 @@ const ABSENT_RUNNING = new Set();
  */
 export const isSdkDoor = (x) => Boolean(x?.door) && sdkCommandsAvailable();
 /**
- * Your code without the futureagi-py command: still offered, it opens the
- * runner panel (YourCodeRunnerPanel, run_and_upload.py) instead.
+ * Your code while the publish switch is off: still offered, it opens the
+ * fallback panel (YourCodeRunnerPanel) with the same CLI and SDK ways.
  */
 export const isRunnerDoor = (x) =>
   x?.door === "code" && !sdkCommandsAvailable();
-/** What Your code says while it opens the runner panel (Python only). */
+/** What Your code says while it opens the fallback panel. */
 export const RUNNER_CODE_LINE =
-  "Your Python agent, any framework, run by a generated script.";
-/** A card's line as drawn: Your code's runner panel is Python only. */
+  "Your Python or TypeScript agent, run with the CLI or the SDK.";
+/** A card's line as drawn. */
 export const cardLine = (card) =>
   isRunnerDoor(card) ? RUNNER_CODE_LINE : card?.line;
 /** Whether picking it opens a panel (the SDK commands, or the runner). */

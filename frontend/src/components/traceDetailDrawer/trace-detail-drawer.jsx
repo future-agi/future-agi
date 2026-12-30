@@ -18,6 +18,7 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "../iconify";
 import TraceTree from "./trace-tree";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import DrawerRight from "./drawer-right";
 import DrawerBottom from "./drawer-bottom";
 import PropTypes from "prop-types";
@@ -604,6 +605,11 @@ const TraceDetailDrawerChild = ({
                   </Box>
                 </ShowComponent>
               </Box>
+              <PartialTraceNotice
+                trace={traceDetail}
+                traceId={traceData?.trace_id}
+                spanId={traceData?.span_id}
+              />
               <Box
                 sx={{
                   flex: 1,

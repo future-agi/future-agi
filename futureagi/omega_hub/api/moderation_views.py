@@ -337,6 +337,7 @@ class ReviewPublishersView(MaintainerView):
         names = [(called[entry.pk], entry.pk in blocked) for entry in removed]
         gone = moderation.files_may_be_gone(publisher)
         back = [e for e in removed if e.pk not in blocked and not gone]
+        stay = [e for e in removed if e not in back]
         yanked = [v for v in versions if v.entry_id not in blocked and not gone]
         return {
             **owned(publisher),
@@ -345,12 +346,17 @@ class ReviewPublishersView(MaintainerView):
             "removedBySuspension": [n for n, off in names if not off and not gone],
             "blockedFromComingBack": [n for n, off in names if off and not gone],
             "tooLateToBringBack": [n for n, _ in names if gone],
+            "waitingElsewhere": [
+                e.ref for e in moderation.waiting_elsewhere(publisher)
+            ],
             # What else a maintainer has to know before the end: yanked versions that stay off
-            # with blocked files, and entries elsewhere that only waited for this suspension.
+            # with blocked files, and entries elsewhere that only waited for this suspension:
+            # when what can come back does, and when it is left removed.
             "blockedYankedVersions": [
                 f"{called[v.entry_id]} {v.version}" for v in yanked
             ],
-            "freeAfterThis": blocklist.freed_by(back),
+            "freeAfterThis": blocklist.freed_by(removed),
+            "freeIfLeftRemoved": blocklist.freed_by(stay),
         }
 
 
@@ -373,11 +379,13 @@ class PublisherActionView(MaintainerView):
         elif self.hub_action == "suspend":
             publisher = moderation.suspend_publisher(user, publisher, note)
         elif self.hub_action == "unsuspend":
+            choice, shown = data.get("restoreEntries"), data.get("shownEntries")
             publisher = moderation.unsuspend_publisher(
                 user,
                 publisher,
                 note,
-                restore_entries=data.get("restoreEntries") is True,
+                restore_entries=choice if isinstance(choice, bool) else None,
+                shown=shown if isinstance(shown, list) else None,
             )
         return Response(owned(publisher))
 

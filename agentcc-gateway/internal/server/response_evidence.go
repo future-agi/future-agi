@@ -150,9 +150,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if strategy, ok := rc.Metadata["routing_strategy"]; ok {
 		w.Header().Set("x-agentcc-routing-strategy", strategy)
 	}
-	if drops := rc.Metadata["translation_drops"]; drops != "" {
-		w.Header().Set("x-agentcc-translation-drops", drops)
-	}
+	setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 	if timeout, ok := rc.Metadata["timeout_ms"]; ok {
 		w.Header().Set("x-agentcc-timeout-ms", appliedTimeoutMs(provider, timeout))
 	}
