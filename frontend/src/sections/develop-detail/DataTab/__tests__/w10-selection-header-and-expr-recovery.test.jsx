@@ -295,9 +295,8 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
 
     await waitFor(
       () => {
-        expect(screen.getByTestId("location-search")).toHaveTextContent(
-          "?tab=data",
-        );
+        const search = screen.getByTestId("location-search").textContent ?? "";
+        expect(new URLSearchParams(search).get("expr")).toBeNull();
         expect(getDataGridView("dataset-expr").expression).toBeNull();
         const rows = [];
         state.api?.forEachNode((node) => rows.push(node.data?.row_id));
