@@ -90,6 +90,7 @@ var toolCallReaders = map[string]string{
 	"internal/translation/anthropic/to_anthropic.go":   "none to write",
 	"internal/translation/anthropic/to_openai.go":      "none to read",
 	"internal/translation/anthropic/tool_input.go":     "none to write",
+	"internal/translation/anthropic/tool_names.go":     "none to read; shortens the name only, a text stays as it is",
 	"internal/server/google_cut_call.go":               "none to read",
 	"internal/translation/gemini/stream.go":            "none to write",
 	"internal/translation/gemini/to_gemini.go":         "none to write",

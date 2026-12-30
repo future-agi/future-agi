@@ -304,6 +304,31 @@ func TestAShortenedToolNameHasOnlyWhatAProviderTakes(t *testing.T) {
 	}
 }
 
+// A call of a custom tool has free text for its arguments. Only its name is shortened: the
+// text goes on as it was, and the client's name is there to restore.
+func TestACustomCallWithALongNameKeepsItsText(t *testing.T) {
+	name := longStart + "run"
+	const text = " print(\"<a & b>\")\n\t{not: json, " // neither JSON nor trimmed
+	call := models.ToolCall{ID: "call_0", Type: models.ToolTypeCustom, Function: models.FunctionCall{Name: name, Arguments: text}}
+	req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "assistant", ToolCalls: []models.ToolCall{call}}}}
+	anthropic.ShortenToolNames(req)
+
+	got := req.Messages[0].ToolCalls[0]
+	if !providerName.MatchString(got.Function.Name) {
+		t.Errorf("%q is sent as %q", name, got.Function.Name)
+	}
+	if got.ID != call.ID || !got.IsCustom() || got.Function.Arguments != text {
+		t.Errorf("the call is sent as %+v, want the type, the id and the text of %+v", got, call)
+	}
+	var mapping map[string]string
+	if err := json.Unmarshal(req.Extra["tool_name_mapping"], &mapping); err != nil {
+		t.Fatal(err)
+	}
+	if len(mapping) != 1 || mapping[got.Function.Name] != name {
+		t.Errorf("the names to restore are %v, want %q for %q", mapping, name, got.Function.Name)
+	}
+}
+
 // LeaveOutServerTools keeps a tool that the history calls, also under a long name.
 func TestACalledServerToolWithALongNameStays(t *testing.T) {
 	name := longStart + "web"
