@@ -5649,9 +5649,15 @@ class ExperimentsTableV2View(APIView):
             ).exists()
             if _staged_native and eval_metrics_data:
                 from model_hub.models.evals_metric import EvalTemplateVersion
+                from model_hub.services.eval_template_as_of import (
+                    built_in_first_version,
+                )
 
+                # A built-in evaluator used for the first time gets its version
+                # here, so its first experiment is recorded like any other.
                 if any(
-                    not EvalTemplateVersion.no_workspace_objects.filter(
+                    built_in_first_version(metric.template) is None
+                    and not EvalTemplateVersion.no_workspace_objects.filter(
                         eval_template_id=metric.template_id
                     ).exists()
                     for metric in created_metrics

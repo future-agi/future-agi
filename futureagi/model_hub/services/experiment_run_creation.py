@@ -20,6 +20,7 @@ from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.services.dataset_version_service import JsonObject
+from model_hub.services.eval_template_as_of import built_in_first_version
 from model_hub.services.evaluator_comparison_identity import (
     finalize_comparison_identities,
     with_comparison_identity,
@@ -147,6 +148,7 @@ def _evaluator_snapshots(
             EvalTemplateVersion._base_manager.filter(pk=selected).first()
             if selected
             else EvalTemplateVersion.objects.resolve_for_metric(metric)
+            or built_in_first_version(template)
         )
         if pin is None or pin.deleted or pin.eval_template_id != template.id:
             raise RunWriteError("evaluator has no valid resolved version")
