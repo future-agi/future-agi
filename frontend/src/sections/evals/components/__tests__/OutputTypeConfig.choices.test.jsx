@@ -124,4 +124,30 @@ describe("OutputTypeConfig choice validation", () => {
       "Choice 3": 0.5,
     });
   });
+
+  it("keeps the DOM value attribute anchored to the committed label until blur", () => {
+    const onSave = vi.fn();
+    const { container } = render(
+      <Host initial={{ Alpha: 1, Beta: 0 }} onSave={onSave} />,
+    );
+
+    const betaInput = container.querySelector(
+      'input[placeholder="Choice name"][value="Beta"]',
+    );
+    expect(betaInput).not.toBeNull();
+
+    fireEvent.change(betaInput, { target: { value: "Gamma" } });
+    // Before blur, the selector anchored to the committed label still resolves.
+    expect(
+      container.querySelector('input[placeholder="Choice name"][value="Beta"]'),
+    ).toBe(betaInput);
+    expect(betaInput).toHaveValue("Gamma");
+
+    fireEvent.blur(betaInput);
+    expect(
+      container.querySelector('input[placeholder="Choice name"][value="Gamma"]'),
+    ).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ Alpha: 1, Gamma: 0 });
+  });
 });

@@ -130,16 +130,22 @@ const OutputTypeConfig = ({
     [choiceScores, drafts, acceptDrafts],
   );
 
-  // One choice's name field: what was typed stays on screen, and a name
-  // another choice already has is refused beside it.
+  // One choice's name field: keep defaultValue={label} so the DOM value
+  // attribute stays anchored to the committed label until blur (matching
+  // existing E2E locators), while `drafts` tracks typed text live so repeated
+  // names stay on screen with an error and hold Save.
   const nameField = (label) => ({
-    value: drafts[label] ?? label,
+    defaultValue: drafts[label] ?? label,
     onChange: (e) => {
       const typed = e.target.value;
       setDrafts((prev) => ({ ...prev, [label]: typed }));
     },
-    onBlur: () => {
-      if (drafts[label] !== undefined) acceptDrafts(choiceScores, drafts);
+    onBlur: (e) => {
+      if (drafts[label] === undefined) return;
+      if (!drafts[label].trim()) {
+        e.target.value = label;
+      }
+      acceptDrafts(choiceScores, drafts);
     },
     error: duplicates.has(label),
     helperText: duplicates.has(label) ? DUPLICATE_CHOICE : undefined,
@@ -299,6 +305,7 @@ const OutputTypeConfig = ({
                   }}
                 >
                   <TextField
+                    key={label}
                     size="small"
                     {...nameField(label)}
                     disabled={disabled}
@@ -437,6 +444,7 @@ const OutputTypeConfig = ({
                 }}
               >
                 <TextField
+                  key={label}
                   size="small"
                   {...nameField(label)}
                   disabled={disabled}
