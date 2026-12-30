@@ -6,6 +6,7 @@ from typing import Any, cast
 import django_filters
 import structlog
 import yaml
+from django.db import connection
 from django.db.models import Exists, OuterRef, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
@@ -43,12 +44,41 @@ def prompt_name_taken(
     Prompts are fetched by name, so two prompts sharing one make both
     unreachable that way.
     """
-    prompts = PromptTemplate.no_workspace_objects.filter(
+    prompts = PromptTemplate.no_workspace_objects.using("default").filter(
         request_workspace_filter(request), name=name, organization=organization
     )
     if exclude_id is not None:
         prompts = prompts.exclude(id=exclude_id)
     return prompts.exists()
+
+
+def lock_prompt_name(organization: Any, name: str, *, wait: bool = True) -> bool:
+    """Hold ``name`` until the surrounding transaction ends.
+
+    Two requests that check a name at the same time would both find it free. The
+    lock covers the organization, not one workspace, because a default workspace
+    shares its names with the other default workspaces and with prompts that have
+    no workspace. Take it before any prompt row lock. A caller that already holds
+    row locks must pass ``wait=False``, which returns False when the name is held.
+    """
+    if connection.vendor != "postgresql":
+        return True
+    function = "pg_advisory_xact_lock" if wait else "pg_try_advisory_xact_lock"
+    key = f"prompt-name:{getattr(organization, 'pk', None)}:{name.strip()}"
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {function}(hashtextextended(%s, 0))", [key])
+        return wait or bool(cursor.fetchone()[0])
+
+
+def claim_prompt_name(
+    request: Any, organization: Any, name: str, *, exclude_id: Any = None
+) -> bool:
+    """Lock ``name`` and return whether the caller may give it to a prompt.
+
+    Call it in the transaction that writes the name.
+    """
+    lock_prompt_name(organization, name)
+    return not prompt_name_taken(request, organization, name, exclude_id=exclude_id)
 
 
 def visible_prompt_evaluators(template: PromptTemplate, *, request: Any = None):
@@ -370,7 +400,7 @@ class PromptTemplateSerializer(serializers.ModelSerializer):
         if self.instance is not None and value == self.instance.name:
             return value
         organization = request_organization(self.context.get("request"))
-        if organization is not None and prompt_name_taken(
+        if organization is not None and not claim_prompt_name(
             self.context["request"],
             organization,
             value,

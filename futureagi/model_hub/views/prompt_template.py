@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import itertools
 import json  # Add this import at the top of the file
 import re
 import time
@@ -144,6 +145,7 @@ from model_hub.serializers.prompt_template import (
     UserResponseSchemaSerializer,
     VersionDefaultSerializer,
     _eval_binding_scope_q,
+    claim_prompt_name,
     evaluation_result_key,
     normalized_evaluation_results,
     prompt_name_taken,
@@ -1099,6 +1101,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             created_by=self.request.user,
         )
 
+    # The serializer locks the name while it checks it. The lock must last until
+    # the prompt is written, so both happen in one transaction. PATCH uses update.
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        return super().create(request, *args, **kwargs)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
     def _duplicate_name_response(self):
         return self._gm.custom_error_response(
             status.HTTP_400_BAD_REQUEST,
@@ -1697,54 +1709,59 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if prompt_folder is None:
                     return self._gm.bad_request("Prompt folder not found")
 
-            if not prompt_name:
-                # Find the next available number for Untitled-N
-                existing_untitled = PromptTemplate.objects.filter(
-                    name__startswith="Untitled-",
+            # A name is locked from its check until the draft is written.
+            with transaction.atomic():
+                if not prompt_name:
+                    # Find the next available number for Untitled-N
+                    existing_untitled = PromptTemplate.objects.filter(
+                        name__startswith="Untitled-",
+                        organization=org,
+                    ).values_list("name", flat=True)
+
+                    # Extract numbers from existing Untitled-N names
+                    used_numbers = set()
+                    for name in existing_untitled:
+                        try:
+                            num = int(name.split("-")[1])
+                            used_numbers.add(num)
+                        except (IndexError, ValueError):
+                            continue
+
+                    # Find the first available number. Another request may take
+                    # one after the read above, so each is claimed, in order.
+                    suffix = (
+                        f"-{prompt_base_template.name}" if prompt_base_template else ""
+                    )
+                    for next_number in itertools.count(1):
+                        if next_number in used_numbers:
+                            continue
+                        prompt_name = f"Untitled-{next_number}{suffix}"
+                        if claim_prompt_name(request, org, prompt_name):
+                            break
+                elif not claim_prompt_name(request, org, prompt_name):
+                    return self._duplicate_name_response()
+
+                # Create the draft template with the next available number
+                draft_template = PromptTemplate.objects.create(
+                    name=prompt_name,
+                    description=description,
                     organization=org,
-                ).values_list("name", flat=True)
+                    variable_names=variable_names,
+                    prompt_folder=prompt_folder,
+                    created_by=request.user,
+                )
+                draft_template.collaborators.add(request.user)
 
-                # Extract numbers from existing Untitled-N names
-                used_numbers = set()
-                for name in existing_untitled:
-                    try:
-                        num = int(name.split("-")[1])
-                        used_numbers.add(num)
-                    except (IndexError, ValueError):
-                        continue
-
-                # Find the first available number
-                next_number = 1
-                while next_number in used_numbers:
-                    next_number += 1
-
-                prompt_name = f"Untitled-{next_number}"
-                if prompt_base_template:
-                    prompt_name = f"{prompt_name}-{prompt_base_template.name}"
-            elif prompt_name_taken(request, org, prompt_name):
-                return self._duplicate_name_response()
-
-            # Create the draft template with the next available number
-            draft_template = PromptTemplate.objects.create(
-                name=prompt_name,
-                description=description,
-                organization=org,
-                variable_names=variable_names,
-                prompt_folder=prompt_folder,
-                created_by=request.user,
-            )
-            draft_template.collaborators.add(request.user)
-
-            version_obj = PromptVersion.objects.create(
-                original_template=draft_template,
-                template_version="v1",
-                prompt_config_snapshot=prompt_config[0],
-                variable_names=variable_names,
-                output=None,
-                is_draft=is_draft,
-                metadata=metadata,
-                prompt_base_template=prompt_base_template,
-            )
+                version_obj = PromptVersion.objects.create(
+                    original_template=draft_template,
+                    template_version="v1",
+                    prompt_config_snapshot=prompt_config[0],
+                    variable_names=variable_names,
+                    output=None,
+                    is_draft=is_draft,
+                    metadata=metadata,
+                    prompt_base_template=prompt_base_template,
+                )
             # Return the draft details
             serializer = PromptHistoryExecutionSerializer(version_obj)
             response = serializer.data
@@ -1936,17 +1953,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             # A run that does not rename the prompt must also work for a prompt
             # that already shares its name with another one.
-            if (
-                name != parent_template.name
-                and PromptTemplate.objects.filter(
-                    name=name,
-                    organization=org,
-                    deleted=False,
-                )
-                .exclude(id=parent_template.id)
-                .exists()
+            renamed = name != parent_template.name
+            if renamed and prompt_name_taken(
+                request, org, name, exclude_id=parent_template.id
             ):
-                return self._gm.bad_request(get_error_message("TEMPLATE_ALREADY_EXIST"))
+                return self._duplicate_name_response()
 
             executions = list(
                 PromptVersion.objects.filter(
@@ -2195,6 +2206,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             candidate = named_draft or executions[-1]
             with transaction.atomic():
+                if renamed and not claim_prompt_name(
+                    request, org, name, exclude_id=parent_template.id
+                ):
+                    return self._duplicate_name_response()
                 parent_template = PromptTemplate.objects.select_for_update(
                     of=("self",), no_key=True
                 ).get(pk=parent_template.pk)
@@ -2233,7 +2248,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         **fields,
                     )
 
-                if not edited_named_draft:
+                if renamed and not edited_named_draft:
                     parent_template.name = name
                 parent_template.collaborators.add(request.user)
                 parent_template.variable_names = all_variables
@@ -4772,13 +4787,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
             # Check if name already exists for another template
-            if name != template.name and prompt_name_taken(
-                request, org, name, exclude_id=template.id
-            ):
-                return self._duplicate_name_response()
+            with transaction.atomic():
+                if name != template.name and not claim_prompt_name(
+                    request, org, name, exclude_id=template.id
+                ):
+                    return self._duplicate_name_response()
 
-            template.name = name
-            template.save()
+                template.name = name
+                template.save()
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
