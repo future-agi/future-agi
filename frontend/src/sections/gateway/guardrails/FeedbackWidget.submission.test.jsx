@@ -1,8 +1,8 @@
 // Guardrail feedback in the request drawer. The audit's probe: False
 // positive, Edit, Correct gave 2 POSTs and 0 PATCH, and closing and
 // reopening the drawer forgot the answer (a third POST followed). Now the
-// widget loads the reviewer's own saved answer (GET ?mine=true), Edit PATCHes
-// that answer, and reopening shows it.
+// widget loads the reviewer's own saved answer from the workspace-scoped GET,
+// Edit PATCHes that answer, and reopening shows it.
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -115,8 +115,8 @@ beforeEach(() => {
   h.patch.mockReset();
   h.saved = [];
   h.detailLog.current = LOG;
-  // The server: GET ?mine=true lists this reviewer's answers; POST creates;
-  // PATCH changes one.
+  // The server: GET lists workspace-scoped answers; POST creates; PATCH changes
+  // one.
   h.get.mockImplementation(async (url, config) => {
     if (url === "/agentcc/guardrail-feedback/") {
       const p = config?.params || {};
@@ -163,7 +163,6 @@ describe("Guardrail feedback: Edit changes the saved answer", () => {
     expect(feedbackGets()[0][1].params).toEqual({
       request_log_id: "log-1",
       check_name: "pii_detection",
-      mine: "true",
     });
 
     await user.click(await screen.findByText("False positive"));
