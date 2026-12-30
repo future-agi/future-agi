@@ -13,6 +13,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial
+from itertools import islice
 from queue import Queue
 from typing import Any
 
@@ -82,6 +83,7 @@ from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
 from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
+    MAX_KB_PDF_PAGES_CHECKED,
     MAX_KB_SIZE,
     PYTHON_ADD_COLS,
     PYTHON_ADD_ROWS,
@@ -17854,18 +17856,26 @@ class CreateKnowledgeBaseView(APIView):
                     file_stream = io.BytesIO(file_bytes)
                     reader = PdfReader(file_stream)
                     if reader.is_encrypted:
+                        # decrypt() returns 0, and does not raise, when the
+                        # empty password does not open the file.
                         try:
-                            reader.decrypt("")
+                            opened = bool(reader.decrypt(""))
                         except Exception:
+                            opened = False
+                        if not opened:
                             return {
                                 "status": False,
                                 "error": "File is password-protected",
                             }
 
-                    # Process only the first page
-                    text = reader.pages[0].extract_text() if reader.pages else ""
-                    text = text.strip() if text else ""
-                    if not text:
+                    # Stop at the first page with text: a cover is often blank
+                    # or only an image. A longer file without text so far is
+                    # left to the indexer, which reads every page.
+                    has_text = any(
+                        (page.extract_text() or "").strip()
+                        for page in islice(reader.pages, MAX_KB_PDF_PAGES_CHECKED)
+                    )
+                    if not has_text and len(reader.pages) <= MAX_KB_PDF_PAGES_CHECKED:
                         return {"status": False, "error": "File is empty or corrupted"}
 
                     return {"status": True}
@@ -17881,7 +17891,7 @@ class CreateKnowledgeBaseView(APIView):
             elif extension == "docx":
                 try:
                     doc = Document(io.BytesIO(file_bytes))
-                    has_text = any(p.text.strip() for p in doc.paragraphs[:5])
+                    has_text = any(p.text.strip() for p in doc.paragraphs)
                     has_tables = len(doc.tables) > 0
                     if not has_text and not has_tables:
                         return {
@@ -18002,9 +18012,9 @@ class CreateKnowledgeBaseView(APIView):
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
                     sdk_base_url_export(),
-                    name,
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    name,
                     "UPDATED_KB_NAME",
                 )
             response = {
