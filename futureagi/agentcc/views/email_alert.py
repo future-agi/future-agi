@@ -2,9 +2,10 @@ import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.email_alert import (
@@ -32,6 +33,12 @@ class AgentccEmailAlertViewSet(
     serializer_class = AgentccEmailAlertSerializer
     queryset = AgentccEmailAlert.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if getattr(getattr(self, "request", None), "method", "") not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:
