@@ -28,15 +28,19 @@ REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
 ALLOW_INSECURE_RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL"
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
+# The names the sign-in owns, as in the manifest schema's authorizeParamName.
+_RESERVED_AUTHORIZE_PARAMS = frozenset(
     {
         "client_id",
+        "client_secret",
         "redirect_uri",
         "response_type",
         "scope",
         "state",
         "code_challenge",
         "code_challenge_method",
+        "nonce",
+        "resource",
     }
 )
 
@@ -199,13 +203,22 @@ def is_reachable_endpoint(url: object) -> bool:
     return parts.scheme == "https"
 
 
+def is_reserved_authorize_param(name: str) -> bool:
+    """Whether the sign-in owns an authorize parameter, in any letter case and
+    with any surrounding space: a vendor may read ``Client_ID`` as
+    ``client_id``."""
+    return name.strip().lower() in _RESERVED_AUTHORIZE_PARAMS
+
+
 def authorize_params(
     declared: Mapping[str, object],
 ) -> tuple[tuple[str, str], ...] | None:
     """Validate extra static OAuth authorize query parameters from a manifest."""
     params: list[tuple[str, str]] = []
     for key, value in sorted(declared.items()):
-        if not isinstance(key, str) or not key or key in _FORBIDDEN_AUTHORIZE_PARAMS:
+        if not isinstance(key, str) or not key.strip():
+            return None
+        if is_reserved_authorize_param(key):
             return None
         if not isinstance(value, str):
             return None

@@ -19,10 +19,12 @@ Connect (``start`` then ``complete``):
    The sign-in asks for the scopes the resource metadata lists; for a server
    added from a catalog record that lists its own, only those of the
    record's the vendor also offers, in the record's order, and none at all
-   refuses the sign-in (``cap_scopes``). A pilot connector (``connector_k2``)
-   and a vendor MCP server that takes only the organization's own OAuth app
-   (``connector_org_app_oauth``) discover nothing: their authorization server
-   is the one the catalog declares.
+   refuses the sign-in (``cap_scopes``). A vendor MCP server that takes only
+   the organization's own OAuth app (``connector_org_app_oauth``) is
+   discovered the same way, and is asked for exactly the scopes and the extra
+   authorize parameters its catalog record declares (``ask_as_declared``). A
+   pilot connector (``connector_k2``) discovers nothing: its authorization
+   server is the one the catalog declares.
 3. The client: the org's own OAuth client, else FutureAGI's platform client
    (CN11 and CN3, in ``mcp_connect_clients``' order, both confidential); else
    our client metadata document (CIMD) where the authorization server takes
@@ -253,7 +255,8 @@ class Discovery:
     scopes: tuple[str, ...]
     # token_endpoint_auth_methods_supported; None where the metadata omits it.
     auth_methods: tuple[str, ...] | None = None
-    # A declared spec's extra authorize parameters (connector_k2); never core ones.
+    # A declared spec's extra authorize parameters (connector_k2,
+    # connector_org_app_oauth); never core ones.
     authorize_params: tuple[tuple[str, str], ...] = ()
     # What the authorization server's own metadata lists. It may serve more than
     # this resource, so it is never asked for as a whole (``cap_scopes``).
@@ -1010,6 +1013,23 @@ def cap_scopes(found: Discovery, listed) -> Discovery:
     return replace(found, scopes=scopes)
 
 
+def ask_as_declared(found: Discovery, declared: "connector_k2.Pilot") -> Discovery:
+    """``found`` asking for what the catalog record of a server that takes only
+    the organization's own OAuth app declares: its extra authorize parameters
+    (such as the one a vendor needs before it issues a refresh token) and its
+    scopes, all of them and no other. The admin sets the app up with that list,
+    and the vendor's metadata may leave out a scope that it takes, so the list
+    is not cut to the metadata's (``cap_scopes``). A record that lists none asks
+    for every scope the resource metadata lists. The endpoints stay the
+    discovered ones: a refresh and a revocation start from the issuer's
+    metadata too."""
+    return replace(
+        found,
+        scopes=declared.scopes or found.scopes,
+        authorize_params=declared.authorize_params,
+    )
+
+
 def authorization_server_metadata(issuer: str) -> dict:
     """An issuer's metadata, checked to name that issuer (for refresh and
     revocation, which start from the issuer the vault row recorded)."""
@@ -1619,7 +1639,7 @@ def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
         del query["resource"]
     if found.scopes:
         query["scope"] = " ".join(found.scopes)
-    query.update(found.authorize_params)
+    query = _with_declared(found, query)
     try:
         response = mcp_safe_fetch.fetch(
             _with_query(found.authorization_endpoint, query),
@@ -1921,7 +1941,12 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
-    found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
+    found = discover(server_url)
+    declared = connector_org_app_oauth.declared(entry)
+    if declared is not None:
+        found = ask_as_declared(found, declared)
+    else:
+        found = cap_scopes(found, requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
     )
@@ -2158,7 +2183,7 @@ def _begin(
         del query["resource"]  # a declared OAuth 2 server (K2) names no resource
     if found.scopes:
         query["scope"] = " ".join(found.scopes)
-    query.update(found.authorize_params)
+    query = _with_declared(found, query)
     logger.info(
         "mcp_connect_started",
         org_id=str(org.pk),
@@ -2875,6 +2900,19 @@ def _revoke_upstream(
 
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _with_declared(found: Discovery, query: dict) -> dict:
+    """An authorize request's own ``query`` with the extra parameters its
+    catalog record declares. A declared name that the sign-in owns is left out
+    in any letter case, also when this request does not send that parameter
+    (a server without a resource, or without scopes)."""
+    extra = {
+        name: value
+        for name, value in found.authorize_params
+        if not connector_k2.is_reserved_authorize_param(name)
+    }
+    return {**extra, **query}
 
 
 def _with_query(url: str, query: dict) -> str:
