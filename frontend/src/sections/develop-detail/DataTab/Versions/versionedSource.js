@@ -213,7 +213,12 @@ export function versionedQueryOptions(
       );
       const req = viewTableRequest({
         datasetId,
-        view,
+        // Named one by one: each is in the queryKey above.
+        view: {
+          versionNumber: view.versionNumber,
+          compare: view.compare,
+          change: view.change,
+        },
         versions: res?.data?.result?.versions ?? [],
         params,
       });
