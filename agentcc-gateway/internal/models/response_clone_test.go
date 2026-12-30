@@ -26,11 +26,15 @@ func answerViaJSON(resp *ChatCompletionResponse) (*ChatCompletionResponse, error
 
 func randomAnswer(r *rand.Rand) *ChatCompletionResponse {
 	pick := func() string { return cloneTexts[r.IntN(len(cloneTexts))] }
+	piece := func() string { return encodedPieces[r.IntN(len(encodedPieces))] }
 	resp := &ChatCompletionResponse{ID: "id", Object: "chat.completion", Created: 7, Model: pick(), SchemaMissed: r.IntN(2) == 0}
 	if r.IntN(8) > 0 {
 		resp.Choices = []Choice{}
 		for i := range r.IntN(4) {
 			c := Choice{Index: i, Message: randomMessage(r), FinishReason: "stop"}
+			if r.IntN(2) == 0 {
+				c.Message.Content = json.RawMessage(`"` + piece() + piece() + `"`)
+			}
 			switch r.IntN(8) {
 			case 0:
 				c.Message.Content = nil
@@ -95,6 +99,67 @@ func TestCloneOfAnAnswerEqualsTheCopyThroughJSON(t *testing.T) {
 	if clone, err := (*ChatCompletionResponse)(nil).Clone(); clone != nil || err != nil {
 		t.Fatalf("a nil answer: %v, %v", clone, err)
 	}
+}
+
+// encodedPieces are what a text can have between its quotes, and what it cannot.
+var encodedPieces = []string{
+	"plain", " ", "\x7f", "日本語 🙂", "é", `\n`, `\"`, `\\`, `\/`, `\b\f\r\t`, `\u003c`, `\u2028`, `\uD83D\ude42`, `\uD83D`, `\u00Ff`,
+	"<", ">", "&", "\u2028", "\u2029", "\u2027", "\u202a", "\xe2", "\xe2\x80", "\xff", "\n", "\x00", "\x1f",
+	`"`, `\`, `\q`, `\u`, `\u12`, `\u123`, `\u12g4`, `\u@123`, `\U0041`, "{", "é\\",
+}
+
+func checkCloneText(t *testing.T, content []byte) (asItIs bool) {
+	t.Helper()
+	before := bytes.Clone(content)
+	want, wantErr := json.Marshal(json.RawMessage(content))
+	got, err := cloneText(content)
+	if (err == nil) != (wantErr == nil) || !bytes.Equal(got, want) {
+		t.Fatalf("the copy of %q is %q, error %v; JSON gives %q, error %v", content, got, err, want, wantErr)
+	}
+	if !bytes.Equal(content, before) {
+		t.Fatalf("the copy changed %q to %q", before, content)
+	}
+	if asItIs = isEncodedText(content); asItIs != (wantErr == nil && len(before) > 0 && before[0] == '"' && bytes.Equal(want, before)) {
+		t.Fatalf("%q is copied as it is: %v; JSON gives %q, error %v", content, asItIs, want, wantErr)
+	}
+	return asItIs
+}
+
+// A text is copied as it is when JSON would not change it, and only then.
+func TestCloneTextIsTheOneThatJSONGives(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	asItIs := 0
+	for _, content := range cloneContents {
+		checkCloneText(t, []byte(content))
+	}
+	for _, first := range encodedPieces {
+		for _, second := range encodedPieces {
+			checkCloneText(t, []byte(`"`+first+second+`"`))
+			checkCloneText(t, []byte(`"`+first+second))
+		}
+	}
+	for range 60000 {
+		text := []byte(`"`)
+		for range r.IntN(6) {
+			text = append(text, encodedPieces[r.IntN(len(encodedPieces))]...)
+		}
+		if checkCloneText(t, append(text, []string{`"`, `"`, `"`, "", `" `, `""`}[r.IntN(6)]...)) {
+			asItIs++
+		}
+	}
+	if asItIs < 5000 || asItIs > 55000 {
+		t.Errorf("%d of 60000 texts were copied as they are, want many that are and many that are not", asItIs)
+	}
+}
+
+func FuzzCloneText(f *testing.F) {
+	for _, piece := range encodedPieces {
+		f.Add([]byte(`"` + piece + `"`))
+	}
+	f.Fuzz(func(t *testing.T, content []byte) {
+		checkCloneText(t, content)
+		checkCloneText(t, append(append([]byte(`"`), content...), '"'))
+	})
 }
 
 // A content that JSON can only just nest is copied, and one level more is an error.
@@ -192,36 +257,55 @@ func TestCopiesOfAnAnswerAreMadeAtTheSameTime(t *testing.T) {
 }
 
 func answerOfText(size int) *ChatCompletionResponse {
-	content, _ := json.Marshal(strings.Repeat("Words of an answer, \"quoted\".\n", size/31))
+	return answerOf("Words of an answer, \"quoted\".\n", size)
+}
+
+func answerOf(line string, size int) *ChatCompletionResponse {
+	content, _ := json.Marshal(strings.Repeat(line, size/len(line)))
 	return &ChatCompletionResponse{Choices: []Choice{{Message: Message{Role: "assistant", Content: content}, FinishReason: "stop"}}}
 }
 
-// The text of an answer is written once for a copy.
+// answerLines are a line of each kind of text that an answer can have.
+var answerLines = map[string]string{
+	"plain":     "Words of an answer without a quote. ",
+	"escapes":   "Words of an answer, \"quoted\".\n",
+	"html":      "if a < b && b > c { return <b>d</b> } ",
+	"not ascii": "日本語の答え、naïve café “quoted” — ",
+}
+
+// The text of an answer is written once for a copy, also when it has escapes.
 func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
-	resp := answerOfText(1 << 20)
-	got := allocated.PerByte(len(resp.Choices[0].Message.Content), func() {
-		if _, err := resp.Clone(); err != nil {
-			t.Fatal(err)
+	for name, line := range answerLines {
+		resp := answerOf(line, 1<<20)
+		if !isEncodedText(resp.Choices[0].Message.Content) {
+			t.Errorf("%s: the text is not copied as it is", name)
 		}
-	})
-	t.Logf("%.1f bytes for each byte of the text", got)
-	if got > 4 {
-		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 4 at most", got)
+		got := allocated.PerByte(len(resp.Choices[0].Message.Content), func() {
+			if _, err := resp.Clone(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		t.Logf("%s: %.1f bytes for each byte of the text", name, got)
+		if got > 1.5 {
+			t.Errorf("%s: the copy takes %.1f bytes for each byte of the text, want 1.5 at most", name, got)
+		}
 	}
 }
 
 func BenchmarkCloneOfAnAnswer(b *testing.B) {
-	for name, size := range map[string]int{"1 MB": 1 << 20, "9 MB": 9 << 20} {
-		resp := answerOfText(size)
-		for way, clone := range map[string]func(*ChatCompletionResponse) (*ChatCompletionResponse, error){"json": answerViaJSON, "clone": (*ChatCompletionResponse).Clone} {
-			b.Run(name+"/"+way, func(b *testing.B) {
-				b.ReportAllocs()
-				for b.Loop() {
-					if _, err := clone(resp); err != nil {
-						b.Fatal(err)
+	for size, bytes := range map[string]int{"1 MB": 1 << 20, "9 MB": 9 << 20} {
+		for name, line := range answerLines {
+			resp := answerOf(line, bytes)
+			for way, clone := range map[string]func(*ChatCompletionResponse) (*ChatCompletionResponse, error){"json": answerViaJSON, "clone": (*ChatCompletionResponse).Clone} {
+				b.Run(size+"/"+name+"/"+way, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						if _, err := clone(resp); err != nil {
+							b.Fatal(err)
+						}
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
