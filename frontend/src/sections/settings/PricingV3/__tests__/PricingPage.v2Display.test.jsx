@@ -910,6 +910,48 @@ describe("PricingPage with the Pricing V2 reply", () => {
     });
     // The legacy numeric rows keyed on monitors / alerts are not shown.
     expect(matrixRow("Alert Rules")).toBeUndefined();
+    // Optional V2 rows without numeric values on any plan are omitted instead
+    // of showing dashes across every column (S1).
+    expect(matrixRow("Concurrent simulation jobs")).toBeUndefined();
+    expect(matrixRow("Monitors")).toBeUndefined();
+  });
+
+  it("shows optional V2 limit rows when plans provide numeric values for them", async () => {
+    const reply = v2Reply({ plan: "team" });
+    const simLimits = { developer: 2, team: 5, business: 10, enterprise: -1 };
+    const monitorLimits = { developer: 3, team: 15, business: -1, enterprise: -1 };
+    reply.data.result.tiers = reply.data.result.tiers.map((tier) => ({
+      ...tier,
+      features: {
+        ...tier.features,
+        max_hosted_sandbox_jobs: simLimits[tier.key],
+        monitors: monitorLimits[tier.key],
+      },
+    }));
+    await renderPage(reply);
+
+    const matrixRow = (label) =>
+      screen
+        .getAllByRole("row")
+        .find((row) => row.firstChild?.textContent === label);
+    const cellTexts = (label) =>
+      within(matrixRow(label))
+        .getAllByRole("cell")
+        .slice(1)
+        .map((c) => c.textContent);
+
+    expect(cellTexts("Concurrent simulation jobs")).toEqual([
+      "2",
+      "5",
+      "10",
+      "Custom",
+    ]);
+    expect(cellTexts("Monitors")).toEqual([
+      "3",
+      "15",
+      "Unlimited",
+      "Unlimited",
+    ]);
   });
 
   it("shows sub-micro usage rates in the All usage rates drawer instead of $0.00", async () => {

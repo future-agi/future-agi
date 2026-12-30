@@ -1251,7 +1251,21 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
           </TableRow>
         </TableHead>
         <TableBody>
-          {featureGroups.map((group) => (
+          {featureGroups.map((group) => {
+            const visibleFeatures = group.features.filter((feat) => {
+              if (!feat.optional) return true;
+              if (feat.type === "v2") {
+                return plans.some(
+                  (p) =>
+                    typeof v2PlanValues(plansData?.[p])[feat.key] === "number",
+                );
+              }
+              return plans.some(
+                (p) => plansData?.[p]?.features?.[feat.key] != null,
+              );
+            });
+            if (visibleFeatures.length === 0) return null;
+            return (
             <React.Fragment key={group.name}>
               <TableRow>
                 <TableCell
@@ -1268,7 +1282,7 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
                   {group.name}
                 </TableCell>
               </TableRow>
-              {group.features.map((feat) => (
+              {visibleFeatures.map((feat) => (
                 <TableRow key={feat.key || feat.label} hover>
                   <TableCell sx={{ fontSize: "0.813rem" }}>
                     {feat.label}
@@ -1386,7 +1400,8 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
                 </TableRow>
               ))}
             </React.Fragment>
-          ))}
+            );
+          })}
         </TableBody>
       </Table>
     </TableContainer>
