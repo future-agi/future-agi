@@ -197,8 +197,9 @@ func NewEventReader(r io.Reader) *EventReader {
 	return &EventReader{r: bufio.NewReader(r)}
 }
 
-// CutShort is for a relay that sends nothing of the event a read error cuts off. When the
-// error comes inside a large line, the event then has only the first part of that line.
+// CutShort is for a relay that sends nothing of the event a read error cuts off, and reads
+// only what is near its start and its end. When the error comes inside a large line, a part
+// in the middle of that line is then not in the event.
 func (er *EventReader) CutShort() *EventReader {
 	er.cutShort = true
 	return er
@@ -220,7 +221,8 @@ func (er *EventReader) Next() (Event, error) {
 			continue
 		}
 		if er.cutShort && line.size > 0 && err != nil && err != io.EOF && err != bufio.ErrBufferFull {
-			return ev, err // no usage reader takes a line without its end
+			ev.Raw = line.cut(ev.Raw, fragment)
+			return ev, err
 		}
 		ev.Raw = line.join(ev.Raw, fragment)
 		if len(ev.Raw) > MaxEventBytes {
@@ -284,6 +286,24 @@ func (l *longLine) join(raw, end []byte) []byte {
 	}
 	*l = longLine{}
 	return append(raw, end...)
+}
+
+// cutKeeps is what stays of each end of a line that is cut short. It is more than the usage
+// readers keep of the end of a stream.
+const cutKeeps = 32 << 10
+
+// cut is join without the middle of the line, see CutShort. The start of a line can be in raw
+// already.
+func (l *longLine) cut(raw, end []byte) []byte {
+	at, size := 0, l.size+len(end)
+	for _, piece := range append(l.pieces, end) {
+		first := min(max(cutKeeps-at, 0), len(piece))
+		last := min(max(size-cutKeeps-at, first), len(piece))
+		raw = append(append(raw, piece[:first]...), piece[last:]...)
+		at += len(piece)
+	}
+	*l = longLine{}
+	return raw
 }
 
 // checkEntries is answer.ErrTooManyEntries for an event whose data would need

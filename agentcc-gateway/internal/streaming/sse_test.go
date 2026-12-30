@@ -354,7 +354,7 @@ func TestDataStaysAsItWasWhenTheStreamGoesOn(t *testing.T) {
 	}
 }
 
-func TestAnEventThatIsCutShortHasItsStart(t *testing.T) {
+func TestAnEventThatIsCutShortHasItsStartAndItsEnd(t *testing.T) {
 	var line strings.Builder
 	for i := range 60_000 {
 		fmt.Fprintf(&line, "%d ", i) // so that no two parts are the same
@@ -363,7 +363,7 @@ func TestAnEventThatIsCutShortHasItsStart(t *testing.T) {
 	stream := before + "data: " + line.String() + "\n\n"
 	lost := errors.New("connection lost")
 	for _, end := range []error{lost, io.EOF} {
-		for cut := 1; cut <= len(stream); cut += 997 {
+		for cut := 1; cut <= len(stream); cut += cutStep(cut) {
 			read := func(short bool) (Event, error) {
 				events := NewEventReader(io.MultiReader(strings.NewReader(stream[:cut]), iotest.ErrReader(end)))
 				if short {
@@ -377,18 +377,28 @@ func TestAnEventThatIsCutShortHasItsStart(t *testing.T) {
 				t.Fatalf("cut at %d by %v: %v and %v, %d bytes, name %q", cut, end, err, gotErr, len(whole.Raw), got.Name)
 			}
 			raw := string(got.Raw)
-			if end == io.EOF || cut <= answer.SmallText {
+			if end == io.EOF || cut <= answer.SmallText-4<<10 {
 				if raw != stream[:cut] {
 					t.Fatalf("cut at %d by %v: %d bytes, want all", cut, end, len(raw))
 				}
 				continue
 			}
-			if len(raw) < answer.SmallText/2 || len(raw) > answer.SmallText || !strings.HasPrefix(stream, raw) {
-				t.Fatalf("cut at %d by %v: %d bytes, want no more than the first %d", cut, end, len(raw), answer.SmallText)
+			const start = answer.SmallText - 4<<10 // it has been read before the line was large
+			last := cut - min(cutKeeps, cut-start)
+			if !strings.HasPrefix(raw, stream[:start]) || !strings.HasSuffix(raw, stream[last:cut]) || len(raw) > answer.SmallText+2*cutKeeps {
+				t.Fatalf("cut at %d by %v: %d bytes, want the first %d and the last %d", cut, end, len(raw), start, cut-last)
 			}
 		}
 	}
 	if ev, err := NewEventReader(strings.NewReader(stream)).CutShort().Next(); err != nil || string(ev.Raw) != stream {
 		t.Errorf("a whole event has %d bytes and the error %v, want all %d", len(ev.Raw), err, len(stream))
 	}
+}
+
+// cutStep takes each byte where the reader begins to keep a line in pieces.
+func cutStep(cut int) int {
+	if answer.SmallText-5<<10 <= cut && cut < answer.SmallText+1<<10 {
+		return 1
+	}
+	return 997
 }

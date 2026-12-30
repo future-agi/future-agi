@@ -39,13 +39,13 @@ Proof: `TestMiniMaxThinkingStaysWithItsMessage`.
 ### A stream that is cut in a large event takes less memory
 
 - When a stream breaks off or reaches its time limit in the middle of a large event, the
-  gateway sends nothing of that event. It now also keeps only the start of it, on
+  gateway sends nothing of that event. It now also keeps only the start and the end of it, on
   `/v1/messages`, `/v1/responses` and the streams of the Assistants API.
-- What the caller gets, the usage and the charge are the same as before.
+- The usage and the charge are the same as before.
 
 **Who notices:** people who run the gateway. **What to do:** nothing.
 
-Proof: `TestAnEventThatIsCutShortHasItsStart`, `TestTheUsageOfACutEventIsThatOfItsWholeBytes`,
+Proof: `TestAnEventThatIsCutShortHasItsStartAndItsEnd`, `TestTheUsageOfACutEventIsThatOfItsWholeBytes`,
 `TestDataOfOneLineIsNoCopy`.
 
 ### Calls to Anthropic with many tool results in a row are prepared faster

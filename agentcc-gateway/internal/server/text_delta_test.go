@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -12,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
+	"github.com/futureagi/agentcc-gateway/internal/testutil/allocated"
 )
 
 // eventReading is what the relay of a Messages stream learns from one event.
@@ -136,14 +139,17 @@ func TestTheCountKeepsNothingOfAnEventWithoutItsEnd(t *testing.T) {
 	}
 }
 
-// The relay of a Messages stream gets only the start of a large event that a cut has left. What
-// it then knows of the usage is what it knows from all that has arrived.
+// The relay of a Messages stream gets only the start and the end of a large event that a cut has
+// left. What it then knows of the usage is what it knows from all that has arrived.
 func TestTheUsageOfACutEventIsThatOfItsWholeBytes(t *testing.T) {
 	text := strings.Repeat("word ", 50_000)
+	comments := strings.Repeat(":"+strings.Repeat("c", 4001)+"\n", 16)
 	for name, event := range map[string]string{
 		"text":                messagesText(text),
 		"usage at the start":  `data: {"type":"message_start","message":{"model":"m","usage":{"input_tokens":77,"output_tokens":3},"content":"` + text + `"}}` + "\n\n",
 		"usage at the end":    `data: {"type":"message_delta","delta":{"text":"` + text + `"},"usage":{"input_tokens":77,"output_tokens":99}}` + "\n\n",
+		"after many lines":    comments + `data: {"type":"message_delta","delta":{"text":"` + text[:6000] + `"},"usage":{"input_tokens":77,"output_tokens":99}}` + "\n\n",
+		"in many lines":       comments + `data: {"type":"message_delta","usage":{"output_tokens":99}}` + "\ndata: " + text[:20_000] + "\n\n",
 		"usage in the middle": `data: {"type":"message_delta","a":"` + text + `","usage":{"input_tokens":77,"output_tokens":99},"b":"` + text + `"}` + "\n\n",
 	} {
 		for cut := 1; cut < len(event); cut = min(cut+3989, max(cut+1, len(event)-40)) {
@@ -161,8 +167,45 @@ func TestTheUsageOfACutEventIsThatOfItsWholeBytes(t *testing.T) {
 				return fmt.Sprint(in, out, ok, scanner.Finished(), scanner.Model(), scanner.ServiceTier(), string(evidence), keepsAlive(ev))
 			}
 			if whole, short := usage(false), usage(true); whole != short {
-				t.Fatalf("%s, cut at %d: %s from the start, %s from all of it", name, cut, short, whole)
+				t.Fatalf("%s, cut at %d: %s from both ends, %s from all of it", name, cut, short, whole)
 			}
+		}
+	}
+}
+
+// A stream that breaks off in the middle of a large event sends nothing of it, so the relay does
+// not put it together: it takes memory for the bytes as they arrive, and little more.
+func TestARelayDoesNotPutTogetherAnEventThatWasCut(t *testing.T) {
+	const size = 4 << 20
+	text := strings.Repeat("word ", size/5)
+	upstream := func(head, event string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, head+event)
+			_, _ = io.WriteString(w, text)
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
+	}
+	server := func(head, event string) string {
+		ts := httptest.NewServer(upstream(head, event))
+		t.Cleanup(ts.Close)
+		return ts.URL
+	}
+	messages := b3AnthStreamingGateway(t, server(b3AnthUpstreamStreams["/messages"].head, "event: content_block_delta\n"+`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`))
+	responses := streamingGateway(t, server(b3ResponsesUpstream().head, "event: response.output_text.delta\n"+`data: {"type":"response.output_text.delta","delta":"`))
+	assistants, _ := b3AsstStreamGateway(t, upstream(b3AsstRunCreated, "event: thread.message.delta\n"+`data: {"id":"msg","object":"thread.message.delta","delta":{"content":[{"type":"text","text":{"value":"`))
+	for name, post := range map[string]func() string{
+		"messages":   func() string { _, body := b3AnthPostStream(t, messages, b3AnthNativeRoute, nil); return body },
+		"responses":  func() string { _, body := postStream(t, responses, b3ResponsesRoute, nil); return body },
+		"assistants": func() string { return b3AsstRunStream(t, assistants, nil).Body.String() },
+	} {
+		var body string
+		if got := allocated.PerByte(size, func() { body = post() }); got > 1.5 {
+			t.Errorf("%s: %.1f bytes for each byte of the event, want about 1", name, got)
+		}
+		if strings.Contains(body, "word") || !strings.Contains(body, "error") {
+			t.Errorf("%s: the client got %.300q", name, body)
 		}
 	}
 }
