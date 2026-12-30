@@ -179,8 +179,10 @@ func TestLateSignalCallsLeaveTheKeyCheckOnRedis(t *testing.T) {
 		pins.Get(t.Context(), "org-1", fmt.Sprint(i), affinity.ClassMain)
 		counts.Last(t.Context(), "org-1", fmt.Sprint(i))
 	}
-	if n := signals.Load(); n != 3 {
-		t.Errorf("%d signal calls reached Redis, want 3: after them the stores use memory", n)
+	// A call that spends its time on a new connection counts as late too, though its
+	// command never gets here: fewer than three may arrive, but no more.
+	if n := signals.Load(); n < 1 || n > 3 {
+		t.Errorf("%d signal calls reached Redis, want 1 to 3: after three late ones the stores use memory", n)
 	}
 	revoked, err := redisstate.NewKeyRevocationBroadcaster(client).CheckCredentialRevocation(t.Context(), "key-1", strings.Repeat("a", 64))
 	if err != nil || revoked || checks.Load() != 2 {
