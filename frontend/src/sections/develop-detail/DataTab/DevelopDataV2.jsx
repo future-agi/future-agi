@@ -104,7 +104,11 @@ import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/Evaluat
 import { MultiImageViewerProvider } from "../Common/MultiImageViewer";
 import DevelopFilterBox from "./DevelopFilters/DevelopFilterBox";
 import TopBanner from "./TopBanner";
-import { transformFilter, validateFilter } from "./DevelopFilters/common";
+import {
+  datasetReadFilter,
+  transformFilter,
+  validateFilter,
+} from "./DevelopFilters/common";
 import useRowViewUrl from "./DatapointDrawerV2/useRowViewUrl";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
 import AddRowData from "./AddRowData";
@@ -137,6 +141,7 @@ import { addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
   rowHeightFor,
   syncGridRowDensity,
+  systemFilters,
 } from "./DataGrid/dataGridView";
 import useDataGridLayout from "./DataGrid/useDataGridLayout";
 import useAgColumnShaping from "src/sections/common/ux/oneview/useAgColumnShaping";
@@ -1212,7 +1217,11 @@ const DevelopDataV2 = ({
   useEffect(() => {
     useDevelopSelectedRowsStore.getState().setToggledNodes([]);
     useDevelopSelectedRowsStore.getState().setSelectAll(false);
-    gridApiRef.current?.api?.deselectAll();
+    gridApiRef.current?.api?.setServerSideSelectionState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    gridApiRef.current?.api?.deselectAll?.();
     return () => {
       useDevelopSelectedRowsStore.getState().setToggledNodes([]);
       useDevelopSelectedRowsStore.getState().setSelectAll(false);
@@ -2005,6 +2014,42 @@ const DevelopDataV2 = ({
       repaintForOps(api, previousOps, ops);
     });
   }, [versioned, dataset]);
+
+  // Clear row selection whenever the effective dataset filter or search query
+  // changes so a filtered Select-All can never silently expand to unfiltered
+  // rows. Unchanged filters (initial mount, pagination, density, sort) keep
+  // the current selection.
+  const developFilters = useDevelopFilterStore((s) => s.filters);
+  const developSearch = useDevelopSearchStore((s) => s.search);
+  const effectiveFilterSignature = useMemo(() => {
+    const validColumnFilters = (developFilters ?? [])
+      .filter(validateFilter)
+      .map(transformFilter);
+    const effectiveFilters = versioned
+      ? [...validColumnFilters, ...systemFilters(gridView)].map(
+          datasetReadFilter,
+        )
+      : validColumnFilters;
+    return JSON.stringify({
+      dataset,
+      filters: effectiveFilters,
+      search: developSearch ?? "",
+    });
+  }, [dataset, versioned, developFilters, gridView, developSearch]);
+  const prevFilterSignatureRef = useRef(effectiveFilterSignature);
+  useEffect(() => {
+    if (prevFilterSignatureRef.current === effectiveFilterSignature) return;
+    prevFilterSignatureRef.current = effectiveFilterSignature;
+    const api = gridApiRef.current?.api;
+    if (isGridApiLive(api)) {
+      api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });
+      api.deselectAll?.();
+    }
+    useDevelopSelectedRowsStore.setState({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  }, [effectiveFilterSignature]);
 
   // Toolbar toggles (Failed only, Splits, Errored cells) and the R2 system
   // pills (Rows, Source, Project, Invalid rows only) re-query the grid.

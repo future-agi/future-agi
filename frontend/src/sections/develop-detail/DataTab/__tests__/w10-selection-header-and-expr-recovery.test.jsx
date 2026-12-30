@@ -1,6 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -105,9 +106,16 @@ vi.mock("src/sections/common/Preview/SameOnEveryRowLine", () => ({
 
 import DevelopDataV2, { SelectionHeader } from "../DevelopDataV2";
 import { DatasetReadError } from "../DatasetNotFound";
+import { paths } from "src/routes/paths";
+import {
+  useDevelopFilterStore,
+  useDevelopSearchStore,
+  useDevelopSelectedRowsStore,
+} from "../../states";
 import {
   clearDataGridFilters,
   getDataGridView,
+  useDataGridViewStore,
 } from "../DataGrid/useDataGridView";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
@@ -245,7 +253,7 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     clearDataGridFilters("dataset-expr");
   });
 
-  it("renders a Clear filter button on a 400 filter error screen", () => {
+  it("renders a Clear filter button and Back to Datasets on a 400 filter error screen", () => {
     const onClearFilter = vi.fn();
     render(
       <MemoryRouter>
@@ -262,6 +270,58 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     expect(alert).toHaveTextContent("Invalid expression syntax");
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(onClearFilter).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("link", { name: "Back to Datasets" }),
+    ).toHaveAttribute("href", paths.dashboard.develop);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("renders Retry, Clear filter, and Back to Datasets on a 500 error with active filter", () => {
+    const onRetry = vi.fn();
+    const onClearFilter = vi.fn();
+    render(
+      <MemoryRouter>
+        <DatasetReadError
+          error={{ statusCode: 500, message: "Internal Server Error" }}
+          onRetry={onRetry}
+          onClearFilter={onClearFilter}
+        />
+      </MemoryRouter>,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Could not load dataset");
+
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    const clearBtn = screen.getByRole("button", { name: "Clear filter" });
+    const backLink = screen.getByRole("link", { name: "Back to Datasets" });
+
+    expect(retryBtn).toBeInTheDocument();
+    expect(clearBtn).toBeInTheDocument();
+    expect(backLink).toHaveAttribute("href", paths.dashboard.develop);
+
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledOnce();
+    fireEvent.click(clearBtn);
+    expect(onClearFilter).toHaveBeenCalledOnce();
+  });
+
+  it("renders Retry and Back to Datasets without Clear filter on a 500 error with no active filter", () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <DatasetReadError
+          error={{ statusCode: 500, message: "Internal Server Error" }}
+          onRetry={onRetry}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to Datasets" }),
+    ).toHaveAttribute("href", paths.dashboard.develop);
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
   });
 
   it("clears malformed ?expr= from store and URL and refetches cleanly", async () => {
@@ -305,5 +365,244 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
       { timeout: 5000 },
     );
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Select-All invalidation on dataset filter changes", () => {
+  const DATASET_ID = "dataset-filter-selection";
+  let client;
+
+  const makeRows = (start, count) =>
+    Array.from({ length: count }, (_, idx) => ({
+      row_id: `row-${start + idx}`,
+      "col-a": { cell_value: `value-${start + idx}` },
+    }));
+
+  const mountGrid = (initialUrl = `/develop/${DATASET_ID}?tab=data`) =>
+    render(
+      <QueryClientProvider client={client}>
+        <HelmetProvider>
+          <MemoryRouter initialEntries={[initialUrl]}>
+            <Routes>
+              <Route path="/develop/:dataset" element={<DevelopDataV2 />} />
+            </Routes>
+          </MemoryRouter>
+        </HelmetProvider>
+      </QueryClientProvider>,
+    );
+
+  beforeEach(() => {
+    state.api = null;
+    clearDataGridFilters(DATASET_ID);
+    useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    net.get.mockReset();
+    net.get.mockImplementation(async (_url, { params }) => {
+      const page = Number(params?.current_page_index ?? 0);
+      const filters = JSON.parse(params?.filters ?? "[]");
+      const hasSearch = Boolean(params?.search);
+      const filtered = filters.length > 0 || hasSearch;
+      const totalRows = filtered ? 60 : 90;
+      const start = page * 30;
+      const pageCount = Math.max(0, Math.min(30, totalRows - start));
+      return {
+        data: {
+          result: {
+            column_config: [
+              { id: "col-a", name: "question", status: "Completed" },
+            ],
+            table: makeRows(start, pageCount),
+            metadata: { total_rows: totalRows },
+          },
+        },
+      };
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    client.clear();
+    clearDataGridFilters(DATASET_ID);
+    useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+  });
+
+  it("clears Select-All in both grid API and store when any active filter changes", async () => {
+    mountGrid();
+
+    await waitFor(
+      () => {
+        expect(state.api).toBeTruthy();
+        const ids = [];
+        state.api.forEachNode((node) => {
+          if (node.data?.row_id) ids.push(node.data.row_id);
+        });
+        expect(ids.length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+
+    const selectAllAndVerify = async () => {
+      act(() => {
+        state.api.setServerSideSelectionState({
+          selectAll: true,
+          toggledNodes: [],
+        });
+      });
+      await waitFor(() => {
+        expect(state.api.getServerSideSelectionState()).toEqual({
+          selectAll: true,
+          toggledNodes: [],
+        });
+        expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+          selectAll: true,
+          toggledNodes: [],
+        });
+      });
+    };
+
+    const expectSelectionCleared = async () => {
+      await waitFor(() => {
+        expect(state.api.getServerSideSelectionState()).toEqual({
+          selectAll: false,
+          toggledNodes: [],
+        });
+        expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+          selectAll: false,
+          toggledNodes: [],
+        });
+      });
+    };
+
+    // 1. Column filter added, select-all, then removed
+    act(() => {
+      useDevelopFilterStore.getState().setFilters([
+        {
+          id: "f-col",
+          columnId: "col-a",
+          filterConfig: {
+            filterType: "text",
+            filterOp: "equals",
+            filterValue: "value-0",
+          },
+          _meta: { parentProperty: "" },
+        },
+      ]);
+    });
+    await selectAllAndVerify();
+    act(() => {
+      useDevelopFilterStore.getState().resetFilters();
+    });
+    await expectSelectionCleared();
+
+    // 2. Failed-only toggled off after select-all
+    act(() => {
+      useDataGridViewStore.getState().patch(DATASET_ID, { failedOnly: true });
+    });
+    await selectAllAndVerify();
+    act(() => {
+      useDataGridViewStore.getState().patch(DATASET_ID, { failedOnly: false });
+    });
+    await expectSelectionCleared();
+
+    // 3. Splits changed after select-all
+    act(() => {
+      useDataGridViewStore
+        .getState()
+        .patch(DATASET_ID, { splitIds: ["split-1"] });
+    });
+    await selectAllAndVerify();
+    act(() => {
+      useDataGridViewStore.getState().patch(DATASET_ID, { splitIds: [] });
+    });
+    await expectSelectionCleared();
+
+    // 4. Expression filter cleared after select-all
+    act(() => {
+      useDataGridViewStore
+        .getState()
+        .patch(DATASET_ID, { expression: "score > 0.5" });
+    });
+    await selectAllAndVerify();
+    act(() => {
+      useDataGridViewStore.getState().patch(DATASET_ID, { expression: null });
+    });
+    await expectSelectionCleared();
+
+    // 5. Search query changed after select-all
+    act(() => {
+      useDevelopSearchStore.getState().setSearch("value-1");
+    });
+    await selectAllAndVerify();
+    act(() => {
+      useDevelopSearchStore.getState().setSearch("");
+    });
+    await expectSelectionCleared();
+  });
+
+  it("keeps Select-All intact during pagination and non-filter view changes under the same filter", async () => {
+    mountGrid(`/develop/${DATASET_ID}?tab=data&failed=1`);
+
+    await waitFor(
+      () => {
+        expect(state.api).toBeTruthy();
+        expect(getDataGridView(DATASET_ID).failedOnly).toBe(true);
+        const ids = [];
+        state.api.forEachNode((node) => {
+          if (node.data?.row_id) ids.push(node.data.row_id);
+        });
+        expect(ids.length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+
+    act(() => {
+      state.api.setServerSideSelectionState({
+        selectAll: true,
+        toggledNodes: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+        selectAll: true,
+        toggledNodes: [],
+      });
+    });
+
+    // Non-filter view updates (density) and loading page 2 under the same
+    // filter must NOT clear Select-All.
+    const datasource = state.api.getGridOption("serverSideDatasource");
+    const page2Success = vi.fn();
+    const page2Fail = vi.fn();
+    await act(async () => {
+      useDataGridViewStore.getState().patch(DATASET_ID, { density: "tall" });
+      await datasource.getRows({
+        api: state.api,
+        request: { startRow: 30, endRow: 60, sortModel: [] },
+        success: page2Success,
+        fail: page2Fail,
+      });
+    });
+
+    expect(page2Fail).not.toHaveBeenCalled();
+    expect(page2Success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowCount: 60 }),
+    );
+    expect(
+      net.get.mock.calls.some(
+        ([, cfg]) => Number(cfg?.params?.current_page_index) === 1,
+      ),
+    ).toBe(true);
+
+    expect(state.api.getServerSideSelectionState()).toEqual({
+      selectAll: true,
+      toggledNodes: [],
+    });
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: true,
+      toggledNodes: [],
+    });
   });
 });

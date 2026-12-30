@@ -1,12 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
+import { useDevelopFilterStore, useDevelopSearchStore } from "../states";
+import { useDataGridViewStore } from "../DataTab/DataGrid/useDataGridView";
 
 const selection = vi.hoisted(() => ({ selectAll: false, toggledNodes: [] }));
 const dialog = vi.hoisted(() => ({ props: null }));
 const auth = vi.hoisted(() => ({ role: "Owner" }));
+const axiosGet = vi.hoisted(() => vi.fn());
 
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -14,8 +17,12 @@ vi.mock("react-router", async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
-  endpoints: { develop: {} },
+  default: { get: (...args) => axiosGet(...args), post: vi.fn(), delete: vi.fn() },
+  endpoints: {
+    develop: {
+      getDatasetDetail: (id) => `/model-hub/develops/${id}/table/`,
+    },
+  },
 }));
 vi.mock("../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({
@@ -63,6 +70,16 @@ beforeEach(() => {
   selection.toggledNodes = ["r1", "r2"];
   dialog.props = null;
   auth.role = "Owner";
+  axiosGet.mockReset();
+  useDevelopFilterStore.getState().resetFilters();
+  useDevelopSearchStore.setState({ search: "" });
+  useDataGridViewStore.setState({ views: {} });
+});
+
+afterEach(() => {
+  useDevelopFilterStore.getState().resetFilters();
+  useDevelopSearchStore.setState({ search: "" });
+  useDataGridViewStore.setState({ views: {} });
 });
 
 describe("DevelopDataSelectionActive: Create environment test", () => {
@@ -102,5 +119,76 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
     renderBar();
 
     expect(action()).toBeDisabled();
+  });
+
+  it("resolves only the filtered matching row IDs when Select all is active under a filter", async () => {
+    selection.selectAll = true;
+    selection.toggledNodes = ["r2"];
+    useDataGridViewStore.getState().patch("d1", { failedOnly: true });
+    axiosGet.mockResolvedValueOnce({
+      data: {
+        result: {
+          table: [{ row_id: "r1" }, { row_id: "r2" }, { row_id: "r3" }],
+          metadata: { has_more: false },
+        },
+      },
+    });
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(
+      await screen.findByTestId("create-environment-test"),
+    ).toBeInTheDocument();
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/model-hub/develops/d1/table/",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          filters: expect.stringContaining("system:row_failed"),
+        }),
+      }),
+    );
+    expect(dialog.props).toMatchObject({
+      datasetId: "d1",
+      sourceKind: "dataset",
+      ids: ["r1", "r3"],
+      selectedAllRows: false,
+    });
+  });
+
+  it("resolves only matching row IDs when Select all is active under search", async () => {
+    selection.selectAll = true;
+    selection.toggledNodes = [];
+    useDevelopSearchStore.setState({ search: "needle" });
+    axiosGet.mockResolvedValueOnce({
+      data: {
+        result: {
+          table: [{ row_id: "m1" }, { row_id: "m2" }],
+          metadata: { has_more: false },
+        },
+      },
+    });
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(
+      await screen.findByTestId("create-environment-test"),
+    ).toBeInTheDocument();
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/model-hub/develops/d1/table/",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          search: expect.stringContaining("needle"),
+        }),
+      }),
+    );
+    expect(dialog.props).toMatchObject({
+      datasetId: "d1",
+      sourceKind: "dataset",
+      ids: ["m1", "m2"],
+      selectedAllRows: false,
+    });
   });
 });

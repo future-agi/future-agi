@@ -41,7 +41,10 @@ import { dominantKind } from "src/sections/common/Values/inferSchema";
 import { useDatasetColumnValues } from "src/hooks/useDashboards";
 import { getRandomId } from "src/utils/utils";
 import { isPrototypeMode } from "src/utils/prototype";
-import { useDevelopFilterStore } from "../../states";
+import {
+  useDevelopFilterStore,
+  useDevelopSelectedRowsStore,
+} from "../../states";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { useAssignments, useTranslateInfo } from "src/api/develop/row-collab";
 import CollabValueSelect from "./CollabValueSelect";
@@ -829,24 +832,45 @@ const DevelopFilterBox = () => {
     return out;
   }, [filters]);
 
+  const clearSelectionForFilterChange = useCallback(() => {
+    const api = gridApi?.current;
+    if (api && !api.isDestroyed?.()) {
+      api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });
+      api.deselectAll?.();
+    }
+    useDevelopSelectedRowsStore?.setState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  }, [gridApi]);
+
   const handleRemoveChip = useCallback(
     (chipIdx) => {
       const storeIdx = validFilterIndices[chipIdx];
       if (storeIdx === undefined) return;
+      clearSelectionForFilterChange();
       setFilters((prev) => removeStoreFilterAt(prev, storeIdx));
       if (gridApi?.current?.onFilterChanged) {
         gridApi.current.onFilterChanged();
       }
     },
-    [validFilterIndices, setFilters, gridApi],
+    [validFilterIndices, clearSelectionForFilterChange, setFilters, gridApi],
   );
 
   const handleClearChips = useCallback(() => {
+    if (validFilterIndices.length > 0) {
+      clearSelectionForFilterChange();
+    }
     resetFilters();
     if (gridApi?.current?.onFilterChanged) {
       gridApi.current.onFilterChanged();
     }
-  }, [resetFilters, gridApi]);
+  }, [
+    validFilterIndices.length,
+    clearSelectionForFilterChange,
+    resetFilters,
+    gridApi,
+  ]);
 
   const handleApply = useCallback(
     (newPanelFilters) => {
@@ -868,12 +892,16 @@ const DevelopFilterBox = () => {
 
       const oldValid = filters.filter(validateFilter).map(transformFilter);
       const newValid = safeNext.filter(validateFilter).map(transformFilter);
+      const changed = !isEqual(oldValid, newValid);
+      if (changed) {
+        clearSelectionForFilterChange();
+      }
       setFilters(() => safeNext);
-      if (!isEqual(oldValid, newValid) && gridApi?.current?.onFilterChanged) {
+      if (changed && gridApi?.current?.onFilterChanged) {
         gridApi.current.onFilterChanged();
       }
     },
-    [filters, setFilters, gridApi],
+    [filters, clearSelectionForFilterChange, setFilters, gridApi],
   );
 
   return (

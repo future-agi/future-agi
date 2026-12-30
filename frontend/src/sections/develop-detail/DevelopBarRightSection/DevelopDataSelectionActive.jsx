@@ -130,7 +130,7 @@ const LatestSelectionBar = () => {
   const [isData, setIsData] = useState(false);
   const [isDuplicate, setIsDuplicate] = useState(false);
   const [isRunEval, setIsRunEval] = useState(false);
-  const [isEvidence, setIsEvidence] = useState(false);
+  const [evidenceTarget, setEvidenceTarget] = useState(null);
   const [noOfCopies, setNoOfCopies] = useState(0);
   const [anchorEl, setAnchorEl] = React.useState(null);
   const [anchorElSubmenu, setAnchorElSubmenu] = React.useState(null);
@@ -668,15 +668,37 @@ const LatestSelectionBar = () => {
       Delete
     </StyledButton>
   );
+  const openEvidence = () => {
+    const isFiltered =
+      getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
+    if (selectAll && isFiltered) {
+      withRows((rows) => {
+        const ids = rows.map((r) => r.row_id);
+        if (!ids.length) {
+          showSnackbar("None of the selected rows is in the saved version.", {
+            variant: "info",
+          });
+          return;
+        }
+        setEvidenceTarget({ ids, selectedAllRows: false });
+      });
+      return;
+    }
+    const ids = selectAll
+      ? toggledNodes
+      : toggledNodes.filter((id) => !String(id).startsWith("new-"));
+    setEvidenceTarget({ ids, selectedAllRows: selectAll });
+  };
+
   const environmentTestButton = (
     <StyledButton
       variant="text"
       size="small"
-      disabled={!canUpdate}
+      disabled={!canUpdate || resolving}
       startIcon={
         <Iconify icon="solar:test-tube-linear" sx={{ color: "text.secondary" }} />
       }
-      onClick={() => setIsEvidence(true)}
+      onClick={openEvidence}
     >
       {EVIDENCE_COPY.action}
     </StyledButton>
@@ -1002,10 +1024,10 @@ const LatestSelectionBar = () => {
                         Duplicate
                       </MenuItem>
                       <MenuItem
-                        disabled={!canUpdate}
+                        disabled={!canUpdate || resolving}
                         onClick={() => {
                           setMoreAnchor(null);
-                          setIsEvidence(true);
+                          openEvidence();
                         }}
                       >
                         <ListItemIcon>
@@ -1049,14 +1071,14 @@ const LatestSelectionBar = () => {
         ]}
       />
 
-      {isEvidence ? (
+      {evidenceTarget ? (
         <CreateEnvironmentTestDialog
           open
-          onClose={() => setIsEvidence(false)}
+          onClose={() => setEvidenceTarget(null)}
           datasetId={dataset}
           sourceKind="dataset"
-          ids={toggledNodes}
-          selectedAllRows={selectAll}
+          ids={evidenceTarget.ids}
+          selectedAllRows={evidenceTarget.selectedAllRows}
         />
       ) : null}
 

@@ -112,6 +112,7 @@ export function DatasetReadError({ error, onRetry, onClearFilter }) {
       : [
           { label: "Retry", onClick: onRetry },
           { label: "Clear filter", onClick: onClearFilter },
+          { label: "Back to Datasets", href: paths.dashboard.develop },
         ]
     : [
         { label: "Retry", onClick: onRetry },

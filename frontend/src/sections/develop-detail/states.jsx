@@ -305,7 +305,7 @@ export const useDevelopSelectedRowsStore = create((set) => ({
   selectAll: false,
   setToggledNodes: (value) => set(() => ({ toggledNodes: value })),
   setSelectAll: (value) => set(() => ({ selectAll: value })),
-  resetSelectedRows: () => set(() => ({ selectedRows: [], selectAll: false })),
+  resetSelectedRows: () => set(() => ({ toggledNodes: [], selectAll: false })),
 }));
 
 export const useDevelopFilterStore = create((set) => ({
