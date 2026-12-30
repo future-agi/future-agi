@@ -2787,6 +2787,30 @@ class TestChangeKind:
         assert (_kind_of(nudge), nudge.state) == ("fix", "pending")
         check.assert_not_called()
 
+    def test_a_rebuild_again_keeps_the_change_kind(self, auth_client, offered):
+        from simulate.services.harness_versioning import rebuild
+
+        environment, nudge, _a2 = offered
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(
+            state="failed", change_kind="policy"
+        )
+
+        with patch("simulate.services.harness_versioning.rebuild.schedule_nudge_check"):
+            response = _answer(auth_client, environment, nudge, "yes")
+
+        assert response.status_code == 200, response.content
+        assert (response.json()["state"], response.json()["change_kind"]) == (
+            "queued",
+            "policy",
+        )
+        assert _kind_of(nudge) == "policy"
+        assert nudge.state == "queued"
+        # The queued rebuild recomputes the facts; the briefing reads the stored kind.
+        nudge.facts = {**(nudge.facts or {}), "rule_changes": RULE_CHANGES}
+        assert "These prompt rules changed on purpose" in rebuild.briefing(
+            environment, nudge
+        )
+
     def test_a_policy_change_rebuilds_and_records_the_answer(
         self, auth_client, offered
     ):
