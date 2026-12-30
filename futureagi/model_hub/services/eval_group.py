@@ -1,5 +1,6 @@
 import json
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -778,4 +779,16 @@ def apply_eval_group_to_experiment(
 
     created_metrics = UserEvalMetric.objects.bulk_create(user_eval_metrics)
     experiment.user_eval_template_ids.add(*created_metrics)
+    from model_hub.services.experiment_submit import records_runs
+
+    if not records_runs(experiment):
+        # Finished runs list these evaluations before they score. Those that the
+        # caller scores in a recorded run of their own are listed by that run.
+        from model_hub.services.experiment_additional_eval_catalog import (
+            append_metric_to_recorded_runs,
+        )
+
+        with transaction.atomic():
+            for metric in created_metrics:
+                append_metric_to_recorded_runs(experiment, metric)
     return [str(metric.id) for metric in created_metrics]

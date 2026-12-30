@@ -41,6 +41,7 @@ from model_hub.models.develop_dataset import (
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
+    EvalTemplateVersion,
     UserEvalMetric,
 )
 from model_hub.models.experiments import ExperimentsTable
@@ -266,6 +267,67 @@ class TestAddUserEvalView:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+    def test_add_user_eval_persists_selected_pinned_version(
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        user,
+        organization,
+        workspace,
+    ):
+        version = EvalTemplateVersion.objects.create_version(
+            eval_template=eval_template,
+            criteria="Version two: {{output}}",
+            model="gpt-4o-mini",
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "rule_prompt": "Version two",
+            },
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "pinned-add-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(version.id),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="pinned-add-eval", dataset=dataset)
+        assert metric.pinned_version_id == version.id
+
+    def test_add_user_eval_rejects_unknown_pinned_version(
+        self, auth_client, dataset, output_column, valid_eval_config, eval_template
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "invalid-pinned-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(uuid.uuid4()),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Selected version not found" in str(response.data)
+        assert not UserEvalMetric.objects.filter(
+            name="invalid-pinned-eval", dataset=dataset
+        ).exists()
 
     def test_add_user_eval_persists_instance_description(
         self, auth_client, dataset, eval_template

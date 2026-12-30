@@ -41729,6 +41729,7 @@ export const ModelHubDevelopsAddUserEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubDevelopsAddUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 
@@ -42075,7 +42076,7 @@ export const ModelHubDevelopsEditAndRunUserEvalCreateBody = zod.object({
     .default(modelHubDevelopsEditAndRunUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
-  pinned_version_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
 });
 
 export const ModelHubDevelopsEditAndRunUserEvalCreateResponse = zod.object({
@@ -42870,6 +42871,7 @@ export const ModelHubDevelopsGetExperimentDatasetTableListQueryParams =
       .default(
         modelHubDevelopsGetExperimentDatasetTableListQueryCurrentPageIndexDefault,
       ),
+    page: zod.number().min(1).optional(),
   });
 
 export const modelHubDevelopsGetExperimentDatasetTableListResponseResultColumnConfigItemEvalTagDefault =
@@ -46373,8 +46375,8 @@ Counts and lists only successful runs from the usage ledger
 playground, composites, datasets and experiments. Errored and skipped runs
 are not usage but stay in the eval logs (task logs, template eval logs);
 an in-flight run counts once it succeeds. ``error_count`` is therefore 0
-and ``pass_rate`` 100 whenever there are runs; both remain for
-compatibility.
+for compatibility. ``pass_rate`` is calculated from the pass/fail verdicts
+in the successful runs in the selected period.
  * @summary GET /model-hub/eval-templates/<id>/usage/
  */
 export const ModelHubEvalTemplatesUsageListParams = zod.object({
@@ -46914,7 +46916,7 @@ export const ModelHubExperimentDetailListResponse = zod.object({
 });
 
 /**
- * Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
+ * Create or replay a pinned external-task run. Name the dataset version to pin, or only the dataset: the run is then pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them, and expected_items may name rows by row id. A replay keeps the version its first request got. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
  */
 export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberDefault = 1;
 export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberMax = 2147483647;
@@ -46929,7 +46931,18 @@ export const externalExperimentRunsCreateBodyMetadataDefault = {};
 
 export const ExternalExperimentRunsCreateBody = zod.object({
   run_id: zod.guid(),
-  dataset_version_id: zod.guid(),
+  dataset_version_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The dataset version the run is pinned to. Leave it out and send dataset_id to run on the dataset's rows as they are now.",
+    ),
+  dataset_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Required without dataset_version_id: the run is pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them. expected_items may then name rows by row id.",
+    ),
   expected_items: zod
     .array(
       zod.object({
@@ -47705,12 +47718,14 @@ export const ExperimentRunReadResponse = zod.object({
     }),
     summary: zod.object({
       passed: zod.number(),
+      completed: zod.number(),
       total: zod.number(),
       pass_rate: zod.number(),
+      completion_rate: zod.number(),
       scored: zod
         .boolean()
         .describe(
-          "Whether an evaluation passed or failed any result. If not, pass_rate counts the completed results.",
+          "False when no counted result has a pass/fail score: passed then counts every completed result.",
         ),
       median_latency_ms: zod.number(),
     }),
@@ -52530,6 +52545,7 @@ export const ModelHubExperimentsV2RowsListQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsV2RowsListQueryCurrentPageIndexMin)
     .default(modelHubExperimentsV2RowsListQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsV2RowsListQueryColumnConfigOnlyDefault),
@@ -52614,6 +52630,7 @@ export const ModelHubExperimentsV2RowsReadQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsV2RowsReadQueryCurrentPageIndexMin)
     .default(modelHubExperimentsV2RowsReadQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsV2RowsReadQueryColumnConfigOnlyDefault),
@@ -53201,6 +53218,7 @@ export const ModelHubExperimentsReadQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsReadQueryCurrentPageIndexMin)
     .default(modelHubExperimentsReadQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsReadQueryColumnConfigOnlyDefault),
@@ -53292,6 +53310,7 @@ export const ModelHubExperimentsAddEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubExperimentsAddEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 
@@ -55380,6 +55399,7 @@ export const LeaderboardsUpdateParams = zod.object({
 
 export const leaderboardsUpdateBodyNameMax = 200;
 
+export const leaderboardsUpdateBodyDatasetIdsMin = 0;
 export const leaderboardsUpdateBodyDatasetIdsMax = 20;
 
 export const leaderboardsUpdateBodyColumnsItemKeyMax = 256;
@@ -55395,7 +55415,7 @@ export const LeaderboardsUpdateBody = zod.object({
   name: zod.string().min(1).max(leaderboardsUpdateBodyNameMax),
   dataset_ids: zod
     .array(zod.guid())
-    .min(1)
+    .min(leaderboardsUpdateBodyDatasetIdsMin)
     .max(leaderboardsUpdateBodyDatasetIdsMax),
   columns: zod.array(
     zod.object({
@@ -55543,6 +55563,34 @@ export const LeaderboardsUpdateResponse = zod.object({
 
 export const LeaderboardsDeleteParams = zod.object({
   leaderboard_id: zod.string(),
+});
+
+export const leaderboardsDeleteQuerySnapshotRegExp = new RegExp(
+  "^[a-f0-9]{64}$",
+);
+export const leaderboardsDeleteQueryLimitDefault = 100;
+export const leaderboardsDeleteQueryLimitMax = 500;
+
+export const leaderboardsDeleteQueryOffsetDefault = 0;
+export const leaderboardsDeleteQueryOffsetMin = 0;
+export const leaderboardsDeleteQueryOffsetMax = 1000000;
+
+export const LeaderboardsDeleteQueryParams = zod.object({
+  snapshot: zod
+    .string()
+    .min(1)
+    .regex(leaderboardsDeleteQuerySnapshotRegExp)
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(leaderboardsDeleteQueryLimitMax)
+    .default(leaderboardsDeleteQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(leaderboardsDeleteQueryOffsetMin)
+    .max(leaderboardsDeleteQueryOffsetMax)
+    .default(leaderboardsDeleteQueryOffsetDefault),
 });
 
 export const LeaderboardsDeleteResponse = zod.object({

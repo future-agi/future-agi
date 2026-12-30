@@ -857,6 +857,9 @@ def native_evaluator_version(
         else EvalTemplateVersion.no_workspace_objects.filter(deleted=False)
     )
     if recorded is None:
+        # A built-in evaluator is seeded without a saved version. It still admits
+        # the run, pinned by its definition: every organization shares it, so no
+        # version row is written for it here.
         pin = recorded_version(metric, dataset.organization_id, workspace_id)
     elif pins_definition(recorded):
         pin = recorded_definition(template, recorded)

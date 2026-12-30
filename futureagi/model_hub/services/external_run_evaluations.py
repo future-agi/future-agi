@@ -41,6 +41,7 @@ from model_hub.services.experiment_run_writes import (
     finalize_run,
     picked_labels,
     record_run_item_result,
+    sealed_result,
     transition_run,
 )
 from model_hub.services.recorded_evaluators import pins_definition, recorded_definition
@@ -177,20 +178,7 @@ def stored_refusal(template, config):
 
 def _item_pin(item):
     receipt = _envelope(item.metadata)[_RUN_KEY].get("result_receipt")
-    payload = {
-        name: getattr(item, name)
-        for name in (
-            "status",
-            "output",
-            "error",
-            "trace_id",
-            "root_span_id",
-            "latency_ms",
-            "token_usage",
-            "cost",
-            "score_refs",
-        )
-    }
+    payload = sealed_result(item)
     if (
         item.deleted
         or item.status != "completed"

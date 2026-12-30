@@ -51317,6 +51317,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -55028,7 +55035,7 @@
             "get": {
                 "operationId": "model-hub_eval-templates_usage_list",
                 "summary": "GET /model-hub/eval-templates/<id>/usage/",
-                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period — sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nand ``pass_rate`` 100 whenever there are runs; both remain for\ncompatibility.",
+                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period — sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nfor compatibility. ``pass_rate`` is calculated from the pass/fail verdicts\nin the successful runs in the selected period.",
                 "parameters": [
                     {
                         "name": "page",
@@ -55784,7 +55791,7 @@
         "/model-hub/experiment-runs/": {
             "post": {
                 "operationId": "external_experiment_runs_create",
-                "description": "Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.",
+                "description": "Create or replay a pinned external-task run. Name the dataset version to pin, or only the dataset: the run is then pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them, and expected_items may name rows by row id. A replay keeps the version its first request got. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.",
                 "parameters": [
                     {
                         "name": "data",
@@ -60044,6 +60051,13 @@
                         "minimum": 0
                     },
                     {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
                         "name": "column_config_only",
                         "in": "query",
                         "required": false,
@@ -60164,6 +60178,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "column_config_only",
@@ -61257,6 +61278,13 @@
                         "minimum": 0
                     },
                     {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
                         "name": "column_config_only",
                         "in": "query",
                         "required": false,
@@ -61851,6 +61879,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "column_config_only",
@@ -64952,7 +64987,34 @@
             "delete": {
                 "operationId": "leaderboards_delete",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000000,
+                        "minimum": 0
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -65000,6 +65062,7 @@
                 "tags": [
                     "model-hub"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -244636,6 +244699,11 @@
                     "type": "string",
                     "format": "uuid"
                 },
+                "pinned_version_id": {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "composite_weight_overrides": {
                     "title": "Composite weight overrides",
                     "type": "object",
@@ -245102,7 +245170,6 @@
                 "pinned_version_id": {
                     "title": "Pinned version id",
                     "type": "string",
-                    "format": "uuid",
                     "x-nullable": true
                 }
             }
@@ -253803,7 +253870,6 @@
         "ExternalRunCreateRequest": {
             "required": [
                 "run_id",
-                "dataset_version_id",
                 "expected_items"
             ],
             "type": "object",
@@ -253815,8 +253881,17 @@
                 },
                 "dataset_version_id": {
                     "title": "Dataset version id",
+                    "description": "The dataset version the run is pinned to. Leave it out and send dataset_id to run on the dataset's rows as they are now.",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "description": "Required without dataset_version_id: the run is pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them. expected_items may then name rows by row id.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "expected_items": {
                     "type": "array",
@@ -254799,8 +254874,10 @@
         "ExperimentRunResultSummary": {
             "required": [
                 "passed",
+                "completed",
                 "total",
                 "pass_rate",
+                "completion_rate",
                 "scored",
                 "median_latency_ms"
             ],
@@ -254808,6 +254885,10 @@
             "properties": {
                 "passed": {
                     "title": "Passed",
+                    "type": "integer"
+                },
+                "completed": {
+                    "title": "Completed",
                     "type": "integer"
                 },
                 "total": {
@@ -254819,9 +254900,14 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "completion_rate": {
+                    "title": "Completion rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
                 "scored": {
                     "title": "Scored",
-                    "description": "Whether an evaluation passed or failed any result. If not, pass_rate counts the completed results.",
+                    "description": "False when no counted result has a pass/fail score: passed then counts every completed result.",
                     "type": "boolean"
                 },
                 "median_latency_ms": {
@@ -263475,7 +263561,7 @@
                         "format": "uuid"
                     },
                     "maxItems": 20,
-                    "minItems": 1
+                    "minItems": 0
                 },
                 "columns": {
                     "type": "array",

@@ -219,12 +219,35 @@ def status_of(run):
     return status
 
 
-def prepare(data, sources):
+def prepare(
+    data,
+    sources,
+    *,
+    preserve_dataset_ids=False,
+    allow_missing_columns=False,
+):
     datasets, runs, definitions = sources
-    data = {**data, "dataset_ids": [d["id"] for d in datasets]}
+    if not preserve_dataset_ids:
+        data = {**data, "dataset_ids": [d["id"] for d in datasets]}
     missing = [c["key"] for c in data["columns"] if c["key"] not in definitions]
-    if missing:
+    if missing and not allow_missing_columns:
         raise BoardInvalid("columns", f"These datasets have no {', '.join(missing)}.")
+    if missing and allow_missing_columns:
+        # Keep an unavailable metric column renderable while its source is
+        # deleted or temporarily unreadable.  The placeholder is deliberately
+        # non-scoring; it lets PATCH rename/remove the source without a 500
+        # from the default sort and lets the read path report no value.
+        for key in missing:
+            definitions.setdefault(
+                key,
+                {
+                    "key": key,
+                    "name": key,
+                    "label": key,
+                    "kind": "eval",
+                    "higher_is_better": False,
+                },
+            )
     column = data["columns"][0]["key"]
     sort = data.get("sort") or {
         "column": column,
@@ -264,6 +287,21 @@ def page_info(count, query):
 def read_board(board, sources, query):
     datasets, runs, definitions = sources
     definition, unavailable = visible_definition(definition_of(board), datasets)
+    # A board may retain a metric whose only source dataset was deleted. Keep
+    # the column visible with an explicit unavailable definition so ranking
+    # reads return unranked rows instead of indexing a missing key.
+    for column in definition["columns"]:
+        key = column["key"]
+        definitions.setdefault(
+            key,
+            {
+                "key": key,
+                "name": key,
+                "label": key,
+                "kind": "eval",
+                "higher_is_better": False,
+            },
+        )
     columns = [
         {
             **definitions[c["key"]],

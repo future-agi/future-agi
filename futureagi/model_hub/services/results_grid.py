@@ -7,6 +7,7 @@ from typing import Any
 
 from rest_framework.renderers import JSONRenderer
 
+from model_hub.services.experiment_run_writes import same_dataset_snapshot
 from model_hub.services.results_catalog import (
     ResultsReadError,
     metric_definitions,
@@ -361,11 +362,17 @@ def native_example_view(selection):
     from model_hub.models.develop_dataset import Column
     from model_hub.models.experiments import ExperimentsTable
 
+    # Each experiment captures its own version. Versions with the same rows read
+    # through the first run's one, which is where the examples come from.
+    first = selection.runs[0]
     version_ids = {getattr(run, "dataset_version_id", None) for run in selection.runs}
-    if len(version_ids) != 1 or None in version_ids:
+    if None in version_ids or (
+        len(version_ids) != 1
+        and not all(same_dataset_snapshot(first, run) for run in selection.runs)
+    ):
         return None
     version = (
-        DatasetVersion.no_workspace_objects.filter(pk=next(iter(version_ids)))
+        DatasetVersion.no_workspace_objects.filter(pk=first.dataset_version_id)
         .only("id", "metadata")
         .first()
     )

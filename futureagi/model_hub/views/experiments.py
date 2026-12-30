@@ -202,6 +202,7 @@ try:
     from model_hub.services.experiment_eval_pins import (
         PIN_UNSET,
         _with_default_reason_column,
+        binding_model,
         pinned_config,
         prepare_experiment_eval,
         resolve_eval_entries,
@@ -213,6 +214,9 @@ except ImportError:
         cfg = dict(config or {})
         cfg.setdefault("reason_column", True)
         return cfg
+
+    def binding_model(requested, template, pin):
+        return requested or ModelChoices.TURING_LARGE.value
 
     def pinned_config(config, pin):
         return dict(config or {})
@@ -4255,6 +4259,14 @@ class RunAdditionalEvaluationsView(APIView):
             experiment.user_eval_template_ids.all().filter(
                 id__in=eval_template_ids
             ).update(status=StatusType.EXPERIMENT_EVALUATION.value)
+            # Runs that already finished list these evaluations before they score.
+            from model_hub.services.experiment_additional_eval_catalog import (
+                append_metric_to_recorded_runs,
+            )
+
+            with transaction.atomic():
+                for metric in metric_instances:
+                    append_metric_to_recorded_runs(experiment, metric)
 
             # Start V2 Temporal workflow to actually execute the evals. An
             # experiment from before snapshots has no such run: the evaluation
@@ -4362,8 +4374,8 @@ def _score_in_recorded_run(request, experiment, metric_ids):
             metric_ids,
         )
         metrics.update(status=StatusType.INACTIVE.value)
-        for metric_id, status in settled.items():
-            UserEvalMetric.objects.filter(id=metric_id).update(status=status)
+        for metric_id, metric_status in settled.items():
+            UserEvalMetric.objects.filter(id=metric_id).update(status=metric_status)
     return response
 
 
@@ -4607,13 +4619,27 @@ class AddExperimentEvalView(APIView):
                     status=StatusType.EXPERIMENT_EVALUATION.value,
                     source_id=experiment.id,
                     user=request.user,
-                    model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+                    model=binding_model(
+                        validated_data.get("model"), selected_template, pin
+                    ),
                     composite_weight_overrides=validated_data.get(
                         "composite_weight_overrides"
                     ),
                 )
 
                 experiment.user_eval_template_ids.add(user_eval_metric)
+                if not (recorded_run or score_after_run):
+                    # Keep an already recorded native run's evaluator census in
+                    # sync with the experiment membership.  Results catalog
+                    # ``metric_defs`` is derived from ``ExperimentRun`` pins, so a
+                    # post-completion eval otherwise remains invisible there even
+                    # though the classic Cell scorer writes its values.  One that
+                    # is scored in a recorded run of its own is listed by that run.
+                    from model_hub.services.experiment_additional_eval_catalog import (
+                        append_metric_to_recorded_runs,
+                    )
+
+                    append_metric_to_recorded_runs(experiment, user_eval_metric)
                 if recorded_run:
                     from model_hub.services.experiment_submit import (
                         stage_subset_submission,
@@ -4701,6 +4727,10 @@ class AddExperimentEvalView(APIView):
                             experiment_id=str(experiment.id),
                             error=str(wf_err),
                         )
+            elif not recorded_run:
+                # Saved without running: the evaluation sweeper scores it, so its
+                # columns are created now. A recorded run prepared its own above.
+                _add_evaluation_columns(experiment, user_eval_metric)
 
             return self._gm.success_response(
                 {

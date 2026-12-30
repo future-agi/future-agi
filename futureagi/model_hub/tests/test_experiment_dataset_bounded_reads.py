@@ -68,6 +68,30 @@ def test_current_experiment_rows_query_preserves_boolean_and_search_semantics():
     }
 
 
+@pytest.mark.parametrize(
+    ("page", "expected_index"),
+    [(1, 0), (2, 1), (4, 3)],
+)
+def test_experiment_rows_query_accepts_one_based_page_alias(page, expected_index):
+    serializer = ExperimentTableRowsQuerySerializer(
+        data={"page_size": 10, "page": page}
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["current_page_index"] == expected_index
+    assert "page" not in serializer.validated_data
+
+
+def test_experiment_rows_query_prefers_explicit_zero_based_index_over_page_alias():
+    serializer = ExperimentTableRowsQuerySerializer(
+        data={"page": 4, "current_page_index": 1}
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["current_page_index"] == 1
+    assert "page" not in serializer.validated_data
+
+
 def test_row_data_contract_rejects_more_than_one_sort_key():
     serializer = DatasetRowDataRequestSerializer(
         data={

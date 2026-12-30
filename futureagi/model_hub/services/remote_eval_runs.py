@@ -12,7 +12,12 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.services.dataset_quick_tests import QUICK_TEST_KIND, without_quick_tests
-from model_hub.services.experiment_run_writes import _RUN_KEY, _digest, _envelope
+from model_hub.services.experiment_run_writes import (
+    _RUN_KEY,
+    LATER_SCORES_KEY,
+    _digest,
+    _envelope,
+)
 from model_hub.services.remote_eval import mapped_inputs
 
 SETTLED = ("completed", "partial", "failed", "cancelled")
@@ -261,6 +266,8 @@ def persist_child(job, results):
                     "cost",
                 )
             }
+            # The child's own receipt seals every score it carries.
+            metadata[_RUN_KEY].pop(LATER_SCORES_KEY, None)
             metadata[_RUN_KEY]["result_receipt"] = {
                 "receipt_key": f"remote:{job.id}:{item.id}",
                 "payload_hash": _digest({**payload, "score_refs": refs}),

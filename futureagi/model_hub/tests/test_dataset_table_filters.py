@@ -12,6 +12,9 @@ from model_hub.models.choices import (
     DataTypeChoices,
     SourceChoices,
 )
+from model_hub.models.dataset_collab_assignments import DatasetCollabAssignment
+from model_hub.models.dataset_collab_comments import DatasetRowComment
+from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
     DatasetRowDataRequestSerializer,
@@ -74,6 +77,7 @@ def _apply(dataset, filters, columns):
             filters,
             [],
             {str(column.id): column for column in columns},
+            dataset=dataset,
         )
         .order_by("order")
     )
@@ -997,3 +1001,107 @@ def test_real_audio_decode_edit_replace_clear_and_filter(
         _apply(dataset, [_filter(column.id, "number", "greater_than", 0)], [column])
         == []
     )
+
+
+def test_dataset_table_system_split_filter_and_projection(
+    auth_client, dataset_filter_seed, user
+):
+    dataset, rows, text_col, bool_col = dataset_filter_seed
+    split = DatasetSplit.objects.create(dataset=dataset, name="train")
+    DatasetSplitMembership.objects.create(split=split, row=rows[0])
+    selected = _apply(
+        dataset,
+        [
+            {
+                "column_id": "system:splits",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": [str(split.id)],
+                },
+            }
+        ],
+        [text_col, bool_col],
+    )
+    assert selected == [rows[0]]
+
+    response = auth_client.get(
+        f"/model-hub/develops/{dataset.id}/get-dataset-table/",
+        {"current_page_index": 0, "page_size": 10},
+    )
+    assert response.status_code == status.HTTP_200_OK
+    by_id = {row["row_id"]: row for row in response.data["result"]["table"]}
+    assert by_id[str(rows[0].id)]["row_meta"]["split_ids"] == [str(split.id)]
+    assert by_id[str(rows[1].id)]["row_meta"]["split_ids"] == []
+
+
+def test_dataset_table_system_collaboration_filters(dataset_filter_seed, user):
+    dataset, rows, text_col, bool_col = dataset_filter_seed
+    DatasetRowComment.objects.create(
+        row=rows[0], payload={"deleted": False, "resolved": False}
+    )
+    DatasetCollabAssignment.objects.create(
+        dataset=dataset,
+        row=rows[1],
+        assignee={"id": str(user.id)},
+        assigned_by={"id": str(user.id)},
+        batch_id="filter-test",
+    )
+    view = GetDatasetTableView()
+    comments = view._apply_filters(
+        Cell.objects.filter(dataset=dataset),
+        Row.objects.filter(dataset=dataset),
+        [
+            {
+                "column_id": "system:open_comments",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": ["open"],
+                },
+            }
+        ],
+        [],
+        {str(text_col.id): text_col, str(bool_col.id): bool_col},
+        dataset=dataset,
+        user_id=user.id,
+    )
+    assert list(comments.values_list("id", flat=True)) == [rows[0].id]
+    assigned = view._apply_filters(
+        Cell.objects.filter(dataset=dataset),
+        Row.objects.filter(dataset=dataset),
+        [
+            {
+                "column_id": "system:assigned_to",
+                "filter_config": {
+                    "filter_type": "categorical",
+                    "filter_op": "in",
+                    "filter_value": [str(user.id)],
+                },
+            }
+        ],
+        [],
+        {str(text_col.id): text_col, str(bool_col.id): bool_col},
+        dataset=dataset,
+        user_id=user.id,
+    )
+    assert list(assigned.values_list("id", flat=True)) == [rows[1].id]
+
+
+def test_dataset_row_data_serializer_accepts_system_comment_filter():
+    serializer = DatasetRowDataRequestSerializer(
+        data={
+            "row_id": "00000000-0000-4000-8000-000000000001",
+            "filters": [
+                {
+                    "column_id": "system:open_comments",
+                    "filter_config": {
+                        "filter_type": "categorical",
+                        "filter_op": "in",
+                        "filter_value": ["open"],
+                    },
+                }
+            ],
+        }
+    )
+    assert serializer.is_valid(), serializer.errors

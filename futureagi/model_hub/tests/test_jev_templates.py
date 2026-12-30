@@ -424,6 +424,32 @@ def test_jev_create_refuses_choice_scores_outside_0_1_like_any_model(auth_client
 
 
 @pytest.mark.django_db
+def test_jev_checks_its_own_choice_labels_on_create_and_update(auth_client):
+    """Jev accepts one label and names a repeated one with its own code. The
+    update leaves the model out: the stored one decides which rules apply."""
+    with patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False):
+        created = auth_client.post(
+            "/model-hub/eval-templates/create-v2/",
+            payload("deterministic", choice_scores={"Only": 1}),
+            format="json",
+        )
+        assert created.status_code == 200, created.data
+        template_id = created.data["result"]["id"]
+        url = f"/model-hub/eval-templates/{template_id}/update/"
+        single = auth_client.put(url, {"choice_scores": {"Only": 0.5}}, format="json")
+        repeated = auth_client.put(
+            url, {"choice_scores": {"Yes": 1, "yes": 0}}, format="json"
+        )
+    assert single.status_code == 200, single.data
+    assert repeated.status_code == 400
+    assert repeated.data["code"] == "JEV_MAPPING_INVALID"
+    assert (
+        "JEV_CHOICE_LABELS_INVALID" in repeated.data["details"][repeated.data["attr"]]
+    )
+    assert EvalTemplate.objects.get(id=template_id).choice_scores == {"Only": 0.5}
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("with_mapping", [False, True])
 def test_a_jev_draft_switched_to_code_saves_and_forgets_the_jev_model(
     auth_client, with_mapping

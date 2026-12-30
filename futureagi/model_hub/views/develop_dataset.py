@@ -4500,7 +4500,10 @@ class GetRowDataView(APIView):
                 )
 
                 row_data_array = {"next": {"row_id": next_row_ids or []}}
-                row_data = {"row_id": str(row_id), "order": current_row.order}
+                row_data: dict[str, Any] = {
+                    "row_id": str(row_id),
+                    "order": current_row.order,
+                }
                 deadline.before_query()
                 attach_row_meta(
                     [row_data],
@@ -5406,10 +5409,7 @@ class AddColumnsView(APIView):
                 )
 
             dataset = get_object_or_404(
-                Dataset,
-                id=dataset_id,
-                organization=_request_organization(request),
-                deleted=False,
+                _request_dataset_queryset(request), id=dataset_id
             )
 
             if any(
@@ -5481,6 +5481,8 @@ class AddColumnsView(APIView):
 
             else:
                 return self._gm.success_response("Column Already Exists")
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6461,7 +6463,12 @@ class AddDataRowsView(APIView):
             if not rows:
                 return self._gm.bad_request(get_error_message("DATA_MISSING"))
 
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            # Scope writes to the authenticated organization and workspace.
+            # An unscoped lookup previously let an Org B request reach Org A's
+            # dataset and then fail later with a generic 500.
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
 
             columns = list(
                 Column.objects.filter(dataset=dataset, deleted=False).exclude(
@@ -6617,6 +6624,8 @@ class AddDataRowsView(APIView):
             mark_dataset_updated(dataset.pk)
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding data to rows: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -10067,6 +10076,10 @@ class EditAndRunUserEvalView(APIView):
                 from model_hub.services.dataset_eval_version_selection import (
                     selected_dataset_eval_version,
                 )
+                from model_hub.services.eval_version_pinning import (
+                    maybe_pin_new_version,
+                    without_inline_definition,
+                )
 
                 has_selection = "pinned_version_id" in request_data
                 selected_version = None
@@ -10185,34 +10198,26 @@ class EditAndRunUserEvalView(APIView):
                         eval_metric, effective_config=new_config
                     )
 
-                # If the user explicitly switched to a DIFFERENT version, set it
-                # as the dedup baseline before calling maybe_pin_new_version.
-                # This means:
-                #   - user selects V1 with no config changes → snap matches V1 →
-                #     dedup fires → V1 stays pinned (no new version)
-                #   - user selects V1 and also edits config → snap differs from V1 →
-                #     new version created with the edited config
-                # Both paths keep eval_metric.config and pinned_version.config_snapshot
-                # in lockstep (the invariant).
+                # An explicitly selected version becomes the binding's version
+                # before maybe_pin_new_version compares the request with it:
+                #   - the version alone, or with settings of its own → that exact
+                #     version is pinned and no new one is made
+                #   - the version and a changed prompt or code → a new version,
+                #     made from the selected one with that change
+                # Without a selection the current pin is the base, so an edit of
+                # the mapping alone keeps it.
                 # On save-as, any pinned_version_id in the request belongs to
                 # the source template and must not be applied to the new one.
-                if not save_as_template and has_selection:
-                    if selected_version is None:
-                        eval_metric.pinned_version = None
-                    elif str(selected_version.id) != str(
+                version_selected = has_selection and not save_as_template
+                if version_selected:
+                    switched = str(getattr(selected_version, "id", "")) != str(
                         eval_metric.pinned_version_id or ""
-                    ):
-                        # Use the selected version as the dedup baseline.
-                        eval_metric.pinned_version = selected_version
-
-                # Version creation on edit — business logic lives in the service.
-                # Runs whether or not the user switched versions: if config
-                # matches the baseline snapshot, dedup skips creation; if it
-                # differs (including after a version switch with edits), a new
-                # version is created and pinned.
-                from model_hub.services.eval_version_pinning import (
-                    maybe_pin_new_version,
-                )
+                    )
+                    eval_metric.pinned_version = selected_version
+                    if switched and not new_config:
+                        eval_metric.config = without_inline_definition(
+                            eval_metric.config
+                        )
 
                 maybe_pin_new_version(
                     eval_metric,
@@ -10220,6 +10225,7 @@ class EditAndRunUserEvalView(APIView):
                     user=request.user,
                     organization=_request_organization(request),
                     workspace=getattr(request, "workspace", None),
+                    version_selected=version_selected,
                 )
 
                 # Update the config (already validated above)
@@ -10829,6 +10835,17 @@ class AddUserEvalView(CreateAPIView):
             )
             if target_experiment is not None:
                 target_experiment.user_eval_template_ids.add(user_eval_metric)
+                if not recorded_experiment:
+                    # Finished runs list this evaluation before it scores. One that
+                    # is scored in a recorded run of its own is listed by that run.
+                    from model_hub.services.experiment_additional_eval_catalog import (
+                        append_metric_to_recorded_runs,
+                    )
+
+                    with transaction.atomic():
+                        append_metric_to_recorded_runs(
+                            target_experiment, user_eval_metric
+                        )
                 if run and recorded_experiment:
                     # Its page shows recorded runs: score as Run evaluations does.
                     from model_hub.views.experiments import (

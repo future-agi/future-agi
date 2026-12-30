@@ -8,7 +8,9 @@ from typing import Any
 
 from django.db import transaction
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from tfc.middleware.workspace_context import restored_workspace_context
 
 COMPOSITE = "composite"
 
@@ -567,3 +569,35 @@ def save_row_as_first_version(
             make_default=True,
         )
         return version
+
+
+def built_in_first_version(template: EvalTemplate) -> EvalTemplateVersion | None:
+    """The live version of a built-in evaluator, saved from its row when it has none.
+
+    Built-in evaluators are seeded as templates; one that was never opened or run
+    has no version, and a recorded run needs one to pin. Returns None for a
+    template this does not apply to (a customer's own, a composite, a deleted
+    one): a missing version there is a configuration error, never made up.
+    """
+    if (
+        template.deleted
+        or template.owner != OwnerChoices.SYSTEM.value
+        or template.organization_id is not None
+        or template.workspace_id is not None
+        or template.template_type == COMPOSITE
+    ):
+        return None
+    version: EvalTemplateVersion | None = EvalTemplateVersion.objects.get_default(
+        template
+    )
+    if version is not None:
+        return version
+    # Built-in evaluators and their versions are global: the request's workspace
+    # must not be stamped on this one, and is bound again afterwards.
+    with restored_workspace_context(workspace=None, organization=None, user=None):
+        try:
+            return save_row_as_first_version(template)
+        except ValueError:
+            # Another request saved it while this one waited for the row lock.
+            version = EvalTemplateVersion.objects.get_default(template)
+            return version
