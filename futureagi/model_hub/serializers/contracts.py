@@ -3701,14 +3701,14 @@ class DatasetAddColumnsRequestSerializer(serializers.Serializer):
         if not value:
             raise serializers.ValidationError("This list may not be empty.")
         validated: list[Any] = []
-        errors: dict[int, Any] = {}
+        errors: dict[str, Any] = {}
         for index, item in enumerate(value):
             if not isinstance(item, dict):
-                errors[index] = ["Expected a JSON object."]
+                errors[str(index)] = ["Expected a JSON object."]
                 continue
             item_serializer = DatasetAddColumnRequestSerializer(data=item)
             if not item_serializer.is_valid():
-                errors[index] = item_serializer.errors
+                errors[str(index)] = item_serializer.errors
                 continue
             validated.append(item_serializer.validated_data)
         if errors:
