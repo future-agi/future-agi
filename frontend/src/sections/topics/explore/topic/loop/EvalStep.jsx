@@ -19,7 +19,10 @@ import {
   creditCount,
   creditWords,
 } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
-import { ANSWER_TYPES } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
+import {
+  ANSWER_TYPES,
+  validateInstantEval,
+} from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
 import {
   estimateAsk,
   resumeLiveTask,
@@ -300,6 +303,12 @@ export default function EvalStep({
     enabled: confirming,
   });
   const question = evalQuestion(topic.name, passesWhen, lens, units.one);
+  // Checked as the Ask composer checks a question: braces would be read as
+  // template code when the eval runs.
+  const questionError = validateInstantEval(
+    { question, answerType: ANSWER_TYPES.YES_NO },
+    units.one,
+  );
   // Nothing to change yet: the eval there is asks this already.
   const unchanged =
     changing && !started && sameQuestion(question, made?.question);
@@ -669,7 +678,8 @@ export default function EvalStep({
             !plan ||
             (!started && !plan.allowed) ||
             unchanged ||
-            !passesWhen.trim()
+            !passesWhen.trim() ||
+            Boolean(questionError)
           }
           extraAction={
             keyMissing && jev.settingsPath ? (
@@ -699,7 +709,10 @@ export default function EvalStep({
             disabled={Boolean(started) || busy}
             inputProps={{ maxLength: PASSES_CHARS }}
             onChange={(event) => setPassesWhen(event.target.value)}
-            helperText={`Asked of each ${units.one}: “${question}”`}
+            error={Boolean(questionError)}
+            helperText={
+              questionError ?? `Asked of each ${units.one}: “${question}”`
+            }
           />
           {topic.root_cause?.fix && (
             <Typography variant="s1" color="text.secondary">
