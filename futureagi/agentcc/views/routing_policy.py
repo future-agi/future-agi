@@ -3,9 +3,10 @@ from django.db import transaction
 from django.db.models import Max
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.routing_policy import AgentccRoutingPolicySerializer
@@ -54,6 +55,14 @@ class AgentccRoutingPolicyViewSet(
     serializer_class = AgentccRoutingPolicySerializer
     queryset = AgentccRoutingPolicy.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read routing policies, not change or sync them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:
