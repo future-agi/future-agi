@@ -57,9 +57,9 @@ func estimateMessages(messages []models.Message, stringTokens func(string) int) 
 	return total
 }
 
-// EstimateText is what EstimateTokens adds for a message of role that is only text.
+// EstimateText is what EstimateDenseTokens adds for a message of role that is only text.
 func EstimateText(role, text string) int {
-	return 3 + estimateStringTokens(role) + estimateStringTokens(text)
+	return 3 + estimateDenseStringTokens(role) + estimateDenseStringTokens(text)
 }
 
 // MediaPartTokens is what an image, audio or file part counts as: OpenAI's

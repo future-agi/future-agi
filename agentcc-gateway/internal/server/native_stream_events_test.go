@@ -238,8 +238,8 @@ func TestATextInOneArrayIsChecked(t *testing.T) {
 			}})
 			_, body := g.do(t, "/v1beta/models/"+postBlockGemini+":streamGenerateContent", genaiBody())
 			if !tc.blocked {
-				if body != tc.stream {
-					t.Errorf("want the provider's array; got %.900s", body)
+				if !strings.HasPrefix(body, tc.stream) || !strings.Contains(body, "ended before completing") {
+					t.Errorf("want the provider's array followed by incomplete-stream error; got %.900s", body)
 				}
 				return
 			}
