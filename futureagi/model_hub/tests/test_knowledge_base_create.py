@@ -547,7 +547,7 @@ class TestLegacyKbSdkSnippet:
                 calls.append(("update", kb_name, new_name, file_paths))
 
         client_module = types.ModuleType("fi.kb.client")
-        client_module.KnowledgeBase = KnowledgeBase
+        setattr(client_module, "KnowledgeBase", KnowledgeBase)
         monkeypatch.setitem(sys.modules, "fi", types.ModuleType("fi"))
         monkeypatch.setitem(sys.modules, "fi.kb", types.ModuleType("fi.kb"))
         monkeypatch.setitem(sys.modules, "fi.kb.client", client_module)

@@ -316,13 +316,13 @@ def _bundles(
     source digest over every member, and the rejection blocks their acceptance.
     """
     roots: list[str] = []
-    for path in sorted(files, key=lambda name: (name.count("/"), name)):
-        root, name = posixpath.split(path)
-        if name.casefold() != "skill.md":
+    for path in sorted(files, key=lambda item: (item.count("/"), item)):
+        root, basename = posixpath.split(path)
+        if basename.casefold() != "skill.md":
             continue
         if any(not parent or root.startswith(parent + "/") for parent in roots):
             _reject(rejected, path, "ignored_nested")
-        elif name == "SKILL.md":
+        elif basename == "SKILL.md":
             roots.append(root)
     # Retained plans track rejected members as blockers separately from check errors.
     locks = langfuse_lock.install_locks(
