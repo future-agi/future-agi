@@ -458,6 +458,24 @@ type oauthTokenResponse struct {
 	ResourceURL  string `json:"resource_url"`
 	Error        string `json:"error"`
 	ErrorDesc    string `json:"error_description"`
+	// Scope is what was granted. It is not part of the token, so one of another
+	// form must not fail the sign-in.
+	Scope json.RawMessage `json:"scope"`
+}
+
+// keepGrantedScopes makes the scopes of p those that the provider granted, when
+// it names them, instead of those that were asked for. GitHub's stay as asked:
+// Copilot falls back to GitHub Models by them, and GitHub leaves out of its
+// answer a scope that it does not know.
+func (tok *oauthTokenResponse) keepGrantedScopes(p *oauthPendingState) {
+	var text string
+	if json.Unmarshal(tok.Scope, &text) != nil || p.Provider == "github-models" {
+		return
+	}
+	granted := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' })
+	if len(granted) > 0 && validateOAuthScopes(granted) == nil {
+		p.Scopes = granted
+	}
 }
 
 type deviceAuthResponse struct {
@@ -1634,6 +1652,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
 
+	tok.keepGrantedScopes(pending)
 	resourceURL := normalizeQwenResourceURL(tok.ResourceURL)
 	mat := CredentialMaterial{
 		AccessToken:  tok.AccessToken,
@@ -1746,6 +1765,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		return CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 
+	tok.keepGrantedScopes(p)
 	resourceURL := strings.TrimSpace(tok.ResourceURL)
 	if resourceURL != "" && !isAllowedQwenResourceURL(resourceURL) {
 		resourceURL = ""

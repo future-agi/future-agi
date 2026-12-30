@@ -149,8 +149,9 @@ func TestRateLimiter_Redis_AllowUnderLimit(t *testing.T) {
 		if remaining != wantRemaining {
 			t.Errorf("request %d: remaining = %d, want %d", i+1, remaining, wantRemaining)
 		}
-		if reset < 1 {
-			t.Errorf("request %d: reset = %d, want >= 1", i+1, reset)
+		// 61: the limit's last request resets when the next one is admitted.
+		if reset < 1 || reset > windowSeconds+1 {
+			t.Errorf("request %d: reset = %d, want what is left of the %d s window", i+1, reset, windowSeconds)
 		}
 	}
 

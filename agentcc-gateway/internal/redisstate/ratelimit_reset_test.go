@@ -42,3 +42,36 @@ func TestSecondsUntilAdmitted(t *testing.T) {
 		})
 	}
 }
+
+// allowResetSeconds is the reset of every answer of Allow, an admitted one's
+// too: the rest of the 60 s window while requests are left, never the counter
+// key's two-window TTL, and the next admission once none is left.
+func TestAllowResetSeconds(t *testing.T) {
+	const windowStart = int64(1_700_000_040) // a minute boundary
+	for _, tc := range []struct {
+		name       string
+		prev, curr int64
+		limit      int
+		elapsed    int64
+		want       int
+	}{
+		{"requests left, at the window's start", 0, 1, 10, 0, 60},
+		{"requests left, mid-window", 0, 1, 10, 38, 22},
+		{"requests left, last second", 0, 9, 10, 59, 1},
+		{"requests left beside the previous window's share", 6, 2, 10, 30, 30},
+		{"the last request of the limit", 0, 3, 3, 38, 23},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := windowStart + tc.elapsed
+			got := allowResetSeconds(tc.prev, tc.curr, tc.limit, now)
+			if got != tc.want {
+				t.Errorf("reset = %d, want %d", got, tc.want)
+			}
+			// GET /v1/limits reads the same counter: both must name one time.
+			q := CounterQuery{AdmitLimit: int64(tc.limit)}
+			if at := q.window(tc.prev, tc.curr, now*1000).ResetAt.Unix(); at != now+int64(got) {
+				t.Errorf("the limits endpoint resets %ds from now, the header says %d", at-now, got)
+			}
+		})
+	}
+}

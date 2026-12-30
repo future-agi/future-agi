@@ -442,7 +442,7 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 			ID:          displayID,
 			Object:      "model",
 			OwnedBy:     pm.Provider,
-			BillingMode: "byos",
+			BillingMode: billingBYOS,
 			AccountPool: true,
 		}
 		if db != nil {
@@ -493,17 +493,16 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		return nil, "", false, nil
 	}
 
-	var key *auth.APIKey
-	if h.keyStore != nil {
-		key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
-		if key == nil || !key.IsActive() {
-			return nil, "", false, nil
-		}
+	key := h.accountPoolKey(ctx, id.KeyID)
+	if (key == nil && h.keyStore != nil) || (key != nil && !key.IsActive()) {
+		return nil, "", false, nil
 	}
 
-	trustedProxy := hasTrustedAccountPoolAdminContext(ctx) ||
+	// A delegated call acts as the person its verified grant names, never as one
+	// that a header names.
+	trustedProxy := auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
 		(key != nil && key.Source == "config" && key.Metadata != nil &&
-			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true"))
+			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true")))
 
 	workspaceID := strings.TrimSpace(orgID)
 	if workspaceID == "" {
@@ -552,6 +551,19 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		KeyID:       id.KeyID,
 	}
 	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs, allowed)
+}
+
+// accountPoolKey is the key that ctx's request was admitted with: the principal
+// of a verified delegated call, which no key store holds, else a snapshot of
+// the stored key keyID. nil when there is none.
+func (h *Handlers) accountPoolKey(ctx context.Context, keyID string) *auth.APIKey {
+	if key := auth.DelegatedPrincipal(ctx); key != nil {
+		return key
+	}
+	if h.keyStore == nil {
+		return nil
+	}
+	return h.keyStore.Snapshot(h.keyStore.Get(keyID))
 }
 
 // codeAccountPoolExhausted is the code of a 429 for a model whose connected
@@ -627,8 +639,8 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
 			var key *auth.APIKey
-			if id, ok := middleware.KeyIdentity(ctx); ok && h.keyStore != nil {
-				key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
+			if id, ok := middleware.KeyIdentity(ctx); ok {
+				key = h.accountPoolKey(ctx, id.KeyID)
 			}
 			hold := h.accountPoolMgr.Hold(caller, model, func(provider string) bool { return keyAllowsProvider(key, provider) })
 			if answer := accountHoldError(hold); answer != nil {
@@ -689,10 +701,14 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 }
 
 // accountUpstreamModel is model as an account of provider is sent it, without
-// that provider's prefix.
+// that provider's prefix. OpenRouter names every model "<author>/<model>" and
+// is itself the author of its routers, so "openrouter/auto" keeps the prefix.
 func accountUpstreamModel(provider, model string) string {
 	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(provider, prefix) {
-		return suffix
+		model = suffix
+	}
+	if strings.EqualFold(provider, "openrouter") && !strings.Contains(model, "/") {
+		return "openrouter/" + model
 	}
 	return model
 }
