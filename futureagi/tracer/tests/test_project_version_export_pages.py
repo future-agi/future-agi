@@ -66,6 +66,13 @@ def _score_reads(queries):
     ]
 
 
+def _run_ids_in_sql(run_ids, sql):
+    """Match UUIDs in SQL rendered by psycopg3, which omits UUID hyphens."""
+    return [
+        run_id for run_id in run_ids if run_id in sql or uuid.UUID(run_id).hex in sql
+    ]
+
+
 def _filter(column_id, filter_op, filter_value, filter_type, col_type=None):
     config = {
         "filter_type": filter_type,
@@ -201,7 +208,7 @@ class TestRunExportPages:
         score_reads = _score_reads(queries)
         assert len(score_reads) == 1
         assert f'"{EvalLogger._meta.db_table}"' in score_reads[0]
-        scored_runs = [run_id for run_id in scored.ids if run_id in score_reads[0]]
+        scored_runs = _run_ids_in_sql(scored.ids, score_reads[0])
         assert scored_runs == scored.ids[2:4]
 
     def test_pages_cover_every_run_once_without_a_sort(self, auth_client, scored):
@@ -336,7 +343,7 @@ class TestRunExportPages:
         assert [int(row["rank"]) for row in rows] == [4, 3]
         score_reads = _score_reads(queries)
         assert len(score_reads) == 1
-        assert [i for i in scored.ids if i in score_reads[0]] == page
+        assert _run_ids_in_sql(scored.ids, score_reads[0]) == page
 
     @pytest.mark.parametrize("direction", ["asc", "desc"])
     @pytest.mark.parametrize(
