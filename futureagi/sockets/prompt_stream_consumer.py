@@ -21,9 +21,18 @@ from sockets.no_workspace import (
     refuse_marked_socket,
     workspace_organization_id,
 )
-from sockets.org_scope import resolve_socket_organization
+from sockets.org_scope import (
+    ORG_2FA_CLOSE_REASON,
+    organization_2fa_allowed,
+    refuse_org_2fa_socket,
+    resolve_socket_organization,
+)
 from sockets.saml_guard import SamlSocketGuard
-from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
+from sockets.workspace_access import (
+    NOT_FOUND,
+    ORG_2FA_REQUIRED,
+    WorkspaceAccessGate,
+)
 from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
@@ -76,7 +85,10 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.workspace_id = params.get("workspace_id", [None])[0]
 
-        await mark_socket(self.scope, self.user, await self._socket_organization())
+        organization_id = await self._socket_organization()
+        await mark_socket(self.scope, self.user, organization_id)
+        if await refuse_org_2fa_socket(self, organization_id):
+            return
         if await refuse_marked_socket(self):
             return
 
@@ -276,7 +288,10 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 if result.reason == NOT_FOUND
                 else WS_CLOSE_CODE_PERMISSION_DENIED
             )
-            await self.close(code=close_code)
+            if result.reason == ORG_2FA_REQUIRED:
+                await self.close(code=close_code, reason=ORG_2FA_CLOSE_REASON)
+            else:
+                await self.close(code=close_code)
             return None, None
 
         return result.workspace, result.org_id
@@ -567,7 +582,11 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             .filter(id=workspace_id, organization_id=org_id, is_active=True)
             .first()
         )
-        return bool(user and workspace and user.can_access_workspace(workspace))
+        if not user or not workspace or not user.can_access_workspace(workspace):
+            return False, None
+        if not organization_2fa_allowed(user, org_id):
+            return False, ORG_2FA_REQUIRED
+        return True, None
 
     async def _start_direct(self, kind, payload, runner):
         key = "generation_id" if kind == "generate" else "improve_id"
@@ -599,6 +618,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             return
         ws_id = workspace.id
         user_id = self.user.id
+        renewal_denial_reason = None
 
         async def denied():
             if job.attached:
@@ -606,11 +626,26 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                     "You no longer have access to this workspace.",
                     correlation={**correlation, "code": "prompt_job_denied"},
                 )
-                await self.close(code=MEMBERSHIP_CLOSE_CODE)
+                if renewal_denial_reason == ORG_2FA_REQUIRED:
+                    await self.close(
+                        code=WS_CLOSE_CODE_PERMISSION_DENIED,
+                        reason=ORG_2FA_CLOSE_REASON,
+                    )
+                else:
+                    await self.close(code=MEMBERSHIP_CLOSE_CODE)
 
         async def renew_grant():
+            nonlocal renewal_denial_reason
             await self._guard.validate_job_credential()
-            return await self._renew_workspace(user_id, ws_id, org)
+            result = await self._renew_workspace(user_id, ws_id, org)
+            if isinstance(result, tuple):
+                allowed, renewal_denial_reason = result
+            else:
+                # Keep compatibility with test doubles and older callers that
+                # provide the original boolean renewal result.
+                allowed = result
+                renewal_denial_reason = None
+            return bool(allowed)
 
         job = DirectPromptJob(
             kind,
