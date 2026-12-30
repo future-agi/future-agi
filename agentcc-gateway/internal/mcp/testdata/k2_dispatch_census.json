@@ -1129,7 +1129,7 @@
   },
   "internal/redisstate/revocation_unheld.go|*KeyRevocationBroadcaster.TombstoneUnheldKeyID|Do": {
     "count": 2,
-    "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of the minted random form (\"key_\" + 24 hex) is written, never a key, hash or configuration slot. Exact function/count only."
+    "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of a minted random form (\"key_\" + 24 hex or \"harness_authoring_\" + lowercase UUID) is written, never a key, hash or configuration slot. Exact function/count only."
   },
   "internal/redisstate/shared_keys.go|*SharedKeyStore.Delete|Do": {
     "count": 1,
