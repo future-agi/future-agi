@@ -73,7 +73,8 @@ type redactStandIn struct{}
 func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
-// extras, response choices and metadata. A shallow struct copy is insufficient:
+// extras, response choices and metadata. Only the text of the answer is the same
+// (ChatCompletionResponse.Clone). A shallow struct copy is insufficient:
 // a timed-out checker can outlive the pooled request context. The models' JSON
 // codecs preserve provider extras and non-function tools.
 func cloneCheckInput(input *CheckInput) (*CheckInput, error) {

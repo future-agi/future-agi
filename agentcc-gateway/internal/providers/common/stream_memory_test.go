@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,3 +97,87 @@ func TestAnEventThatGotNoMemoryIsNotPassedOn(t *testing.T) {
 type neverEnds struct{ ctx context.Context }
 
 func (n neverEnds) Read([]byte) (int, error) { <-n.ctx.Done(); return 0, n.ctx.Err() }
+
+// A stream waits for the memory of a large event before its reader has a buffer for it.
+func TestAStreamWaitsBeforeItsBufferGrows(t *testing.T) {
+	memory := answer.NewMemory(1)
+	others, end := answer.WithMemory(t.Context(), memory, "others", answer.Weight{Work: 5, Sent: 2})
+	body, more := io.Pipe()
+	go func() {
+		_, _ = answer.Read(others, &http.Response{Body: body, ContentLength: 41 << 20}, 41<<20)
+	}()
+	_, _ = more.Write([]byte("x")) // the text of the others has all the memory now
+
+	ctx, done := answer.WithMemory(t.Context(), memory, "own", answer.Weight{Work: 5, Sent: 2})
+	defer done()
+	large := "data: " + strings.Repeat("x", 1<<20)
+	from := &counted{Reader: strings.NewReader(strings.Repeat("data: small\n\n", 9) + large + "\n\ndata: end\n\n")}
+	stream := &streamBody{ReadCloser: io.NopCloser(from), ctx: ctx, cancel: func() {}, events: eventsOf(ctx, "text/event-stream")}
+	defer stream.Close()
+	asks := &asked{Reader: stream}
+	lines := bufio.NewScanner(asks)
+	lines.Buffer(make([]byte, 0, StreamBuffer), 4<<20)
+	got := make(chan string, 64)
+	go func() {
+		defer close(got)
+		for lines.Scan() {
+			if lines.Text() != "" {
+				got <- lines.Text()
+			}
+		}
+	}()
+	for range 9 {
+		<-got
+	}
+	for end := time.Now().Add(10 * time.Second); asks.last.Load() != 1 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // it stays there
+	if n := asks.last.Load(); n != 1 {
+		t.Errorf("the reader has room for %d bytes more while it waits, want 1", n)
+	}
+	if n := from.read.Load(); n > answer.SmallText+9*13 {
+		t.Errorf("%d bytes were read before the wait", n)
+	}
+	_ = more.Close()
+	end()
+	if text := <-got; text != large {
+		t.Errorf("the large event has %d bytes, want %d", len(text), len(large))
+	}
+	if text := <-got; text != "data: end" {
+		t.Errorf("then %q, want the end", text)
+	}
+	if text, more := <-got; more {
+		t.Errorf("then %q", text)
+	}
+	if err := lines.Err(); err != nil {
+		t.Error(err)
+	}
+	if n := from.most.Load(); n <= answer.SmallText {
+		t.Errorf("no read was larger than %d bytes after the wait", n)
+	}
+}
+
+// asked tells how much the last read asked for.
+type asked struct {
+	io.Reader
+	last atomic.Int64
+}
+
+func (a *asked) Read(p []byte) (int, error) {
+	a.last.Store(int64(len(p)))
+	return a.Reader.Read(p)
+}
+
+// counted tells how much was read, and the most that one read asked for.
+type counted struct {
+	io.Reader
+	read, most atomic.Int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	c.most.Store(max(c.most.Load(), int64(len(p))))
+	n, err := c.Reader.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}

@@ -85,7 +85,7 @@ func (b *streamBody) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	models.StreamWait(b.ctx)
-	n, err := b.ReadCloser.Read(p)
+	n, err := b.ReadCloser.Read(b.events.UpTo(p))
 	models.StreamGot(b.ctx, n > 0)
 	if n > 0 && b.begins != nil && b.begins(p[:n]) {
 		b.begins = nil
