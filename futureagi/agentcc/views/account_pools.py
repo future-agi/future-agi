@@ -68,6 +68,7 @@ from agentcc.services.account_pool_persistence import (
     rehydrate_org_accounts_to_gateway,
     rehydrate_org_policy_to_gateway,
     soft_delete_persisted_account,
+    strip_polluted_fallback_user_models,
     update_persisted_account,
 )
 from agentcc.services.gateway_client import GatewayClientError
@@ -304,7 +305,9 @@ def _attach_model_metadata(accounts, persisted):
 
     An account that only the saved records know carries its own ``user_models``.
     One the gateway answered for has none unless it says so: the saved ones are
-    not put back, as a refresh may have replaced them.
+    not put back, as a refresh may have replaced them. A polluted historical
+    fallback list in ``user_models`` is treated as ``[]`` so stale defaults are
+    never returned to the UI as explicit pins.
     """
     by_id = {str(p.get("id")): p for p in (persisted or []) if isinstance(p, dict)}
     out = []
@@ -312,8 +315,15 @@ def _attach_model_metadata(accounts, persisted):
         if not isinstance(acc, dict):
             continue
         p = by_id.get(str(acc.get("id")), {})
-        raw_user_models = acc.get("user_models")
-        user_models = list(raw_user_models) if isinstance(raw_user_models, list) else []
+        provider = acc.get("provider") or p.get("provider") or ""
+        oauth_provider = acc.get("oauth_provider") or p.get("oauth_provider") or ""
+        raw_user_models = (
+            list(acc["user_models"]) if isinstance(acc.get("user_models"), list) else []
+        )
+        user_models = strip_polluted_fallback_user_models(
+            provider, oauth_provider, raw_user_models
+        )
+        polluted_user_models = bool(raw_user_models) and not user_models
         raw_discovered = acc.get("discovered_models")
         if not isinstance(raw_discovered, list):
             raw_discovered = p.get("discovered_models")
@@ -323,9 +333,14 @@ def _attach_model_metadata(accounts, persisted):
         gw_models = list(acc.get("models") or [])
         if not discovered_models and gw_models and not user_models:
             discovered_models = gw_models
+        effective_sources = (
+            [*user_models, *discovered_models]
+            if polluted_user_models and discovered_models
+            else [*user_models, *discovered_models, *gw_models]
+        )
         merged = []
         seen = set()
-        for m in [*user_models, *discovered_models, *gw_models]:
+        for m in effective_sources:
             s = str(m or "").strip()
             if s and s not in seen:
                 seen.add(s)

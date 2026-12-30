@@ -1,22 +1,19 @@
 """Models that a person chose stay apart from what the gateway found, one
 account can be refreshed, and one of its limit resets can be spent once."""
 
-import importlib
 import json
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from django.apps import apps as django_apps
-from django.db import connection
 from rest_framework.test import APIRequestFactory
 
-from accounts.models import Organization
 from agentcc.models.account_pool import AgentccAccountPoolRecord
 from agentcc.services import account_pool_persistence as persistence
 from agentcc.services.account_pool_persistence import (
     export_internal_rehydration_state,
     persist_account_record,
+    strip_polluted_fallback_user_models,
     update_persisted_account,
 )
 from agentcc.services.gateway_client import GatewayClientError
@@ -217,47 +214,265 @@ def test_restore_and_startup_export_send_the_same_models(organization):
     assert [tuple(p[f] for f in fields) for p in (*sent, *exported)] == [expected] * 2
 
 
-# --- The saved rows from before ----------------------------------------------
+# --- The saved rows from before (lazy cleanup) -------------------------------
+
+CODEX_FALLBACK = ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"]
 
 
-def test_the_migration_clears_fallback_lists_and_keeps_choices(organization):
-    migration = importlib.import_module(
-        "agentcc.migrations.0070_fallback_models_are_no_choice"
+@pytest.mark.parametrize(
+    ("provider", "oauth_provider", "user_models", "expected"),
+    [
+        ("anthropic", "", FALLBACK, []),
+        ("anthropic", "", [*FALLBACK, "x"], []),
+        ("openai", "openai-codex", CODEX_FALLBACK, []),
+        ("anthropic", "", FALLBACK[:3], FALLBACK[:3]),
+        ("anthropic", "", ["mine"], ["mine"]),
+        ("mistral", "", FALLBACK, FALLBACK),
+        ("anthropic", "", [], []),
+        ("anthropic", "", None, []),
+    ],
+    ids=[
+        "fallback",
+        "fallback-and-more",
+        "codex-oauth-provider",
+        "part-of-it",
+        "own-choice",
+        "other-provider",
+        "empty",
+        "none",
+    ],
+)
+def test_strip_polluted_fallback_user_models(
+    provider, oauth_provider, user_models, expected
+):
+    assert (
+        strip_polluted_fallback_user_models(provider, oauth_provider, user_models)
+        == expected
     )
-    gone = Organization.objects.create(name="org-models-gone")
-    codex = ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"]
+
+
+def test_saved_model_fields_and_rehydration_ignore_polluted_fallback_choices(
+    organization,
+):
     rows = {
-        # account: provider, saved choice, discovered, expected choice and list
-        "fallback": ("anthropic", FALLBACK, LIVE, [], LIVE),
-        "never-checked": ("anthropic", FALLBACK, [], [], FALLBACK),
-        "fallback-and-more": ("anthropic", [*FALLBACK, "x"], LIVE, [], LIVE),
-        "codex": ("openai", codex, [], [], codex),
-        "part-of-it": ("anthropic", FALLBACK[:3], [], FALLBACK[:3], FALLBACK[:3]),
-        "own-choice": ("anthropic", ["mine"], LIVE, ["mine"], ["mine", *LIVE]),
-        "other-provider": ("mistral", FALLBACK, [], FALLBACK, FALLBACK),
-        "no-choice": ("anthropic", [], LIVE, [], LIVE),
+        # account: provider, oauth_provider, saved choice, discovered, expected choice & served
+        "fallback": ("anthropic", "", FALLBACK, LIVE, [], LIVE),
+        "never-checked": ("anthropic", "", FALLBACK, [], [], FALLBACK),
+        "fallback-and-more": ("anthropic", "", [*FALLBACK, "x"], LIVE, [], LIVE),
+        "codex": (
+            "openai",
+            "openai-codex",
+            CODEX_FALLBACK,
+            ["gpt-5.4"],
+            [],
+            ["gpt-5.4"],
+        ),
+        "part-of-it": ("anthropic", "", FALLBACK[:3], [], FALLBACK[:3], FALLBACK[:3]),
+        "own-choice": ("anthropic", "", ["mine"], LIVE, ["mine"], ["mine", *LIVE]),
+        "other-provider": ("mistral", "", FALLBACK, [], FALLBACK, FALLBACK),
+        "no-choice": ("anthropic", "", [], LIVE, [], LIVE),
     }
-    for account_id, (provider, chosen, found, *_expected) in rows.items():
+    for account_id, (
+        provider,
+        oauth_provider,
+        chosen,
+        found,
+        *_expected,
+    ) in rows.items():
+        persist_account_record(
+            organization.id,
+            account_id,
+            scope="workspace_pool",
+            provider=provider,
+            oauth_provider=oauth_provider,
+            credentials={"access_token": "tok-1"},
+            user_models=chosen,
+            discovered_models=found,
+        )
+
+    sent = {}
+
+    class Gateway:
+        def account_pools_request(self, method, path, *, json_body, **_kwargs):
+            sent[json_body["id"]] = json_body
+            return 200, {}
+
+    persistence.rehydrate_org_accounts_to_gateway(Gateway(), organization.id, {})
+    exported = {
+        a["account"]["id"]: a["account"]
+        for a in export_internal_rehydration_state()["accounts"]
+        if a["workspace_id"] == str(organization.id)
+    }
+    listed = {
+        a["id"]: a
+        for a in persistence.list_persisted_accounts(organization.id, role="admin")
+    }
+
+    for account_id, (*_given, chosen, served) in rows.items():
+        fields = persistence._saved_model_fields(_row(account_id))
+        assert (fields["user_models"], fields["models"]) == (chosen, served), account_id
+        for payload in (sent[account_id], exported[account_id], listed[account_id]):
+            assert (payload["user_models"], payload["models"]) == (
+                chosen,
+                served,
+            ), account_id
+
+
+def test_attach_model_metadata_strips_polluted_fallback_user_models(
+    client, gateway, organization
+):
+    _connect(organization, "pool_gw", user_models=FALLBACK, discovered_models=LIVE)
+    _connect(organization, "pool_lost", user_models=FALLBACK, discovered_models=LIVE)
+    _connect(organization, "pool_custom", user_models=["mine"], discovered_models=LIVE)
+    gateway.return_value = (
+        200,
+        {
+            "accounts": [
+                {
+                    "id": "pool_gw",
+                    "provider": "anthropic",
+                    "auth_type": "oauth",
+                    "models": [*FALLBACK, *LIVE],
+                    "user_models": FALLBACK,
+                    "discovered_models": LIVE,
+                    "models_verified": True,
+                },
+                {
+                    "id": "pool_custom",
+                    "provider": "anthropic",
+                    "auth_type": "oauth",
+                    "models": ["mine", *LIVE],
+                    "user_models": ["mine"],
+                    "discovered_models": LIVE,
+                    "models_verified": True,
+                },
+            ]
+        },
+    )
+
+    accounts = {a["id"]: a for a in client.get(f"{POOLS}/").json()["accounts"]}
+
+    assert accounts["pool_gw"]["user_models"] == []
+    assert accounts["pool_gw"]["models"] == LIVE
+    assert "claude-sonnet-4-5" not in accounts["pool_gw"]["models"]
+    assert accounts["pool_lost"]["user_models"] == []
+    assert accounts["pool_lost"]["models"] == LIVE
+    assert accounts["pool_custom"]["user_models"] == ["mine"]
+    assert accounts["pool_custom"]["models"] == ["mine", *LIVE]
+
+    direct = pool_views._attach_model_metadata(
+        [
+            {
+                "id": "codex_1",
+                "provider": "openai",
+                "oauth_provider": "openai-codex",
+                "user_models": CODEX_FALLBACK,
+                "discovered_models": ["gpt-5.4"],
+                "models": [*CODEX_FALLBACK, "gpt-5.4"],
+                "models_verified": True,
+            }
+        ],
+        [],
+    )
+    assert direct[0]["user_models"] == []
+    assert direct[0]["models"] == ["gpt-5.4"]
+
+
+def test_update_persisted_account_lazily_clears_polluted_fallback_choices(organization):
+    rows = {
+        # account: provider, oauth_provider, saved choice, patch_discovered, expected choice & list
+        "fallback": ("anthropic", "", FALLBACK, LIVE, [], LIVE),
+        "never-checked": ("anthropic", "", FALLBACK, [], [], FALLBACK),
+        "fallback-and-more": ("anthropic", "", [*FALLBACK, "x"], LIVE, [], LIVE),
+        "codex": (
+            "openai",
+            "openai-codex",
+            CODEX_FALLBACK,
+            ["gpt-5.4"],
+            [],
+            ["gpt-5.4"],
+        ),
+        "part-of-it": (
+            "anthropic",
+            "",
+            FALLBACK[:3],
+            LIVE,
+            FALLBACK[:3],
+            [*FALLBACK[:3], LIVE[0]],
+        ),
+        "own-choice": ("anthropic", "", ["mine"], LIVE, ["mine"], ["mine", *LIVE]),
+        "other-provider": (
+            "mistral",
+            "",
+            FALLBACK,
+            LIVE,
+            FALLBACK,
+            [*FALLBACK, LIVE[0]],
+        ),
+    }
+    for account_id, (
+        provider,
+        oauth_provider,
+        chosen,
+        _found,
+        *_expected,
+    ) in rows.items():
         persist_account_record(
             organization.id,
             account_id,
             provider=provider,
-            oauth_provider="openai-codex" if account_id == "codex" else "",
+            oauth_provider=oauth_provider,
             user_models=chosen,
-            discovered_models=found,
         )
-    _connect(gone, "disconnected", user_models=FALLBACK)
-    AgentccAccountPoolRecord.objects.filter(organization=gone).update(deleted=True)
 
-    with connection.schema_editor() as schema_editor:
+    for account_id, (_provider, _oauth, _chosen, found, chosen, served) in rows.items():
+        # Idempotent across repeated refreshes/mirrors.
         for _ in range(2):
-            migration.clear_fallback_choices(django_apps, schema_editor)
-
-    for account_id, (*_given, chosen, served) in rows.items():
+            update_persisted_account(
+                organization.id,
+                account_id,
+                {"discovered_models": found, "models_verified": bool(found)},
+            )
         row = _row(account_id)
         assert (row.user_models, row.models_list) == (chosen, served), account_id
-    untouched = AgentccAccountPoolRecord._base_manager.get(organization=gone)
-    assert untouched.user_models == FALLBACK
+
+
+def test_persist_account_record_lazily_clears_polluted_fallback_choices(organization):
+    _connect(organization, "polluted_live", user_models=FALLBACK)
+    _connect(organization, "polluted_empty", user_models=FALLBACK)
+    _connect(organization, "custom_choice", user_models=["mine"])
+
+    persist_account_record(
+        organization.id,
+        "polluted_live",
+        provider="anthropic",
+        discovered_models=LIVE,
+    )
+    persist_account_record(
+        organization.id,
+        "polluted_empty",
+        provider="anthropic",
+    )
+    persist_account_record(
+        organization.id,
+        "custom_choice",
+        provider="anthropic",
+        discovered_models=LIVE,
+    )
+
+    live_row = _row("polluted_live")
+    assert (live_row.user_models, live_row.discovered_models, live_row.models_list) == (
+        [],
+        LIVE,
+        LIVE,
+    )
+    empty_row = _row("polluted_empty")
+    assert (empty_row.user_models, empty_row.models_list) == ([], FALLBACK)
+    custom_row = _row("custom_choice")
+    assert (custom_row.user_models, custom_row.models_list) == (
+        ["mine"],
+        ["mine", *LIVE],
+    )
 
 
 # --- What the gateway tells on its own ---------------------------------------
