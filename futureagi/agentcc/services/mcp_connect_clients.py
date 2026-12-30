@@ -334,16 +334,28 @@ def issuing(
     entry_origin = None
     if isinstance(entry, Mapping):
         from urllib.parse import urlsplit
+
         raw_url = entry.get("url") or entry.get("authorizeUrl")
         if isinstance(raw_url, str):
             parts = urlsplit(raw_url)
-            entry_origin = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else None
+            entry_origin = (
+                f"{parts.scheme}://{parts.netloc}"
+                if parts.scheme and parts.netloc
+                else None
+            )
     issuer_origin = None
     if isinstance(issuer, str):
         from urllib.parse import urlsplit
+
         parts = urlsplit(issuer)
-        issuer_origin = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else None
-    issuer_matches_entry = not issuer_origin or not entry_origin or issuer_origin == entry_origin
+        issuer_origin = (
+            f"{parts.scheme}://{parts.netloc}"
+            if parts.scheme and parts.netloc
+            else None
+        )
+    issuer_matches_entry = (
+        not issuer_origin or not entry_origin or issuer_origin == entry_origin
+    )
     if entry is not None and issuer_matches_entry:
         try:
             ref = resolve(

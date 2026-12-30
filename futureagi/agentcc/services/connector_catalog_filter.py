@@ -837,7 +837,11 @@ def _provider_has_required_url_variables(provider: Mapping[str, Any] | None) -> 
         k for k in raw_vars_map if isinstance(k, str) and k.lower() != "connectorshost"
     }
     for name in all_names:
-        spec = raw_vars_map.get(name) if isinstance(raw_vars_map.get(name), Mapping) else {}
+        spec = (
+            raw_vars_map.get(name)
+            if isinstance(raw_vars_map.get(name), Mapping)
+            else {}
+        )
         default = spec.get("default")
         if not (isinstance(default, str) and default.strip()):
             return True

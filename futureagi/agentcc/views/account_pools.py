@@ -609,7 +609,9 @@ class AccountPoolsCollectionView(APIView):
         blocked = _codex_workspace_sharing_error(
             org_id, original_provider or original_oauth_provider, payload.get("scope")
         )
-        if _is_codex_provider(original_provider) or _is_codex_provider(original_oauth_provider):
+        if _is_codex_provider(original_provider) or _is_codex_provider(
+            original_oauth_provider
+        ):
             payload["provider"] = "openai"
             payload.setdefault("oauth_provider", "openai-codex")
         if blocked is not None:

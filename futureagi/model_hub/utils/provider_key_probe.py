@@ -106,10 +106,10 @@ def answer_within(
             requests.Response,
             run_before_deadline(
                 partial(get, url, **kwargs),
-            (),
-            time.monotonic() + seconds,
-            pool=_KEY_CHECKS,
-            slots=_KEY_CHECK_SLOTS,
+                (),
+                time.monotonic() + seconds,
+                pool=_KEY_CHECKS,
+                slots=_KEY_CHECK_SLOTS,
             ),
         )
         return response
