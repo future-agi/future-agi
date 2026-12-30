@@ -19,6 +19,11 @@ from agentic_eval.core_evals.keys.fi_api_key import FiApiKey
 # SDK_VERSION = pkg_resources.get_distribution("Fi").version
 SDK_VERSION = "1.1.1"
 
+# Seconds. requests waits forever when no timeout is given.
+DEFAULT_CONNECT_TIMEOUT = 10
+DEFAULT_READ_TIMEOUT = 30
+DEFAULT_TIMEOUT = (DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)
+
 
 class FiApiService:
     @staticmethod
@@ -32,6 +37,10 @@ class FiApiService:
     def fetch_inferences(filters: FiFilters | None, limit: int) -> list[FiInference]:
         """
         Load data from Fi API.
+
+        Raises:
+        - CustomException: If the API returns an error response.
+        - requests.RequestException: If the request fails or times out.
         """
         try:
             endpoint = f"{API_BASE_URL}/api/v1/sdk/prompt_run/fetch-by-filter"
@@ -45,6 +54,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json=json,
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -61,8 +71,8 @@ class FiApiService:
             inferences = response.json()["data"]["inferences"]
             return [FiInference(**x) for x in inferences]
         except Exception as e:
-            logger.error("Exception fetching inferences", e)
-            return []
+            logger.error("Exception fetching inferences: %s", e)
+            raise
 
     @staticmethod
     def log_usage(eval_name: str, run_type: str):
@@ -74,7 +84,7 @@ class FiApiService:
             return
         try:
             endpoint = f"{API_BASE_URL}/api/v1/sdk/log-usage"
-            requests.post(
+            response = requests.post(
                 endpoint,
                 headers=FiApiService._headers(),
                 json={
@@ -82,10 +92,16 @@ class FiApiService:
                     "evalName": eval_name,
                     "run_type": run_type,
                 },
+                timeout=DEFAULT_TIMEOUT,
             )
-        except Exception:
-            # Silent failure is ok here.
-            pass
+            if not response.ok:
+                logger.warning(
+                    "Fi usage logging returned status %s", response.status_code
+                )
+        except Exception as e:
+            # Usage logging is best effort, so a failure never reaches the caller.
+            # Log only the type: an invalid header error contains the API key.
+            logger.warning("Fi usage logging failed: %s", type(e).__name__)
 
     @staticmethod
     @retry(wait_fixed=500, stop_max_attempt_number=3)
@@ -102,6 +118,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json=Fi_eval_result_create_many_request,
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -118,7 +135,7 @@ class FiApiService:
             return response.json()
         except Exception as e:
             logger.error(
-                "An error occurred while posting eval results",
+                "An error occurred while posting eval results: %s",
                 str(e),
             )
             raise
@@ -134,6 +151,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json=dataset,
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -161,7 +179,11 @@ class FiApiService:
             if number_of_rows is None:
                 number_of_rows = 20
             endpoint = f"{API_BASE_URL}/api/v1/dataset_v2/fetch-by-id/{dataset_id}?offset=0&limit={number_of_rows}&include_dataset_rows=true"
-            response = requests.post(endpoint, headers=FiApiService._headers())
+            response = requests.post(
+                endpoint,
+                headers=FiApiService._headers(),
+                timeout=DEFAULT_TIMEOUT,
+            )
             if response.status_code == 401:
                 response_json = response.json()
                 error_message = response_json.get("error", "Unknown Error")
@@ -199,6 +221,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json={"dataset_rows": rows},
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -229,6 +252,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json=Fi_eval_request_create_request,
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -245,7 +269,7 @@ class FiApiService:
             return response.json()
         except Exception as e:
             logger.error(
-                "An error occurred while creating eval request",
+                "An error occurred while creating eval request: %s",
                 str(e),
             )
             raise
@@ -274,6 +298,7 @@ class FiApiService:
                     "runtime": report["runtime"],
                     "dataset_size": report["dataset_size"],
                 },
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -290,7 +315,7 @@ class FiApiService:
             return response.json()
         except Exception as e:
             logger.error(
-                "An error occurred while posting eval performance report",
+                "An error occurred while posting eval performance report: %s",
                 str(e),
             )
             raise
@@ -317,6 +342,7 @@ class FiApiService:
                     "prompt_template": experiment["prompt_template"],
                     "dataset_name": experiment["dataset_name"],
                 },
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
@@ -333,7 +359,7 @@ class FiApiService:
             return response.json()
         except Exception as e:
             logger.error(
-                "An error occurred while posting experiment metadata",
+                "An error occurred while posting experiment metadata: %s",
                 str(e),
             )
             raise
@@ -346,6 +372,7 @@ class FiApiService:
                 endpoint,
                 headers=FiApiService._headers(),
                 json=eval_results_with_config,
+                timeout=DEFAULT_TIMEOUT,
             )
             if response.status_code == 401:
                 response_json = response.json()
