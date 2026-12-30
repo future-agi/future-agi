@@ -39,9 +39,9 @@ MAX_RESULT_ROWS = 50_000
 # to stop the read.
 EVAL_LATE_DAYS = 30
 
-# Eval output type -> the value the dashboard's eval graph plots, in percent.
-# A copy of the change explanations' series expressions, which live on
-# another branch; kept in step with them by hand.
+# Eval output type -> the value the dashboard's eval graph plots, in percent
+# (eval_metrics.py). Follows the dashboard, not the Why series, which counts
+# only completed rows with an output (why_series.EVAL_COUNTED).
 EVAL_VALUES = {
     PASS_FAIL: "avgIf(if(output_bool = 1, 100.0, 0.0),"
     " output_bool IS NOT NULL AND row_completed)",

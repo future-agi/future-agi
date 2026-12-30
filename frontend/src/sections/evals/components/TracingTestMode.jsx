@@ -29,6 +29,7 @@ import DraggableColResizer from "src/components/draggable-col-resizer";
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -47,6 +48,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/utils/listCursorPagination";
 
@@ -305,12 +307,15 @@ const normalizeRowType = (value) => {
 export const buildTracingPreviewListParams = ({
   selectedProjectId,
   effectiveFilters,
+  rowType,
 }) => ({
   project_id: selectedProjectId,
   page_number: 0,
   page_size: 50,
   filters: JSON.stringify(effectiveFilters || []),
   cursor_mode: true,
+  // Span attributes come from the span detail, not the list row.
+  ...(rowType === "Span" ? { attribute_keys: "[]" } : {}),
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -979,7 +984,11 @@ const TracingTestMode = React.forwardRef(
           ) =>
             requestListWithLegacyCursorFallback({
               request: (nextParams) =>
-                readQuery(endpoint, { params: nextParams, signal }),
+                requestListWithLegacyAttributeKeysFallback({
+                  request: (legacyParams) =>
+                    readQuery(endpoint, { params: legacyParams, signal }),
+                  params: nextParams,
+                }),
               params,
               pageParam: voice ? "page" : "page_number",
               firstPage: voice ? 1 : 0,
@@ -1076,6 +1085,7 @@ const TracingTestMode = React.forwardRef(
           const params = buildTracingPreviewListParams({
             selectedProjectId,
             effectiveFilters,
+            rowType,
           });
           const initialParams = startingCursor
             ? listContinuationParams(params, startingCursor)
@@ -1260,7 +1270,7 @@ const TracingTestMode = React.forwardRef(
           endpoints.project.getTrace(sessionFirstTraceId),
           { params: { project_id: selectedProjectId } },
         );
-        const r = resp.data?.result || {};
+        const r = requireAllSpans(resp.data?.result) || {};
         return {
           trace: r.trace,
           spans: sortSpansForMapping(
@@ -1355,7 +1365,7 @@ const TracingTestMode = React.forwardRef(
                 signal: controller.signal,
               },
             );
-            const traceResult = data?.result;
+            const traceResult = requireAllSpans(data?.result);
 
             const spans = traceResult?.observation_spans;
             const traceInfo = traceResult?.trace || {};

@@ -47,6 +47,7 @@ from tracer.services.clickhouse.v2.query_service import (
 from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailReadBuilder,
+    TraceDetailReadUnavailable,
     read_span_detail,
     read_trace_detail,
 )
@@ -330,6 +331,77 @@ def test_trace_detail_serves_latest_live_spans_and_org_label_scores(
         (row["span_id"], row["label_id"], json.loads(row["value"]))
         for row in detail.annotations
     ] == [(t.root_id, t.org_label, {"rating": 5})]
+
+
+@pytest.fixture
+def large_trace(ch_database):
+    """1,205 live spans, a late root among them, 40 deleted ones, and an older
+    copy of the trace in another project."""
+    _, client = ch_database
+    project_id, copy_project_id = uuid.uuid4(), uuid.uuid4()
+    trace_id = str(uuid.uuid4())
+    columns = [*CH_INSERT_COLUMNS, "_version"]
+    rows = []
+
+    def add(span_id, offset_ms, *, project=project_id, version=5, deleted=False):
+        started = _BASE + timedelta(milliseconds=offset_ms)
+        span = SimpleNamespace(
+            id=span_id,
+            parent_span_id=None if span_id == "root" else "root",
+            name=span_id,
+            project_id=project,
+            trace_id=trace_id,
+            start_time=started,
+            end_time=started + timedelta(milliseconds=1),
+            observation_type="llm",
+            resource_attributes={"service.name": "svc-live"},
+            deleted=deleted,
+            created_at=started,
+            updated_at=started,
+        )
+        rows.append((*row_to_tuple(adapt(_pg_row_from_django_span(span))), version))
+
+    for index in range(1204):
+        add(f"step-{index:04}", index)
+    # Another machine's clock: the root starts after its last step.
+    add("root", 5000)
+    for index in range(40):
+        add(f"gone-{index:02}", index)
+        add(f"gone-{index:02}", index, version=6, deleted=True)
+    for index in range(3):
+        add(f"copy-{index}", index, project=copy_project_id, version=1)
+    client.insert("spans", rows, column_names=columns)
+    return SimpleNamespace(
+        project_ids=[str(copy_project_id), str(project_id)],
+        project_id=str(project_id),
+        trace_id=trace_id,
+    )
+
+
+def test_large_trace_serves_its_root_and_first_live_spans(analytics, large_trace):
+    detail = read_trace_detail(
+        analytics=analytics,
+        project_ids=large_trace.project_ids,
+        trace_id=large_trace.trace_id,
+        allow_truncated=True,
+    )
+
+    assert detail.project_id == large_trace.project_id
+    assert detail.truncated_span_count == 1205
+    assert detail.has_unserved_span_rows is True
+    assert [row["id"] for row in detail.spans] == [
+        *(f"step-{index:04}" for index in range(999)),
+        "root",
+    ]
+
+
+def test_large_trace_is_refused_where_every_span_is_needed(analytics, large_trace):
+    with pytest.raises(TraceDetailReadUnavailable, match="span_limit_exceeded"):
+        read_trace_detail(
+            analytics=analytics,
+            project_ids=large_trace.project_ids,
+            trace_id=large_trace.trace_id,
+        )
 
 
 def test_trace_detail_without_label_filter_keeps_the_unfiltered_path(

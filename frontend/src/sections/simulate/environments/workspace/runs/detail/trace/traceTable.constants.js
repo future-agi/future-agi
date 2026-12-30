@@ -282,10 +282,10 @@ export function callRowOutcome(task) {
 export const REQUIRED_EVAL_COPY = {
   flag: (names) =>
     names.length === 1
-      ? `Required eval failed: ${names[0]}`
-      : `${names.length} required evals failed`,
-  tip: "A failing required eval fails the call, even when its sub-goals pass.",
-  label: "Required eval failed",
+      ? `Required eval didn't pass: ${names[0]}`
+      : `${names.length} required evals didn't pass`,
+  tip: "A required eval that fails also fails the call, even when its sub-goals pass. One that couldn't score leaves a passing call inconclusive.",
+  label: "Required eval didn't pass",
   required: "Required",
 };
 

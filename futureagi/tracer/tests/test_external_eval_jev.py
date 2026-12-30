@@ -467,12 +467,12 @@ def test_a_non_jev_composite_adds_no_event_of_its_own(
 
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
-def test_a_code_evaluator_is_logged_and_billed_by_the_model_it_is_configured_with(
+def test_a_code_evaluator_is_logged_and_billed_as_a_check_beside_a_jev_model(
     auth_client, user, workspace, jev_gateway
 ):
     """The binding's column names a Jev model and its run setting an ordinary
     one. A code evaluator is handed no model, so it runs; its row and its
-    up-front event are both labelled by the model the run is configured with."""
+    event are both labelled as the code check it is, by neither model."""
     from ee.usage.models.usage import APICallLog
 
     config = _config(auth_client, user, workspace, "jev-latest")
@@ -492,10 +492,10 @@ def test_a_code_evaluator_is_logged_and_billed_by_the_model_it_is_configured_wit
     assert str(error) == "stop"
     post.assert_not_called()
     log = APICallLog.objects.get(source="tracer", source_id=config.id)
-    assert log.api_call_type.name == "turing_large_evaluator"
+    assert log.api_call_type.name == "code_evaluator"
     assert float(log.deducted_cost) == 0
     [event] = events
-    assert event.event_type == "turing_large_evaluator"
+    assert event.event_type == "code_evaluator"
 
 
 # The eval path closes DB connections, so these need real transactions.

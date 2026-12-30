@@ -43,12 +43,29 @@ from model_hub.services.prompt_label import (
     move_label,
     remove_label,
 )
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import (
+    request_organization,
+    request_workspace_filter,
+)
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 prompt_label_errors = swagger_auto_schema(responses=MODEL_HUB_TEXT_ERROR_RESPONSES)
+
+
+def _lockable_templates(request, organization):
+    """The live templates ``request`` may change, locked when they are read.
+
+    The scope comes from the request itself: its organization, and its workspace by
+    the shared rule. A default workspace also covers templates with no workspace, and
+    an organization Admin or Owner with no workspace covers the whole organization.
+    """
+    return PromptTemplate.objects.filter(
+        request_workspace_filter(request),
+        organization=organization,
+        deleted=False,
+    ).select_for_update(of=("self",))
 
 
 def _parse_expected_revision(raw):
@@ -253,15 +270,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
             )
-        # The template is resolved the way assign-label-by-id resolves it: through the
-        # workspace-scoped manager, in the caller's organization. Both paths then accept
-        # and refuse the same templates (a same-org template with no workspace is visible
-        # from the default workspace only). Its row is locked first, as in
-        # assign_labels_to_version, so label changes on one template run one at
-        # a time and each records only its own events.
+        # The template is resolved the way assign-label-by-id resolves it, in the
+        # request's organization and workspace. Both paths then accept and refuse the
+        # same templates. Its row is locked first, as in assign_labels_to_version, so
+        # label changes on one template run one at a time and each records only its
+        # own events.
         template = (
-            PromptTemplate.objects.select_for_update(of=("self",))
-            .filter(id=version.original_template_id, organization=org, deleted=False)
+            _lockable_templates(request, org)
+            .filter(id=version.original_template_id)
             .first()
         )
         if template is None:
@@ -395,7 +411,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not execution:
                 return self.gm.bad_request(f"No version found for label '{label}'")
         else:
-            return self.gm.bad_request("Provide either 'version' or 'label'")
+            return self.gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                "Provide either 'version' or 'label'",
+                code=ApiErrorCode.PROMPT_VERSION_OR_LABEL_REQUIRED.value,
+            )
 
         tpl_data = PromptTemplateSerializer(template).data
         response_data = {
@@ -447,13 +467,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         # Lock the template row first, as assign_labels_to_version does, so label
         # changes on one template run one at a time and the before/after reads
         # below see only this request's writes.
-        template = get_object_or_404(
-            PromptTemplate.objects.select_for_update(of=("self",)).filter(
-                id=template_id,
-                organization=org,
-                deleted=False,
-            )
-        )
+        template = get_object_or_404(_lockable_templates(request, org), id=template_id)
 
         try:
             target_version = PromptVersion.objects.get(
@@ -563,11 +577,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         # cannot each clear the other's default and leave two defaults.
         try:
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    name__exact=template_name,
-                    organization=org,
-                    deleted=False,
-                ).select_for_update(of=("self",))
+                _lockable_templates(request, org), name__exact=template_name
             )
         except PromptTemplate.MultipleObjectsReturned:
             return self._duplicate_template_name_response()

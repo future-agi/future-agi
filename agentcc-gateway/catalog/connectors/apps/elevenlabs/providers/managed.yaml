@@ -1,0 +1,58 @@
+schema: connector-manifest/v1#provider
+app: elevenlabs
+id: managed
+version: 3.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/elevenlabs/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click ElevenLabs connection managed by Future AGI. No API key required.
+  verify:
+    tool: list_models
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://api.elevenlabs.io/openapi.json
+    format: openapi-3
+    sha256: 985c24781dac140008c33cd4d85db60b3f3f590378088a4373ed8ebc92ecd276
+    licence: Vendor API specification at elevenlabs.io
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.elevenlabs.io/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

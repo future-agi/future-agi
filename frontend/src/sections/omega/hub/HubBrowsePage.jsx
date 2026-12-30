@@ -607,7 +607,7 @@ export default function HubBrowsePage() {
   const listHeading = !listWaits && !entries.isError && Boolean(list);
 
   return (
-    <HubFrame documentTitle="Hub" maxWidth={1400} testId="hub-browse">
+    <HubFrame documentTitle="Hub" testId="hub-browse">
       <HubNav />
       <Box
         component="section"
@@ -617,7 +617,6 @@ export default function HubBrowsePage() {
           gap: 2,
           alignItems: "start",
           gridTemplateColumns: "minmax(0, 1fr)",
-          pt: 1,
           [hubPageQuery("(min-width: 960px)")]: {
             gridTemplateColumns: heroColumns,
             columnGap: 4,
@@ -637,7 +636,7 @@ export default function HubBrowsePage() {
           <Typography
             typography="s1_2"
             color="text.secondary"
-            sx={{ mt: 0.75, maxWidth: 640 }}
+            sx={{ mt: 0.75 }}
           >
             {BROWSE_DESCRIPTION}
           </Typography>

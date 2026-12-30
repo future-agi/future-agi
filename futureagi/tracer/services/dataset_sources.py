@@ -30,6 +30,14 @@ MAX_FAILURE_SCAN = 5000
 # reads' query text, about 40 bytes each: past ClickHouse's default 256 KiB
 # max_query_size, so those two reads raise it.
 _FAILURE_READ_SETTINGS = {"max_query_size": 2_097_152}
+# How far back a preview without pinned ids or Observe filters reads.
+SOURCE_WINDOWS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "14d": timedelta(days=14),
+    "30d": timedelta(days=30),
+}
+DEFAULT_SOURCE_WINDOW = "7d"
 _SOURCE_ID_COLUMNS = {
     "trace_ids": "trace_id",
     "span_ids": "id",
@@ -54,6 +62,9 @@ class DatasetSourcePreviewSerializer(serializers.Serializer):
     session_ids = serializers.ListField(
         child=serializers.CharField(max_length=255), required=False, max_length=200
     )
+    # How far back to look when nothing else bounds the read (7 days without
+    # one). Pinned ids and an Observe selection carry their own bounds.
+    window = serializers.ChoiceField(choices=list(SOURCE_WINDOWS), required=False)
 
     def validate_filters(self, filters):
         if not any(BaseQueryBuilder.is_datetime_filter(item) for item in filters):
@@ -66,6 +77,12 @@ class DatasetSourcePreviewSerializer(serializers.Serializer):
         if "filters" in attrs and attrs["source_kind"] == "sessions":
             raise serializers.ValidationError(
                 {"filters": "Observe filter selections must use traces or spans."}
+            )
+        if "window" in attrs and any(
+            key in attrs for key in ("filters", *_SOURCE_ID_COLUMNS)
+        ):
+            raise serializers.ValidationError(
+                {"window": "A window applies only when nothing is selected."}
             )
         if "exclude_ids" in attrs and "filters" not in attrs:
             raise serializers.ValidationError(
@@ -163,7 +180,8 @@ def _failing_sources(project, since):
 
 
 def preview_sources(project, options, *, request=None):
-    """Preview a scoped Observe selection, or the newest week for standalone use."""
+    """Preview a scoped Observe selection, or the newest ``window`` (a week
+    without one) for standalone use."""
     kind = options["source_kind"]
     since = None
     selection_limited = False
@@ -209,7 +227,7 @@ def preview_sources(project, options, *, request=None):
         # Only discovery gets an implicit window. Pinned rows are bounded by
         # their IDs and may come from an older Observe window.
         now = timezone.now()
-        since = now - timedelta(days=7)
+        since = now - SOURCE_WINDOWS[options.get("window") or DEFAULT_SOURCE_WINDOW]
     # Pinned IDs may span full retention, so prune by the ID bloom indexes,
     # which ClickHouse disables under FINAL by default. That setting must not
     # meet an ``is_deleted`` predicate (its minmax index could prune a row's

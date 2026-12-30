@@ -231,7 +231,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(streamCtx, startedChunks, capture)
 	if alias := rc.Metadata["model_alias"]; alias != "" {

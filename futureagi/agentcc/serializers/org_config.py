@@ -13,12 +13,18 @@ from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from pydantic import TypeAdapter
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
 
 from agentcc.contracts import gateway_admin as contract
-from agentcc.guardrail_collision_merge import collision_unmerged_fields_for_guardrails
+from agentcc.guardrail_collision_merge import (
+    collision_unmerged_fields_for_guardrails,
+    drop_replaced_aliases,
+    enforce_policy_check_names,
+    global_policy_checks_to_merge,
+)
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
@@ -62,6 +68,7 @@ from agentcc.services.config_push import (
     push_only_secret_paths,
 )
 from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
+from agentcc.services.org_budget import effective_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -86,7 +93,9 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-_ALERT_CHANNEL_TYPES = frozenset(("webhook", "slack", "teams", "log"))
+_ALERT_CHANNEL_TYPES = frozenset(
+    ("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+)
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
@@ -901,17 +910,26 @@ def _global_policy_checks(
         ahead = Q(priority=written.priority, name__lt=written.name)
         ahead |= Q(priority__lt=written.priority)
         policies.insert(others.filter(ahead).count(), written)
+    enforce_names = enforce_policy_check_names(policies)
     winners: dict[str, tuple[str, _EvalCheck]] = {}
     for policy in policies:
         rows = policy.checks if isinstance(policy.checks, list) else []
-        for row in rows:
+        # A monitor policy's row gives way to an enforce policy's of that name.
+        merged_rows = global_policy_checks_to_merge(policy, rows, enforce_names)
+        merged_names = {
+            row["name"]
+            for row in merged_rows
+            if isinstance(row, dict) and isinstance(row.get("name"), str)
+        }
+        for name in merged_names:
             # A later policy's row of a name wins, whatever its provider.
-            if isinstance(row, dict) and isinstance(row.get("name"), str):
-                winners.pop(row["name"], None)
+            winners.pop(name, None)
+        drop_replaced_aliases(winners, merged_rows)
         owner = str(policy.pk)
         prefix = "" if policy.pk == written.pk else f"guardrail_policies.{policy.name}."
         for name, check in _guardrail_policy_checks(policy, prefix).items():
-            winners[name] = (owner, check)
+            if name in merged_names:
+                winners[name] = (owner, check)
     return winners
 
 
@@ -1005,7 +1023,19 @@ def prepare_global_policy_eval_ids(
     )
 
 
+class EffectiveOrgBudgetSerializer(serializers.Serializer):
+    """Server-computed effective organization budget enforced by the gateway."""
+
+    level = serializers.CharField()
+    limit = serializers.FloatField()
+    period = serializers.CharField()
+    action = serializers.CharField()
+    throttle_rpm = serializers.IntegerField(required=False)
+
+
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    effective_org_budget = serializers.SerializerMethodField()
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # A list of versions reads the organization's keys once.
@@ -1074,6 +1104,12 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         )
         return data
 
+    @swagger_serializer_method(
+        serializer_or_field=EffectiveOrgBudgetSerializer(allow_null=True)
+    )
+    def get_effective_org_budget(self, obj: AgentccOrgConfig) -> dict[str, Any] | None:
+        return effective_org_budget(getattr(obj, "budgets", None))
+
     class Meta:
         model = AgentccOrgConfig
         fields = [
@@ -1085,6 +1121,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "cache",
             "rate_limiting",
             "budgets",
+            "effective_org_budget",
             "cost_tracking",
             "ip_acl",
             "alerting",

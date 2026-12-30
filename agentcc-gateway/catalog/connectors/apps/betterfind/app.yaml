@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: betterfind
+version: 1.0.0
+name: betterfind AI
+description: See whether ChatGPT, Gemini, Perplexity and Claude recommend your business, and what to change.
+vendor:
+  name: betterfind AI
+  domains:
+  - betterfind.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://betterfind.ai/connect/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://betterfind.ai/connect/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

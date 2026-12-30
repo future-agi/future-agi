@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bloopo
+version: 1.0.0
+name: Bloopo — Make Ads
+description: Make ads from one sentence — finished video ads, UGC, product images, voiceover and brand kits.
+vendor:
+  name: Bloopo — Make Ads
+  domains:
+  - bloopo.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://bloopo.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bloopo.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

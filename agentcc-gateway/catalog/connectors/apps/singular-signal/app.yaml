@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: singular-signal
+version: 1.0.0
+name: Singular Signal
+description: Backtest long-only stock and ETF rules on one-minute bars and compare them with buy-and-hold.
+vendor:
+  name: Singular Signal
+  domains:
+  - singular-labs.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://signal.singular-labs.ai/app/faq
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://signal.singular-labs.ai/app/faq
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

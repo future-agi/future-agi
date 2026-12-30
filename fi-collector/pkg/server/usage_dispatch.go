@@ -175,9 +175,9 @@ func (s *Server) runUsageJob(job usageJob, emitted func()) {
 		}
 		billDeduped := s.trajCfg.BillsDedupedBytes()
 		// Every single-trace event claims its event_id, whether or not it
-		// has items to record and whatever the seen store's Redis budget: a
-		// later chunk of the same trace must find the claim even when this
-		// one stored nothing new. The claim is written in the same
+		// has items to record and whatever the seen store's Redis budget: the
+		// same chunk sent again must find the claim even when this one stored
+		// nothing new. The claim is written in the same
 		// transaction as the event, so an event is never written unclaimed.
 		recs := make([]auth.StorageUsageRecord, len(job.usages))
 		for i, u := range job.usages {
@@ -186,10 +186,11 @@ func (s *Server) runUsageJob(job usageJob, emitted func()) {
 				_, recFallback = job.fallbackOrgs[u.orgID]
 			}
 			recs[i] = auth.StorageUsageRecord{
-				OrgID:      u.orgID,
-				DedupKey:   u.dedupKey,
-				AcceptedAt: u.acceptedAt,
-				Properties: storageProperties(u, recFallback, billDeduped, forceRaw),
+				OrgID:       u.orgID,
+				DedupKey:    u.dedupKey,
+				AcceptedAt:  u.acceptedAt,
+				Properties:  storageProperties(u, recFallback, billDeduped, forceRaw),
+				Reservation: u.reservation,
 			}
 			if u.dedupKey != "" {
 				recs[i].Claim = billedClaim()

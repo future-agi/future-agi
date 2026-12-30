@@ -41,9 +41,11 @@ REGISTRY_TRIAL_FAILURES = frozenset(
 FAILURE_DOMAIN_BY_CODE: Mapping[str, str] = {
     "check_broken": "grading",
     "evidence_missing": "artifact",
+    "evidence_unmeasured": "artifact",
 }
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
+DELETE_CANCEL_REASON = "environment_deleted"
 # Connectors whose build seals a provider target record for the agent.
 PROVIDER_IMPORT_CONNECTORS = frozenset({"retell_chat", "retell", "vapi"})
 HARNESS_SUB_GOAL_REASON_MAX_LENGTH = 2000

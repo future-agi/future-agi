@@ -364,6 +364,29 @@ class ManagedCreditGrantRequestSerializer(StaffOrgRequestSerializer):
     amount_usd = UsdField(min_value=Decimal("0.000001"), max_value=MAX_REQUEST_USD)
     note = serializers.CharField(max_length=2000)
     idempotency_key = serializers.CharField(max_length=128)
+    bucket = serializers.ChoiceField(
+        choices=("promo", "commit", "topup"),
+        required=False,
+        default="promo",
+        help_text=(
+            "Wallet bucket to credit: promo (default), commit (contract commit), "
+            "or topup (purchased/prepaid credit)."
+        ),
+    )
+    expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Optional UTC expiry timestamp for promo or commit credit grants.",
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("bucket") == "topup" and attrs.get("expires_at") is not None:
+            raise serializers.ValidationError(
+                {"expires_at": "Top-up credits cannot have an expiry timestamp."}
+            )
+        return attrs
 
 
 class ManagedCreditAdjustRequestSerializer(StaffOrgRequestSerializer):
@@ -632,6 +655,15 @@ class ManagedCreditStatementSerializer(serializers.Serializer):
     opening_balance = UsdField(help_text="Sum of every entry before the month.")
     credits_by_kind = CreditsByKindSerializer()
     spend_by_model = SpendByModelSerializer(many=True)
+    platform_usage_usd = UsdField(
+        required=False,
+        help_text="Platform usage debited from the credit wallet during the month.",
+    )
+    platform_usage_count = serializers.IntegerField(required=False)
+    other_adjustments_usd = UsdField(
+        required=False,
+        help_text="Net amount of any other ledger entries (expiries, reversals, disputes).",
+    )
     closing_balance = UsdField(
         help_text="opening_balance plus every entry of the month."
     )

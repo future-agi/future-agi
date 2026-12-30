@@ -129,6 +129,24 @@ describe("Header", () => {
     expect(screen.queryByTestId("agent-name")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["inactive", false, true],
+    ["active", false, false],
+    ["draft", true, false],
+  ])("marks an inactive version (%s)", (version_status, is_draft, shown) => {
+    useAgentPlaygroundStore.setState({
+      currentAgent: {
+        id: "g1",
+        name: "My Agent",
+        version_name: "Version 2",
+        version_status,
+        is_draft,
+      },
+    });
+    renderHeader();
+    expect(Boolean(screen.queryByText("Inactive version"))).toBe(shown);
+  });
+
   it("disables Save Agent button when not a draft", () => {
     mockIsDraft = false;
     useAgentPlaygroundStore.setState({

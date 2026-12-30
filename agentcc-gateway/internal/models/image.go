@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"log/slog"
+)
 
 // ImageRequest represents an OpenAI-compatible image generation request.
 type ImageRequest struct {
@@ -144,13 +147,37 @@ func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
 		in = *u.InputTokensDetails
 	}
 	// Kept as it came: only newer models write it, and nobody else has to.
-	_ = json.Unmarshal(u.Extra["output_tokens_details"], &out)
+	// Unmarshal into a fresh struct so a non-object placeholder or partial
+	// error falls back to zeroed details without discarding output token billing.
+	if raw := u.Extra["output_tokens_details"]; len(raw) > 0 {
+		var parsed ImageInputDetails
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			slog.Debug("ignoring malformed image output_tokens_details", "err", err)
+		} else {
+			out = parsed
+		}
+	}
 	if min(in.TextTokens, in.ImageTokens, out.TextTokens, out.ImageTokens) < 0 {
 		return 0, 0, 0, 0, false
 	}
 	textIn, imageIn = max(in.TextTokens, u.InputTokens-in.ImageTokens), in.ImageTokens
 	textOut, imageOut = out.TextTokens, max(out.ImageTokens, u.OutputTokens-out.TextTokens)
 	return textIn, imageIn, textOut, imageOut, true
+}
+
+// SVGUsage is what the model that wrote the svg of the answer used, beside the usage of the
+// picture that it was drawn from. ok is false when the answer has no such counts.
+func (r *ImageResponse) SVGUsage() (model string, input, output int, ok bool) {
+	var used struct {
+		Model        string        `json:"model"`
+		InputTokens  ReportedCount `json:"input_tokens"`
+		OutputTokens ReportedCount `json:"output_tokens"`
+	}
+	if r == nil || json.Unmarshal(r.Extra["svg_usage"], &used) != nil || used.Model == "" {
+		return "", 0, 0, false
+	}
+	input, output = used.InputTokens.Int(), used.OutputTokens.Int()
+	return used.Model, input, output, input+output > 0
 }
 
 // ImageInputDetails splits an image call's input tokens into text and image.

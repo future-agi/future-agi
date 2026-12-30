@@ -610,7 +610,8 @@ func logitBiasError(raw json.RawMessage, err error) error {
 	return err
 }
 
-// MarshalJSON implements custom marshaling to include extra fields.
+// MarshalJSON implements custom marshaling to include extra fields. The provider
+// adapters call it directly: json.Marshal would check and copy the result once more.
 func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 	type Alias ChatCompletionRequest
 	data, err := json.Marshal((*Alias)(&r))
@@ -737,6 +738,9 @@ type Tool struct {
 	Raw json.RawMessage `json:"-"`
 	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
 	CacheMark *CacheMark `json:"-"`
+	// DeclaredName is the name that the client gave a function whose Function.Name was
+	// shortened for the provider, "" for any other. A policy goes by it; nobody is sent it.
+	DeclaredName string `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server

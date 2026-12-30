@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: affiliate-networks-mcp
+version: 1.0.0
+name: Affiliate Networks MCP
+description: Affiliate network reporting in your AI client. Bring your own keys. Most adapters experimental.
+vendor:
+  name: Affiliate Networks MCP
+  domains:
+  - agenticaffiliate.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://agenticaffiliate.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agenticaffiliate.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

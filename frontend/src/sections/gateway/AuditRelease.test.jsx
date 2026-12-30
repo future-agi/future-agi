@@ -26,6 +26,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "audit-user" } }),
 }));
@@ -33,6 +39,7 @@ vi.mock("./providers/ui/CreditBalanceChip", () => ({ default: () => null }));
 vi.mock("./keys/CreateKeyDialog", () => ({ default: () => null }));
 vi.mock("./keys/EditKeyDialog", () => ({ default: () => null }));
 vi.mock("./keys/hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((k) => k.id === id),
     isLoading: false,

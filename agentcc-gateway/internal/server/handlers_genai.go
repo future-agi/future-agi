@@ -255,7 +255,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		// the provider gets it with any rewrite of theirs.
 		passThrough := requestview.GeminiCountTokens(body, model)
 		call := func(ctx context.Context) ([]byte, int, http.Header, error) {
-			return gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			resp, code, hdrs, err := gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			if err == nil {
+				recordServedBy(rc, gp)
+			}
+			return resp, code, hdrs, err
 		}
 		if action == "countTokens" {
 			rc.PassThrough = passThrough
@@ -266,7 +270,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			embed := requestview.GeminiEmbedContent(body, model)
 			rc.PassThrough = embed
 			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
-				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				resp, code, hdrs, err := gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				if err == nil {
+					recordServedBy(rc, gp)
+				}
+				return resp, code, hdrs, err
 			}
 		}
 		h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, gp), call)
@@ -292,7 +300,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
 			grReq.Model = model // Google's body has none: it stands in the address
-			rc.SelectedGuardrailRequest = grReq
+			rc.SetSelectedGuardrailRequest(grReq)
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"
@@ -450,7 +458,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -565,7 +573,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
@@ -856,6 +864,18 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	h.setAgentccHeaders(w, rc)
+	if rc.IsStream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(out)
+		_, _ = w.Write([]byte("\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(out)
@@ -919,7 +939,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return
@@ -1171,7 +1191,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 

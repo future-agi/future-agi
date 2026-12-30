@@ -1,0 +1,60 @@
+schema: connector-manifest/v1#provider
+app: elevenlabs
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/elevenlabs/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: api_key
+  credentialParts:
+  - in: header
+    name: xi-api-key
+    secret: true
+    label: ElevenLabs API key
+    help: API key from your ElevenLabs profile, sent in the xi-api-key header.
+    helpUrl: https://elevenlabs.io/docs/api-reference/authentication
+  verify:
+    tool: list_models
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://api.elevenlabs.io/openapi.json
+    format: openapi-3
+    sha256: 985c24781dac140008c33cd4d85db60b3f3f590378088a4373ed8ebc92ecd276
+    licence: Vendor API specification at elevenlabs.io
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.elevenlabs.io/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

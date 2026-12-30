@@ -23,6 +23,7 @@ import {
   readDesignAnswers,
 } from "src/api/simulate-environments/designDrafts";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { refreshEnvironmentViews } from "src/api/simulate-environments/environmentViews";
 import {
   environmentVersionsKey,
   refreshDrafts,
@@ -234,6 +235,7 @@ export function useAmendScenarios(jobId) {
         queryKey: environmentVersionsKey(jobId),
         exact: true,
       });
+      refreshEnvironmentViews(queryClient);
       // With versioning on, the edit lands in the unsaved changes.
       refreshDrafts(queryClient, jobId);
     },
@@ -381,6 +383,7 @@ export function useArchiveScenario(envId) {
         queryKey: harnessScenariosListKey(envId),
       });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+      refreshEnvironmentViews(queryClient);
       // A restore that isn't live lands in the unsaved changes.
       if (data?.live === false) refreshDrafts(queryClient, envId);
     },
@@ -400,6 +403,7 @@ export function useBulkArchiveScenarios(envId) {
         queryKey: harnessScenariosListKey(envId),
       });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+      refreshEnvironmentViews(queryClient);
     },
   });
 }

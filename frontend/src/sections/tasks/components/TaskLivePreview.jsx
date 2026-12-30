@@ -31,6 +31,7 @@ import { paths } from "src/routes/paths";
 import { useWatch } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { canonicalEntries, copyToClipboard } from "src/utils/utils";
 import { fDateTimeLocal } from "src/utils/format-time";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
@@ -87,6 +88,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/utils/listCursorPagination";
 import {
@@ -366,6 +368,8 @@ export function buildTaskPreviewListParams({ rowType, projectId, apiFilters }) {
     page_size: cursorCapable ? 1 : 50,
     filters: JSON.stringify(apiFilters),
     ...(cursorCapable ? { cursor_mode: true } : {}),
+    // Span rows are read for identity; attributes come from the span detail.
+    ...(rowType === "spans" ? { attribute_keys: "[]" } : {}),
   };
 }
 
@@ -770,7 +774,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const response = await requestListWithLegacyCursorFallback({
             request: (nextParams) =>
-              readQuery(url, { params: nextParams, signal: requestSignal }),
+              requestListWithLegacyAttributeKeysFallback({
+                request: (legacyParams) =>
+                  readQuery(url, {
+                    params: legacyParams,
+                    signal: requestSignal,
+                  }),
+                params: nextParams,
+              }),
             params,
             pageParam: voice ? "page" : "page_number",
             firstPage: voice ? 1 : 0,
@@ -1141,7 +1152,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           params: pin,
           signal,
         });
-        const traceResult = data?.result;
+        const traceResult = requireAllSpans(data?.result);
 
         const spans = traceResult?.observation_spans;
         const traceInfo = traceResult?.trace || {};
@@ -1191,7 +1202,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                 endpoints.project.getTrace(firstTraceId),
                 { params: pin, signal },
               );
-              const tResult = tResp.data?.result || {};
+              const tResult = requireAllSpans(tResp.data?.result) || {};
               firstTraceSpans = sortSpansForMapping(
                 flattenSpanTree(tResult.observation_spans || []),
               );

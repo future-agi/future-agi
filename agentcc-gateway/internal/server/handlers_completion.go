@@ -222,7 +222,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			if req.Suffix != "" {
 				selected.Messages = append(selected.Messages, textMessage("user", req.Suffix))
 			}
-			rc.SelectedGuardrailRequest = &selected
+			rc.SetSelectedGuardrailRequest(&selected)
 		} else {
 			rc.GuardrailInputUnsupported = "native completion prompt is not text; token IDs and unsupported input forms cannot be inspected"
 		}
@@ -611,7 +611,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// keeps bodies.
 	capture := newStreamCapture(h.captureStreamContent || rc.Flags.AnswerReaders != 0)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 
 	// finalizeStream populates rc.Response with accumulated usage and runs

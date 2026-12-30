@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: devhost-account
+version: 1.0.0
+name: Devhost Hosting Account
+description: 'Manage your devhost.io hosting: websites, deploys, DNS, mailboxes, FTP, PHP and WordPress.'
+vendor:
+  name: Devhost Hosting Account
+  domains:
+  - devhost.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://devhost.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://devhost.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

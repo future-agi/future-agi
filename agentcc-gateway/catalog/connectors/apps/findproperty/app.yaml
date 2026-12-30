@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: findproperty
+version: 1.0.0
+name: Centaline Property FindProperty
+description: Search Hong Kong properties, estates, places and agents from Centaline Property. Read-only, no login
+vendor:
+  name: Centaline Property FindProperty
+  domains:
+  - centanet.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://hk.centanet.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hk.centanet.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

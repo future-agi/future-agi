@@ -29,8 +29,6 @@ func TestSecurity_BuiltinOAuthProviderURLPinningRejectsOverrides(t *testing.T) {
 		"github", "github-models",
 		"xai", "xai-oauth",
 		"kimi", "kimi-oauth",
-		"devin", "devin-oauth",
-		"meta", "meta-oauth",
 		"openrouter", "openrouter-oauth",
 		"azure", "azure-entra",
 	}
@@ -805,5 +803,78 @@ func TestSecurityP15_VaultFailsClosedInCloudDeploymentAndRejectsWeakKeys(t *test
 	t.Setenv("CLOUD_DEPLOYMENT", "")
 	if _, err := NewVaultFromEnvRequired(true); !errors.Is(err, ErrVaultMasterKeyRequired) {
 		t.Fatalf("NewVaultFromEnvRequired(true) unset: got %v, want ErrVaultMasterKeyRequired", err)
+	}
+}
+
+func TestSecurity_CreateAccountCrossUserOwnerForbidden(t *testing.T) {
+	mgr, err := NewManager(nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	alice := Caller{WorkspaceID: "ws-owner", UserID: "alice", IsAdmin: false}
+	aliceAdmin := Caller{WorkspaceID: "ws-owner", UserID: "alice", IsAdmin: true}
+	anon := Caller{WorkspaceID: "ws-owner", UserID: "", IsAdmin: false}
+
+	// Cross-user owner_user_id on personal scope must fail with ErrForbidden (403).
+	if _, err := mgr.CreateAccount(alice, CreateAccountRequest{
+		Provider:         "anthropic",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OwnerUserID:      "bob",
+		OAuthAccessToken: "sk-ant-oat01-cross-user-token",
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("cross-user personal CreateAccount err=%v, want ErrForbidden", err)
+	}
+
+	// Cross-user owner_user_id on personal scope with empty caller UserID must also fail with ErrForbidden.
+	if _, err := mgr.CreateAccount(anon, CreateAccountRequest{
+		Provider:         "anthropic",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OwnerUserID:      "bob",
+		OAuthAccessToken: "sk-ant-oat01-anon-cross-user",
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("empty caller personal cross-user CreateAccount err=%v, want ErrForbidden", err)
+	}
+
+	// Cross-user owner_user_id even by an admin caller must fail with ErrForbidden.
+	if _, err := mgr.CreateAccount(aliceAdmin, CreateAccountRequest{
+		Provider:         "anthropic",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OwnerUserID:      "bob",
+		OAuthAccessToken: "sk-ant-oat01-admin-cross-user",
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("admin cross-user CreateAccount err=%v, want ErrForbidden", err)
+	}
+
+	// HTTP handler maps cross-user owner_user_id to HTTP 403.
+	h := NewHTTPHandler(mgr, func(*http.Request) (Caller, error) { return alice, nil })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
+		"provider":"anthropic",
+		"auth_type":"oauth2",
+		"scope":"personal",
+		"owner_user_id":"bob",
+		"oauth_access_token":"sk-ant-oat01-http-cross-user"
+	}`))
+	h.CreateAccount(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("HTTP cross-user CreateAccount status=%d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Matching owner_user_id succeeds and binds OwnerUserID to caller.
+	view, err := mgr.CreateAccount(alice, CreateAccountRequest{
+		Provider:         "anthropic",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OwnerUserID:      "alice",
+		OAuthAccessToken: "sk-ant-oat01-matching-owner",
+	})
+	if err != nil {
+		t.Fatalf("matching owner CreateAccount failed: %v", err)
+	}
+	if view.OwnerUserID != "alice" {
+		t.Fatalf("OwnerUserID = %q, want alice", view.OwnerUserID)
 	}
 }

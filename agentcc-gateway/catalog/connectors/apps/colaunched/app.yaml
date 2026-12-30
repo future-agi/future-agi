@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: colaunched
+version: 1.0.0
+name: Colaunched
+description: 'Your Colaunched account: ideas scored for you, their evidence and your launch. OAuth sign-in.'
+vendor:
+  name: Colaunched
+  domains:
+  - colaunched.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://colaunched.ai/faq
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://colaunched.ai/faq
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

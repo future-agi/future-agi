@@ -17,6 +17,7 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import { useSearchParams } from "react-router-dom";
@@ -66,6 +67,7 @@ import BudgetEnforcementCard from "./BudgetEnforcementCard";
 import {
   PERIOD_LABEL,
   PERIOD_RESET,
+  budgetNextReset,
   budgetRows,
   budgetsEnabled,
   orgBudgetPeriod,
@@ -74,6 +76,10 @@ import {
   tagBudgetWaits,
   waitingTagWords,
 } from "./budgetLevels";
+import {
+  formatAbsoluteReset,
+  formatResetCountdown,
+} from "../utils/resetWindow";
 import { useBudgetSpend } from "./hooks/useBudgetSpend";
 import SetBudgetDialog from "./SetBudgetDialog";
 import BudgetCapDeepLink from "./BudgetCapDeepLink";
@@ -152,6 +158,7 @@ const rowHeightOf = (row) =>
   (row?.overriddenBy || row?.keyNotFound ? BASE_ROW + 20 : BASE_ROW) +
   (row?.saveAgain ? SAVE_AGAIN_LINES : 0) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
+  (row?.inFlightHoldUsd > 0 ? OVER_LIMIT_LINE : 0) +
   (row?.waitsForSave ? WAITING_LINES : 0) +
   (pastLimitText(row) && !row.waitsForSave ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
@@ -165,6 +172,25 @@ function orgPeriodText(period) {
     ? `Organization period: ${label}. ${reset}.`
     : `Organization period: ${label}.`;
 }
+
+// How long until a period starts again, with the viewer's own local time on
+// hover. Nothing for a total, which never resets.
+function ResetCountdown({ period, resetsAt = null }) {
+  const next = resetsAt || budgetNextReset(period);
+  const countdown = formatResetCountdown(next);
+  if (!countdown) return null;
+  return (
+    <Tooltip title={formatAbsoluteReset(next)}>
+      <Box component="span" data-testid="budget-reset-countdown">
+        {countdown}
+      </Box>
+    </Tooltip>
+  );
+}
+ResetCountdown.propTypes = {
+  period: PropTypes.string,
+  resetsAt: PropTypes.string,
+};
 
 // What the gateway does at a level's limit (agentcc-gateway plugins/budget):
 // block with a 429, log a warning, or past the limit allow only the set
@@ -247,9 +273,14 @@ function PeriodCell({ data }) {
   const reset = PERIOD_RESET[data.period];
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
-      <Typography typography="s2" noWrap>
-        {PERIOD_LABEL[data.period] || data.period}
-      </Typography>
+      <Stack direction="row" alignItems="baseline" gap={0.75}>
+        <Typography typography="s2" noWrap>
+          {PERIOD_LABEL[data.period] || data.period}
+        </Typography>
+        <Typography typography="s3" color="text.secondary" noWrap>
+          <ResetCountdown period={data.period} resetsAt={data.resetsAt} />
+        </Typography>
+      </Stack>
       {reset && (
         <Typography typography="s3" color="text.secondary" noWrap title={reset}>
           {reset}
@@ -409,6 +440,11 @@ function UsedCell({ data, context }) {
           </Typography>
         )}
       </Stack>
+      {data.inFlightHoldUsd > 0 && (
+        <Typography typography="s3" color="text.secondary" noWrap>
+          {`+$${data.inFlightHoldUsd.toFixed(4)} held in flight`}
+        </Typography>
+      )}
       {overText && (
         <Typography
           typography="s3"
@@ -555,6 +591,9 @@ function BudgetCardMeta({ data }) {
       <Typography typography="s3" color="text.secondary">
         {`${PERIOD_LABEL[data.period] || data.period}${reset ? ` · ${reset}` : ""}`}
       </Typography>
+      <Typography typography="s3" color="text.secondary">
+        <ResetCountdown period={data.period} resetsAt={data.resetsAt} />
+      </Typography>
       <UsedCell data={data} />
       {data.action === "throttle" && (
         <Typography typography="s3" color="text.secondary">
@@ -675,11 +714,15 @@ export default function BudgetRBACSection() {
   const [removedLevels, setRemovedLevels] = useState(() => new Set());
 
   const storedBudgets = config?.budgets;
+  const effectiveOrgBudget = config?.effective_org_budget;
   const waitingTags = config?.waiting_tag_budgets;
   const keyMatches = config?.budget_key_matches;
   const rows = useMemo(
-    () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
-    [storedBudgets, removedLevels],
+    () =>
+      budgetRows(storedBudgets, { effectiveOrgBudget }).filter(
+        (r) => !removedLevels.has(r.level),
+      ),
+    [storedBudgets, effectiveOrgBudget, removedLevels],
   );
   const periods = useMemo(
     () => spendPeriods(rows, { withTags: canEdit }),
@@ -726,6 +769,10 @@ export default function BudgetRBACSection() {
               ? `Key ${keyMatch.key_name}`
               : row.label,
           spend: typeof spent === "number" ? spent : null,
+          // Only from a server that reports the gateway's live figures.
+          resetsAt: read?.resets_at || null,
+          inFlightHoldUsd:
+            row.group === "org" ? Number(read?.in_flight_hold_usd) || 0 : 0,
           // A member's answer without the organization's spend: never a zero.
           spendHidden:
             row.group === "org" &&
@@ -927,7 +974,7 @@ export default function BudgetRBACSection() {
               </Box>
             </Box>
             <Box component="span" sx={{ display: "block" }}>
-              {orgPeriodText(orgPeriod)}
+              {orgPeriodText(orgPeriod)} <ResetCountdown period={orgPeriod} />
             </Box>
           </>
         }

@@ -184,6 +184,10 @@ export const getDashboardMetricSeriesState = (
         metricName: metric.name,
         aggregation: metric.aggregation,
         aggregateValue: metricSeries.aggregate_value,
+        // The API caps breakdowns and reports the pre-cap count per metric.
+        seriesTotal: metric.series_total ?? null,
+        seriesTruncated: metric.series_truncated === true,
+        seriesShown: metric.series_shown,
         unit: UNIT_LESS_AGGREGATIONS.has(metric.aggregation)
           ? ""
           : metric.unit ?? "",
@@ -599,6 +603,11 @@ export const groupPieSeries = (series = []) => {
         unit: s.unit ?? "",
         hasValues: false,
         slices: [],
+        ...(s.seriesTruncated && {
+          seriesTruncated: true,
+          seriesTotal: s.seriesTotal,
+          seriesShown: s.seriesShown,
+        }),
       });
     }
     const group = byMetric.get(s.metricIndex);
@@ -1284,31 +1293,29 @@ export const getVisibleIndices = (series = [], visibleSeries = null) => {
   return visibleSeries === null ? all : all.filter((i) => visibleSeries.has(i));
 };
 
-// A series ranks by its exact full-period value. Summing its bucket points
-// ranks an average or percentile by how many buckets it spans: a series at 50
-// over two buckets outranked one at 99 over one. A series without a finite
-// period value (dataset and simulation reads) ranks by its summed points.
-const getSeriesRankValue = (s) => {
-  if (s?.aggregateValue != null) {
-    const value = Number(s.aggregateValue);
-    if (Number.isFinite(value)) return value;
-  }
-  return (s?.data || []).reduce((sum, pt) => sum + (pt.y || 0), 0);
-};
-
 /**
- * The default visible set when a chart has more series than it shows: the
- * original indices of the `limit` highest-ranked series, in rank order. Ties
- * keep response order.
+ * The default visible set when a chart has more series than it shows. The API
+ * owns the ranking (it sends each metric's series largest first, a group-by's
+ * Other last; see rank_series in the dashboard query builder), so this
+ * keeps response order and ranks nothing itself: it takes each metric's next
+ * series in turn until `limit`, so one metric's breakdown cannot crowd out the
+ * others. Returns the original indices in that order.
  */
-export const getTopSeriesIndices = (series = [], limit = 10) =>
-  new Set(
+export const getTopSeriesIndices = (series = [], limit = 10) => {
+  const nextPosition = new Map();
+  return new Set(
     series
-      .map((s, i) => ({ i, rank: getSeriesRankValue(s) }))
-      .sort((a, b) => b.rank - a.rank || a.i - b.i)
+      .map((s, i) => {
+        const metric = s?.metricIndex ?? 0;
+        const position = nextPosition.get(metric) ?? 0;
+        nextPosition.set(metric, position + 1);
+        return { i, metric, position };
+      })
+      .sort((a, b) => a.position - b.position || a.metric - b.metric)
       .slice(0, limit)
       .map((r) => r.i),
   );
+};
 
 // Resolve a saved key list to the current series' indices. null => all visible.
 //
@@ -1358,7 +1365,7 @@ export const resolveSavedSelection = (savedKeys, series) => {
  */
 export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {}) {
   const entries = (Array.isArray(chartSeries) ? chartSeries : []).map((s, index) => {
-    const value = getSeriesScalar(s?.data, s?.aggregation);
+    const value = getSeriesScalar(s?.data, s?.aggregation, s?.aggregateValue);
     const numericValue = value == null ? 0 : value;
     const name = s?.name || "";
     const metricName = s?.metricName || name;

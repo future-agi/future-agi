@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/adapter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
@@ -195,6 +196,7 @@ func hasOpenRouterAttrPrefix(key string) bool {
 var spanKindAttrKeys = []string{
 	"fi.span.kind",            // FI
 	"gen_ai.span.kind",        // OTEL GenAI
+	"traceloop.span.kind",     // OpenLLMetry decorators
 	"llm.request.type",        // OpenLLMetry
 	"openinference.span.kind", // OpenInference
 }
@@ -215,6 +217,10 @@ var spanKindSynonyms = map[string]string{
 	"execute_tool":     "tool",
 	"invoke":           "chain",
 	"invoke_agent":     "agent",
+	"completion":       "llm",      // OpenLLMetry llm.request.type
+	"rerank":           "reranker", // OpenLLMetry llm.request.type
+	"workflow":         "chain",    // OpenLLMetry traceloop.span.kind
+	"task":             "chain",    // OpenLLMetry traceloop.span.kind
 }
 
 // resolveObservationType mirrors Python get_observation_type ∘ normalize_span_kind:
@@ -289,8 +295,8 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
-	// BillingKey is the request's usage event key (its single trace id in
-	// hex, or "" for a request with several traces). Items are classified
+	// BillingKey is the request's usage event key (made of its single trace
+	// id and its span ids, or "" for a request with several traces). Items are classified
 	// for its committer token (trajectory.SeenCommitterToken), so an item
 	// earns credit only when a different billing key committed it.
 	BillingKey string
@@ -1145,12 +1151,13 @@ func userIDHashAttr(attrs pcommon.Map) string {
 // userMetadataText reads `user.metadata` (SpanAttributes.USER_METADATA) and
 // renders it as the JSON text the CH `end_users.metadata` String column holds.
 // Mirrors Django otel.py L853 `attributes.get(USER_METADATA, {})` composed with
-// curated_writer._metadata_to_text: absent → "{}", a string is trusted as-is
-// (the SDK serializes the dict before putting it on the span attribute), any
-// other value is JSON-encoded.
+// curated_writer._metadata_to_text: absent or an empty value → "{}" (Python
+// drops an empty OTLP value, trace_ingestion._convert_attribute_items), a string
+// is trusted as-is (the SDK serializes the dict before putting it on the span
+// attribute), any other value is JSON-encoded.
 func userMetadataText(attrs pcommon.Map) string {
 	v, ok := attrs.Get(attrUserMetadata)
-	if !ok {
+	if !ok || v.Type() == pcommon.ValueTypeEmpty {
 		return "{}"
 	}
 	if v.Type() == pcommon.ValueTypeStr {
@@ -1245,12 +1252,33 @@ func isTruthyAttr(v pcommon.Value) bool {
 	}
 }
 
+// jsonKey returns k as encoding/json writes it: every invalid UTF-8 byte
+// becomes U+FFFD, one for one (strings.ToValidUTF8 would write one for a whole
+// run). A valid key is returned as it is.
+func jsonKey(k string) string {
+	if utf8.ValidString(k) {
+		return k
+	}
+	return string([]rune(k))
+}
+
 // flattenAttrs converts a pcommon.Map into a plain map[string]any. Resource
 // attribute values are simple — strings, ints, bools — so this isn't the
 // hot path that adapter.Split is.
+//
+// The map is written to a ClickHouse JSON column, which refuses the whole
+// insert when an object repeats a key, so keys that JSON would write alike are
+// one key here. Of those, a key sent as valid UTF-8 wins, else the first one
+// sent. Maps and lists are stored as text, so their keys are not JSON paths.
 func flattenAttrs(m pcommon.Map) map[string]any {
 	out := make(map[string]any, m.Len())
 	m.Range(func(k string, v pcommon.Value) bool {
+		if key := jsonKey(k); key != k {
+			if _, taken := out[key]; taken {
+				return true
+			}
+			k = key
+		}
 		if adapter.IsFileReadKey(k) {
 			return true
 		}
@@ -1488,7 +1516,7 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
-		attrs := ev.Attributes().AsRaw()
+		attrs := adapter.MapToJSON(ev.Attributes())
 		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
 				delete(attrs, key)
@@ -1519,7 +1547,10 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
-	encoded, _ := json.Marshal(values) // only finite sanitized scalars
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
 	return string(encoded)
 }
 

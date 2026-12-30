@@ -351,6 +351,41 @@ def test_a_users_field_the_users_view_cant_filter_is_refused_as_it_says(
 
 
 @pytest.mark.django_db
+def test_users_slice_refuses_session_id_by_name_while_sessions_rejects_non_uuid(
+    auth_client, observe_project, reads
+):
+    non_uuid_session = {
+        "column_id": "session_id",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "Session 1",
+        },
+    }
+    users_run, _ = make_run(observe_project, unit="users")
+    users_refused = auth_client.post(
+        slice_url(users_run), {"filters": [non_uuid_session]}, format="json"
+    )
+    assert users_refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert (
+        users_refused.json()["message"]
+        == 'The Users view can\'t filter on "session_id".'
+    )
+
+    sessions_run, _ = make_run(observe_project, unit="sessions")
+    sessions_refused = auth_client.post(
+        slice_url(sessions_run), {"filters": [non_uuid_session]}, format="json"
+    )
+    assert sessions_refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert (
+        sessions_refused.json()["message"]
+        == "Session ID filter values must be valid UUIDs."
+    )
+    assert reads.statements == []
+
+
+@pytest.mark.django_db
 def test_a_run_with_no_kept_sessions_still_refuses_bad_filters(
     auth_client, observe_project, reads
 ):

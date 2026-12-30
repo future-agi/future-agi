@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: figala
+version: 1.0.0
+name: Figala
+description: 'European app platform: web, workers, cron, Postgres with restore, file storage and email.'
+vendor:
+  name: Figala
+  domains:
+  - figala.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://figala.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://figala.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

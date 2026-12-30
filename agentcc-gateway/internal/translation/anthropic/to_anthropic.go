@@ -150,13 +150,19 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 	thinkingBlocks := extractThinkingBlocks(&msg)
 	contentBlocks = append(contentBlocks, thinkingBlocks...)
 
-	// Text content.
+	// Text content (handles plain string and multipart content arrays).
 	if msg.Content != nil {
-		var text string
-		if err := json.Unmarshal(msg.Content, &text); err == nil && text != "" {
+		ex := models.ExtractContentParts(msg.Content)
+		if len(thinkingBlocks) == 0 && ex.Reasoning != "" {
+			contentBlocks = append([]ContentBlock{{
+				Type:     "thinking",
+				Thinking: ex.Reasoning,
+			}}, contentBlocks...)
+		}
+		if ex.Text != "" {
 			contentBlocks = append(contentBlocks, ContentBlock{
 				Type: "text",
-				Text: text,
+				Text: ex.Text,
 			})
 		}
 	}

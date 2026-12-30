@@ -804,6 +804,16 @@ else:
             self.assertIn("deploy/setup.sh", text)
             self.assertIn("DOCKER-USER", text)
 
+    def test_the_guide_names_the_budgets_that_start_again_without_redis(self):
+        installation = (ROOT / "INSTALLATION.md").read_text()
+        note = installation.split("- **Redis requirement for gateway enforcement.**", 1)[1]
+        note = " ".join(note.split("\n- **", 1)[0].split())
+        self.assertIn(
+            "the budgets of an organization, its keys and its users count the recorded spend again",
+            note,
+        )
+        self.assertIn("Team and tag budgets and run budgets start again from zero", note)
+
     def test_existing_configuration_open_to_other_users_is_refused_before_compose(self):
         original = self.write_config(b"# operator-owned retained credentials\n")
         for mode in (0o640, 0o604, 0o620):

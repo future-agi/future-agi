@@ -17,6 +17,7 @@ const SOURCE_LABELS = {
   bland: "Bland.ai",
   eleven_labs: "ElevenLabs",
   phone: "Phone",
+  chat_endpoint: "Chat endpoint",
 };
 
 const enumField = (id, label, labels) => ({
@@ -95,6 +96,9 @@ export const sourceLabel = (source) =>
 
 export const isProviderSource = (source) =>
   source === "vapi" || source === "retell";
+
+export const isEnteredSource = (source) =>
+  source === "phone" || source === "chat_endpoint";
 
 export const isPlatformSource = (source) =>
   isProviderSource(source) || source === "phone" || isLiveKitProvider(source);

@@ -33,6 +33,7 @@ import (
 // Passes through to the OpenAI Responses API via the provider.
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
+	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
 	defer h.releaseAccountPoolReservation(rc)
 	w = saysCharge(w, rc)
@@ -94,7 +95,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.IsStream = req.Stream
 	rc.UserID = req.User
-	rc.SelectedGuardrailRequest = selectedResponsesGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(selectedResponsesGuardrailRequest(&req))
 	if !completeResponsesInput(&req) {
 		rc.GuardrailInputUnsupported = "Responses input contains content without a complete text projection"
 	}
@@ -167,8 +168,8 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		if rc.GuardrailRequest != nil {
 			rc.GuardrailRequest.Model = rc.Model
 		}
-		if rc.SelectedGuardrailRequest != nil {
-			rc.SelectedGuardrailRequest.Model = rc.Model
+		if rc.SelectedGuardrailRequest() != nil {
+			rc.SelectedGuardrailRequest().Model = rc.Model
 		}
 	}
 	// An accepted native-only computer-use restriction binds before selection.
@@ -320,7 +321,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 		// Clear the native Responses guardrail view so canonical input guardrails
 		// and key-policy rewrites operate directly on rc.Request.
-		rc.SelectedGuardrailRequest = nil
+		rc.SetSelectedGuardrailRequest(nil)
 		rc.GuardrailInputUnsupported = ""
 
 		translator, hasTranslator := translation.InboundFor("responses")
@@ -1060,7 +1061,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// and the usage its last event reports, which prices it.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newResponsesEvents)
 	if held != nil {
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	usage := responsesStreamUsage{onResponse: func(body []byte) {
 		// Kept or not as the client asked (continuation.store), never on the
@@ -1458,6 +1459,7 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 // means the answer may be stored and served.
 func (h *Handlers) checkRefreshedAnswer(r *http.Request, orgID string, body []byte) *models.APIError {
 	rc := models.AcquireRequestContext()
+	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.EndpointType = "responses"

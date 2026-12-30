@@ -173,6 +173,7 @@ _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
         "detail_limited",
         "detail_limited_reason",
         "spans_truncated",
+        "trace_span_count",
         "active_cluster_id",
     }
 )
@@ -546,7 +547,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     overview=_spec(
-        {"events_over_time", "representative_total"},
+        {"events_over_time", "representative_total", "users_in_window"},
         pattern_summary=_spec({"insights"}, key_moments=_each(_spec())),
         representative_traces=_each(
             _spec(
@@ -560,7 +561,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     traces=_spec(
-        {"aggregates", "total"},
+        {"aggregates", "total", "total_exact"},
         traces=_each(
             _spec({"id", "timestamp", "latency_ms", "tokens", "cost", "score", "turns"})
         ),

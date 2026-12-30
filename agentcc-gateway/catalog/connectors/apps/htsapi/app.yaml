@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: htsapi
+version: 1.0.0
+name: htsapi.dev
+description: HTS with notes; 222,500+ CBP rulings with status; total duty by code and country. No key to read.
+vendor:
+  name: htsapi.dev
+  domains:
+  - htsapi.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://htsapi.dev/developer-guide
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://htsapi.dev/developer-guide
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

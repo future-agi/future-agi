@@ -364,7 +364,7 @@ func TestRequestToCanonical_TopKDrop(t *testing.T) {
 	}
 }
 
-// ─── Tool name truncation ─────────────────────────────────────────────────────
+// ─── Tool name shortening ─────────────────────────────────────────────────────
 
 func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 	longName := strings.Repeat("a", 70) // 70 chars, exceeds 64 limit
@@ -392,8 +392,8 @@ func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 		t.Fatalf("expected 1 tool, got %d", len(req.Tools))
 	}
 	toolName := req.Tools[0].Function.Name
-	if len(toolName) > 64 {
-		t.Errorf("tool name not truncated: len=%d", len(toolName))
+	if len(toolName) > 64 || !strings.HasPrefix(toolName, longName[:40]) {
+		t.Errorf("tool name %q is not a short form of %q", toolName, longName)
 	}
 
 	// Check that the mapping was stored in Extra.
@@ -408,9 +408,8 @@ func TestRequestToCanonical_ToolNameTruncation(t *testing.T) {
 	if err := json.Unmarshal(mappingRaw, &mapping); err != nil {
 		t.Fatalf("cannot unmarshal tool_name_mapping: %v", err)
 	}
-	shortName := longName[:64]
-	if mapping[shortName] != longName {
-		t.Errorf("expected mapping[%q]=%q, got %q", shortName, longName, mapping[shortName])
+	if len(mapping) != 1 || mapping[toolName] != longName {
+		t.Errorf("expected only mapping[%q]=%q, got %v", toolName, longName, mapping)
 	}
 }
 

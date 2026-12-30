@@ -16,11 +16,13 @@ import (
 const (
 	maxGuardrailBytes  = 1 << 20
 	maxGuardrailFrames = 1024
+	maxGuardrailDepth  = 64
 )
 
 // SpeechGuardrails inspects complete text units, not individual deltas. Synthesis
 // buffers until Flush (Deepgram) or continue=false (Cartesia); transcription drops
-// interim hypotheses and holds final segments until the utterance is complete.
+// interim hypotheses and holds final segments until the utterance is complete:
+// speech_final or UtteranceEnd (Deepgram), flush_done or done (Cartesia).
 // A session can have at most 1 MiB / 1024 frames pending across all contexts.
 // Unknown protected event shapes fail closed rather than being forwarded blindly.
 // Each direction is used by just one relay reader.
@@ -259,16 +261,100 @@ func (g *SpeechGuardrails) Provider(kind int, data []byte) ([]Frame, error) {
 			return nil, speechRefused()
 		}
 	}
-	// Cartesia STT emits complete text in is_final transcript events. The turns
-	// protocol is refused at admission until it has a separately supported parser.
-	if event.Type != "transcript" {
+	// Cartesia STT emits is_final transcript events as consecutive deltas, so the
+	// utterance is their text joined exactly as received. The turns protocol is
+	// refused at admission until it has a separately supported parser.
+	switch event.Type {
+	case "transcript":
+		if !event.IsFinal {
+			return nil, nil
+		}
+		if err := g.hold("", event.Text, frame); err != nil {
+			return nil, err
+		}
+		// Check each segment as it arrives; it stays held until the joined
+		// utterance is checked too.
+		if err := g.policy.CheckModel(g.ctx, guardrails.StagePost, "", event.Text); err != nil {
+			g.take("")
+			return nil, err
+		}
+		return nil, nil
+	case "flush_done", "done":
+		// These acknowledge the client's finalize and close commands, after the
+		// last transcript of the utterance.
+		if carriesTranscript(data) {
+			return nil, speechRefused()
+		}
+		if unit := g.pending[""]; unit != nil && len(unit.frames) == 1 {
+			// The only segment is the whole utterance, checked on arrival.
+			return append(g.take("").frames, frame), nil
+		}
+		frames, err := g.release("", guardrails.StagePost)
+		if err != nil {
+			return nil, err
+		}
+		return append(frames, frame), nil
+	case "error":
+		if carriesTranscript(data) {
+			return nil, speechRefused()
+		}
+		// The held utterance was never checked as a whole: discard it.
+		g.take("")
+		return []Frame{frame}, nil
+	default:
 		return nil, speechRefused()
 	}
-	if !event.IsFinal {
-		return nil, nil
+}
+
+// carriesTranscript reports whether a Cartesia control event has transcript
+// content at any depth. None of them documents any.
+func carriesTranscript(data []byte) bool {
+	var event any
+	return json.Unmarshal(data, &event) != nil || holdsTranscript(event, 0)
+}
+
+// holdsTranscript looks for a non-empty transcript field in a decoded JSON value.
+// Nesting past the depth validateSpeechJSON accepts counts as one.
+func holdsTranscript(value any, depth int) bool {
+	if depth > maxGuardrailDepth {
+		return true
 	}
-	if err := g.hold("", event.Text, frame); err != nil {
-		return nil, err
+	switch value := value.(type) {
+	case map[string]any:
+		for key, field := range value {
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "text", "transcript", "words":
+				if !emptyJSON(field) {
+					return true
+				}
+			}
+			if holdsTranscript(field, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if holdsTranscript(item, depth+1) {
+				return true
+			}
+		}
 	}
-	return g.release("", guardrails.StagePost)
+	return false
+}
+
+// emptyJSON reports whether a decoded JSON value is null or an empty string,
+// array or object.
+func emptyJSON(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return true
+	case string:
+		return value == ""
+	case []any:
+		return len(value) == 0
+	case map[string]any:
+		return len(value) == 0
+	default:
+		return false
+	}
 }

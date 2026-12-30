@@ -1,8 +1,10 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from rest_framework import status
+from temporalio.exceptions import ApplicationError
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -897,3 +899,292 @@ def test_optimization_list_keeps_accepting_large_limits(auth_client, output_colu
     assert response.status_code == status.HTTP_200_OK, response.content
     ids = {row["id"] for row in response.json()["result"]["table"] if row.get("id")}
     assert str(run.id) in ids
+
+
+# ==================== limits on numeric optimizer settings ====================
+
+HUGE = 10**15
+
+VALID_OPTIMIZER_CONFIGS = {
+    "random_search": {"num_variations": 3},
+    "protegi": {
+        "beam_size": 4,
+        "num_gradients": 4,
+        "errors_per_gradient": 4,
+        "prompts_per_gradient": 1,
+        "num_rounds": 3,
+    },
+    "bayesian": {"min_examples": 2, "max_examples": 4, "n_trials": 5},
+    "metaprompt": {"task_description": "Shorter answers", "num_rounds": 4},
+    "promptwizard": {"mutate_rounds": 3, "refine_iterations": 2, "beam_size": 2},
+    "gepa": {"max_metric_calls": 40},
+}
+
+NUMERIC_SETTINGS = [
+    (algorithm, key)
+    for algorithm, config in VALID_OPTIMIZER_CONFIGS.items()
+    for key in config
+    if key != "task_description"
+]
+
+
+@pytest.fixture
+def started_workflows(monkeypatch):
+    started = []
+    monkeypatch.setattr(
+        "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+        started.append,
+    )
+    return started
+
+
+@pytest.mark.django_db
+class TestOptimizerSettingLimits:
+    def _create(self, client, column, algorithm, config):
+        return client.post(
+            "/model-hub/dataset-optimization/",
+            {
+                "name": "Limited optimization",
+                "column_id": str(column.id),
+                "optimizer_algorithm": algorithm,
+                "optimizer_config": config,
+                "user_eval_template_ids": [],
+            },
+            format="json",
+        )
+
+    def _assert_refused(self, response, key, started):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert f"{key} must be a whole number from 1 to" in str(response.json())
+        assert not OptimizeDataset.objects.filter(name="Limited optimization").exists()
+        assert started == []
+
+    @pytest.mark.parametrize(("algorithm", "key"), NUMERIC_SETTINGS)
+    def test_create_rejects_huge_value(
+        self, auth_client, output_column, started_workflows, algorithm, key
+    ):
+        config = {**VALID_OPTIMIZER_CONFIGS[algorithm], key: HUGE}
+
+        response = self._create(auth_client, output_column, algorithm, config)
+
+        self._assert_refused(response, key, started_workflows)
+
+    @pytest.mark.parametrize("value", [101, 0, -1, "3", True, 2.5, None])
+    def test_create_rejects_value_outside_range(
+        self, auth_client, output_column, started_workflows, value
+    ):
+        config = {**VALID_OPTIMIZER_CONFIGS["metaprompt"], "num_rounds": value}
+
+        response = self._create(auth_client, output_column, "metaprompt", config)
+
+        self._assert_refused(response, "num_rounds", started_workflows)
+
+    def test_create_rejects_too_many_candidates_in_total(
+        self, auth_client, output_column, started_workflows
+    ):
+        config = {
+            "beam_size": 20,
+            "num_gradients": 20,
+            "errors_per_gradient": 4,
+            "prompts_per_gradient": 20,
+            "num_rounds": 100,
+        }
+
+        response = self._create(auth_client, output_column, "protegi", config)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "prompt candidates" in str(response.json())
+        assert started_workflows == []
+
+    @pytest.mark.parametrize(
+        ("algorithm", "config"),
+        [
+            *VALID_OPTIMIZER_CONFIGS.items(),
+            ("random_search", {"num_variations": 100}),
+            ("gepa", {"max_metric_calls": 10_000}),
+            ("protegi", {**VALID_OPTIMIZER_CONFIGS["protegi"], "num_rounds": 100}),
+        ],
+    )
+    def test_create_accepts_values_in_range(
+        self, auth_client, output_column, started_workflows, algorithm, config
+    ):
+        response = self._create(auth_client, output_column, algorithm, config)
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        run = OptimizeDataset.objects.get(name="Limited optimization")
+        assert run.optimizer_config == config
+        assert started_workflows == [str(run.id)]
+
+    @pytest.mark.parametrize("value", [HUGE, 0, "3"])
+    def test_patch_rejects_value_outside_range(self, auth_client, output_column, value):
+        run = create_optimization_run(output_column)
+
+        response = auth_client.patch(
+            f"/model-hub/dataset-optimization/{run.id}/",
+            {"optimizer_config": {"num_variations": value}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "num_variations must be a whole number" in str(response.json())
+        run.refresh_from_db()
+        assert run.optimizer_config == {"num_variations": 1}
+
+    def test_patch_accepts_value_in_range_with_model_name(
+        self, auth_client, output_column
+    ):
+        run = create_optimization_run(output_column)
+        config = {"num_variations": 10, "model_name": "gpt-4o-mini"}
+
+        response = auth_client.patch(
+            f"/model-hub/dataset-optimization/{run.id}/",
+            {"optimizer_config": config},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        run.refresh_from_db()
+        assert run.optimizer_config == config
+
+    @pytest.mark.parametrize(
+        "sent_settings",
+        [
+            {},
+            {"optimizer_config": {"num_variations": HUGE}},
+            {"optimizer_algorithm": "random_search"},
+        ],
+    )
+    def test_patch_rejects_unchanged_stored_settings_outside_range(
+        self, auth_client, output_column, sent_settings
+    ):
+        run = create_optimization_run(
+            output_column, optimizer_config={"num_variations": HUGE}
+        )
+
+        response = auth_client.patch(
+            f"/model-hub/dataset-optimization/{run.id}/",
+            {"name": "Renamed run", **sent_settings},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "num_variations must be a whole number" in str(response.json())
+        run.refresh_from_db()
+        assert run.name == "Optimization Run"
+        assert run.optimizer_config == {"num_variations": HUGE}
+
+    def test_patch_replaces_stored_settings_outside_range(
+        self, auth_client, output_column
+    ):
+        run = create_optimization_run(
+            output_column, optimizer_config={"num_variations": HUGE}
+        )
+
+        response = auth_client.patch(
+            f"/model-hub/dataset-optimization/{run.id}/",
+            {"name": "Renamed run", "optimizer_config": {"num_variations": 3}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        run.refresh_from_db()
+        assert run.name == "Renamed run"
+        assert run.optimizer_config == {"num_variations": 3}
+
+    @pytest.mark.parametrize("config", [None, {}, {"num_variations": 3}])
+    def test_patch_of_another_field_saves_with_stored_settings_in_range(
+        self, auth_client, output_column, config
+    ):
+        run = create_optimization_run(output_column, optimizer_config=config)
+
+        response = auth_client.patch(
+            f"/model-hub/dataset-optimization/{run.id}/",
+            {"name": "Renamed run"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        run.refresh_from_db()
+        assert run.name == "Renamed run"
+        assert run.optimizer_config == config
+
+
+class _NoopHeartbeater:
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+
+@pytest.fixture
+def optimization_activities(monkeypatch):
+    from tfc.temporal.dataset_optimization import activities
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    monkeypatch.setattr(activities, "Heartbeater", _NoopHeartbeater)
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
+    return activities
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("entry", ["setup_run_activity", "run_optimization_activity"])
+@pytest.mark.parametrize(
+    ("algorithm", "key", "value"),
+    [
+        ("protegi", "num_rounds", HUGE),
+        ("protegi", "num_rounds", 0),
+        ("promptwizard", "refine_iterations", HUGE),
+        ("promptwizard", "refine_iterations", -1),
+    ],
+)
+def test_activity_fails_stored_run_outside_limits_without_retry(
+    optimization_activities, output_column, entry, algorithm, key, value
+):
+    run = create_optimization_run(
+        output_column,
+        optimizer_algorithm=algorithm,
+        optimizer_config={**VALID_OPTIMIZER_CONFIGS[algorithm], key: value},
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        asyncio.run(getattr(optimization_activities, entry)({"run_id": str(run.id)}))
+
+    assert caught.value.non_retryable is True
+    assert caught.value.type == "InvalidOptimiserSettings"
+    assert f"{key} must be a whole number" in str(caught.value)
+    run.refresh_from_db()
+    assert run.status == OptimizeDataset.StatusType.PENDING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("algorithm", "expected"),
+    [
+        ("random_search", 3),
+        ("protegi", 45),
+        ("bayesian", 5),
+        ("metaprompt", 4),
+        ("promptwizard", 20),
+        ("gepa", 40),
+    ],
+)
+def test_setup_activity_counts_trials_for_form_defaults(
+    optimization_activities, output_column, algorithm, expected
+):
+    run = create_optimization_run(
+        output_column,
+        optimizer_algorithm=algorithm,
+        optimizer_config=dict(VALID_OPTIMIZER_CONFIGS[algorithm]),
+    )
+
+    setup = asyncio.run(
+        optimization_activities.setup_run_activity({"run_id": str(run.id)})
+    )
+
+    assert setup["total_trials"] == expected
+    run.refresh_from_db()
+    assert run.status == OptimizeDataset.StatusType.RUNNING

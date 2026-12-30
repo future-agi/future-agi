@@ -187,10 +187,10 @@ class TestMixedOrgBatch:
     @pytest.mark.parametrize(
         "refused_fields",
         [
-            {"model": "m" * 300},
-            {"response_body": {"text": "before\u0000after"}},
+            {"total_tokens": 2**40},
+            {"metadata": {"text": "before\u0000after"}},
         ],
-        ids=["value-longer-than-its-column", "nul-in-json"],
+        ids=["number-out-of-range", "nul-in-json"],
     )
     def test_a_row_the_database_refuses_drops_alone(self, organization, refused_fields):
         with capture_logs() as logs:
@@ -214,7 +214,7 @@ class TestMixedOrgBatch:
         # The log names the database error (class 22, data exception) by its
         # code, never the refused value.
         assert refused[0]["sqlstate"].startswith("22")
-        assert "m" * 300 not in str(logs)
+        assert str(2**40) not in str(logs)
         assert "before" not in str(logs)
 
 

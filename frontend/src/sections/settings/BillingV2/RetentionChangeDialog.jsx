@@ -552,7 +552,10 @@ export default function RetentionChangeDialog({
                                   fontWeight={600}
                                   sx={TABULAR}
                                 >
-                                  {opt.key === modeNotSavedHere
+                                  {opt.key === modeNotSavedHere ||
+                                  (opt.key !== "off" &&
+                                    opt.usdPerGb != null &&
+                                    Number(opt.usdPerGb) === 0)
                                     ? "No storage price at the moment"
                                     : opt.rateLabel}
                                 </Typography>
@@ -797,12 +800,13 @@ export default function RetentionChangeDialog({
             <Stack spacing={1.5}>
               <Alert severity="warning" data-testid="retention-shorten-warning">
                 <Typography typography="s1" fontWeight={600}>
-                  7-day grace window before deletion
+                  7-day grace window
                 </Typography>
                 <Typography typography="s2" mt={0.25}>
-                  {row?.label || "Data"} older than {selectedDays} days will be
-                  deleted on {deletionDate}. You can cancel during the 7-day
-                  grace window; after that, deletion cannot be undone.
+                  {row?.label || "Data"} older than {selectedDays} days will no
+                  longer be available after {deletionDate}. You can cancel
+                  during the 7-day grace window; after that, this cannot be
+                  undone.
                 </Typography>
               </Alert>
               <TextField
@@ -812,7 +816,7 @@ export default function RetentionChangeDialog({
                 onChange={(e) => setConfirmText(e.target.value)}
                 disabled={busy}
                 placeholder="CONFIRM"
-                helperText="Shortening a retention window schedules permanent deletion after 7 days."
+                helperText="After 7 days, data older than the new window is no longer available."
                 inputProps={{ "data-testid": "retention-confirm-input" }}
                 fullWidth
               />
@@ -861,6 +865,7 @@ RetentionChangeDialog.propTypes = {
     gateway_log_storage_mode: PropTypes.string,
     mode_of_gateway_config: PropTypes.string,
     mode_from_before: PropTypes.string,
+    can_store_as_before: PropTypes.bool,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
     estimated_gb_30d: PropTypes.number,

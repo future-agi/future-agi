@@ -9,6 +9,7 @@ AGENT_SOURCE_VALUES = {
     "bland": ("bland",),
     "eleven_labs": ("eleven_labs",),
     "phone": ("phone",),
+    "chat_endpoint": ("chat_endpoint",),
 }
 AGENT_SOURCE_FILTERS = tuple(AGENT_SOURCE_VALUES)
 AGENT_ENVIRONMENT_FILTERS = ("with", "without")

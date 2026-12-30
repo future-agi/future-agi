@@ -193,9 +193,7 @@ export default function ImportDashboardDialog({
                   </Typography>
                 )}
                 <Typography variant="caption" color="text.secondary">
-                  Schema v{validation.summary.schemaVersion} &middot;{" "}
-                  {validation.summary.widgetCount} widget
-                  {validation.summary.widgetCount === 1 ? "" : "s"}
+                  {`Schema v${validation.summary.schemaVersion} · ${validation.summary.widgetCount} widget${validation.summary.widgetCount === 1 ? "" : "s"}`}
                 </Typography>
               </Stack>
             </Box>

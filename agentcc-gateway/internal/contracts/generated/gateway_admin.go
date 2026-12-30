@@ -612,10 +612,12 @@ type AlertRuleFilter struct {
 }
 
 type AlertChannelConfig struct {
-	Name    *string           `json:"name,omitempty"`
-	Type    *string           `json:"type,omitempty"`
-	URL     *string           `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          *string           `json:"name,omitempty"`
+	Type          *string           `json:"type,omitempty"`
+	URL           *string           `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret *string           `json:"signing_secret,omitempty"`
+	RoutingKey    *string           `json:"routing_key,omitempty"`
 }
 
 type AlertingConfig struct {
@@ -923,13 +925,14 @@ type MCPAdminServerStatus struct {
 }
 
 type MCPAdminStatus struct {
-	Enabled    bool                    `json:"enabled"`
-	OrgEnabled bool                    `json:"org_enabled"`
-	Servers    []*MCPAdminServerStatus `json:"servers"`
-	Sessions   int                     `json:"sessions"`
-	Tools      int                     `json:"tools"`
-	Resources  int                     `json:"resources"`
-	Prompts    int                     `json:"prompts"`
+	Enabled       bool                    `json:"enabled"`
+	OrgEnabled    bool                    `json:"org_enabled"`
+	AccessDefault string                  `json:"access_default"`
+	Servers       []*MCPAdminServerStatus `json:"servers"`
+	Sessions      int                     `json:"sessions"`
+	Tools         int                     `json:"tools"`
+	Resources     int                     `json:"resources"`
+	Prompts       int                     `json:"prompts"`
 }
 
 type MCPToolPrice struct {

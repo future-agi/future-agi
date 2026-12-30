@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ante
+version: 1.0.0
+name: Ante
+description: The knowledge base for the AI era. Search, read and update your team's Ante pages with your access.
+vendor:
+  name: Ante
+  domains:
+  - ante.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ante.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ante.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

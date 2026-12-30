@@ -104,7 +104,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// failed check would pass text the client then gets unread. Each check
 	// keeps its own timeout.
 	checkerCtx := streamCtx
-	if held != nil {
+	if held != nil || (streamChecker != nil && streamChecker.Redacts()) {
 		checkerCtx = context.WithoutCancel(ctx)
 	}
 
@@ -132,7 +132,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	captureForRules := streamChecker.Stops() && rc.Flags.AnswerReaders != 0 && !h.captureStreamContent && readers == 0
 	capture := newStreamCapture(h.captureStreamContent || readers != 0 || captureForRules)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	// heldErr is the refusal of a held stream whose whole answer the checks
 	// could not read (refuseUnreadHeldChat), set by finalizeStream.
@@ -154,6 +154,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// to first chunk (routed_stream.go recorded a failed start): never for a
 	// caller that stopped the stream.
 	var upstreamErr error
+	redactionFlushed := false
+	var flushRedaction func()
 	defer func() {
 		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			// The request's deadline-ms bounds the upstream call's context, not ctx.
@@ -187,6 +189,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
 		sseWriter.Rest()
+		if flushRedaction != nil {
+			flushRedaction()
+		}
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
@@ -213,6 +218,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		// even when bodies are captured for the request log so log status and
 		// guardrail_results stay identical with and without body logging.
 		if captureForRules && !capture.hasMoreThanText() {
+			capture.drop()
 			capture = nil
 		}
 		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
@@ -220,7 +226,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		postCtx := checksContext(ctx, held, detach)
+		if streamChecker != nil && streamChecker.Redacts() {
+			postCtx = guardrails.WithStreamRulesChecked(postCtx)
+		}
+		h.engine.RunPostPlugins(postCtx, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
@@ -248,6 +258,29 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 		return sseWriter.RelayChunk(chunk)
 	}
+	flushRedaction = func() {
+		if redactionFlushed || streamChecker == nil || !streamChecker.Redacts() {
+			return
+		}
+		redactionFlushed = true
+		if result := streamChecker.Finish(checkerCtx); result.Blocked {
+			if !rc.Flags.StreamGuardrailBlocked {
+				markStreamBlocked(rc, result)
+			}
+			return
+		}
+		streamChecker.StoreMatches(rc)
+		for _, chunk := range streamChecker.Flush() {
+			capture.observe(chunk)
+			if !clientGetsStreamChunk(chunk) {
+				continue
+			}
+			if err := send(chunk); err != nil {
+				slog.Warn("error writing redacted stream tail", "request_id", rc.RequestID, "error", err)
+			}
+		}
+	}
+
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
 			if err := sseWriter.WriteChunk(c); err != nil {
@@ -403,18 +436,44 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil // metered, never forwarded (see the loop below)
 			}
-			capture.observe(chunk)
 			streamed.observe(chunk)
 
 			if streamChecker != nil {
 				sseWriter.Rest()
-				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
+				res := streamChecker.ProcessChunk(checkerCtx, chunk)
+				if res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return
-				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+				}
+				if res.Disclaimer != "" && pendingDisclaimer == "" {
 					pendingDisclaimer = res.Disclaimer
 				}
+				if streamChecker.Redacts() {
+					if len(res.Chunks) == 0 {
+						continue
+					}
+					for _, safeChunk := range res.Chunks {
+						capture.observe(safeChunk)
+						if !clientGetsStreamChunk(safeChunk) {
+							continue
+						}
+						if err := send(safeChunk); err != nil {
+							clientWriteFailed = true
+							if opened != nil && opened.cancel != nil {
+								opened.cancel()
+							}
+							go func() {
+								for range chunks {
+								}
+							}()
+							finalizeStream(true)
+							return
+						}
+					}
+					continue
+				}
 			}
+			capture.observe(chunk)
 
 			if !clientGetsStreamChunk(chunk) {
 				continue
@@ -577,19 +636,47 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 				chunk.Usage = nil
 			}
-			capture.observe(chunk)
 			streamed.observe(chunk)
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
 				sseWriter.Rest()
-				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
+				res := streamChecker.ProcessChunk(checkerCtx, chunk)
+				if res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return
-				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+				}
+				if res.Disclaimer != "" && pendingDisclaimer == "" {
 					pendingDisclaimer = res.Disclaimer
 				}
+				if streamChecker.Redacts() {
+					if len(res.Chunks) == 0 {
+						continue
+					}
+					for _, safeChunk := range res.Chunks {
+						capture.observe(safeChunk)
+						if !clientGetsStreamChunk(safeChunk) {
+							continue
+						}
+						if err := send(safeChunk); err != nil {
+							slog.Warn("error writing stream chunk",
+								"request_id", rc.RequestID, "error", err)
+							clientWriteFailed = true
+							if opened != nil && opened.cancel != nil {
+								opened.cancel()
+							}
+							go func() {
+								for range chunks {
+								}
+							}()
+							finalizeStream(true)
+							return
+						}
+					}
+					continue
+				}
 			}
+			capture.observe(chunk)
 
 			// A chunk with no choice (the upstream's usage chunk) is metered
 			// above and not sent.
@@ -738,7 +825,12 @@ func refuseUnreadHeldChat(rc *models.RequestContext, held *heldStream, capture *
 // action, and returns the error event the client gets (stream_blocked).
 // Called before finalizeStream runs the post-plugins.
 func markStreamBlocked(rc *models.RequestContext, res *guardrails.StreamCheckResult) *models.APIError {
-	apiErr := models.ErrGuardrailBlocked("stream_blocked", res.Message)
+	code := "stream_blocked"
+	if res.AnswerUnavailable {
+		code = "answer_unavailable"
+		rc.MarkAnswerUnavailable(res.Message)
+	}
+	apiErr := models.ErrGuardrailBlocked(code, res.Message)
 	res.StoreBlock(rc)
 	rc.Flags.AnswerRefused = true
 	rc.AddError(apiErr)

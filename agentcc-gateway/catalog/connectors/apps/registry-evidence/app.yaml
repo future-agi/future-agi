@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: registry-evidence
+version: 1.0.0
+name: AgentCaliper Registry & Governance Evidence
+description: Signed MCP Registry diffs & telemetry, stateless contract preflight, and SEP-2640 audit skills.
+vendor:
+  name: AgentCaliper Registry & Governance Evidence
+  domains:
+  - agentcaliper.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentcaliper.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentcaliper.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

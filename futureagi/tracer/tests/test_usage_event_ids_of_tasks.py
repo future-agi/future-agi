@@ -4,6 +4,7 @@ An event without one is lost when Redis does not take it, and a second try of
 the task would bill the same work again.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -12,15 +13,17 @@ import pytest
 # imports, as in test_eval_credits_emit.py.
 import model_hub.tasks  # noqa: F401
 from evaluations.tests.activity_usage_support import given_ids, ids_by_run, in_activity
+from evaluations.tests.usage_step_support import jev_evaluator
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
-from tracer.models.observation_span import EvalLogger
+from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.utils.external_eval import _emit_external_eval_usage
 from tracer.utils.trace_scanner import _emit_scanner_billing
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
 
-SOURCES = {"tracer", "feedback", "trace_scanner"}
+SOURCES = {"tracer", "tracer_composite", "feedback", "trace_scanner"}
 
 
 @pytest.fixture
@@ -32,6 +35,22 @@ def events(monkeypatch):
         lambda event: event.properties.get("source") in SOURCES and seen.append(event),
     )
     return seen
+
+
+@pytest.fixture
+def observation_span(project, trace, settings):
+    """A span kept in Postgres alone: where it is read from has no part in the
+    ids, so these tests need no ClickHouse."""
+    settings.EVAL_SPAN_READ_SOURCE = "postgres"
+    return ObservationSpan.objects.create(
+        id="span-of-the-usage-ids",
+        project=project,
+        trace=trace,
+        name="Test span",
+        observation_type="llm",
+        input={"prompt": "hello"},
+        output={"answer": "world"},
+    )
 
 
 @pytest.fixture
@@ -47,7 +66,7 @@ def evaluate(
     task that ends between its usage event and its result runs again."""
     from tracer.utils import eval as tracer_eval
 
-    params = {"input": "hello", "output": "world"}
+    params = {"input": "hello", "output": "world", "text": "[1]"}
 
     def run(target, feedback_id=None, evaluation=custom_eval_config):
         EvalLogger.objects.filter(custom_eval_config=evaluation).delete()
@@ -115,6 +134,105 @@ def test_other_evaluations_of_one_activity_never_share_an_id(
     assert len(ids) == len(events) == 7
 
 
+@pytest.fixture
+def composite(custom_eval_config, organization, workspace):
+    """An evaluation by a composite of two checks."""
+
+    def template(name, **fields):
+        return EvalTemplate.objects.create(
+            name=name, organization=organization, workspace=workspace, **fields
+        )
+
+    parent = template("both-checks", template_type="composite", config={})
+    for order, name in enumerate(("first-check", "second-check")):
+        child = template(
+            name,
+            eval_type="code",
+            config={
+                "eval_type_id": "IsJson",
+                "output": "Pass/Fail",
+                "required_keys": ["text"],
+                "config": {},
+            },
+        )
+        CompositeEvalChild.objects.create(
+            parent=parent, child=child, order=order, weight=1.0, config={}
+        )
+    return CustomEvalConfig.objects.create(
+        name="Composite evaluation",
+        project=custom_eval_config.project,
+        eval_template=parent,
+        config={},
+        mapping=custom_eval_config.mapping,
+        filters={},
+    )
+
+
+@pytest.mark.parametrize("target", ["span", "trace", "session"])
+def test_the_children_of_a_composite(evaluate, composite, events, target):
+    """A second try runs every child again, also those that had finished."""
+    ids = ids_by_run(lambda: evaluate(target, evaluation=composite), events)
+    assert len(events) == 2
+    assert ids.first_try == ids.second_try
+    assert None not in ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert len(ids.first_try | ids.scheduled_once_more | ids.new_run) == 6
+    assert ids.outside == {None}
+
+
+def test_composites_of_one_activity_never_share_an_id(evaluate, composite, events):
+    def several():
+        for target in ("span", "trace", "session"):
+            evaluate(target, evaluation=composite)
+        evaluate(
+            "span",
+            feedback_id="5b5b3f0e-6d5b-4bb7-9b57-5a3f4d9f2f10",
+            evaluation=composite,
+        )
+
+    in_activity(several)
+    ids = given_ids(events)
+    assert None not in ids
+    assert len(ids) == len(events) == 8
+
+
+@pytest.fixture
+def jev_charges(monkeypatch, stub_run_eval):
+    """What the Jev evaluations charged, as (event id, credits)."""
+    from evaluations import engine
+
+    run_eval = engine.run_eval
+    monkeypatch.setattr(
+        "evaluations.engine.run_eval",
+        lambda request: replace(run_eval(request), evaluator=jev_evaluator()),
+    )
+    charges: list = []
+    monkeypatch.setattr(
+        "ee.usage.services.emitter.emit",
+        lambda event: (
+            event.event_type == "jev_evaluator"
+            and event.amount
+            and charges.append((event.event_id, event.amount))
+        ),
+    )
+    return charges
+
+
+@pytest.mark.parametrize("target", ["span", "trace", "session"])
+def test_a_jev_evaluation(evaluate, jev_charges, target):
+    """Each try logs a row of its own, which must not make it another charge."""
+    in_activity(lambda: evaluate(target))
+    in_activity(lambda: evaluate(target), attempt=2)
+    first, second = jev_charges
+    assert first == second
+    in_activity(lambda: evaluate(target), activity_id="activity-2")
+    in_activity(lambda: evaluate(target), run="run-2")
+    # Outside an activity each run is known by its row.
+    evaluate(target)
+    evaluate(target)
+    assert len({event_id for event_id, _ in jev_charges}) == 5
+    assert len(jev_charges) == 6
+
+
 def _scan(project, *trace_ids):
     scanner = SimpleNamespace(
         total_cost_usd=0.01,
@@ -122,7 +240,7 @@ def _scan(project, *trace_ids):
         model_config=SimpleNamespace(model_name="scan-model"),
     )
     results = [SimpleNamespace(trace_id=trace_id, issues=[]) for trace_id in trace_ids]
-    _emit_scanner_billing(scanner, str(project.id), results)
+    _emit_scanner_billing(scanner, str(project.id), results, list(trace_ids))
 
 
 def test_a_scan_of_traces(project, events):

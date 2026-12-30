@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: redoc
+version: 1.0.0
+name: Redoc
+description: 'Read-only Redoc lookups: document signing status, clients, cases, DCDDs. For Claude and ChatGPT.'
+vendor:
+  name: Redoc
+  domains:
+  - redoc.co
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://redoc.co/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://redoc.co/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

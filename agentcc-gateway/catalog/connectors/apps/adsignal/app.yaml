@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adsignal
+version: 1.0.0
+name: AdSignal MCP Server
+description: Find ad-active businesses, teardown Meta/Google/TikTok funnels, and verify decision-makers.
+vendor:
+  name: AdSignal MCP Server
+  domains:
+  - adsignal.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adsignal.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adsignal.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

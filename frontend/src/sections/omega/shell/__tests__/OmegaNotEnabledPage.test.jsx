@@ -12,6 +12,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { QueryClient } from "@tanstack/react-query";
 
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared/signInProbe";
+
 import { ShellTestProviders } from "./test-providers";
 import { rolloutQueryClient } from "./rollout-fixtures";
 import { resetGatewayProbe, settleGatewayProbe } from "../gatewayProbe";
@@ -148,13 +154,13 @@ describe("console off page", () => {
     expect(details).toHaveTextContent(/restart the frontend/i);
   });
 
-  it("tells admins the automatic path needs only a page reload, not a restart", () => {
+  it("tells admins the automatic path needs neither a reload nor a restart", () => {
     renderPage({ standalone: true });
     fireEvent.click(screen.getByRole("button", { name: "For admins" }));
     const details = screen.getByTestId("feature-off-admin-details");
     const [, automatic, explicit] = details.querySelectorAll("p");
     expect(automatic).toHaveTextContent(
-      "Left empty, the frontend turns them on by itself when the agent gateway answers its health check. It asks once per page load, so reload the page after the gateway answers. No restart is needed.",
+      "Left empty, the frontend turns them on by itself when the agent gateway answers its health check. While this page is open it asks again every 30 seconds, and opens when the gateway answers. No restart is needed.",
     );
     expect(explicit).toHaveTextContent(
       "To turn them on without asking, set VITE_OMEGA_CONSOLE=1 in the frontend's runtime config. Then restart the frontend.",
@@ -195,14 +201,19 @@ describe("the same page while the gateway does not answer", () => {
   it("says so with Try again, and nothing about turning it on", async () => {
     vi.useFakeTimers();
     let settle;
-    const fetchMock = vi
-      .fn(
-        () =>
-          new Promise((_resolve, reject) => {
-            settle = () => reject(new TypeError("Failed to fetch"));
-          }),
-      )
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    let normalCalls = 0;
+    const fetchMock = vi.fn((_url, init) => {
+      if (init?.redirect === "manual") {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      normalCalls += 1;
+      if (normalCalls === 1) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return new Promise((_resolve, reject) => {
+        settle = () => reject(new TypeError("Failed to fetch"));
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
     await settleGatewayProbe();
     const { container } = render(
@@ -227,14 +238,41 @@ describe("the same page while the gateway does not answer", () => {
 
     settle();
     await act(() => vi.advanceTimersByTimeAsync(0));
-    const asked = fetchMock.mock.calls.length;
+    const asked = normalCalls;
     const button = screen.getByRole("button", { name: "Try again" });
     fireEvent.click(button);
-    expect(fetchMock).toHaveBeenCalledTimes(asked + 1);
+    expect(normalCalls).toBe(asked + 1);
     expect(button).toBeDisabled();
     settle();
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(button).toBeEnabled();
+  });
+
+  it("shows the expired sign-in words and Reload page immediately on hosted and self-hosted without 404", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, init) => {
+        if (init?.redirect === "manual") {
+          return { type: "opaqueredirect", status: 0, ok: false };
+        }
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    await settleGatewayProbe();
+    render(
+      <ShellTestProviders
+        queryClient={rolloutQueryClient({ admitted: [], displayMode: "cloud" })}
+      >
+        <MemoryRouter initialEntries={["/dashboard/console"]}>
+          <OmegaNotEnabledPage product="console" />
+        </MemoryRouter>
+      </ShellTestProviders>,
+    );
+    expect(screen.getByText(SIGN_IN_EXPIRED_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(SIGN_IN_EXPIRED_DESCRIPTION)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: SIGN_IN_EXPIRED_ACTION }),
+    ).toBeInTheDocument();
   });
 });
 

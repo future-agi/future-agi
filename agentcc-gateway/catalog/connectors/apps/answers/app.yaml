@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: answers
+version: 1.0.0
+name: Hyperresearch Answers
+description: 'One question, one checked answer: quote-verified answers from the web and ~45 structured sources.'
+vendor:
+  name: Hyperresearch Answers
+  domains:
+  - hyperresearch.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://hyperresearch.ai/answers?utm_source=mcp_registry&utm_medium=mcp_directory
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hyperresearch.ai/answers?utm_source=mcp_registry&utm_medium=mcp_directory
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

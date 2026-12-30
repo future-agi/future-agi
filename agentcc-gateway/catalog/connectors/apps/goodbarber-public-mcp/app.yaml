@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: goodbarber-public-mcp
+version: 1.0.0
+name: GoodBarber
+description: 'No-code app builder: manage your GoodBarber app, shop, community, bookings, content. MCP 2026-07-28.'
+vendor:
+  name: GoodBarber
+  domains:
+  - goodbarber.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.goodbarber.com/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.goodbarber.com/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

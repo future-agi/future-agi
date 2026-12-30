@@ -4,17 +4,14 @@ from time import monotonic
 from typing import Any
 
 from tracer.services.clickhouse.client import ClickHouseClient
+from tracer.services.clickhouse.read_budget import is_time_limit_error
 
-# TIMEOUT_EXCEEDED, TOO_SLOW and SOCKET_TIMEOUT: the statement ran out of time.
-_TIMEOUT_ERROR_CODES = frozenset({159, 160, 209})
 _ACCESS_DENIED_ERROR_CODE = 497
 
 
 def is_timeout(exc: BaseException) -> bool:
     """Whether a diagnostic read ran out of time rather than being refused."""
-    return isinstance(exc, TimeoutError) or (
-        getattr(exc, "code", None) in _TIMEOUT_ERROR_CODES
-    )
+    return is_time_limit_error(exc)
 
 
 def is_access_denied(exc: BaseException) -> bool:

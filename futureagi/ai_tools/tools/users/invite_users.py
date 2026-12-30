@@ -90,11 +90,13 @@ def _locked_account_for_address(address, organization, *, inviter_id=None):
     """Resolve only an unambiguous account this organization may act on, under lock.
 
     Scoped to accounts homed in ``organization`` or holding an active
-    membership here, locking only the ``User`` row so rows belonging to other
-    organizations are never read or locked. When ``inviter_id`` is provided,
-    lock the inviter account together with matching target accounts in one
-    pk-ordered query so account locking always precedes OrganizationInvite and
-    OrganizationMembership locks.
+    membership here, and to active accounts with any other membership row here
+    (removed, waiting on an invite or cancelled), which the accept link checks
+    against the invite. It locks only the ``User`` row, so an account with no
+    tie to this organization is never read or locked. When ``inviter_id`` is
+    provided, lock the inviter account together with matching target accounts
+    in one pk-ordered query so account locking always precedes
+    OrganizationInvite and OrganizationMembership locks.
     """
     from django.db.models import Q
 
@@ -105,9 +107,15 @@ def _locked_account_for_address(address, organization, *, inviter_id=None):
     active_members = OrganizationMembership.no_workspace_objects.filter(
         organization_id=organization.pk, is_active=True
     ).values("user_id")
-    in_org_q = (Q(organization_id=organization.pk) | Q(id__in=active_members)) & Q(
-        email__iexact=address
-    )
+    # The base manager also reads soft-deleted rows.
+    ever_members = OrganizationMembership._base_manager.filter(
+        organization_id=organization.pk
+    ).values("user_id")
+    in_org_q = (
+        Q(organization_id=organization.pk)
+        | Q(id__in=active_members)
+        | Q(is_active=True, id__in=ever_members)
+    ) & Q(email__iexact=address)
     matches = User.objects.filter(in_org_q)
     lock_q = in_org_q
     if inviter_id is not None:
@@ -198,9 +206,9 @@ class InviteUsersTool(BaseTool):
     name = "invite_users"
     description = (
         "Invites users to the organization and adds them to specified workspaces. "
-        "Writes a pending invite for addresses without a member account in this "
-        "organization, or updates workspace access for existing members. "
-        "Requires admin permissions."
+        "Writes a pending invite for addresses that are not members of this "
+        "organization, which the person accepts themselves, or updates workspace "
+        "access for existing members. Requires admin permissions."
     )
     category = "users"
     input_model = InviteUsersInput
@@ -336,9 +344,9 @@ class InviteUsersTool(BaseTool):
                     # account row first too, so this tool and any of them
                     # meet on the account row, and neither holds the invite
                     # or a membership while waiting on the other.
-                    # When no account in this organization matches (unknown
-                    # address or an account belonging to another
-                    # organization), no foreign account row is locked and no
+                    # When no account with a tie here matches (unknown address,
+                    # or an account of another organization with no membership
+                    # row here), no foreign account row is locked and no
                     # User row is created; only the pending invite is written.
                     # A unique-key failure or a deadlock rolls back this
                     # attempt, the invite it wrote included, and the address
@@ -366,22 +374,37 @@ class InviteUsersTool(BaseTool):
                         )
 
                     # Then the pending invite. One is found whatever the case
-                    # of its address, as invite lookups elsewhere match it;
-                    # one is written, at the lowercased address the Members
-                    # page writes, only when none is found, and filled in
-                    # below; a refusal rolls it back. So the address never
-                    # gets a second pending invite that differs in case only.
+                    # of its address, as invite lookups elsewhere match it, the
+                    # account's own spelling first; one is written only when
+                    # none is found, and filled in below; a refusal rolls it
+                    # back. So the address never gets a second pending invite
+                    # that differs in case only. As on the Members page, it is
+                    # written at the account's address as stored, which the
+                    # accept link takes as naming that account even when
+                    # another account's address differs in case only, or
+                    # lowercased when there is no account here.
+                    invite_address = email if found_user is None else found_user.email
                     locked_invites = OrganizationInvite.objects.select_for_update()
-                    held_invite = locked_invites.filter(
-                        organization=org,
-                        target_email__iexact=email,
-                        status=InviteStatus.PENDING,
-                    ).first()
+                    pending_here = list(
+                        locked_invites.filter(
+                            organization=org,
+                            target_email__iexact=email,
+                            status=InviteStatus.PENDING,
+                        )
+                    )
+                    held_invite = next(
+                        (
+                            offer
+                            for offer in pending_here
+                            if offer.target_email == invite_address
+                        ),
+                        pending_here[0] if pending_here else None,
+                    )
                     held_created = False
                     if held_invite is None:
                         held_invite, held_created = locked_invites.get_or_create(
                             organization=org,
-                            target_email=email,
+                            target_email=invite_address,
                             status=InviteStatus.PENDING,
                             defaults={
                                 "level": org_level,
@@ -447,8 +470,36 @@ class InviteUsersTool(BaseTool):
                             "Members page."
                         )
 
+                    # Nor is an invite that belongs to another account
+                    # changed, whatever this address's account is: a member,
+                    # removed, not yet activated or not known here. With an
+                    # account here, the accept link's own rule decides. With
+                    # none, an invite bound to an account must be bound to
+                    # one that has this address.
+                    if found_user is not None:
+                        is_theirs = (
+                            OrganizationInvite.pending_for(found_user)
+                            .filter(pk=held_invite.pk)
+                            .exists()
+                        )
+                    else:
+                        is_theirs = (
+                            held_invite.accepted_by_id is None
+                            or User.objects.filter(
+                                pk=held_invite.accepted_by_id, email__iexact=email
+                            ).exists()
+                        )
+                    if not is_theirs:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
+
                     target_user: Any = None
+                    # The active account that must accept this invite itself.
+                    awaiting_user: Any = None
                     seat_levels: dict[str, int] = {}
+                    # The level the account holds here now; 0 for none.
+                    current_level = 0
                     if found_user is not None:
                         # The account here, locked above before the invite.
                         target_user = found_user
@@ -467,34 +518,50 @@ class InviteUsersTool(BaseTool):
                             .order_by("id")
                         )
 
-                        # An inactive, not deleted membership row here is either
-                        # waiting or removed. It is waiting when an invite for
-                        # the address was pending before this run and has not
-                        # expired (read above): the row is the one that invite's
-                        # accept makes active, and that invite was weighed above
-                        # as one the inviter may change. Any other such row is a
-                        # member removed from this organization, at their last
-                        # level, whether the account is active or not yet
-                        # activated. The invite written below would make it
-                        # active, on accept here or through the link, so the
-                        # inviter must pass Reactivate's own level rule: an
-                        # Owner, or strictly above that last level (an Admin
-                        # does not bring back a removed Admin). Otherwise the
-                        # address is refused, with nothing written. One
-                        # allowed comes back at this invite's level, worked out
-                        # below as for anyone with no active membership, not at
-                        # their last level.
-                        removed = next(
+                        live_rows = [
+                            row
+                            for row in membership_rows
+                            if row.is_active and not row.deleted
+                        ]
+                        # With no live row, the inactive row Reactivate would
+                        # read: the one not deleted, else the newest one marked
+                        # as removed. It holds a removed member's last level,
+                        # or the level a waiting account was offered. The
+                        # invite written below makes it active on accept, so
+                        # the inviter must pass Reactivate's own level rule,
+                        # an invite pending or not: an Owner, or strictly
+                        # above that level (an Admin does not bring back a
+                        # removed Admin). Otherwise the address is refused,
+                        # with nothing written. One allowed comes back at this
+                        # invite's level, worked out below as for anyone with
+                        # no active membership, not at their last level.
+                        removed = max(
                             (
                                 row
                                 for row in membership_rows
-                                if not row.is_active and not row.deleted
+                                if not live_rows
+                                and not row.is_active
+                                and (not row.deleted or row.removed_at is not None)
                             ),
-                            None,
+                            key=lambda row: (not row.deleted, row.created_at),
+                            default=None,
+                        )
+                        # The inviter may still rerun an unexpired invite of
+                        # their own that already offers that level to a row
+                        # not marked as removed, as for an Admin they invited.
+                        # It offers no higher level than that invite does: the
+                        # pending invite's own check below refuses a raise.
+                        reruns_own_offer = (
+                            removed is not None
+                            and removed.removed_at is None
+                            and waiting
+                            and pending_invite is not None
+                            and pending_invite.invited_by_id == inviter.pk
+                            and removed.level_or_legacy <= pending_invite.level
                         )
                         if (
                             removed is not None
-                            and not waiting
+                            and not reruns_own_offer
                             and inviter_level < Level.OWNER
                             and inviter_level <= removed.level_or_legacy
                         ):
@@ -532,6 +599,24 @@ class InviteUsersTool(BaseTool):
                                 "you can grant. Change it on the Members page."
                             )
 
+                        # An active account with rows here, none of them live,
+                        # is not a member: it was removed, or has yet to accept
+                        # an invite. It joins only by accepting this invite. An
+                        # account with no rows here at all is a member through
+                        # its legacy role, as access checks read it.
+                        if target_user.is_active and membership_rows and not live_rows:
+                            awaiting_user = target_user
+                            status = "pending"
+                            # The accept link takes an inactive row for one that
+                            # waits on this invite when both name one inviter
+                            # and the invite names the account. The row keeps
+                            # its last level, which the rule above reads, and
+                            # its update time.
+                            if removed is not None:
+                                OrganizationMembership._base_manager.filter(
+                                    pk=removed.pk
+                                ).update(invited_by=inviter)
+
                         seat_levels = {
                             str(seat.workspace_id): seat.level_or_legacy
                             for seat in seat_rows
@@ -555,7 +640,23 @@ class InviteUsersTool(BaseTool):
                     # (checked above), keeps its higher level and its seats
                     # in workspaces a request could name: active, not
                     # deleted, of this organization.
+                    #
+                    # Only an Owner raises the organization level it offers,
+                    # whoever sent it and expired or not. Anyone else asking
+                    # for a level above both that and the one the account holds
+                    # now is refused, with nothing written. A workspace-only
+                    # role names no organization level, so for an account with
+                    # none the invite keeps the level it offers.
                     if pending_invite:
+                        if is_org_role:
+                            held_level = max(pending_invite.level, current_level)
+                            if inviter_level < Level.OWNER and org_level > held_level:
+                                raise _AddressRefused(
+                                    "Already invited at a lower role. Only an "
+                                    "Owner can raise a pending invite here."
+                                )
+                        elif not current_level:
+                            invite_level = pending_invite.level
                         invite_level = max(invite_level, pending_invite.level)
                         workspace_access = _merged_workspace_access(
                             _entries_in_live_workspaces(
@@ -600,17 +701,25 @@ class InviteUsersTool(BaseTool):
                         workspaces=workspaces,
                         invited_by=inviter,
                         workspace_access=workspace_access,
+                        accepted_by=awaiting_user,
                     )
                     invite.refresh_expiration()
-                    if target_user is not None:
+                    if awaiting_user is not None:
+                        # The email's link asks the account to accept.
+                        send_invite_email(
+                            awaiting_user.email, org, inviter, offer=invite
+                        )
+                    elif target_user is not None:
                         if target_user.is_active:
-                            invite.accept(target_user, restore_removed=True)
+                            # A member already: only the access changes.
+                            invite.accept(target_user)
                         else:
                             # As a Members page resend does (its invite create
                             # does not refresh the expiry): a fresh expiry
                             # (above) and the invite email with the link.
-                            # Accepting there adds the memberships.
-                            send_invite_email(email, org, inviter)
+                            # Accepting there adds the memberships. Sent to
+                            # the address as stored, so to this account only.
+                            send_invite_email(target_user.email, org, inviter)
                             status = "pending"
 
                     # What was written: the organization level and each

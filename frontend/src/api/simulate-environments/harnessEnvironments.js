@@ -1,5 +1,6 @@
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { MAX_ENV_SEARCH_LENGTH } from "./environmentListParams";
 import { versionPickFields } from "./versions";
 
 /**
@@ -58,7 +59,7 @@ export const listHarnessEnvironments = async (
   const params = {};
   if (page != null) params.page = page;
   if (limit != null) params.limit = limit;
-  if (search) params.search = search;
+  if (search) params.search = search.slice(0, MAX_ENV_SEARCH_LENGTH);
   if (status) params.status = status;
   if (agentType) params.agent_type = agentType;
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;

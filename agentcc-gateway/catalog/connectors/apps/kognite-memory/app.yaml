@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kognite-memory
+version: 1.0.0
+name: Kognite
+description: 'Hosted agent memory: store, search, and recall facts across sessions from any MCP client.'
+vendor:
+  name: Kognite
+  domains:
+  - kognite.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://kognite.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kognite.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

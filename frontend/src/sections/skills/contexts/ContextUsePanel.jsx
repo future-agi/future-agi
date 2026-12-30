@@ -59,11 +59,9 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
   const copyCommand = async (text) => {
     setCopyBusy(true); setCopyError(''); setCopied(null);
     try { if (!navigator.clipboard?.writeText) throw new Error('Unavailable'); await navigator.clipboard.writeText(text); setCopied(text); }
-    catch { setCopyError('Could not copy. Select the command and copy it by hand; add the environment variables from Before you install when you copy the plan.'); }
+    catch { setCopyError('Could not copy. Select the command and copy it by hand.'); }
     finally { setCopyBusy(false); }
   };
-  const environment = command.split('\n').filter((line) => /^export FI_CONTEXT_(ORGANIZATION|WORKSPACE)_ID=/.test(line)).join('\n');
-  const visibleCommand = command.split('\n').filter((line) => !/^export FI_CONTEXT_(ORGANIZATION|WORKSPACE)_ID=/.test(line)).join('\n');
   // Only someone who can create keys is told to create one; a member without that permission sees the admin guidance instead.
   const canCreateKey = !isViewer && !(isValidElement(runtimeAccess) && runtimeAccess.props.canIssue === false);
   const versionText = snapshot.version != null ? ` v${snapshot.version}` : '';
@@ -103,7 +101,7 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
             <Button variant="outlined" size="small" disabled={copyBusy} onClick={() => copyCommand(adminRequest)}>Copy request for admin</Button>
           </Stack>}
           {copied === adminRequest && <Typography variant="s3" role="status">Copied the request for an admin.</Typography>}
-          <CodeBlock label={`${Noun} install plan command`} code={visibleCommand} copyLabel="Copy" ariaLabel="Copy plan command" action={<Button aria-label="Copy plan command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={14} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(command)}>Copy</Button>} />
+          <CodeBlock label={`${Noun} install plan command`} code={command} copyLabel="Copy" ariaLabel="Copy plan command" action={<Button aria-label="Copy plan command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={14} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(command)}>Copy</Button>} />
           {copied === command && <Typography variant="s3" role="status">Copied the complete plan command.</Typography>}
           {copyError && <Alert severity="error">{copyError}</Alert>}
           <Stack spacing={1}>
@@ -120,8 +118,6 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
       <Stack spacing={1}>
         {!problem && <>
           <Typography variant="s3" color="text.secondary">Before you run the plan, set FI_CONTEXT_CREDENTIAL to your read-only key in your terminal. Never paste the key into the command. The flag --allow-preview opts in to the preview setup for {toolName}.</Typography>
-          <Typography variant="s3" color="text.secondary">Environment variables, included when you copy the plan command:</Typography>
-          <Box component="pre" sx={{ m: 0, typography: 's1', fontFamily: 'monospace', overflowX: 'auto', maxWidth: 1 }}>{environment}</Box>
         </>}
         {preview && <Typography variant="s3" color="text.secondary">Requires an environment with the Context SDK CLI installed (python -m {isSkill ? 'fi.skills' : 'fi.context'}). This plan opts in to a preview host profile. No released package or verified model delivery is claimed.</Typography>}
         {profileId === 'claude-code' && !isSkill && <Typography variant="s3" color="text.secondary">Existing CLAUDE.md or local instructions may affect AGENTS.md discovery. Settings, imports and permissions are not changed.</Typography>}

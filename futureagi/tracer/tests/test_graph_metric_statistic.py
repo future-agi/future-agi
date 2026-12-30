@@ -122,7 +122,9 @@ class TestStatisticMaps:
         ("surface", "metric_id", "expected"),
         [
             # The trace dispatcher publishes latency for unknown/blank ids.
+            ("trace", "unknown_metric", "mean"),
             ("trace", "time_to_first_token", "mean"),
+            ("trace", "agent_talk_percentage", "mean"),
             ("trace", "", "mean"),
             ("trace", None, "mean"),
             ("trace", " Latency ", "mean"),
@@ -133,6 +135,7 @@ class TestStatisticMaps:
             ("session", "session_count", "count"),
             ("session", "avg_duration", "mean"),
             ("session", "total_cost", "sum"),
+            ("session", "total_traces_count", "sum"),
             ("session", "unknown", None),
             # The users reader publishes active_users for unknown ids.
             ("users", "unknown", "count"),
@@ -153,7 +156,9 @@ class TestStatisticMaps:
             ("trace", " Latency ", True),
             ("trace", "", True),
             ("trace", None, True),
-            ("trace", "time_to_first_token", True),
+            ("trace", "unknown_metric", True),
+            ("trace", "time_to_first_token", False),
+            ("trace", "agent_talk_percentage", False),
             ("trace", "cost", False),
             ("trace", "traffic", False),
             ("session", "latency", True),
@@ -350,7 +355,14 @@ class TestSessionGraphEnvelopes:
 
     @pytest.mark.parametrize(
         ("metric_id", "expected"),
-        [("latency", "mean"), ("tokens", "sum"), ("session_count", "count")],
+        [
+            ("latency", "mean"),
+            ("tokens", "sum"),
+            ("session_count", "count"),
+            # Sessions catalog names: duration graphs the mean session duration.
+            ("duration", "mean"),
+            ("total_traces_count", "sum"),
+        ],
     )
     def test_exact_snapshot_pending(self, monkeypatch, metric_id, expected):
         monkeypatch.setattr(

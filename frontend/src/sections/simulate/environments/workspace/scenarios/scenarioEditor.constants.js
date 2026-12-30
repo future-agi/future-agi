@@ -15,6 +15,8 @@ export const EDITOR_COPY = {
     "Your edits to this scenario won't be saved if you open the builder chat now.",
   discard: "Discard",
   save: "Save scenario",
+  passesWhenHint: "What a pass looks like. Evals grade against this.",
+  passesWhenRequired: "Required. Describe what a pass looks like.",
   directlyEditableSection: "Directly editable",
   directlyEditableHint:
     "These don't affect verification, so they save directly — as a new version.",

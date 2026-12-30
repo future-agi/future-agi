@@ -37,7 +37,6 @@ import {
 } from "src/sections/common/format/money";
 import { PLAN_ALIAS_MAP } from "src/sections/settings/PricingV3/constants";
 import {
-  DEFAULT_RETENTION_ROWS,
   PLAN_ALLOWED_WINDOWS,
   PLAN_INCLUDED_DAYS,
   PLAN_LABELS,
@@ -135,6 +134,21 @@ function formatRowStatus(row, modeOptions, canChange) {
         </>
       );
     }
+    if (row.can_store_as_before && !canChange) {
+      return (
+        <>
+          {"Off · can be switched on again in the "}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
       modeOptions,
@@ -217,6 +231,9 @@ function buildRows(apiData, normalizedPlan) {
           dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
         mode_from_before:
           dataType === "gateway_logs" ? modeFromBefore : undefined,
+        can_store_as_before:
+          dataType === "gateway_logs" &&
+          apiData?.gateway_log_storage?.can_store_as_before === true,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),
@@ -230,20 +247,7 @@ function buildRows(apiData, normalizedPlan) {
     });
   }
 
-  return DEFAULT_RETENTION_ROWS.map((base) => ({
-    ...base,
-    days: includedDays,
-    included_days: includedDays,
-    options: allowedWindows,
-    allowed_windows: allowedWindows,
-    extension_usd_per_gb_month: defaultRate,
-    rate_usd_per_gb_mo: defaultRate,
-    gateway_log_storage_mode:
-      base.data_type === "gateway_logs" ? topLevelLogMode : undefined,
-    log_storage_mode:
-      base.data_type === "gateway_logs" ? topLevelLogMode : undefined,
-    allow_custom_days: topLevelAllowCustomDays,
-  }));
+  return [];
 }
 
 function computeCostBreakdown(retentionData) {
@@ -441,7 +445,7 @@ export default function DataRetentionSection({ plan }) {
           rows={4}
           label="Loading data retention settings"
         />
-      ) : isError && !retentionData ? (
+      ) : rows.length === 0 ? (
         <ErrorState
           title="Unable to load your current data retention settings"
           detail="Retry before making changes."
@@ -584,7 +588,8 @@ export default function DataRetentionSection({ plan }) {
               sx={TABULAR}
               data-testid="retention-footer-extra-cost"
             >
-              Extra retention this month: {renderRetentionCostValue()}
+              Extra retention, estimated for a full month:{" "}
+              {renderRetentionCostValue()}
               {!retentionUnmeasured ? minimumSuffix : ""}
             </Typography>
           )}
@@ -595,7 +600,7 @@ export default function DataRetentionSection({ plan }) {
               sx={TABULAR}
               data-testid="retention-footer-gateway-log-cost"
             >
-              Gateway log storage this month:{" "}
+              Gateway log storage, estimated for a full month:{" "}
               {gatewayLogUnmeasured ? "— (Unmeasured)" : usd(gatewayLogAmount)}
             </Typography>
           )}

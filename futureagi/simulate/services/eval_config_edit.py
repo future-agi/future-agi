@@ -226,6 +226,77 @@ def resolve_eval_groups(evaluations_config, user_organization, workspace):
     return groups
 
 
+_KEPT_CONFIG_KEYS = ("required", "pass_threshold", "version_pin", "pinned_version_id")
+
+
+def _kept_settings(config: dict[str, Any]) -> dict[str, Any]:
+    return {key: config[key] for key in _KEPT_CONFIG_KEYS if key in config}
+
+
+def _merge_eval_config(
+    existing: dict[str, Any] | None, incoming: dict[str, Any]
+) -> dict[str, Any]:
+    """Replace the stored ``config`` with an edited one, keeping what no edit resets.
+
+    The requirement (``required``), the pass threshold and the version pin live in
+    ``config`` or ``config["run_config"]`` and stay when the edit leaves them out.
+    Any other setting the edit leaves out is removed: the editors leave out what a
+    person cleared or what the new judge model does not take. An edit without
+    ``run_config`` keeps the stored one.
+    """
+    if not isinstance(existing, dict) or not existing:
+        return incoming
+
+    merged = {**_kept_settings(existing), **incoming}
+    for protected_key in ("required", "pass_threshold"):
+        if (
+            protected_key in existing
+            and protected_key in incoming
+            and incoming[protected_key] is None
+        ):
+            merged[protected_key] = existing[protected_key]
+
+    existing_run_config = existing.get("run_config")
+    incoming_run_config = incoming.get("run_config")
+    if isinstance(existing_run_config, dict) and "run_config" not in incoming:
+        merged["run_config"] = existing_run_config
+    elif isinstance(existing_run_config, dict) and isinstance(
+        incoming_run_config, dict
+    ):
+        merged_run_config = {
+            **_kept_settings(existing_run_config),
+            **incoming_run_config,
+        }
+        if (
+            "pass_threshold" in existing_run_config
+            and "pass_threshold" in incoming_run_config
+            and incoming_run_config["pass_threshold"] is None
+        ):
+            merged_run_config["pass_threshold"] = existing_run_config["pass_threshold"]
+        merged["run_config"] = merged_run_config
+
+    incoming_rc_threshold = (
+        incoming_run_config.get("pass_threshold")
+        if isinstance(incoming_run_config, dict)
+        else None
+    )
+    incoming_top_threshold = incoming.get("pass_threshold")
+    if incoming_rc_threshold is not None and "pass_threshold" in merged:
+        merged["pass_threshold"] = incoming_rc_threshold
+    elif (
+        incoming_top_threshold is not None
+        and incoming_rc_threshold is None
+        and isinstance(merged.get("run_config"), dict)
+        and "pass_threshold" in merged["run_config"]
+    ):
+        merged["run_config"] = {
+            **merged["run_config"],
+            "pass_threshold": incoming_top_threshold,
+        }
+
+    return merged
+
+
 def update_eval_config(
     eval_config, validated, *, organization, workspace, before_save=None
 ):
@@ -252,6 +323,9 @@ def update_eval_config(
     # Update config if provided (similar to EditAndRunUserEvalView)
     new_config = validated.get("config")
     if new_config:
+        existing_config = (
+            eval_config.config if isinstance(eval_config.config, dict) else {}
+        )
         template_config = (
             new_template.config if new_template else eval_config.eval_template.config
         )
@@ -270,7 +344,10 @@ def update_eval_config(
             )
         except KnowledgeBaseUnavailable as missing:
             raise EvalConfigEditRefused("Knowledge base not found") from missing
-        eval_config.config = normalized_config
+        if new_template and new_template.id != eval_config.eval_template_id:
+            eval_config.config = normalized_config
+        else:
+            eval_config.config = _merge_eval_config(existing_config, normalized_config)
     elif new_template:
         # Template changed without new config: re-normalize existing config
         # against the new template's schema so it stays valid after the switch.

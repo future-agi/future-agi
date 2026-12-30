@@ -129,9 +129,8 @@ func (w *fingerprintWriter) Write(p []byte) (int, error) {
 }
 
 func (s *InspectionState) fingerprint(stage InspectionStage, payload any) ([sha256.Size]byte, bool) {
-	// Stream operation, stage, and the JSON encoding of payload directly into
-	// SHA-256 without allocating an intermediate JSON buffer or re-encoding it
-	// inside a wrapper struct.
+	// Hash operation, stage, and the JSON encoding of payload, without re-encoding
+	// it inside a wrapper struct.
 	h := sha256.New()
 	var hdr [8]byte
 	binary.BigEndian.PutUint64(hdr[:], uint64(len(s.contract.Operation)))
@@ -139,8 +138,19 @@ func (s *InspectionState) fingerprint(stage InspectionStage, payload any) ([sha2
 	h.Write([]byte(s.contract.Operation))
 	h.Write([]byte{byte(stage)})
 
+	// The messages are most of a request, and its MarshalJSON would have them
+	// encoded twice. So the rest is hashed with an empty list, then each message
+	// on its own line. Encoded JSON has no line break, so different requests stay
+	// different.
+	var messages []Message
+	if req, ok := payload.(*ChatCompletionRequest); ok && req != nil && !req.extraMessages() {
+		rest := *req
+		messages, rest.Messages = req.Messages, req.Messages[:0]
+		payload = &rest
+	}
 	w := fingerprintWriter{h: h}
-	if err := json.NewEncoder(&w).Encode(payload); err != nil {
+	enc := json.NewEncoder(&w)
+	if err := enc.Encode(payload); err != nil {
 		return [sha256.Size]byte{}, false
 	}
 	// json.Encoder.Encode appends '\n', so JSON null (including typed nil
@@ -148,6 +158,11 @@ func (s *InspectionState) fingerprint(stage InspectionStage, payload any) ([sha2
 	// unencodable payload is evidence of complete content.
 	if w.n == len(w.prefix) && string(w.prefix[:]) == "null\n" {
 		return [sha256.Size]byte{}, false
+	}
+	for i := range messages {
+		if err := enc.Encode(&messages[i]); err != nil {
+			return [sha256.Size]byte{}, false
+		}
 	}
 	var sum [sha256.Size]byte
 	h.Sum(sum[:0])

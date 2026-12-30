@@ -50,6 +50,7 @@ import type {
   AccountPoolTestRequestApi,
   AccountPoolTestResponseApi,
   AccountPoolUpdateRequestApi,
+  AccountPoolUsageSnapshotApi,
   AccountPoolsAnalyticsResponseApi,
   AccountPoolsHealthResponseApi,
   AccountPoolsListResponseApi,
@@ -206,6 +207,7 @@ import type {
   AgentccAPIKeyApi,
   AgentccAPIKeyDetailResponseApi,
   AgentccAPIKeyEndGracePeriodResponseApi,
+  AgentccAPIKeyLimitsResponseApi,
   AgentccAPIKeyListResponseApi,
   AgentccAPIKeyRotateSecretApi,
   AgentccAPIKeyRotateSecretResponseApi,
@@ -431,6 +433,7 @@ import type {
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
+  BulkExportListResponseApi,
   BulkExportStatusApi,
   BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
@@ -517,8 +520,11 @@ import type {
   ConnectorCatalogListResponseApi,
   ConnectorConnectionScopeRequestApi,
   ConnectorConnectionScopeResponseApi,
+  ConnectorManagedPageResponseApi,
   ConnectorPartValuesRequestApi,
   ConnectorPartValuesResponseApi,
+  ConnectorQuickConnectRequestApi,
+  ConnectorQuickConnectResponseApi,
   ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
@@ -555,6 +561,7 @@ import type {
   CreatePlanRequestApi,
   CreatePromptSimulationRequestApi,
   CreateReplaySessionApi,
+  CreateReplaySessionResponseApi,
   CreateRunTestApi,
   CreateScoreApi,
   CreateSecretKeyApi,
@@ -2075,6 +2082,7 @@ import type {
   RenewGroupingFeatureApi,
   ReplaySessionApi,
   ReplaySessionListApi,
+  ReplaySessionResponseApi,
   RerunCallsResponseApi,
   RerunOperationRequestApi,
   RerunOperationResponseApi,
@@ -3217,6 +3225,7 @@ import type {
   UsageNotificationsResponseApi,
   UsageOverviewResponseApi,
   UsagePlansAndAddonsResponseApi,
+  UsageRetentionV2ResponseApi,
   UsageSummaryResponseApi,
   UsageTimeSeriesResponseApi,
   UsageUsageSummaryListParams,
@@ -13699,8 +13708,9 @@ export const getAgentPlaygroundGraphsVersionsDeleteUrl = (
 };
 
 /**
- * Cannot delete if this is the only version for the graph.
-Can delete active version - graph will then have no active version.
+ * Cannot delete the only version of a graph, the active version, or a
+version another version links to. Finished runs of the version stay in
+the execution history; unfinished runs are cancelled and removed.
  * @summary Soft-delete a specific version and its content (nodes, ports, edges).
  */
 export const agentPlaygroundGraphsVersionsDelete = async (
@@ -15613,6 +15623,97 @@ export const agentccAccountPoolsOauthRefreshCreate = async (
   );
 };
 
+export type agentccAccountPoolsUsageListResponse200 = {
+  data: AccountPoolUsageSnapshotApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsUsageListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsUsageListResponseSuccess =
+  agentccAccountPoolsUsageListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsUsageListResponseError =
+  agentccAccountPoolsUsageListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsUsageListResponse =
+  | agentccAccountPoolsUsageListResponseSuccess
+  | agentccAccountPoolsUsageListResponseError;
+
+export const getAgentccAccountPoolsUsageListUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/usage/`;
+};
+
+/**
+ * Proxy one pooled account usage snapshot to the gateway.
+ */
+export const agentccAccountPoolsUsageList = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsUsageListResponse> => {
+  return apiMutator<agentccAccountPoolsUsageListResponse>(
+    getAgentccAccountPoolsUsageListUrl(accountId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponse200 = {
+  data: AccountPoolUsageSnapshotApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponseSuccess =
+  agentccAccountPoolsUsageRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsUsageRefreshCreateResponseError =
+  agentccAccountPoolsUsageRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsUsageRefreshCreateResponse =
+  | agentccAccountPoolsUsageRefreshCreateResponseSuccess
+  | agentccAccountPoolsUsageRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsUsageRefreshCreateUrl = (
+  accountId: string,
+) => {
+  return `/agentcc/account-pools/${accountId}/usage/refresh/`;
+};
+
+/**
+ * Proxy one pooled account usage refresh to the gateway.
+ */
+export const agentccAccountPoolsUsageRefreshCreate = async (
+  accountId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsUsageRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsUsageRefreshCreateResponse>(
+    getAgentccAccountPoolsUsageRefreshCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
 export type agentccAgentKeysAdoptCreateResponse200 = {
   data: AdoptParentKeyResponseApi;
   status: 200;
@@ -16984,6 +17085,46 @@ export const agentccApiKeysEndGracePeriod = async (
   );
 };
 
+export type agentccApiKeysLimitsResponse200 = {
+  data: AgentccAPIKeyLimitsResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysLimitsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysLimitsResponseSuccess =
+  agentccApiKeysLimitsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysLimitsResponseError =
+  agentccApiKeysLimitsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysLimitsResponse =
+  | agentccApiKeysLimitsResponseSuccess
+  | agentccApiKeysLimitsResponseError;
+
+export const getAgentccApiKeysLimitsUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/limits/`;
+};
+
+export const agentccApiKeysLimits = async (
+  id: string,
+  options?: RequestInit,
+): Promise<agentccApiKeysLimitsResponse> => {
+  return apiMutator<agentccApiKeysLimitsResponse>(
+    getAgentccApiKeysLimitsUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccApiKeysRevokeResponse201 = {
   data: AgentccAPIKeyApi;
   status: 201;
@@ -17956,6 +18097,75 @@ export const agentccConnectorsAppsConnectionPartialUpdate = async (
   );
 };
 
+export type agentccConnectorsAppsManagedListResponse200 = {
+  data: ConnectorManagedPageResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsManagedListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsManagedListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsManagedListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsManagedListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsManagedListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsAppsManagedListResponseSuccess =
+  agentccConnectorsAppsManagedListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsManagedListResponseError = (
+  | agentccConnectorsAppsManagedListResponse400
+  | agentccConnectorsAppsManagedListResponse401
+  | agentccConnectorsAppsManagedListResponse403
+  | agentccConnectorsAppsManagedListResponse404
+  | agentccConnectorsAppsManagedListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsManagedListResponse =
+  | agentccConnectorsAppsManagedListResponseSuccess
+  | agentccConnectorsAppsManagedListResponseError;
+
+export const getAgentccConnectorsAppsManagedListUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/managed/`;
+};
+
+/**
+ * GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+ */
+export const agentccConnectorsAppsManagedList = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsManagedListResponse> => {
+  return apiMutator<agentccConnectorsAppsManagedListResponse>(
+    getAgentccConnectorsAppsManagedListUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccConnectorsAppsOauthListResponse200 = {
   data: MCPOAuthConfigurationResponseApi;
   status: 200;
@@ -18303,6 +18513,101 @@ export const agentccConnectorsAppsPartValuesUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(connectorPartValuesRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse200 = {
+  data: ConnectorQuickConnectResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseSuccess =
+  agentccConnectorsAppsQuickConnectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsQuickConnectCreateResponseError = (
+  | agentccConnectorsAppsQuickConnectCreateResponse400
+  | agentccConnectorsAppsQuickConnectCreateResponse401
+  | agentccConnectorsAppsQuickConnectCreateResponse403
+  | agentccConnectorsAppsQuickConnectCreateResponse404
+  | agentccConnectorsAppsQuickConnectCreateResponse409
+  | agentccConnectorsAppsQuickConnectCreateResponse502
+  | agentccConnectorsAppsQuickConnectCreateResponse503
+  | agentccConnectorsAppsQuickConnectCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse =
+  | agentccConnectorsAppsQuickConnectCreateResponseSuccess
+  | agentccConnectorsAppsQuickConnectCreateResponseError;
+
+export const getAgentccConnectorsAppsQuickConnectCreateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/quick-connect/`;
+};
+
+/**
+ * POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+connector provisioning and OAuth start in a single HTTP round-trip.
+ */
+export const agentccConnectorsAppsQuickConnectCreate = async (
+  appId: string,
+  connectorQuickConnectRequestApi: ConnectorQuickConnectRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsQuickConnectCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsQuickConnectCreateResponse>(
+    getAgentccConnectorsAppsQuickConnectCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorQuickConnectRequestApi),
     },
   );
 };
@@ -21845,9 +22150,14 @@ export type agentccGatewaysUpdateMcpGuardrailsResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateMcpGuardrailsResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateMcpGuardrailsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateMcpGuardrailsResponseSuccess =
@@ -21856,6 +22166,7 @@ export type agentccGatewaysUpdateMcpGuardrailsResponseSuccess =
   };
 export type agentccGatewaysUpdateMcpGuardrailsResponseError = (
   | agentccGatewaysUpdateMcpGuardrailsResponse400
+  | agentccGatewaysUpdateMcpGuardrailsResponse409
   | agentccGatewaysUpdateMcpGuardrailsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -23719,8 +24030,9 @@ export const getAgentccManagedCreditsGrantCreateUrl = () => {
 /**
  * Returns 201 when written, or 200 when the idempotency key repeats an
 earlier grant of the same amount. Debt is repaid first, then any
-remainder becomes promotional credit; debt_repaid_usd reports the
-repayment recorded on this entry (also on an idempotent replay).
+remainder fills the requested bucket (promo, commit, or topup);
+debt_repaid_usd reports the repayment recorded on this entry (also on
+an idempotent replay).
  * @summary Grant credit using an authorized staff session or gateway administrator credential.
  */
 export const agentccManagedCreditsGrantCreate = async (
@@ -32194,14 +32506,24 @@ export type agentccWebhookLogsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookLogsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookLogsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookLogsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookLogsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookLogsCreateResponseSuccess =
@@ -32210,7 +32532,9 @@ export type agentccWebhookLogsCreateResponseSuccess =
   };
 export type agentccWebhookLogsCreateResponseError = (
   | agentccWebhookLogsCreateResponse400
+  | agentccWebhookLogsCreateResponse401
   | agentccWebhookLogsCreateResponse500
+  | agentccWebhookLogsCreateResponse503
   | agentccWebhookLogsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -32249,14 +32573,24 @@ export type agentccWebhookShadowResultsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookShadowResultsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookShadowResultsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookShadowResultsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookShadowResultsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookShadowResultsCreateResponseSuccess =
@@ -32265,7 +32599,9 @@ export type agentccWebhookShadowResultsCreateResponseSuccess =
   };
 export type agentccWebhookShadowResultsCreateResponseError = (
   | agentccWebhookShadowResultsCreateResponse400
+  | agentccWebhookShadowResultsCreateResponse401
   | agentccWebhookShadowResultsCreateResponse500
+  | agentccWebhookShadowResultsCreateResponse503
   | agentccWebhookShadowResultsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -33031,14 +33367,24 @@ export type apiPublicIngestionCreateResponse207 = {
   status: 207;
 };
 
+export type apiPublicIngestionCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type apiPublicIngestionCreateResponse403 = {
   data: ApiDetailErrorResponseApi;
   status: 403;
 };
 
+export type apiPublicIngestionCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
 export type apiPublicIngestionCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 207 | 403>;
+  status: Exclude<HTTPStatusCodes, 207 | 402 | 403 | 429>;
 };
 
 export type apiPublicIngestionCreateResponseSuccess =
@@ -33046,7 +33392,9 @@ export type apiPublicIngestionCreateResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type apiPublicIngestionCreateResponseError = (
+  | apiPublicIngestionCreateResponse402
   | apiPublicIngestionCreateResponse403
+  | apiPublicIngestionCreateResponse429
   | apiPublicIngestionCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -37697,6 +38045,11 @@ export type modelHubAiFilterCreateResponse422 = {
   status: 422;
 };
 
+export type modelHubAiFilterCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
 export type modelHubAiFilterCreateResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -37709,7 +38062,7 @@ export type modelHubAiFilterCreateResponse503 = {
 
 export type modelHubAiFilterCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 422 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 422 | 429 | 500 | 503>;
 };
 
 export type modelHubAiFilterCreateResponseSuccess =
@@ -37719,6 +38072,7 @@ export type modelHubAiFilterCreateResponseSuccess =
 export type modelHubAiFilterCreateResponseError = (
   | modelHubAiFilterCreateResponse400
   | modelHubAiFilterCreateResponse422
+  | modelHubAiFilterCreateResponse429
   | modelHubAiFilterCreateResponse500
   | modelHubAiFilterCreateResponse503
   | modelHubAiFilterCreateResponseDefault
@@ -144811,23 +145165,48 @@ export const tracerBulkAnnotationCreate = async (
 };
 
 export type tracerBulkExportsListResponse200 = {
-  data: void;
+  data: BulkExportListResponseApi;
   status: 200;
+};
+
+export type tracerBulkExportsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type tracerBulkExportsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
 };
 
 export type tracerBulkExportsListResponseSuccess =
   tracerBulkExportsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerBulkExportsListResponseError =
-  tracerBulkExportsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerBulkExportsListResponseError = (
+  | tracerBulkExportsListResponse400
+  | tracerBulkExportsListResponse401
+  | tracerBulkExportsListResponse403
+  | tracerBulkExportsListResponse404
+  | tracerBulkExportsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerBulkExportsListResponse =
   | tracerBulkExportsListResponseSuccess
@@ -144893,9 +145272,14 @@ export type tracerBulkExportsCreateResponse404 = {
   status: 404;
 };
 
+export type tracerBulkExportsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
 export type tracerBulkExportsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404>;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404 | 429>;
 };
 
 export type tracerBulkExportsCreateResponseSuccess =
@@ -144907,6 +145291,7 @@ export type tracerBulkExportsCreateResponseError = (
   | tracerBulkExportsCreateResponse401
   | tracerBulkExportsCreateResponse403
   | tracerBulkExportsCreateResponse404
+  | tracerBulkExportsCreateResponse429
   | tracerBulkExportsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -144996,6 +145381,166 @@ export const tracerBulkExportsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerBulkExportsCancelCreateResponse200 = {
+  data: BulkExportStatusApi;
+  status: 200;
+};
+
+export type tracerBulkExportsCancelCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsCancelCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsCancelCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsCancelCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsCancelCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type tracerBulkExportsCancelCreateResponseSuccess =
+  tracerBulkExportsCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsCancelCreateResponseError = (
+  | tracerBulkExportsCancelCreateResponse400
+  | tracerBulkExportsCancelCreateResponse401
+  | tracerBulkExportsCancelCreateResponse403
+  | tracerBulkExportsCancelCreateResponse404
+  | tracerBulkExportsCancelCreateResponse409
+  | tracerBulkExportsCancelCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsCancelCreateResponse =
+  | tracerBulkExportsCancelCreateResponseSuccess
+  | tracerBulkExportsCancelCreateResponseError;
+
+export const getTracerBulkExportsCancelCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/cancel/`;
+};
+
+/**
+ * Stop the caller's queued or running one-off export.
+ */
+export const tracerBulkExportsCancelCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsCancelCreateResponse> => {
+  return apiMutator<tracerBulkExportsCancelCreateResponse>(
+    getTracerBulkExportsCancelCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type tracerBulkExportsRetryCreateResponse202 = {
+  data: BulkExportStatusApi;
+  status: 202;
+};
+
+export type tracerBulkExportsRetryCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsRetryCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsRetryCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsRetryCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsRetryCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsRetryCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerBulkExportsRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404 | 409 | 429>;
+};
+
+export type tracerBulkExportsRetryCreateResponseSuccess =
+  tracerBulkExportsRetryCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsRetryCreateResponseError = (
+  | tracerBulkExportsRetryCreateResponse400
+  | tracerBulkExportsRetryCreateResponse401
+  | tracerBulkExportsRetryCreateResponse403
+  | tracerBulkExportsRetryCreateResponse404
+  | tracerBulkExportsRetryCreateResponse409
+  | tracerBulkExportsRetryCreateResponse429
+  | tracerBulkExportsRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsRetryCreateResponse =
+  | tracerBulkExportsRetryCreateResponseSuccess
+  | tracerBulkExportsRetryCreateResponseError;
+
+export const getTracerBulkExportsRetryCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/retry/`;
+};
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const tracerBulkExportsRetryCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsRetryCreateResponse> => {
+  return apiMutator<tracerBulkExportsRetryCreateResponse>(
+    getTracerBulkExportsRetryCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -165879,7 +166424,7 @@ export const tracerReplaySessionList = async (
 };
 
 export type tracerReplaySessionCreateResponse201 = {
-  data: CreateReplaySessionApi;
+  data: CreateReplaySessionResponseApi;
   status: 201;
 };
 
@@ -165909,8 +166454,10 @@ export const getTracerReplaySessionCreateUrl = () => {
  * Request body:
     project_id: uuid (required)
     replay_type: "session" or "trace" (default: "session")
-    ids: list of uuids (required if select_all=false)
+    ids: list of uuids (required if select_all=false; with
+        select_all, the rows left out)
     select_all: bool (default: false)
+    filters: the grid's filter list (required with a session select_all)
  * @summary Create a new replay session in INIT state.
  */
 export const tracerReplaySessionCreate = async (
@@ -166017,18 +166564,18 @@ export const tracerReplaySessionRead = async (
   );
 };
 
-export type tracerReplaySessionGenerateScenarioResponse201 = {
-  data: GenerateScenarioApi;
-  status: 201;
+export type tracerReplaySessionGenerateScenarioResponse200 = {
+  data: ReplaySessionResponseApi;
+  status: 200;
 };
 
 export type tracerReplaySessionGenerateScenarioResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type tracerReplaySessionGenerateScenarioResponseSuccess =
-  tracerReplaySessionGenerateScenarioResponse201 & {
+  tracerReplaySessionGenerateScenarioResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type tracerReplaySessionGenerateScenarioResponseError =
@@ -168568,7 +169115,7 @@ export type tracerTopicsAlertsCreateResponse400 = {
 };
 
 export type tracerTopicsAlertsCreateResponse402 = {
-  data: ApiErrorResponseApi;
+  data: UserAlertMonitorEntitlementResponseApi;
   status: 402;
 };
 
@@ -168618,7 +169165,7 @@ export const getTracerTopicsAlertsCreateUrl = () => {
 /**
  * Add an alert on a topic (or on the whole project for a drop,
 growth or new-topic alert). A second one for the same topic,
-grouping and condition updates the first.
+grouping, condition and measure updates the first.
  */
 export const tracerTopicsAlertsCreate = async (
   topicAlertCreateRequestApi: TopicAlertCreateRequestApi,
@@ -173312,7 +173859,8 @@ export const getTracerTraceSessionGetSessionGraphDataUrl = (
 /**
  * Supports the same metric types as the trace graph endpoint:
 - SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,
-  avg_duration, avg_traces_per_session — all aggregated at session level
+  avg_duration (also as duration), avg_traces_per_session,
+  total_cost, total_traces_count — all aggregated at session level
 - EVAL: eval scores averaged across sessions
 - ANNOTATION: annotation scores averaged across sessions
 
@@ -176398,6 +176946,11 @@ export type tracerUserAlertsDuplicateResponse400 = {
   status: 400;
 };
 
+export type tracerUserAlertsDuplicateResponse402 = {
+  data: UserAlertMonitorEntitlementResponseApi;
+  status: 402;
+};
+
 export type tracerUserAlertsDuplicateResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -176410,7 +176963,7 @@ export type tracerUserAlertsDuplicateResponse500 = {
 
 export type tracerUserAlertsDuplicateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type tracerUserAlertsDuplicateResponseSuccess =
@@ -176419,6 +176972,7 @@ export type tracerUserAlertsDuplicateResponseSuccess =
   };
 export type tracerUserAlertsDuplicateResponseError = (
   | tracerUserAlertsDuplicateResponse400
+  | tracerUserAlertsDuplicateResponse402
   | tracerUserAlertsDuplicateResponse404
   | tracerUserAlertsDuplicateResponse500
   | tracerUserAlertsDuplicateResponseDefault
@@ -183826,7 +184380,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,
@@ -184201,7 +184755,7 @@ export const usagePricingCardDetailsCreate = async (
 };
 
 export type usageRetentionPolicyListResponse200 = {
-  data: void;
+  data: UsageRetentionV2ResponseApi;
   status: 200;
 };
 
@@ -187966,7 +188520,7 @@ export const usageV2RemoveAddonDelete = async (
 };
 
 export type usageV2RetentionListResponse200 = {
-  data: void;
+  data: UsageRetentionV2ResponseApi;
   status: 200;
 };
 

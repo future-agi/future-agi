@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: astrology
+version: 1.0.0
+name: AstroMansion
+description: 'Astrology on NASA JPL data: birth charts, transits, synastry, horary and 50+ techniques.'
+vendor:
+  name: AstroMansion
+  domains:
+  - astromansion.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://astromansion.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://astromansion.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

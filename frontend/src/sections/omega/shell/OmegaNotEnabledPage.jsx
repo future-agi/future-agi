@@ -11,11 +11,18 @@ import { useAuthContext } from "src/auth/hooks";
 import FeatureOffState from "src/components/feature-off-state";
 import { LoadingScreen } from "src/components/loading-screen";
 
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared/signInProbe";
+
 import OmegaEmptyState from "./OmegaEmptyState";
 import {
   GATEWAY_STATE,
   askGatewayNow,
   useGatewayProbeState,
+  watchGateway,
 } from "./gatewayProbe";
 import ProductNotEnabledYetView from "./ProductNotEnabledYet";
 import { OMEGA_PRODUCTS, REQUEST_ACCESS_HREF } from "./rollout";
@@ -64,8 +71,8 @@ const ADMIN_DETAILS = (
     </p>
     <p>
       Left empty, the frontend turns them on by itself when the agent gateway
-      answers its health check. It asks once per page load, so reload the page
-      after the gateway answers. No restart is needed.
+      answers its health check. While this page is open it asks again every 30
+      seconds, and opens when the gateway answers. No restart is needed.
     </p>
     <p>
       To turn them on without asking, set <code>VITE_OMEGA_CONSOLE=1</code> in
@@ -127,22 +134,52 @@ function OmegaNoAnswer() {
   );
 }
 
+function OmegaSignInExpired() {
+  return (
+    <OmegaEmptyState
+      icon="sandboxes"
+      title={SIGN_IN_EXPIRED_TITLE}
+      description={SIGN_IN_EXPIRED_DESCRIPTION}
+      action={
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => window.location.reload()}
+        >
+          {SIGN_IN_EXPIRED_ACTION}
+        </Button>
+      }
+    />
+  );
+}
+
 export default function OmegaNotEnabledPage({ standalone = false, product }) {
   const { user } = useAuthContext() || {};
   const { isLoading, isHosted, isSelfHosted } = useOmegaProducts();
   // The operator's steps wait until the server has said that this is an
   // install of its own.
   const isAdmin = isSelfHosted && ADMIN_ROLES.includes(user?.organization_role);
-  const silent = useGatewayProbeState() === GATEWAY_STATE.SILENT;
-  if (!silent && isLoading) return <LoadingScreen sx={undefined} />;
-  if (!silent && isHosted) {
+  const probeState = useGatewayProbeState();
+  const silent = probeState === GATEWAY_STATE.SILENT;
+  const signInExpired = probeState === GATEWAY_STATE.SIGN_IN_EXPIRED;
+  useEffect(() => watchGateway(), []);
+  if (!silent && !signInExpired && isLoading)
+    return <LoadingScreen sx={undefined} />;
+  if (!silent && !signInExpired && isHosted) {
     return REQUEST_ACCESS_HREF[product] ? (
       <ProductNotEnabledYetView product={product} />
     ) : (
       <Navigate to="/404" replace />
     );
   }
-  const state = silent ? (
+  const state = signInExpired ? (
+    <>
+      <Helmet>
+        <title>{OMEGA_NOT_ENABLED_HEADER}</title>
+      </Helmet>
+      <OmegaSignInExpired />
+    </>
+  ) : silent ? (
     <>
       <Helmet>
         <title>{OMEGA_NOT_ENABLED_HEADER}</title>

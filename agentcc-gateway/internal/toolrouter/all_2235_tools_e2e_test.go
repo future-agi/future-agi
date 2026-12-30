@@ -444,35 +444,87 @@ func TestAll2235Tools_BM25SearchDiscoverability(t *testing.T) {
 	}
 }
 
+func sampleForSchema(name string, schema map[string]interface{}, depth int) interface{} {
+	if schema == nil || depth > 8 {
+		return "sample-" + name
+	}
+	if enumVals, ok := schema["enum"].([]interface{}); ok && len(enumVals) > 0 {
+		return enumVals[0]
+	}
+	typ, _ := schema["type"].(string)
+	if typ == "" {
+		if types, ok := schema["type"].([]interface{}); ok {
+			for _, candidate := range types {
+				if s, ok := candidate.(string); ok && s != "null" {
+					typ = s
+					break
+				}
+			}
+			if typ == "" && len(types) > 0 {
+				if s, ok := types[0].(string); ok {
+					typ = s
+				}
+			}
+		}
+	}
+	if typ == "" {
+		if _, hasProps := schema["properties"].(map[string]interface{}); hasProps {
+			typ = "object"
+		} else if _, hasReq := schema["required"].([]interface{}); hasReq {
+			typ = "object"
+		}
+	}
+	switch typ {
+	case "null":
+		return nil
+	case "integer", "number":
+		return 42
+	case "boolean":
+		return true
+	case "array":
+		if items, ok := schema["items"].(map[string]interface{}); ok {
+			return []interface{}{sampleForSchema(name, items, depth+1)}
+		}
+		return []interface{}{"item-1"}
+	case "object":
+		obj := make(map[string]interface{})
+		props, _ := schema["properties"].(map[string]interface{})
+		if reqFields, ok := schema["required"].([]interface{}); ok {
+			for _, rf := range reqFields {
+				reqName, _ := rf.(string)
+				if reqName == "" {
+					continue
+				}
+				var childSchema map[string]interface{}
+				if props != nil {
+					childSchema, _ = props[reqName].(map[string]interface{})
+				}
+				obj[reqName] = sampleForSchema(reqName, childSchema, depth+1)
+			}
+		}
+		if len(obj) == 0 {
+			if open, hasOpen := schema["additionalProperties"].(bool); !hasOpen || open {
+				obj["key"] = "val"
+			}
+		}
+		return obj
+	default:
+		return "sample-" + name
+	}
+}
+
 func synthesizeArgsForTool(tool ToolSpec) map[string]interface{} {
 	args := make(map[string]interface{})
 	props, _ := tool.InputSchema["properties"].(map[string]interface{})
 
-	sampleForProp := func(name string) interface{} {
-		if props != nil {
-			if pm, ok := props[name].(map[string]interface{}); ok {
-				if enumVals, ok := pm["enum"].([]interface{}); ok && len(enumVals) > 0 {
-					return enumVals[0]
-				}
-				switch pm["type"] {
-				case "integer", "number":
-					return 42
-				case "boolean":
-					return true
-				case "array":
-					return []interface{}{"item-1"}
-				case "object":
-					return map[string]interface{}{"key": "val"}
-				}
-			}
-		}
-		return "sample-" + name
-	}
-
 	if reqFields, ok := tool.InputSchema["required"].([]interface{}); ok {
 		for _, rf := range reqFields {
 			if name, ok := rf.(string); ok && name != "" {
-				args[name] = sampleForProp(name)
+				var propSchema map[string]interface{}
+				if props != nil {
+					propSchema, _ = props[name].(map[string]interface{})
+				}
+				args[name] = sampleForSchema(name, propSchema, 0)
 			}
 		}
 	}

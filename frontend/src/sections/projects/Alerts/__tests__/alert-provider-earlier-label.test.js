@@ -45,8 +45,8 @@ describe("service provider error rate conditions", () => {
         critical_threshold_value: 400,
       }),
     );
-    expect(formatConditionText(condition)).toMatch(
-      /^If Share of providers with no errors is more than 5 standard deviations above its average/,
+    expect(formatConditionText(condition)).toBe(
+      "If Share of providers with no errors is more than 400% higher compared to previous period",
     );
   });
 

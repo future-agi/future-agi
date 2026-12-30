@@ -44,6 +44,7 @@ describe("harnessJobToRow", () => {
     ["completed", ENV_STATUS.READY],
     ["failed", ENV_STATUS.FAILED],
     ["canceled", ENV_STATUS.CANCELLED],
+    ["cancelling", ENV_STATUS.CANCELLING],
     ["running", ENV_STATUS.RUNNING],
     ["cleaning_up", ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.FINALIZING],
@@ -435,6 +436,13 @@ describe("envStatusFor", () => {
   it.each([
     ["cleaning_up", ENV_STATUS.RUNNING, ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.RUNNING, ENV_STATUS.FINALIZING],
+    ["cancelling", ENV_STATUS.RUNNING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.BUILDING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.READING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.AWAITING_APPROVAL, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.READING_SOURCES, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
+    ["cancelling", "completed", ENV_STATUS.READY],
     ["canceled", ENV_STATUS.FAILED, ENV_STATUS.CANCELLED],
     ["running", ENV_STATUS.RUNNING, ENV_STATUS.RUNNING],
     ["failed", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
@@ -629,6 +637,29 @@ describe("harnessEnvToRow cleanup and cancel stages", () => {
 
   it("shows Finalizing for a build in cleanup, where the backend reports running", () => {
     expect(row("cleaning_up", "running").status).toBe(ENV_STATUS.FINALIZING);
+  });
+
+  it("shows Cancelling for a cancelling build, matching detail view parity", () => {
+    const cancelling = harnessEnvToRow({
+      id: "env-1",
+      name: "Support Line",
+      agent_type: "voice",
+      stage: "cancelling",
+      status: "running",
+      last_updated: "2020-01-01T00:00:00Z",
+    });
+    expect(cancelling.status).toBe(ENV_STATUS.CANCELLING);
+    expect(cancelling.staleBuild).toBe(false);
+
+    const adaptingCancelling = harnessEnvToRow({
+      id: "env-2",
+      name: "Adapting Line",
+      source_kind: "adaptation_run",
+      agent_type: "chat",
+      stage: "cancelling",
+      status: "building",
+    });
+    expect(adaptingCancelling.status).toBe(ENV_STATUS.CANCELLING);
   });
 
   it("shows Cancelled for a cancelled build, where the backend reports failed", () => {

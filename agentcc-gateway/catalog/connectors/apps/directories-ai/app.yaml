@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: directories-ai
+version: 1.0.0
+name: Directories.ai
+description: 'Build and run directory websites from your own AI: listings, imports, claims, SEO and content.'
+vendor:
+  name: Directories.ai
+  domains:
+  - directories.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://directories.ai/docs/mcp-integration-guide
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://directories.ai/docs/mcp-integration-guide
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

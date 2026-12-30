@@ -3,6 +3,7 @@ package guardrails
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -98,6 +99,7 @@ func snapshot(input *CheckInput) *CheckInput {
 		resp.Choices = append([]models.Choice(nil), input.Response.Choices...)
 		for i := range resp.Choices {
 			resp.Choices[i].Message.CloneCalls()
+			resp.Choices[i].MessageTexts = slices.Clone(resp.Choices[i].MessageTexts)
 		}
 		in.Response = &resp
 	}

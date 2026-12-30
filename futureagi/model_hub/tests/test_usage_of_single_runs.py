@@ -29,6 +29,9 @@ def events(monkeypatch):
         "ee.usage.services.metering.check_usage",
         lambda *args, **kwargs: SimpleNamespace(allowed=True),
     )
+    # These runs have no database. The worker thread may still hold a connection of an
+    # earlier test, which the socket's own wrapper would ask about.
+    monkeypatch.setattr("channels.db.close_old_connections", lambda: None)
     return seen
 
 
@@ -71,7 +74,8 @@ def _generator():
 
 
 def _socket():
-    socket = MagicMock(direct_job=None)
+    socket = MagicMock(direct_job=None, stop_seen=False)
+    socket.is_streaming_stopped = AsyncMock(return_value=False)
     for name in (
         "notify_process_started",
         "send_error_message",
@@ -178,23 +182,6 @@ def store_the_file_of_a_new_dataset():
         )
 
 
-def store_the_file_of_a_knowledge_base():
-    from tfc.utils import storage
-
-    with (
-        patch.object(storage, "get_storage_client"),
-        patch.object(storage, "put_private_object", return_value="bucket"),
-        patch.object(storage, "get_object_url", return_value="http://file"),
-    ):
-        storage.upload_file_to_s3(
-            file_bytes=b"text",
-            file_name="file.txt",
-            kb_id="kb-1",
-            file_id="file-1",
-            org_id="org-1",
-        )
-
-
 @pytest.mark.parametrize(
     "work",
     [
@@ -204,7 +191,6 @@ def store_the_file_of_a_knowledge_base():
         improve_a_prompt,
         run_a_prompt_over_the_socket,
         store_the_file_of_a_new_dataset,
-        store_the_file_of_a_knowledge_base,
     ],
     ids=lambda work: work.__name__,
 )

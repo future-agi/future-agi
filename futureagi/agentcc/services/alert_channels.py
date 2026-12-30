@@ -23,13 +23,18 @@ import structlog
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.org_config_secrets import restore_entry_secrets
+from agentcc.services.org_config_secrets import (
+    ENCRYPTED_SENTINEL,
+    restore_entry_secrets,
+)
 from agentcc.services.settings_errors import SettingsRefused, log_failure
 
 logger = structlog.get_logger(__name__)
 
-CHANNEL_TYPES = ("webhook", "slack", "teams", "log")
-EDITABLE_FIELDS = frozenset({"name", "type", "url", "headers"})
+CHANNEL_TYPES = ("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+EDITABLE_FIELDS = frozenset(
+    {"name", "type", "url", "headers", "signing_secret", "routing_key"}
+)
 
 CHANNEL_NOT_FOUND = (
     "alerting.channels has no channel named '{name}'. Reload the channels and "
@@ -85,14 +90,17 @@ def _checked_changes(changes):
     unknown = set(changes) - EDITABLE_FIELDS
     if unknown:
         raise SettingsRefused(
-            "channel: only name, type, url and headers can be edited here."
+            "channel: only name, type, url, headers and delivery credentials "
+            "can be edited here."
         )
     name = changes.get("name")
     if not isinstance(name, str) or not name.strip():
         raise SettingsRefused("channel.name is required.")
     kind = changes.get("type", "webhook")
     if kind not in CHANNEL_TYPES:
-        raise SettingsRefused("channel.type must be webhook, slack, teams or log.")
+        raise SettingsRefused(
+            "channel.type must be webhook, slack, teams, google_chat, pagerduty or log."
+        )
     url = changes.get("url")
     if url is not None and not isinstance(url, str):
         raise SettingsRefused("channel.url must be text.")
@@ -105,11 +113,23 @@ def _checked_changes(changes):
         )
     ):
         raise SettingsRefused("channel.headers must map header names to text.")
+    for field in ("signing_secret", "routing_key"):
+        value = changes.get(field)
+        if value is not None and not isinstance(value, str):
+            raise SettingsRefused(f"channel.{field} must be text.")
     if kind != "log" and not (url or "").strip():
         raise SettingsRefused(
-            "channel.url is required for a webhook, Slack or Teams channel."
+            "channel.url is required for a webhook, Slack, Teams, Google Chat "
+            "or PagerDuty channel."
         )
-    return name.strip(), kind, (url or "").strip(), headers or {}
+    return (
+        name.strip(),
+        kind,
+        (url or "").strip(),
+        headers or {},
+        changes.get("signing_secret", ""),
+        changes.get("routing_key", ""),
+    )
 
 
 def edit_alert_channel(alerting, original_name, changes):
@@ -125,7 +145,14 @@ def edit_alert_channel(alerting, original_name, changes):
     Raises SettingsRefused, or OrgConfigSecretMissing (or its subclass) for
     a sentinel with nothing stored to keep or sent with a new type or URL.
     """
-    new_name, kind, url, headers = _checked_changes(changes)
+    (
+        new_name,
+        kind,
+        url,
+        headers,
+        signing_secret,
+        routing_key,
+    ) = _checked_changes(changes)
     section = copy.deepcopy(alerting) if isinstance(alerting, dict) else {}
     channels = section.get("channels")
     entries = _entries(channels)
@@ -137,6 +164,8 @@ def edit_alert_channel(alerting, original_name, changes):
     key, stored = matches[0]
     if new_name != original_name and any(n == new_name for _, _, n in entries):
         raise SettingsRefused(CHANNEL_NAME_TAKEN.format(name=new_name))
+    if kind == "pagerduty" and not routing_key and not stored.get("routing_key"):
+        raise SettingsRefused("channel.routing_key is required for PagerDuty.")
 
     updated = {k: v for k, v in stored.items() if k not in EDITABLE_FIELDS}
     updated["type"] = kind
@@ -144,6 +173,16 @@ def edit_alert_channel(alerting, original_name, changes):
         updated["url"] = url
     if kind == "webhook" and headers:
         updated["headers"] = {k.strip(): v for k, v in headers.items()}
+    if kind == "webhook":
+        if signing_secret:
+            updated["signing_secret"] = signing_secret
+        elif "signing_secret" in stored:
+            updated["signing_secret"] = ENCRYPTED_SENTINEL
+    if kind == "pagerduty":
+        if routing_key:
+            updated["routing_key"] = routing_key
+        elif "routing_key" in stored:
+            updated["routing_key"] = ENCRYPTED_SENTINEL
     # Matched to the stored entry it replaces, whatever its new name.
     updated = restore_entry_secrets(
         "alerting", new_name, updated, stored, path=("channels",)

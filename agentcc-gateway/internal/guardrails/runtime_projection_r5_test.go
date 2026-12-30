@@ -14,7 +14,7 @@ func TestRuntimeR5LegacyCheckInputPrecedence(t *testing.T) {
 	defer rc.Release()
 	rc.Request = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"legacy request"`)}}}
 	rc.GuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"legacy fallback"`)}}}
-	rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}}
+	rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}})
 	rc.Response = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"legacy response"`)}}}}
 	rc.GuardrailResponse = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"legacy output projection"`)}}}}
 	rc.SelectedGuardrailResponse = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"all selected output"`)}}}}
@@ -25,13 +25,13 @@ func TestRuntimeR5LegacyCheckInputPrecedence(t *testing.T) {
 			t.Fatal("legacy precedence or mutable working view differs from dev")
 		}
 		selected := selectedCheckInput(rc, withResponse)
-		if selected.Request != rc.SelectedGuardrailRequest || !selected.InspectionOnly || (withResponse && selected.Response != rc.SelectedGuardrailResponse) {
+		if selected.Request != rc.SelectedGuardrailRequest() || !selected.InspectionOnly || (withResponse && selected.Response != rc.SelectedGuardrailResponse) {
 			t.Fatal("selected view differs from legacy complete output")
 		}
 	}
 	// Without a separately owned selected view, selected inspection still uses
 	// the declared projection. Legacy checks alone prefer the carrier request.
-	rc.SelectedGuardrailRequest = nil
+	rc.SetSelectedGuardrailRequest(nil)
 	for _, withResponse := range []bool{false, true} {
 		selected := selectedCheckInput(rc, withResponse)
 		if selected.Request != rc.GuardrailRequest || !selected.InspectionOnly || inspectionPayload(rc, StagePre) != selected.Request {

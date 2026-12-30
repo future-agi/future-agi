@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: justcopy
+version: 1.0.0
+name: JustCopy
+description: Build, change and publish a business website from your AI assistant, with sign-in and saved data.
+vendor:
+  name: JustCopy
+  domains:
+  - justcopy.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://justcopy.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://justcopy.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -49,6 +49,13 @@ describe("listHarnessEnvironments", () => {
     });
   });
 
+  it("caps a search longer than the server accepts", async () => {
+    await listHarnessEnvironments({ search: "a".repeat(300) });
+    expect(axios.get).toHaveBeenCalledWith(BASE, {
+      params: { search: "a".repeat(255) },
+    });
+  });
+
   it("filters to one agent's environments when asked", async () => {
     await listHarnessEnvironments({
       page: 1,

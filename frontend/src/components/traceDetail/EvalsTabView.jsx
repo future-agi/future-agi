@@ -11,6 +11,7 @@ import EvalStatusIndicator from "src/components/eval/EvalStatusIndicator";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
 import { evalVerdict } from "./evalVerdict";
+import EvalRequirementBadge from "./EvalRequirementBadge";
 
 // Kept locally so callers that don't supply an onFixWithFalcon handler still
 // see the informational toast — preserves pre-integration behavior.
@@ -292,6 +293,9 @@ const EvalTableRow = ({
               {evalName}
             </Typography>
           </OverflowTooltip>
+          {!ev.removed && (ev.required || ev.optional) && (
+            <EvalRequirementBadge required={ev.required} />
+          )}
           {ev.removed && (
             <Chip
               data-testid="removed-eval-marker"
@@ -375,6 +379,25 @@ const EvalTableRow = ({
               {scoreLabel}
             </Typography>
           )}
+          {!indicatorStatus &&
+            !isPassFail &&
+            typeof ev.passThreshold === "number" &&
+            Number.isFinite(ev.passThreshold) &&
+            ev.passThreshold >= 0 &&
+            ev.passThreshold <= 1 && (
+              <Typography
+                component="span"
+                sx={{
+                  typography: "s3",
+                  color: "text.tertiary",
+                  fontVariantNumeric: "tabular-nums",
+                  whiteSpace: "nowrap",
+                  alignSelf: "center",
+                }}
+              >
+                {`pass ≥ ${Math.round(ev.passThreshold * 100)}%`}
+              </Typography>
+            )}
         </Box>
 
         {/* Span name — hidden for single-call views (voice drawer) */}

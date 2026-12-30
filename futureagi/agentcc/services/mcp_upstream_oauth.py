@@ -87,6 +87,7 @@ import json
 import os
 import re
 import secrets
+import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -120,6 +121,7 @@ from agentcc.services import (
     connector_borrowed_sign_in,
     connector_icon,
     connector_k2,
+    connector_oauth_discovery,
     connector_org_app_oauth,
     mcp_oauth_cancellation,
     mcp_safe_fetch,
@@ -318,13 +320,8 @@ class _Tokens:
 
 
 def callback_url() -> str:
-    """The one redirect URI every vendor app registers (AM-C19): a configured
-    value, never fetched."""
-    configured = getattr(settings, "AGENTCC_MCP_CONNECT_CALLBACK_URL", "") or ""
-    configured = configured or os.environ.get("AGENTCC_MCP_CONNECT_CALLBACK_URL", "")
-    if configured:
-        return configured
-    return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
+    """Use the single canonical redirect URI for all upstream MCP OAuth flows."""
+    return connector_oauth_discovery.callback_url()
 
 
 def issuer_part(found: "Discovery") -> str:
@@ -661,7 +658,10 @@ def internal_secret() -> str | None:
     not the gateway admin token. None refuses every use."""
     from agentcc.services import gateway_client
 
-    value = os.environ.get(INTERNAL_SECRET_ENV, "")
+    # The setting first; a blank one falls back to the process environment.
+    value = getattr(settings, INTERNAL_SECRET_ENV, "") or os.environ.get(
+        INTERNAL_SECRET_ENV, ""
+    )
     if len(value) < MIN_INTERNAL_SECRET_CHARS:
         return None
     admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""
@@ -773,30 +773,27 @@ def server_label(org_id, server_id: str) -> str:
 
 
 def server_identity(org_id, server_id: str) -> ServerIdentity:
-    """The server as an end user knows it: the catalog app's name when it was
-    added from the catalog and its url is still on the host the catalog's
-    provider serves, else its configured title or name, else its host, else
-    its id; with the catalog app's mark only under the catalog's name. A
-    catalog server whose url was moved to another host is shown by its own
-    title and that real host: the sign-in follows the url, so the catalog's
-    vendor never vouches for it. Never raises for a catalog problem: a page
-    must still be drawn."""
+    """The server as an end user knows it: the catalog app's name and mark
+    when it was added from the catalog and its url is still on the host the
+    catalog's provider serves. Any other server, one added by its address or
+    one whose url was moved to another host, is shown by its configured title
+    or name together with its real host, else by its host, else its id, and
+    with no mark: the title is the organization's own word, and the sign-in
+    follows the url. Never raises for a catalog problem: a page must still be
+    drawn."""
     entry = server_entry(org_id, server_id, include_hidden=True) or {}
-    host = host_of(entry.get("url"))
     card, record = _catalog_record(entry)
-    if card is not None and not _on_catalog_host(entry, record):
-        title = _own_title(entry)
-        if title and host and title != host:
-            return ServerIdentity(f"{title} ({host})")
-        return ServerIdentity(host or title or server_id)
-    icon = _plain_mark(card.get("icon")) if card else None
-    name = card.get("name") if card else None
-    if isinstance(name, str) and name.strip():
-        return ServerIdentity(name.strip(), icon)
+    if card is not None and _on_catalog_host(entry, record):
+        name = card.get("name")
+        if isinstance(name, str) and name.strip():
+            return ServerIdentity(name.strip(), _plain_mark(card.get("icon")))
+    host = host_of(entry.get("url"))
     title = _own_title(entry)
-    if title:
-        return ServerIdentity(title, icon)
-    return ServerIdentity(host or server_id, icon)
+    if title and host and title.lower() != host:
+        if title.lower().endswith(f"({host})"):
+            return ServerIdentity(title)
+        return ServerIdentity(f"{title} ({host})")
+    return ServerIdentity(host or title or server_id)
 
 
 def _own_title(entry: dict) -> str | None:
@@ -834,12 +831,16 @@ def _catalog_record(entry: dict) -> tuple[dict | None, object]:
 
 
 def _on_catalog_host(entry: dict, record) -> bool:
-    """Whether the server is still at the address the catalogue has for it."""
+    """Whether the server is still at the address the catalogue has for it. A
+    record that leaves its host open has no address to compare with, so no
+    server is at it."""
     from agentcc.services import connector_catalog_oauth as catalog
 
     transport = record.get("transport")
     template = transport.get("url") if isinstance(transport, Mapping) else None
     if not isinstance(template, str):
+        return False
+    if not catalog.record_sets_host(template, transport.get("urlVariables")):
         return False
     values = entry.get("url_variables")
     try:
@@ -932,20 +933,44 @@ def is_member(user, org) -> bool:
 # --- Discovery ---------------------------------------------------------------
 
 
-def discover(server_url: str) -> Discovery:
+def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
     """The server's resource and authorization server metadata, checked.
     Raises ``ConnectRefused`` (``discovery_failed``, 502)."""
-    prm, from_root = _protected_resource(server_url)
-    resource = prm.get("resource")
-    if not isinstance(resource, str) or not _resource_covers(
-        resource, server_url, from_root
-    ):
-        raise _discovery("the server's resource metadata names another resource")
-    servers = prm.get("authorization_servers")
-    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
-        raise _discovery("the server's resource metadata names no authorization server")
-    issuer = servers[0]
-    meta = _authorization_server(issuer)
+    if timeout is not None and timeout <= 0:
+        raise _discovery("OAuth metadata discovery exceeded time budget")
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    resource = server_url
+    resource_scopes: tuple[str, ...] = ()
+    try:
+        prm, from_root = _protected_resource(server_url, deadline=deadline)
+    except ConnectRefused as exc:
+        if str(exc) != "the server publishes no protected-resource metadata":
+            raise
+        # RFC 8414 permits discovery directly from the authorization-server
+        # origin when a protected-resource metadata document is unavailable.
+        parts = urlsplit(server_url)
+        origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+        meta = _authorization_server(origin, deadline=deadline)
+        issuer = str(meta.get("issuer") or origin)
+    else:
+        named = prm.get("resource")
+        if not isinstance(named, str) or not _resource_covers(
+            named, server_url, from_root
+        ):
+            raise _discovery("the server's resource metadata names another resource")
+        resource = named
+        resource_scopes = _scope_list(prm.get("scopes_supported"))
+        servers = prm.get("authorization_servers")
+        if (
+            not isinstance(servers, list)
+            or not servers
+            or not isinstance(servers[0], str)
+        ):
+            raise _discovery(
+                "the server's resource metadata names no authorization server"
+            )
+        issuer = servers[0]
+        meta = _authorization_server(issuer, deadline=deadline)
     if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
     methods = meta.get("code_challenge_methods_supported")
@@ -963,7 +988,7 @@ def discover(server_url: str) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=_scope_list(prm.get("scopes_supported")),
+        scopes=resource_scopes,
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,
@@ -1018,7 +1043,9 @@ def _discovery(message: str) -> ConnectRefused:
     return ConnectRefused("discovery_failed", message, 502)
 
 
-def _protected_resource(server_url: str) -> tuple[dict, bool]:
+def _protected_resource(
+    server_url: str, *, deadline: float | None = None
+) -> tuple[dict, bool]:
     parts = urlsplit(server_url)
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
@@ -1030,13 +1057,13 @@ def _protected_resource(server_url: str) -> tuple[dict, bool]:
     candidates.append((root + "/.well-known/oauth-protected-resource", True))
     busy: list[int] = []
     for url, from_root in candidates:
-        body = _metadata(url, busy)
+        body = _metadata(url, busy, deadline=deadline)
         if body is not None:
             return body, from_root
     raise _no_metadata("the server publishes no protected-resource metadata", busy)
 
 
-def _authorization_server(issuer: str) -> dict:
+def _authorization_server(issuer: str, *, deadline: float | None = None) -> dict:
     if not is_canonical_endpoint_url(issuer, allow_http=True, allow_query=False):
         raise _discovery("the authorization server's issuer is not a URL")
     parts = urlsplit(issuer)
@@ -1048,7 +1075,7 @@ def _authorization_server(issuer: str) -> dict:
         root + "/.well-known/openid-configuration" + path,
         root + path + "/.well-known/openid-configuration",
     ):
-        body = _metadata(url, busy)
+        body = _metadata(url, busy, deadline=deadline)
         if body is not None:
             return body
     raise _no_metadata("the authorization server publishes no metadata", busy)
@@ -1067,9 +1094,17 @@ def _no_metadata(message: str, busy: list[int]) -> ConnectRefused:
     )
 
 
-def _metadata(url: str, busy: list[int]) -> dict | None:
+def _metadata(
+    url: str, busy: list[int], *, deadline: float | None = None
+) -> dict | None:
+    timeout = mcp_safe_fetch.DEFAULT_TIMEOUT_SECONDS
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _discovery("OAuth metadata discovery exceeded time budget")
+        timeout = min(timeout, remaining)
     try:
-        response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT)
+        response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT, timeout=timeout)
     except mcp_safe_fetch.EgressRefused as refused:
         if refused.reason in ("forbidden", "not_allowed", "https_required"):
             raise ConnectRefused("discovery_refused", str(refused), 502) from None
@@ -1094,9 +1129,7 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
     server_path = urlsplit(server_url).path.rstrip("/")
     if resource_path == server_path:
         return True
-    return from_root and (
-        not resource_path or server_path.startswith(resource_path + "/")
-    )
+    return not resource_path or server_path.startswith(resource_path + "/")
 
 
 # --- The client ---------------------------------------------------------------
@@ -1121,6 +1154,7 @@ def choose_client(
             cimd=found.cimd_supported,
             dcr=bool(found.registration_endpoint),
             auth_methods=found.auth_methods,
+            issuer=found.issuer,
         )
     except ConnectorOAuthClientError as error:
         refused, chosen = (error.code, str(error)), None
@@ -1623,7 +1657,7 @@ def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
     URI (``redirect_uri``, else ``callback_url()``) that carries no state but
     ``state``. Never raises."""
     try:
-        if response.status in (400, 401):
+        if response.status in (400, 401, 422):
             kind = response.headers.get("Content-Type") or ""
             kind = kind.split(";", 1)[0].strip().lower()
             if kind != "application/json" and not kind.endswith("+json"):
@@ -1906,6 +1940,31 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
+    # K2 only owns the sign-in path when the gateway explicitly serves this
+    # catalogue provider. Unsupported catalogue apps must continue through the
+    # org-app/discovery paths instead of returning sign_in_not_served.
+    if connector_k2.gateway_serves(entry):
+        pilot_result = connector_k2.sign_in(org, server_id, entry)
+        if pilot_result is not None:
+            found, client = pilot_result
+            return found, client, client.kind == connect_clients.ORG, callback_url()
+    try:
+        org_app_result = connector_org_app_oauth.resolve_org_app_sign_in(
+            org, server_id, entry
+        )
+    except connector_oauth_discovery.ConnectRefused as refused:
+        raise ConnectRefused(refused.code, str(refused), refused.status) from None
+    if org_app_result is not None:
+        found, client_ref = org_app_result
+        client = connect_clients.Client(
+            client_ref.client_id,
+            connect_clients.ORG,
+            connect_clients.auth_method(
+                connect_clients.declared_auth(entry), found.auth_methods
+            )
+            or connect_clients.POST,
+        )
+        return found, client, True, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
@@ -2639,6 +2698,9 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
     if client.confidential:
         entry = server_entry(org.pk, row.server_id) or {}
         org_only = bool(row.org_only)
+        own_token_type = bool(
+            row.org_only and connector_org_app_oauth.is_org_app_server(entry)
+        )
         try:
             issued, ref = connect_clients.issuing(
                 org,
@@ -2683,10 +2745,21 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
 def _client_error(response) -> str | None:
     """The ``error`` of a failed token response, or None."""
     try:
-        error = response.json().get("error")
-    except (ValueError, AttributeError):
+        body = response.json()
+    except (ValueError, AttributeError, TypeError):
         return None
-    return error if isinstance(error, str) else None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if isinstance(error, str):
+        return error
+    message = str(body.get("message") or body.get("error_description") or "").lower()
+    if any(
+        phrase in message
+        for phrase in ("unrecognized client_id", "unknown client", "invalid client_id")
+    ):
+        return "invalid_client"
+    return None
 
 
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
@@ -2841,6 +2914,7 @@ def _revoke_upstream(
     encrypted_access,
     *,
     org_only=False,
+    origin=None,
 ):
     from agentcc.services.mcp_revocation import revoke
 
@@ -2852,6 +2926,7 @@ def _revoke_upstream(
         encrypted_refresh,
         encrypted_access,
         org_only=org_only,
+        origin=origin,
     )
 
 

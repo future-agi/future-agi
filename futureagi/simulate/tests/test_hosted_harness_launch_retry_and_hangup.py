@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from simulate.constants.hosted_harness import DELETE_CANCEL_REASON
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.hosted_harness import (
     create_hosted_job,
@@ -241,6 +242,48 @@ class TestRetryWaitPhoneHangupRetry:
         job.refresh_from_db()
         assert (
             job.cancel_confirmed_by
+            == HostedHarnessJob.CancelConfirmation.PROVIDER_CALL_ENDED
+        )
+
+    def test_failed_phone_hangup_on_a_deleted_environment_is_retried_and_confirmed(
+        self, organization, monkeypatch
+    ):
+        job, _ = create_hosted_job(
+            organization, _phone_payload(), idempotency_key="deleted-hangup"
+        )
+        hang_ups: list[str] = []
+
+        def flaky_hangup(hung_up):
+            hang_ups.append(str(hung_up.id))
+            if len(hang_ups) == 1:
+                raise RuntimeError("LiveKit temporarily unavailable")
+
+        scheduled: list[str] = []
+        monkeypatch.setattr(
+            "simulate.services.phone_telephony.cleanup_hosted_phone_rooms",
+            flaky_hangup,
+        )
+        monkeypatch.setattr(
+            "simulate.tasks.hosted_harness_cancel.schedule_phone_hangup_retry",
+            lambda job_id: scheduled.append(job_id) or True,
+        )
+
+        object.__new__(HostedHarnessGateway).cancel(job, reason=DELETE_CANCEL_REASON)
+
+        ended = HostedHarnessJob._base_manager.get(id=job.id)
+        assert ended.deleted is True
+        assert (
+            ended.cancel_confirmed_by
+            == HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
+        )
+        assert scheduled == [str(job.id)]
+
+        retry_hosted_harness_phone_hangup(str(job.id))
+
+        assert hang_ups == [str(job.id), str(job.id)]
+        ended.refresh_from_db()
+        assert (
+            ended.cancel_confirmed_by
             == HostedHarnessJob.CancelConfirmation.PROVIDER_CALL_ENDED
         )
 

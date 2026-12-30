@@ -153,6 +153,9 @@ describe("Scores API contract", () => {
           },
         ],
         errors: [],
+        failed_labels: [],
+        failed_reasons: {},
+        success_labels: ["22222222-2222-2222-2222-222222222222"],
       },
     };
 

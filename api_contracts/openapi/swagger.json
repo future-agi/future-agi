@@ -9136,7 +9136,7 @@
             "delete": {
                 "operationId": "agent-playground_graphs_versions_delete",
                 "summary": "Soft-delete a specific version and its content (nodes, ports, edges).",
-                "description": "Cannot delete if this is the only version for the graph.\nCan delete active version - graph will then have no active version.",
+                "description": "Cannot delete the only version of a graph, the active version, or a\nversion another version links to. Finished runs of the version stay in\nthe execution history; unfinished runs are cancelled and removed.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -10749,6 +10749,81 @@
                 }
             ]
         },
+        "/agentcc/account-pools/{account_id}/usage/": {
+            "get": {
+                "operationId": "agentcc_account-pools_usage_list",
+                "description": "Proxy one pooled account usage snapshot to the gateway.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/account-pools/{account_id}/usage/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_usage_refresh_create",
+                "description": "Proxy one pooled account usage refresh to the gateway.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolUsageSnapshot"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "account_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/agent-keys/{parent_id}/adopt/": {
             "post": {
                 "operationId": "agentcc_agent-keys_adopt_create",
@@ -12011,6 +12086,40 @@
                 }
             ]
         },
+        "/agentcc/api-keys/{id}/limits/": {
+            "get": {
+                "operationId": "agentcc_api-keys_limits",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc api key.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
         "/agentcc/api-keys/{id}/revoke/": {
             "post": {
                 "operationId": "agentcc_api-keys_revoke",
@@ -12820,6 +12929,63 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/managed/": {
+            "get": {
+                "operationId": "agentcc_connectors_apps_managed_list",
+                "description": "GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free\ndedicated Managed MCP page state, posture, endpoint, and saved tool policy.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorManagedPageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/apps/{app_id}/oauth/": {
             "get": {
                 "operationId": "agentcc_connectors_apps_oauth_list",
@@ -13134,6 +13300,91 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/quick-connect/": {
+            "post": {
+                "operationId": "agentcc_connectors_apps_quick-connect_create",
+                "description": "POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click\nconnector provisioning and OAuth start in a single HTTP round-trip.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorQuickConnectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorQuickConnectResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/catalog/": {
             "get": {
                 "operationId": "agentcc_connectors_catalog_list",
@@ -13182,6 +13433,71 @@
                             "managed",
                             "no_auth"
                         ]
+                    },
+                    {
+                        "name": "auth",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "oauth",
+                            "instant",
+                            "no_auth",
+                            "api_key",
+                            "managed"
+                        ]
+                    },
+                    {
+                        "name": "one_click",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "instant",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "intent",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "has_triggers",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false"
+                        ]
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "popular",
+                            "recommended",
+                            "most_tools",
+                            "alpha",
+                            "a_z"
+                        ],
+                        "default": "popular"
                     },
                     {
                         "name": "connected",
@@ -16215,6 +16531,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -17647,7 +17969,7 @@
             "post": {
                 "operationId": "agentcc_managed-credits_grant_create",
                 "summary": "Grant credit using an authorized staff session or gateway administrator credential.",
-                "description": "Returns 201 when written, or 200 when the idempotency key repeats an\nearlier grant of the same amount. Debt is repaid first, then any\nremainder becomes promotional credit; debt_repaid_usd reports the\nrepayment recorded on this entry (also on an idempotent replay).",
+                "description": "Returns 201 when written, or 200 when the idempotency key repeats an\nearlier grant of the same amount. Debt is repaid first, then any\nremainder fills the requested bucket (promo, commit, or topup);\ndebt_repaid_usd reports the repayment recorded on this entry (also on\nan idempotent replay).",
                 "parameters": [
                     {
                         "name": "data",
@@ -25429,7 +25751,19 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -25477,7 +25811,19 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -26072,10 +26418,22 @@
                             "$ref": "#/definitions/LangfuseIngestionResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "default": {
@@ -29796,6 +30154,12 @@
                         }
                     },
                     "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "429": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -71982,6 +72346,14 @@
                         "minimum": 1
                     },
                     {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
                         "name": "source_type",
                         "in": "query",
                         "required": false,
@@ -98799,6 +99171,13 @@
                                 "restoreEntries": {
                                     "description": "Bring back the entries that this suspension removed, as they were",
                                     "type": "boolean"
+                                },
+                                "shownEntries": {
+                                    "description": "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -102185,7 +102564,8 @@
                                 "retell",
                                 "bland",
                                 "eleven_labs",
-                                "phone"
+                                "phone",
+                                "chat_endpoint"
                             ]
                         },
                         "collectionFormat": "multi"
@@ -130400,7 +130780,7 @@
                     {
                         "name": "row_type",
                         "in": "query",
-                        "required": true,
+                        "required": false,
                         "type": "string",
                         "enum": [
                             "traces",
@@ -130418,7 +130798,34 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -130430,7 +130837,8 @@
                 "tags": [
                     "tracer"
                 ],
-                "x-runtime-request-validation": true
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "tracer_bulk-exports_create",
@@ -130471,6 +130879,12 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -130537,6 +130951,158 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/bulk-exports/{job_id}/cancel/": {
+            "post": {
+                "operationId": "tracer_bulk-exports_cancel_create",
+                "description": "Stop the caller's queued or running one-off export.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportStatus"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/bulk-exports/{job_id}/retry/": {
+            "post": {
+                "operationId": "tracer_bulk-exports_retry_create",
+                "description": "Start a failed or cancelled one-off export again as a new job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportStatus"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -136660,6 +137226,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {
@@ -136728,6 +137301,14 @@
                         "default": 14,
                         "maximum": 90,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -142099,6 +142680,13 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -150006,7 +150594,7 @@
             "post": {
                 "operationId": "tracer_replay-session_create",
                 "summary": "Create a new replay session in INIT state.",
-                "description": "Request body:\n    project_id: uuid (required)\n    replay_type: \"session\" or \"trace\" (default: \"session\")\n    ids: list of uuids (required if select_all=false)\n    select_all: bool (default: false)",
+                "description": "Request body:\n    project_id: uuid (required)\n    replay_type: \"session\" or \"trace\" (default: \"session\")\n    ids: list of uuids (required if select_all=false; with\n        select_all, the rows left out)\n    select_all: bool (default: false)\n    filters: the grid's filter list (required with a session select_all)",
                 "parameters": [
                     {
                         "name": "data",
@@ -150021,7 +150609,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/CreateReplaySession"
+                            "$ref": "#/definitions/CreateReplaySessionResponse"
                         }
                     },
                     "default": {
@@ -150115,10 +150703,10 @@
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GenerateScenario"
+                            "$ref": "#/definitions/ReplaySessionResponse"
                         }
                     },
                     "default": {
@@ -152420,7 +153008,7 @@
             },
             "post": {
                 "operationId": "tracer_topics_alerts_create",
-                "description": "Add an alert on a topic (or on the whole project for a drop,\ngrowth or new-topic alert). A second one for the same topic,\ngrouping and condition updates the first.",
+                "description": "Add an alert on a topic (or on the whole project for a drop,\ngrowth or new-topic alert). A second one for the same topic,\ngrouping, condition and measure updates the first.",
                 "parameters": [
                     {
                         "name": "data",
@@ -152453,7 +153041,7 @@
                     "402": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "403": {
@@ -157015,7 +157603,7 @@
             "post": {
                 "operationId": "tracer_trace-session_get_session_graph_data",
                 "summary": "Fetch time-series session metrics for the observe graph.",
-                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
+                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration (also as duration), avg_traces_per_session,\n  total_cost, total_traces_count — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
                 "parameters": [
                     {
                         "name": "data",
@@ -157185,6 +157773,13 @@
                         "type": "boolean"
                     },
                     {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "topic",
                         "in": "query",
                         "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
@@ -157323,6 +157918,13 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "topic",
@@ -158253,6 +158855,14 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "bookmarked",
+                        "in": "query",
+                        "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
                     },
                     {
                         "name": "topic",
@@ -160180,6 +160790,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "404": {
@@ -168403,7 +169019,7 @@
         "/usage/ledger/v1/invoices/": {
             "get": {
                 "operationId": "usage_ledger_v1_invoices_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported. ",
                 "parameters": [
                     {
                         "name": "cursor",
@@ -168425,7 +169041,7 @@
                     {
                         "name": "kind",
                         "in": "query",
-                        "description": "Invoice kinds, comma-separated.",
+                        "description": "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -170871,7 +171487,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UsageRetentionV2Response"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -173910,7 +174529,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UsageRetentionV2Response"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -183743,6 +184365,7 @@
                 },
                 "task_queue": {
                     "title": "Task queue",
+                    "description": "Deprecated and ignored. The server chooses the queue.",
                     "type": "string",
                     "default": "tasks_l",
                     "minLength": 1
@@ -184004,6 +184627,19 @@
                     "title": "Active version",
                     "type": "string",
                     "readOnly": true
+                },
+                "active_version_id": {
+                    "title": "Active version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "active_version_number": {
+                    "title": "Active version number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -185161,6 +185797,52 @@
                     "title": "Needs reconnect",
                     "type": "boolean"
                 },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "reauth_required": {
+                    "title": "Reauth required",
+                    "type": "boolean"
+                },
+                "key_fingerprint": {
+                    "title": "Key fingerprint",
+                    "type": "string"
+                },
+                "plan_type": {
+                    "title": "Plan type",
+                    "type": "string"
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string"
+                },
+                "token_expires_at": {
+                    "title": "Token expires at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_models_sync_at": {
+                    "title": "Last models sync at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_models_sync_error": {
+                    "title": "Last models sync error",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -185172,6 +185854,10 @@
                 "user_models": [],
                 "discovered_models": [],
                 "models_verified": false,
+                "quota": null,
+                "token_expires_at": null,
+                "last_models_sync_at": null,
+                "last_models_sync_error": null,
                 "created_at": null
             }
         },
@@ -185192,6 +185878,19 @@
                 "source": {
                     "title": "Source",
                     "type": "string"
+                },
+                "oauth_client_configs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "default": []
                 }
             }
         },
@@ -185227,8 +185926,10 @@
                     "title": "Credentials",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     },
                     "x-nullable": true
                 },
@@ -185249,6 +185950,38 @@
                 "oauth_provider": {
                     "title": "Oauth provider",
                     "type": "string"
+                },
+                "oauth_access_token": {
+                    "title": "Oauth access token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "access_token": {
+                    "title": "Access token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "oauth_refresh_token": {
+                    "title": "Oauth refresh token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "refresh_token": {
+                    "title": "Refresh token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "oauth_expires_at": {
+                    "title": "Oauth expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "token_expires_at": {
+                    "title": "Token expires at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -185705,6 +186438,16 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             },
             "default": {
@@ -186031,6 +186774,10 @@
                 "redirect_uri": {
                     "title": "Redirect uri",
                     "type": "string"
+                },
+                "callback_url": {
+                    "title": "Callback url",
+                    "type": "string"
                 }
             }
         },
@@ -186054,6 +186801,26 @@
                     "title": "Redirect uri",
                     "type": "string"
                 },
+                "callback_url": {
+                    "title": "Callback url",
+                    "type": "string"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string"
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string"
+                },
+                "strategy": {
+                    "title": "Strategy",
+                    "type": "string"
+                },
+                "flow": {
+                    "title": "Flow",
+                    "type": "string"
+                },
                 "auth_url": {
                     "title": "Auth url",
                     "type": "string"
@@ -186074,6 +186841,34 @@
         "AccountPoolOAuthStartResponse": {
             "type": "object",
             "properties": {
+                "flow": {
+                    "title": "Flow",
+                    "type": "string"
+                },
+                "verification_uri": {
+                    "title": "Verification uri",
+                    "type": "string"
+                },
+                "verification_uri_complete": {
+                    "title": "Verification uri complete",
+                    "type": "string"
+                },
+                "user_code": {
+                    "title": "User code",
+                    "type": "string"
+                },
+                "device_code": {
+                    "title": "Device code",
+                    "type": "string"
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "integer"
+                },
                 "authorization_url": {
                     "title": "Authorization url",
                     "type": "string"
@@ -186085,6 +186880,14 @@
                 "provider": {
                     "title": "Provider",
                     "type": "string"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "needs_manual_callback": {
+                    "title": "Needs manual callback",
+                    "type": "boolean"
                 }
             }
         },
@@ -186118,6 +186921,22 @@
                 "allow_shared_codex_subscriptions": {
                     "title": "Allow shared codex subscriptions",
                     "type": "boolean"
+                },
+                "managed_prompt_caching": {
+                    "title": "Managed prompt caching",
+                    "type": "boolean"
+                },
+                "soft_balance_cap_pct": {
+                    "title": "Soft balance cap pct",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 10
+                },
+                "sticky_affinity_ttl_sec": {
+                    "title": "Sticky affinity ttl sec",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 30
                 },
                 "source": {
                     "title": "Source",
@@ -186155,6 +186974,22 @@
                 "allow_shared_codex_subscriptions": {
                     "title": "Allow shared codex subscriptions",
                     "type": "boolean"
+                },
+                "managed_prompt_caching": {
+                    "title": "Managed prompt caching",
+                    "type": "boolean"
+                },
+                "soft_balance_cap_pct": {
+                    "title": "Soft balance cap pct",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 10
+                },
+                "sticky_affinity_ttl_sec": {
+                    "title": "Sticky affinity ttl sec",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 30
                 }
             }
         },
@@ -186352,6 +187187,63 @@
                 "strategy": {
                     "title": "Strategy",
                     "type": "string"
+                }
+            }
+        },
+        "AccountPoolUsageSnapshot": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "quota": {
+                    "title": "Quota",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "usage": {
+                    "title": "Usage",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_updated_at": {
+                    "title": "Last updated at",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -188003,6 +188895,84 @@
                 }
             }
         },
+        "AgentccAPIKeyLimitsResult": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string"
+                },
+                "rate_limits": {
+                    "title": "Rate limits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "budgets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "account_pools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "resets_at": {
+                    "title": "Resets at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccAPIKeyLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyLimitsResult"
+                }
+            }
+        },
         "AgentccAPIKeyRotateSecret": {
             "type": "object",
             "properties": {
@@ -188976,6 +189946,252 @@
                 }
             }
         },
+        "ConnectorManagedAppIcon": {
+            "type": "object",
+            "properties": {
+                "light": {
+                    "title": "Light",
+                    "type": "string"
+                },
+                "dark": {
+                    "title": "Dark",
+                    "type": "string"
+                },
+                "color": {
+                    "title": "Color",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ConnectorManagedApp": {
+            "required": [
+                "id",
+                "name",
+                "vendor",
+                "icon_url",
+                "description"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string"
+                },
+                "icon_url": {
+                    "title": "Icon url",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "icon": {
+                    "$ref": "#/definitions/ConnectorManagedAppIcon"
+                }
+            }
+        },
+        "ConnectorManagedEndpoint": {
+            "required": [
+                "url",
+                "slug",
+                "virtual_server_id",
+                "client_oauth_enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string"
+                },
+                "client_oauth_enabled": {
+                    "title": "Client oauth enabled",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedConnection": {
+            "required": [
+                "state",
+                "scope",
+                "can_reconnect",
+                "can_disconnect"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "needs_sign_in",
+                        "not_synced",
+                        "disabled"
+                    ]
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ]
+                },
+                "account_label": {
+                    "title": "Account label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "connected_at": {
+                    "title": "Connected at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "can_reconnect": {
+                    "title": "Can reconnect",
+                    "type": "boolean"
+                },
+                "can_disconnect": {
+                    "title": "Can disconnect",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedTool": {
+            "required": [
+                "name",
+                "title",
+                "description",
+                "access"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "access": {
+                    "title": "Access",
+                    "type": "string",
+                    "enum": [
+                        "allow",
+                        "ask",
+                        "deny"
+                    ]
+                }
+            }
+        },
+        "ConnectorManagedPageResult": {
+            "required": [
+                "app",
+                "posture",
+                "server_id",
+                "provider_id",
+                "endpoint",
+                "connection",
+                "requested_scopes",
+                "tools",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "app": {
+                    "$ref": "#/definitions/ConnectorManagedApp"
+                },
+                "posture": {
+                    "title": "Posture",
+                    "type": "string",
+                    "enum": [
+                        "platform_key",
+                        "platform_oauth",
+                        "dcr",
+                        "no_auth",
+                        "org_oauth",
+                        "api_key"
+                    ]
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string"
+                },
+                "endpoint": {
+                    "$ref": "#/definitions/ConnectorManagedEndpoint"
+                },
+                "connection": {
+                    "$ref": "#/definitions/ConnectorManagedConnection"
+                },
+                "requested_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorManagedTool"
+                    }
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorManagedPageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorManagedPageResult"
+                }
+            }
+        },
         "MCPOAuthConfiguration": {
             "required": [
                 "configured",
@@ -189305,6 +190521,232 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ConnectorPartValuesResult"
+                }
+            }
+        },
+        "ConnectorQuickConnectRequest": {
+            "type": "object",
+            "properties": {
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ],
+                    "x-nullable": true
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 253,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "return_to": {
+                    "title": "Return to",
+                    "type": "string",
+                    "maxLength": 512,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConnectorQuickConnectField": {
+            "required": [
+                "name",
+                "label",
+                "type",
+                "required"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "secret",
+                        "text"
+                    ]
+                },
+                "required": {
+                    "title": "Required",
+                    "type": "boolean"
+                },
+                "help": {
+                    "title": "Help",
+                    "type": "string",
+                    "default": ""
+                },
+                "help_url": {
+                    "title": "Help url",
+                    "type": "string",
+                    "default": ""
+                },
+                "default": {
+                    "title": "Default",
+                    "type": "string",
+                    "default": ""
+                },
+                "pattern": {
+                    "title": "Pattern",
+                    "type": "string",
+                    "default": ""
+                }
+            }
+        },
+        "ConnectorQuickConnectResult": {
+            "required": [
+                "status",
+                "mode",
+                "app_id"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "redirect",
+                        "requires_input"
+                    ]
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "instant",
+                        "no_auth",
+                        "oauth_dcr",
+                        "oauth_platform",
+                        "api_key",
+                        "own_oauth_app",
+                        "url_variables"
+                    ]
+                },
+                "app_id": {
+                    "title": "App id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ],
+                    "x-nullable": true
+                },
+                "tools_count": {
+                    "title": "Tools count",
+                    "type": "integer"
+                },
+                "mcp_url": {
+                    "title": "Mcp url",
+                    "type": "string"
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "already_connected": {
+                    "title": "Already connected",
+                    "type": "boolean"
+                },
+                "authorize_url": {
+                    "title": "Authorize url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorQuickConnectField"
+                    }
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "client_group": {
+                    "title": "Client group",
+                    "type": "string"
+                }
+            }
+        },
+        "ConnectorQuickConnectResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorQuickConnectResult"
                 }
             }
         },
@@ -191476,6 +192918,16 @@
                 "triggers_enabled": {
                     "title": "Triggers enabled",
                     "type": "boolean"
+                },
+                "max_request_timeout_ms": {
+                    "title": "Max request timeout ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "default_request_timeout_ms": {
+                    "title": "Default request timeout ms",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -192320,6 +193772,14 @@
                     "title": "Gateway mcp enabled",
                     "type": "boolean"
                 },
+                "live_status_unavailable": {
+                    "title": "Live status unavailable",
+                    "type": "boolean"
+                },
+                "access_default": {
+                    "title": "Access default",
+                    "type": "string"
+                },
                 "gateway_tools_enabled": {
                     "title": "Gateway tools enabled",
                     "type": "boolean"
@@ -193039,6 +194499,8 @@
                         "webhook",
                         "slack",
                         "teams",
+                        "google_chat",
+                        "pagerduty",
                         "log"
                     ]
                 },
@@ -193052,6 +194514,14 @@
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "signing_secret": {
+                    "title": "Signing secret",
+                    "type": "string"
+                },
+                "routing_key": {
+                    "title": "Routing key",
+                    "type": "string"
                 }
             }
         },
@@ -193283,6 +194753,16 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "base": {
+                    "title": "Base",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -193391,8 +194871,20 @@
                     "title": "Connection state",
                     "type": "string",
                     "enum": [
+                        "configured",
+                        "connecting",
+                        "connected",
+                        "error",
                         "not_attempted"
                     ]
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
                 }
             }
         },
@@ -194812,6 +196304,24 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "description": "Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).",
+                    "type": "string",
+                    "enum": [
+                        "promo",
+                        "commit",
+                        "topup"
+                    ],
+                    "default": "promo"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "Optional UTC expiry timestamp for promo or commit credit grants.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
@@ -195229,6 +196739,22 @@
                         "$ref": "#/definitions/SpendByModel"
                     }
                 },
+                "platform_usage_usd": {
+                    "title": "Platform usage usd",
+                    "description": "Platform usage debited from the credit wallet during the month.",
+                    "type": "number",
+                    "format": "decimal"
+                },
+                "platform_usage_count": {
+                    "title": "Platform usage count",
+                    "type": "integer"
+                },
+                "other_adjustments_usd": {
+                    "title": "Other adjustments usd",
+                    "description": "Net amount of any other ledger entries (expiries, reversals, disputes).",
+                    "type": "number",
+                    "format": "decimal"
+                },
                 "closing_balance": {
                     "title": "Closing balance",
                     "description": "opening_balance plus every entry of the month.",
@@ -195275,6 +196801,10 @@
                     "title": "Balance usd",
                     "type": "number",
                     "x-nullable": true
+                },
+                "allow_data_collection": {
+                    "title": "Allow data collection",
+                    "type": "boolean"
                 }
             }
         },
@@ -200284,6 +201814,41 @@
                 }
             }
         },
+        "EffectiveOrgBudget": {
+            "required": [
+                "level",
+                "limit",
+                "period",
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "number"
+                },
+                "period": {
+                    "title": "Period",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "throttle_rpm": {
+                    "title": "Throttle rpm",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigActivation": {
             "description": "The last time the version was put back into use, null when it never was.",
             "required": [
@@ -200376,6 +201941,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -200536,6 +202104,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -220813,6 +222384,26 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "sampled": {
+                    "title": "Sampled",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "deferred": {
+                    "title": "Deferred",
+                    "type": "integer"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "complete",
+                        "partial"
+                    ]
                 }
             }
         },
@@ -225499,6 +227090,18 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean"
@@ -225590,6 +227193,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -225663,7 +227278,9 @@
         "CustomAIModelEditResult": {
             "required": [
                 "model_name",
-                "model_provider"
+                "model_provider",
+                "match_pattern",
+                "match_priority"
             ],
             "type": "object",
             "properties": {
@@ -225694,6 +227311,14 @@
                 "config_json": {
                     "title": "Config json",
                     "type": "object"
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string"
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer"
                 }
             }
         },
@@ -225747,6 +227372,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -227683,6 +229320,16 @@
                 },
                 "filters": {
                     "$ref": "#/definitions/TraceFilters"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -228000,6 +229647,20 @@
                     "title": "Trace id",
                     "type": "string",
                     "minLength": 1
+                },
+                "source_session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "source_trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -266605,7 +268266,10 @@
         "BulkCreateScoresResult": {
             "required": [
                 "scores",
-                "errors"
+                "errors",
+                "failed_labels",
+                "failed_reasons",
+                "success_labels"
             ],
             "type": "object",
             "properties": {
@@ -266616,6 +268280,28 @@
                     }
                 },
                 "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_reasons": {
+                    "title": "Failed reasons",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "success_labels": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -312555,13 +314241,13 @@
             "type": "object",
             "properties": {
                 "tags": {
-                    "description": "The scenario's tags; an empty list clears them.",
+                    "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 64
                     },
-                    "maxItems": 20
+                    "maxItems": 100
                 }
             }
         },
@@ -315423,6 +317109,7 @@
                 "runnable",
                 "editable",
                 "required",
+                "optional",
                 "pass_threshold"
             ],
             "type": "object",
@@ -315504,6 +317191,11 @@
                 },
                 "required": {
                     "title": "Required",
+                    "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
                     "type": "boolean"
                 },
                 "pass_threshold": {
@@ -323551,7 +325243,9 @@
                 "passed",
                 "reason",
                 "status",
-                "required"
+                "required",
+                "optional",
+                "pass_threshold"
             ],
             "type": "object",
             "properties": {
@@ -323605,6 +325299,17 @@
                     "title": "Required",
                     "description": "Marked required on the environment: a failing score fails the call.",
                     "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
+                    "type": "boolean"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "description": "The score, 0-1, it had to reach; null when it is not judged by one.",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "subject": {
                     "title": "Subject",
@@ -323846,7 +325551,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -355409,7 +357114,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -359868,7 +361573,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -364080,62 +365785,6 @@
                 }
             }
         },
-        "BulkExportCreate": {
-            "required": [
-                "project_id",
-                "row_type"
-            ],
-            "type": "object",
-            "properties": {
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 512,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 1000
-                },
-                "compression": {
-                    "title": "Compression",
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "gzip"
-                    ],
-                    "default": "none"
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "row_type": {
-                    "title": "Row type",
-                    "type": "string",
-                    "enum": [
-                        "traces",
-                        "spans",
-                        "sessions"
-                    ]
-                },
-                "filters": {
-                    "title": "Filters",
-                    "type": "object",
-                    "default": {}
-                },
-                "format": {
-                    "title": "Format",
-                    "type": "string",
-                    "enum": [
-                        "csv",
-                        "parquet"
-                    ],
-                    "default": "csv"
-                }
-            }
-        },
         "BulkExportStatus": {
             "type": "object",
             "properties": {
@@ -364237,6 +365886,98 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                }
+            }
+        },
+        "BulkExportColumn": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkExportListResponse": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportStatus"
+                    }
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportColumn"
+                    }
+                }
+            }
+        },
+        "BulkExportCreate": {
+            "required": [
+                "project_id",
+                "row_type"
+            ],
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 1000
+                },
+                "compression": {
+                    "title": "Compression",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "gzip"
+                    ],
+                    "default": "none"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_type": {
+                    "title": "Row type",
+                    "type": "string",
+                    "enum": [
+                        "traces",
+                        "spans",
+                        "sessions"
+                    ]
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "object",
+                    "default": {}
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "enum": [
+                        "csv",
+                        "parquet"
+                    ],
+                    "default": "csv"
                 }
             }
         },
@@ -364843,135 +366584,27 @@
                 }
             }
         },
-        "Organization": {
-            "required": [
-                "name"
-            ],
+        "SavedViewCreator": {
             "type": "object",
             "properties": {
                 "id": {
                     "title": "Id",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
                     "readOnly": true
                 },
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "maxLength": 255,
+                    "readOnly": true,
                     "minLength": 1
-                },
-                "display_name": {
-                    "title": "Display name",
-                    "type": "string",
-                    "maxLength": 255
-                },
-                "is_new": {
-                    "title": "Is new",
-                    "type": "boolean"
-                },
-                "ws_enabled": {
-                    "title": "Ws enabled",
-                    "type": "boolean"
-                },
-                "region": {
-                    "title": "Region",
-                    "type": "string",
-                    "maxLength": 16,
-                    "minLength": 1
-                },
-                "require_2fa": {
-                    "title": "Require 2fa",
-                    "type": "boolean"
-                },
-                "require_2fa_grace_period_days": {
-                    "title": "Require 2fa grace period days",
-                    "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
-                },
-                "require_2fa_enforced_at": {
-                    "title": "Require 2fa enforced at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                }
-            }
-        },
-        "User": {
-            "required": [
-                "email",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
                 },
                 "email": {
                     "title": "Email",
                     "type": "string",
                     "format": "email",
-                    "maxLength": 254,
+                    "readOnly": true,
                     "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "organization_role": {
-                    "title": "Organization role",
-                    "type": "string",
-                    "enum": [
-                        "Owner",
-                        "Admin",
-                        "Member",
-                        "Operator",
-                        "Viewer",
-                        "workspace_admin",
-                        "workspace_member",
-                        "workspace_operator",
-                        "workspace_viewer"
-                    ],
-                    "x-nullable": true
-                },
-                "organization": {
-                    "$ref": "#/definitions/Organization"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "readOnly": true
-                },
-                "role": {
-                    "title": "Role",
-                    "description": "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-                    "type": "string",
-                    "maxLength": 255,
-                    "x-nullable": true
-                },
-                "goals": {
-                    "title": "Goals",
-                    "description": "List of user's goals for using the platform",
-                    "type": "object",
-                    "x-nullable": true
                 }
             }
         },
@@ -365004,10 +366637,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -365373,7 +367006,7 @@
                     "title": "Height",
                     "type": "integer",
                     "default": 4,
-                    "maximum": 100,
+                    "maximum": 10000,
                     "minimum": 1
                 },
                 "query_config": {
@@ -365468,10 +367101,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -366014,6 +367647,11 @@
                     "title": "Custom end",
                     "type": "string",
                     "format": "date-time"
+                },
+                "timezone": {
+                    "title": "Timezone",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false
@@ -366577,6 +368215,11 @@
                     "items": {
                         "$ref": "#/definitions/DashboardQuerySeriesPoint"
                     }
+                },
+                "aggregate_value": {
+                    "title": "Aggregate value",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -367097,6 +368740,11 @@
                     "title": "Series truncated",
                     "type": "boolean"
                 },
+                "series_shown": {
+                    "title": "Series shown",
+                    "type": "integer",
+                    "minimum": 0
+                },
                 "unscored_count": {
                     "title": "Unscored count",
                     "type": "integer",
@@ -367294,6 +368942,10 @@
                     "title": "Query refreshing",
                     "type": "boolean"
                 },
+                "query_queued": {
+                    "title": "Query queued",
+                    "type": "boolean"
+                },
                 "query_snapshot_version_ceiling": {
                     "title": "Query snapshot version ceiling",
                     "type": "integer",
@@ -367361,8 +369013,8 @@
                 "height": {
                     "title": "Height",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    "maximum": 10000,
+                    "minimum": 1
                 },
                 "query_config": {
                     "title": "Query config",
@@ -367692,6 +369344,16 @@
                         "minLength": 1
                     },
                     "maxItems": 200
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -372160,6 +373822,7 @@
                 "last_run",
                 "run_type",
                 "row_type",
+                "weekly_spend_limit_usd",
                 "run_condition",
                 "webhook_configured",
                 "webhook_condition"
@@ -372480,6 +374143,12 @@
                         "voiceCalls"
                     ]
                 },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
                 "run_condition": {
                     "title": "Run condition",
                     "type": "object",
@@ -372584,6 +374253,8 @@
                 "warnings_count",
                 "total_count",
                 "target_count",
+                "counts_sampled",
+                "counts_row_limit",
                 "error_groups",
                 "warning_groups",
                 "error_groups_truncated",
@@ -372643,6 +374314,15 @@
                 "target_count": {
                     "title": "Target count",
                     "type": "integer"
+                },
+                "counts_sampled": {
+                    "title": "Counts sampled",
+                    "type": "boolean"
+                },
+                "counts_row_limit": {
+                    "title": "Counts row limit",
+                    "type": "integer",
+                    "minimum": 1
                 },
                 "error_groups": {
                     "type": "array",
@@ -374894,6 +376574,12 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "last_status": {
+                    "title": "Last status",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "enabled": {
                     "title": "Enabled",
                     "type": "boolean",
@@ -375913,8 +377599,7 @@
                 "for_review",
                 "reopened",
                 "acknowledged",
-                "resolved",
-                "affected_users"
+                "resolved"
             ],
             "type": "object",
             "properties": {
@@ -375940,10 +377625,6 @@
                 },
                 "resolved": {
                     "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
                     "type": "integer"
                 }
             }
@@ -376922,6 +378603,11 @@
                     "type": "integer",
                     "default": 0
                 },
+                "users_in_window": {
+                    "title": "Users in window",
+                    "type": "integer",
+                    "default": 0
+                },
                 "voice_provider": {
                     "title": "Voice provider",
                     "type": "string",
@@ -377445,7 +379131,8 @@
             "required": [
                 "aggregates",
                 "traces",
-                "total"
+                "total",
+                "total_exact"
             ],
             "type": "object",
             "properties": {
@@ -377461,6 +379148,10 @@
                 "total": {
                     "title": "Total",
                     "type": "integer"
+                },
+                "total_exact": {
+                    "title": "Total exact",
+                    "type": "boolean"
                 }
             }
         },
@@ -377568,7 +379259,8 @@
                 "metrics",
                 "events_over_time",
                 "score_trends",
-                "activity_heatmap"
+                "activity_heatmap",
+                "time_zone"
             ],
             "type": "object",
             "properties": {
@@ -377598,6 +379290,11 @@
                             "$ref": "#/definitions/HeatmapCell"
                         }
                     }
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -384162,6 +385859,12 @@
                     "type": "string",
                     "format": "uuid"
                 },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "annotation_values": {
                     "title": "Annotation values",
                     "type": "object",
@@ -385339,6 +387042,11 @@
                     "title": "Allow sampled",
                     "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                     "type": "boolean"
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                    "type": "string"
                 }
             }
         },
@@ -391676,6 +393384,7 @@
                     "default": "session"
                 },
                 "ids": {
+                    "description": "The picked ids; with select_all, the rows left out of the selection.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -391687,6 +393396,233 @@
                     "title": "Select all",
                     "type": "boolean",
                     "default": false
+                },
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column_id": {
+                                "type": "string",
+                                "description": "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id."
+                            },
+                            "property_id": {
+                                "type": "string",
+                                "description": "Optional stable namespaced Property Registry identity."
+                            },
+                            "display_name": {
+                                "type": "string",
+                                "description": "Optional UI label for chips and saved views."
+                            },
+                            "source": {
+                                "type": "string",
+                                "description": "Optional source surface for mixed-source filters, for example traces, datasets, or simulation."
+                            },
+                            "output_type": {
+                                "type": "string",
+                                "description": "Optional metric output type metadata used by eval and annotation filters."
+                            },
+                            "group": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2147483647,
+                                "description": "SKILL row-correlation group; omitted means 0. Groups are ANDed."
+                            },
+                            "filter_config": {
+                                "type": "object",
+                                "properties": {
+                                    "filter_type": {
+                                        "type": "string",
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
+                                    },
+                                    "filter_op": {
+                                        "type": "string",
+                                        "description": "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null."
+                                    },
+                                    "filter_value": {
+                                        "description": "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type."
+                                    },
+                                    "col_type": {
+                                        "type": "string",
+                                        "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context."
+                                    },
+                                    "attribute_value_types": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                            ],
+                                            "x-nullable": true
+                                        },
+                                        "description": "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values."
+                                    }
+                                },
+                                "required": [
+                                    "filter_type",
+                                    "filter_op"
+                                ],
+                                "additionalProperties": false
+                            }
+                        },
+                        "required": [
+                            "column_id",
+                            "filter_config"
+                        ],
+                        "additionalProperties": false
+                    },
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                }
+            }
+        },
+        "ReplaySessionSuggestions": {
+            "required": [
+                "agent_name",
+                "agent_description",
+                "agent_type",
+                "scenario_name",
+                "version_name"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_name": {
+                    "title": "Scenario name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_name": {
+                    "title": "Version name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "original_voice_config": {
+                    "title": "Original voice config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "agent_editable": {
+                    "title": "Agent editable",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CreateReplaySessionResponse": {
+            "required": [
+                "project",
+                "replay_type",
+                "exists",
+                "suggestions"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_type": {
+                    "title": "Replay type",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "trace"
+                    ]
+                },
+                "ids": {
+                    "title": "Ids",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "current_step": {
+                    "title": "Current step",
+                    "type": "string",
+                    "enum": [
+                        "init",
+                        "generating",
+                        "completed"
+                    ]
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_definition_latest_version_id": {
+                    "title": "Agent definition latest version id",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "selected_count": {
+                    "title": "Selected count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean"
+                },
+                "suggestions": {
+                    "$ref": "#/definitions/ReplaySessionSuggestions"
                 }
             }
         },
@@ -391940,6 +393876,84 @@
                 }
             }
         },
+        "ReplaySessionResponse": {
+            "required": [
+                "project",
+                "replay_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_type": {
+                    "title": "Replay type",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "trace"
+                    ]
+                },
+                "ids": {
+                    "title": "Ids",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "current_step": {
+                    "title": "Current step",
+                    "type": "string",
+                    "enum": [
+                        "init",
+                        "generating",
+                        "completed"
+                    ]
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_definition_latest_version_id": {
+                    "title": "Agent definition latest version id",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "selected_count": {
+                    "title": "Selected count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            }
+        },
         "SQLSaved": {
             "type": "object",
             "properties": {
@@ -392161,30 +394175,6 @@
                 "tab_type": {
                     "title": "Tab type",
                     "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "SavedViewCreator": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
-                "email": {
-                    "title": "Email",
-                    "type": "string",
-                    "format": "email",
-                    "readOnly": true,
                     "minLength": 1
                 }
             }
@@ -394864,6 +396854,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "access_type": {
                     "title": "Access type",
                     "type": "string",
@@ -395044,6 +397039,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "access_type": {
                     "title": "Access type",
                     "type": "string",
@@ -395187,6 +397187,21 @@
                 "total_spans": {
                     "title": "Total spans",
                     "type": "integer"
+                },
+                "total_duration_ms": {
+                    "title": "Total duration ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -395222,31 +397237,6 @@
                 },
                 "model_type": {
                     "title": "Model type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "metadata": {
-                    "title": "Metadata",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "session_config": {
-                    "title": "Session config",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "tags": {
-                    "title": "Tags",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "organization": {
-                    "title": "Organization",
                     "type": "string",
                     "minLength": 1
                 },
@@ -395701,6 +397691,16 @@
                 },
                 "capture_coverage": {
                     "$ref": "#/definitions/CaptureCoverage"
+                },
+                "spans_truncated": {
+                    "title": "Spans truncated",
+                    "description": "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+                    "type": "boolean"
+                },
+                "trace_span_count": {
+                    "title": "Trace span count",
+                    "description": "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+                    "type": "integer"
                 },
                 "graph": {
                     "title": "Graph",
@@ -396745,6 +398745,89 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicAlert"
+                }
+            }
+        },
+        "UserAlertMonitorEntitlementResponse": {
+            "required": [
+                "error",
+                "upgrade_required"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ApiErrorObject"
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "upgrade_required": {
+                    "title": "Upgrade required",
+                    "type": "boolean"
+                },
+                "upgrade_cta": {
+                    "title": "Upgrade cta",
+                    "type": "object",
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
                 }
             }
         },
@@ -409495,6 +411578,11 @@
                     "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                     "type": "boolean"
                 },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+                    "type": "string"
+                },
                 "topic": {
                     "title": "Topic",
                     "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
@@ -410691,8 +412779,8 @@
                     "type": "string",
                     "x-nullable": true
                 },
-                "trace_session_id": {
-                    "title": "Trace session id",
+                "session_id": {
+                    "title": "Session id",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -412170,8 +414258,139 @@
                         "type": "object",
                         "x-string-or-object": true,
                         "description": "A tag name, or a {name, color} object."
-                    },
-                    "maxItems": 50
+                    }
+                }
+            }
+        },
+        "Organization": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "is_new": {
+                    "title": "Is new",
+                    "type": "boolean"
+                },
+                "ws_enabled": {
+                    "title": "Ws enabled",
+                    "type": "boolean"
+                },
+                "region": {
+                    "title": "Region",
+                    "type": "string",
+                    "maxLength": 16,
+                    "minLength": 1
+                },
+                "require_2fa": {
+                    "title": "Require 2fa",
+                    "type": "boolean"
+                },
+                "require_2fa_grace_period_days": {
+                    "title": "Require 2fa grace period days",
+                    "type": "integer",
+                    "maximum": 32767,
+                    "minimum": 0
+                },
+                "require_2fa_enforced_at": {
+                    "title": "Require 2fa enforced at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "User": {
+            "required": [
+                "email",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "organization_role": {
+                    "title": "Organization role",
+                    "type": "string",
+                    "enum": [
+                        "Owner",
+                        "Admin",
+                        "Member",
+                        "Operator",
+                        "Viewer",
+                        "workspace_admin",
+                        "workspace_member",
+                        "workspace_operator",
+                        "workspace_viewer"
+                    ],
+                    "x-nullable": true
+                },
+                "organization": {
+                    "$ref": "#/definitions/Organization"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "role": {
+                    "title": "Role",
+                    "description": "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "goals": {
+                    "title": "Goals",
+                    "description": "List of user's goals for using the platform",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -412624,26 +414843,29 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
@@ -412731,89 +414953,6 @@
                 }
             }
         },
-        "UserAlertMonitorEntitlementResponse": {
-            "required": [
-                "error",
-                "upgrade_required"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "$ref": "#/definitions/ApiErrorObject"
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
-                    }
-                },
-                "upgrade_required": {
-                    "title": "Upgrade required",
-                    "type": "boolean"
-                },
-                "upgrade_cta": {
-                    "title": "Upgrade cta",
-                    "type": "object",
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                }
-            }
-        },
         "UserAlertMonitorBulkMuteRequest": {
             "type": "object",
             "properties": {
@@ -412893,6 +415032,16 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             }
         },
@@ -412986,6 +415135,8 @@
                 "no_of_alerts",
                 "last_triggered",
                 "is_mute",
+                "threshold_type",
+                "threshold_rule",
                 "trends"
             ],
             "type": "object",
@@ -413043,6 +415194,23 @@
                 "is_mute": {
                     "title": "Is mute",
                     "type": "boolean"
+                },
+                "threshold_type": {
+                    "title": "Threshold type",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "percentage_change",
+                        "anomaly_detection"
+                    ]
+                },
+                "threshold_rule": {
+                    "title": "Threshold rule",
+                    "type": "string",
+                    "enum": [
+                        "earlier",
+                        "current"
+                    ]
                 },
                 "trends": {
                     "type": "array",
@@ -413365,26 +415533,29 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
@@ -419703,6 +421874,10 @@
                     "title": "Rescore",
                     "type": "object",
                     "x-nullable": true
+                },
+                "rescore_allowed": {
+                    "title": "Rescore allowed",
+                    "type": "boolean"
                 }
             }
         },
@@ -422417,6 +424592,246 @@
                 }
             }
         },
+        "UsageRetentionDataType": {
+            "required": [
+                "data_type",
+                "days"
+            ],
+            "type": "object",
+            "properties": {
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer"
+                },
+                "included_days": {
+                    "title": "Included days",
+                    "type": "integer"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "read_only_reason": {
+                    "title": "Read only reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "contract": {
+                    "title": "Contract",
+                    "type": "boolean"
+                },
+                "extension_usd_per_gb_month": {
+                    "title": "Extension usd per gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "boolean"
+                },
+                "stored_gb": {
+                    "title": "Stored gb",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "extra_gb_month": {
+                    "title": "Extra gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pending_change": {
+                    "title": "Pending change",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GatewayLogStorageModeOption": {
+            "required": [
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "usd_per_gb": {
+                    "title": "Usd per gb",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GatewayLogStorageStatus": {
+            "required": [
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "usd_per_gb": {
+                    "title": "Usd per gb",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "boolean"
+                },
+                "gb_month": {
+                    "title": "Gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mode_of_gateway_config": {
+                    "title": "Mode of gateway config",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "mode_from_before": {
+                    "title": "Mode from before",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "can_store_as_before": {
+                    "title": "Can store as before",
+                    "type": "boolean"
+                }
+            }
+        },
+        "UsageRetentionV2Result": {
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "title": "Plan",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "included_days": {
+                    "title": "Included days",
+                    "type": "integer"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "read_only_code": {
+                    "title": "Read only code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "read_only_reason": {
+                    "title": "Read only reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "contract_retention_days": {
+                    "title": "Contract retention days",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "data_types": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/UsageRetentionDataType"
+                    }
+                },
+                "gateway_log_storage_mode": {
+                    "title": "Gateway log storage mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "gateway_log_storage_modes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayLogStorageModeOption"
+                    }
+                },
+                "gateway_log_storage": {
+                    "$ref": "#/definitions/GatewayLogStorageStatus"
+                },
+                "paid_gateway_log_storage_available": {
+                    "title": "Paid gateway log storage available",
+                    "type": "boolean"
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_complete": {
+                    "title": "Cost complete",
+                    "type": "boolean"
+                },
+                "counts_toward_minimum": {
+                    "title": "Counts toward minimum",
+                    "type": "boolean"
+                },
+                "shorten_grace_days": {
+                    "title": "Shorten grace days",
+                    "type": "integer"
+                }
+            }
+        },
+        "UsageRetentionV2Response": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/UsageRetentionV2Result"
+                }
+            }
+        },
         "RetentionPolicyUpdateRequest": {
             "type": "object",
             "properties": {
@@ -423583,6 +425998,23 @@
                     "items": {
                         "$ref": "#/definitions/UsageInvoiceSummary"
                     }
+                },
+                "incomplete": {
+                    "title": "Incomplete",
+                    "type": "boolean"
+                },
+                "missing": {
+                    "title": "Missing",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "older_payments_left_out": {
+                    "title": "Older payments left out",
+                    "type": "boolean"
+                },
+                "older_invoices_left_out": {
+                    "title": "Older invoices left out",
+                    "type": "boolean"
                 }
             }
         },
@@ -424660,6 +427092,19 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "period_end": {
+                    "title": "Period end",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "is_multi_month_range": {
+                    "title": "Is multi month range",
+                    "type": "boolean"
+                },
+                "months_in_range": {
+                    "title": "Months in range",
+                    "type": "integer"
+                },
                 "billing_period_start": {
                     "title": "Billing period start",
                     "type": "string",
@@ -424670,6 +427115,18 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "is_annual_prepaid": {
+                    "title": "Is annual prepaid",
+                    "type": "boolean"
+                },
+                "prepaid_minimum_usd": {
+                    "title": "Prepaid minimum usd",
+                    "type": "number"
+                },
+                "prepaid_minimum_covered_usd": {
+                    "title": "Prepaid minimum covered usd",
+                    "type": "number"
+                },
                 "total_estimated_cost": {
                     "title": "Total estimated cost",
                     "type": "number"
@@ -424677,6 +427134,32 @@
                 "total_with_platform": {
                     "title": "Total with platform",
                     "type": "number"
+                },
+                "free_tier_savings_usd": {
+                    "title": "Free tier savings usd",
+                    "type": "number"
+                },
+                "billed_families": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "billed_families_total": {
+                    "title": "Billed families total",
+                    "type": "integer"
+                },
+                "active_billed_families": {
+                    "title": "Active billed families",
+                    "type": "integer"
+                },
+                "is_billing_admin": {
+                    "title": "Is billing admin",
+                    "type": "boolean"
                 },
                 "dimensions": {
                     "type": "array",
@@ -424825,6 +427308,10 @@
                     "title": "Period end",
                     "type": "string",
                     "minLength": 1
+                },
+                "is_partial": {
+                    "title": "Is partial",
+                    "type": "boolean"
                 },
                 "workspaces": {
                     "type": "array",

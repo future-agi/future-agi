@@ -8,6 +8,7 @@ import (
 	"hash/maphash"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,7 @@ type UsageEmitter struct {
 	pg       *pgxpool.Pool
 	log      *slog.Logger
 	maxLen   int64
+	now      func() time.Time // dates request-time usage
 	modeMu   sync.Mutex
 	modeSeed maphash.Seed
 	modes    [1024]cachedBillingMode
@@ -75,7 +77,7 @@ func NewUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxL
 	if maxLen <= 0 {
 		maxLen = DefaultUsageMaxLen
 	}
-	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, modeSeed: maphash.MakeSeed()}
+	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, now: time.Now, modeSeed: maphash.MakeSeed()}
 }
 
 // Namespace for deterministic billing event_ids (re-poll → same id → consumer dedups).
@@ -83,7 +85,7 @@ var billingDedupNS = uuid.MustParse("a7c3e1f0-5d29-4b6a-8c14-9f2b0e6d3a71")
 
 // billingEventID is deterministic per dedupKey so re-polls dedup to a single
 // event even if the org's billing mode flips between polls; empty dedupKey →
-// random id (SDK batches don't re-poll).
+// random id (a request with several traces).
 func billingEventID(dedupKey string) string {
 	if dedupKey == "" {
 		return uuid.New().String()
@@ -98,6 +100,10 @@ func billingEventID(dedupKey string) string {
 type UsageOwner struct {
 	OrgID       string
 	WorkspaceID string
+	// Reservation, when set, held the request's bytes since it was admitted
+	// (ReserveIngestBytes); it ends when they are counted, in the month they
+	// were admitted in.
+	Reservation *IngestReservation
 }
 
 // withWorkspace adds the workspace to an event's properties, a JSON object.
@@ -131,14 +137,11 @@ func (u *UsageEmitter) EmitIngestionFor(owner UsageOwner, numTraces, numSpans in
 	// Bind the billing dimension to acceptance, not to the time a queued
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.ingestionBillingMode(orgID)
-	nowTime := time.Now().UTC()
+	nowTime := u.now().UTC()
 	now := nowTime.Format(time.RFC3339)
 	var counter *ingestBytesDelta
 	if payloadBytes > 0 {
-		counter = &ingestBytesDelta{
-			key:   ObserveIngestKey(orgID, nowTime),
-			bytes: payloadBytes,
-		}
+		counter = newIngestBytesDelta(orgID, nowTime, payloadBytes, owner.Reservation)
 	}
 	u.submitWithCounter(func() map[string]any {
 		if mode == "storage" {
@@ -236,7 +239,7 @@ func (u *UsageEmitter) emitIngestionDedup(
 		u.dropUsage()
 		return
 	}
-	nowTime := time.Now().UTC()
+	nowTime := u.now().UTC()
 	now := nowTime.Format(time.RFC3339)
 	countedBytes := rawBytes
 	if billDeduped && storedBytes > 0 {
@@ -244,10 +247,7 @@ func (u *UsageEmitter) emitIngestionDedup(
 	}
 	var counter *ingestBytesDelta
 	if countedBytes > 0 {
-		counter = &ingestBytesDelta{
-			key:   ObserveIngestKey(orgID, nowTime),
-			bytes: countedBytes,
-		}
+		counter = newIngestBytesDelta(orgID, nowTime, countedBytes, nil)
 	}
 	emit := func() map[string]any {
 		if mode == "storage" {
@@ -300,6 +300,20 @@ func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {
 		Approx: true,
 		Values: fields,
 	}
+}
+
+var errNoEntryID = errors.New("XADD returned no entry id")
+
+// xaddErr is nil only when Redis confirmed the event with its entry id. A
+// command that got no reply can be without an error of its own.
+func xaddErr(cmd *redis.StringCmd) error {
+	if err := cmd.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(cmd.Val()) == "" {
+		return errNoEntryID
+	}
+	return nil
 }
 
 // Storage billing bases (observe_add properties.billing_basis). The amount is
@@ -361,9 +375,10 @@ func (p StorageUsageProperties) Amount() int64 {
 
 // BilledClaim makes a storage event claim "first billed" for its
 // (org_id, event_id) in the same MULTI/EXEC as its XADD:
-// SET KeyPrefix+org_id+":"+event_id "1" NX EX TTL (or KeyPrefix+event_id when
-// org_id is empty). The claim is first when the SET wrote the key. Each claim
-// is its own key and expires on its own; TTL must be positive.
+// SET KeyPrefix+org_id+":"+event_id value NX EX TTL (or KeyPrefix+event_id when
+// org_id is empty). The value is the byte counter that the event's bytes belong
+// to (eventClaim). The claim is first when the SET wrote the key. Each claim is
+// its own key and expires on its own; TTL must be positive.
 type BilledClaim struct {
 	KeyPrefix string
 	TTL       time.Duration
@@ -388,6 +403,11 @@ type StorageUsageRecord struct {
 	// Claim, when set, records whether this event is the first for its
 	// event_id (StorageEmitResult.FirstBilled).
 	Claim *BilledClaim
+	// Reservation, when set, held the request's raw bytes since it was
+	// admitted (ReserveIngestBytes). It ends when the record's amount is
+	// counted, when there is nothing to count (a duplicate, a zero amount),
+	// and when the event is not written.
+	Reservation *IngestReservation
 }
 
 // StorageEmitResult is the outcome of one StorageUsageRecord.
@@ -409,12 +429,16 @@ var errNoUsageEmitter = errors.New("usage emitter disabled")
 // request was accepted. A record with a zero amount writes nothing and
 // succeeds (FirstBilled only without a claim). Results are in record order.
 //
-// Each record that is billed (written, and FirstBilled) adds its amount to
-// the org's monthly ingest byte counter (ObserveIngestKey for its AcceptedAt,
-// INCRBY then EXPIRE NX, as EmitIngestion's counter), in one pipeline after
-// the transaction, under the same ctx. A record that was not written, or
-// whose claim was already held (a duplicate the consumer drops), adds
-// nothing.
+// Each record that was written adds its amount to the org's monthly ingest byte
+// counter, as EmitIngestion does: the one its Reservation is held against, or
+// ObserveIngestKey for its AcceptedAt without one. That happens in one pipeline
+// after the transaction, under the same ctx. A record that was not written adds
+// nothing, and neither does a duplicate, whose event_id is already counted. One
+// that finds the claim of a write that failed, or whose answer was lost, is not
+// FirstBilled, but it does add its amount (ingestTotals.addWritten).
+//
+// The reservations of the records that were not written are released at the end,
+// under a short deadline of their own (releaseReservations).
 func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsageRecord) []StorageEmitResult {
 	res := make([]StorageEmitResult, len(recs))
 	if u == nil || u.rdb == nil {
@@ -424,10 +448,12 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		return res
 	}
 	type recCmds struct {
-		claim *redis.BoolCmd
-		xadd  *redis.StringCmd
+		claim   *eventClaim
+		xadd    *redis.StringCmd
+		counter *ingestBytesDelta
 	}
 	cmds := make([]recCmds, len(recs))
+	counterTotals := &ingestTotals{}
 	pipe := u.rdb.TxPipeline()
 	queued := 0
 	for i, r := range recs {
@@ -436,6 +462,7 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 			// Nothing is written. An event that should have claimed its
 			// event_id did not, so it is not known to be first.
 			res[i].FirstBilled = r.Claim == nil
+			counterTotals.settle(&ingestBytesDelta{reservation: r.Reservation})
 			continue
 		}
 		props := r.Properties
@@ -447,9 +474,14 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 			res[i].Err = err
 			continue
 		}
+		at := r.AcceptedAt
+		if at.IsZero() {
+			at = time.Now()
+		}
+		cmds[i].counter = newIngestBytesDelta(r.OrgID, at, amount, r.Reservation)
 		id := billingEventID(r.DedupKey)
 		if r.Claim != nil {
-			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(r.OrgID, id), "1", r.Claim.TTL)
+			cmds[i].claim = queueClaim(ctx, pipe, r.Claim.key(r.OrgID, id), r.Claim.TTL, cmds[i].counter)
 		}
 		cmds[i].xadd = pipe.XAdd(ctx, &redis.XAddArgs{
 			Stream: usageStreamKey,
@@ -467,71 +499,101 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		queued++
 	}
 	if queued == 0 {
+		u.flushIngestCounters(ctx, counterTotals)
 		return res
 	}
 	_, execErr := pipe.Exec(ctx)
-	counterTotals := make(map[string]int64)
-	for i, r := range recs {
-		c := cmds[i]
+	for i, c := range cmds {
 		if c.xadd == nil {
 			continue
 		}
 		// A transport failure (e.g. the dial) can leave every command
 		// without its own error, so an event counts as written only when
 		// XADD returned its entry id.
-		if err := c.xadd.Err(); err != nil || c.xadd.Val() == "" {
-			if err == nil {
+		if err := xaddErr(c.xadd); err != nil {
+			if errors.Is(err, errNoEntryID) && execErr != nil {
 				err = execErr
-			}
-			if err == nil {
-				err = errors.New("XADD returned no entry id")
 			}
 			res[i].Err = err
 			continue
 		}
-		res[i].FirstBilled = claimFirst(c.claim)
-		if res[i].FirstBilled {
-			at := r.AcceptedAt
-			if at.IsZero() {
-				at = time.Now()
-			}
-			counterTotals[ObserveIngestKey(r.OrgID, at)] += r.Properties.Amount()
-		}
+		res[i].FirstBilled = c.claim.first()
+		counterTotals.addWritten(c.claim, c.counter)
 	}
-	if len(counterTotals) > 0 {
-		u.flushIngestCounters(ctx, counterTotals)
-	}
+	u.flushIngestCounters(ctx, counterTotals)
 	if execErr != nil {
 		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
 	}
 	// A claimed record is billing, as on the worker's paths: each one not
 	// written is a loss reported with its reason. Unclaimed records keep the
-	// caller's own accounting.
+	// caller's own accounting. The caller does not write a record again: a
+	// request that sends the same chunk later has its own reservation.
 	var claimedFailed uint64
+	givenUp := &ingestTotals{}
 	for i, r := range recs {
-		if r.Claim != nil && res[i].Err != nil {
+		if res[i].Err == nil {
+			continue
+		}
+		givenUp.settle(&ingestBytesDelta{reservation: r.Reservation})
+		if r.Claim != nil {
 			claimedFailed++
 		}
 	}
+	u.releaseReservations(givenUp)
 	u.noteClaimedLoss(&u.claimedFailedStorage, "claimed_storage_batch_write_failed", claimedFailed)
 	return res
 }
 
-// claimFirst reports whether a claim made in a transaction was the first for
-// its event_id. No claim: true.
-func claimFirst(claim *redis.BoolCmd) bool {
-	if claim == nil {
-		return true
+// eventClaim is an event's claim (BilledClaim) in the transaction that writes
+// the event: the SET, and a GET of what the key holds after it. A nil one is an
+// event without a claim.
+type eventClaim struct {
+	key  string
+	ttl  time.Duration
+	set  *redis.BoolCmd
+	held *redis.StringCmd
+}
+
+// queueClaim queues the claim key of an event whose bytes are c on pipe. c's
+// reservation is noted for the claim, so that a later try of the event, which
+// can be another request's, ends it when this one fails (claimReservationsKey).
+func queueClaim(ctx context.Context, pipe redis.Pipeliner, key string, ttl time.Duration, c *ingestBytesDelta) *eventClaim {
+	value := "1"
+	if c != nil {
+		value = c.key
+		if c.reservation != nil {
+			tried := claimReservationsKey(c.key, key)
+			pipe.SAdd(ctx, tried, c.reservation.member)
+			pipe.PExpire(ctx, tried, ingestReservationTTL)
+		}
 	}
-	return claim.Err() == nil && claim.Val()
+	return &eventClaim{key: key, ttl: ttl, set: pipe.SetNX(ctx, key, value, ttl), held: pipe.Get(ctx, key)}
+}
+
+// first reports whether the claim was the first for its event_id. No claim:
+// true.
+func (c *eventClaim) first() bool {
+	return c == nil || c.set.Err() == nil && c.set.Val()
+}
+
+// counterKey is the byte counter that the claim names, which is this event's or
+// that of an earlier try. It is empty when the claim could not be read, and for
+// the "1" of a collector that names none. That one counted the bytes only after
+// a write that Redis confirmed, so its claim alone does not tell that they are
+// counted.
+func (c *eventClaim) counterKey() string {
+	if c.held.Err() != nil || !strings.HasPrefix(c.held.Val(), observeIngestKeyPrefix) {
+		return ""
+	}
+	return c.held.Val()
 }
 
 // EmitIngestionClaimed is EmitIngestion for a request that was not
 // deduplicated while the trajectory store is active: the event is the one
 // EmitIngestion writes, field for field. For a storage-mode org with a
 // single-trace key the event_id is also claimed (BilledClaim) in the same
-// MULTI/EXEC as the XADD, so a later export chunk of the same trace knows it
-// is a duplicate. Events-mode orgs, empty keys and a nil claim take
+// MULTI/EXEC as the XADD, so the same export sent again knows it is a
+// duplicate. Events-mode orgs, empty keys and a nil claim take
 // EmitIngestion itself (best effort, dropped when the queue is full). Like
 // EmitIngestion it binds the mode at acceptance and queues the write on the
 // buffered usage worker. A claimed event is billing and is never dropped:
@@ -551,10 +613,10 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // worker. With a worker it is also counted in Failed.
 //
 // The claimed event carries EmitIngestion's monthly ingest byte counter
-// increment (ObserveIngestKey at acceptance, payloadBytes). It is added only
-// when this event's claim was first and its XADD returned its entry id, so a
-// duplicate claim or a refused write counts nothing. The branches above that
-// take EmitIngestion count through it, as on dev.
+// increment (ObserveIngestKey at acceptance, payloadBytes). It is added when an
+// XADD of the event returned its entry id, once for its event_id, so a
+// duplicate or a refused write counts nothing. The branches above that take
+// EmitIngestion count through it, as on dev.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	u.EmitIngestionClaimedFor(UsageOwner{OrgID: orgID}, numTraces, numSpans, payloadBytes, dedupKey, claim)
 }
@@ -577,7 +639,7 @@ func (u *UsageEmitter) EmitIngestionClaimedFor(owner UsageOwner, numTraces, numS
 	if payloadBytes <= 0 {
 		return
 	}
-	nowTime := time.Now().UTC()
+	nowTime := u.now().UTC()
 	now := nowTime.Format(time.RFC3339)
 	id := billingEventID(dedupKey)
 	u.submitEntry(usageEntry{
@@ -594,7 +656,7 @@ func (u *UsageEmitter) EmitIngestionClaimedFor(owner UsageOwner, numTraces, numS
 		claimKey: claim.key(orgID, id),
 		claimTTL: claim.TTL,
 		// The monthly ingest byte counter EmitIngestion keeps.
-		counter: &ingestBytesDelta{key: ObserveIngestKey(orgID, nowTime), bytes: payloadBytes},
+		counter: newIngestBytesDelta(orgID, nowTime, payloadBytes, owner.Reservation),
 	})
 }
 

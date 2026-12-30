@@ -53,7 +53,9 @@ production `up` command for both services.
 If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
 repository-root `.env`, move it into `deploy/.env.production` before you
 upgrade: the helper's backend env file overrides the root `.env` and sets the
-previous token empty.
+previous token empty. Then delete the `AGENTCC_ADMIN_TOKEN_PREVIOUS` line from
+the root `.env`, also when its overlap has already ended: a production install
+takes the previous token only from `deploy/.env.production`.
 The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
 only its owner can open (mode `600`, as setup writes it). It names the setting
 or the file and stops before Compose runs; the production overlay also stops
@@ -1156,7 +1158,11 @@ files ([Required settings](#required-settings-env)), generates
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 `docker compose` commands include Omega from then on. Before anything starts,
 Compose reads the whole stack, your own Compose files included. If it cannot,
-the installer says why, puts `.env` back and stops. With `--no-up` nothing
+the installer says why, puts `.env` back and stops. It puts `.env` back too when
+the run ends later but before the stack starts, for example with a build that
+fails or Ctrl-C at the account question. Once the stack starts, `.env` keeps
+Omega whatever happens, because the volumes are made with the passwords in it:
+run the command again, or take Omega out as below. With `--no-up` nothing
 starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
 names the service that does not run and exits with 1; Future AGI keeps running.
 

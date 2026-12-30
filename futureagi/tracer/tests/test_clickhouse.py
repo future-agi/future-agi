@@ -3257,7 +3257,7 @@ class TestTimeSeriesQueryBuilder:
             ("total_tokens", "number", 1, True),
             ("name", "text", "root-name", True),
             ("model", "text", "gpt-4", False),
-            ("status", "text", "ok", False),
+            ("status", "text", "ok", True),
             ("span_name", "text", "child-name", False),
         ],
     )
@@ -9366,7 +9366,7 @@ class TestMonitorMetricsQueryBuilder:
         assert "sum(total_tokens)" in query
         # Unified event-time window: half-open on start_time.
         assert "start_time >= %(start_time)s AND start_time < %(end_time)s" in query
-        assert "THEN NULL" in query
+        assert "nullIf(sum(total_tokens), 0) AS value" in query
 
     def test_monthly_tokens_spent_query(self):
         """MONTHLY_TOKENS_SPENT uses the shared token branch (trailing window is a param)."""
@@ -9403,11 +9403,13 @@ class TestMonitorMetricsQueryBuilder:
         assert f"ORDER BY eval_scan.{version_column} DESC" in query
         assert "LIMIT 1 BY eval_scan.id" in query
         assert live_predicate in query
-        # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span
-        # membership reads spans FINAL.
+        # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span and
+        # session memberships read spans FINAL, and the session id map its table.
         assert f"{eval_table} FINAL" not in query
         assert "eval_scan FINAL" not in query
-        assert query.count(" FINAL") == 1
+        assert query.count("FROM spans FINAL") == 2
+        assert query.count("FROM trace_session_id_remap FINAL") == 2
+        assert query.count(" FINAL") == 4
         assert params["eval_config_id"] == "eval-cfg-123"
 
     def test_evaluation_metrics_pass_fail_query(self):

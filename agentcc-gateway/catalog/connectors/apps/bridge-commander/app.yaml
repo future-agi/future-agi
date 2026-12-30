@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bridge-commander
+version: 1.0.0
+name: Bridge Commander
+description: 'Connect ChatGPT and Claude to your own Mac and Linux computers: files, search, documents, terminal.'
+vendor:
+  name: Bridge Commander
+  domains:
+  - bridgecommander.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://bridgecommander.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bridgecommander.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

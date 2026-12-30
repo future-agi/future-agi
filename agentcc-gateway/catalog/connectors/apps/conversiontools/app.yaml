@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: conversiontools
+version: 1.0.0
+name: Conversion Tools
+description: 'Convert files too big or exotic for a sandbox: 140+ formats, batch, OCR, AI extraction, TTS/STT'
+vendor:
+  name: Conversion Tools
+  domains:
+  - conversiontools.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://conversiontools.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://conversiontools.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

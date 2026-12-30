@@ -341,6 +341,7 @@ SparkRow.propTypes = {
 function EventsUsersChart({
   flat = false,
   data = null,
+  usersTotal = 0,
   deployMarkers: deployMarkersProp = null,
   loading = false,
 }) {
@@ -356,13 +357,9 @@ function EventsUsersChart({
   }));
   const usersSeries = eventsData.map((d) => ({
     x: parseISO(d.date).getTime(),
-    y: d.users ?? Math.round(d.errors * 0.37),
+    y: d.users ?? 0,
   }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
-  const totalUsers = eventsData.reduce(
-    (s, d) => s + (d.users ?? Math.round(d.errors * 0.37)),
-    0,
-  );
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
@@ -508,7 +505,7 @@ function EventsUsersChart({
       >
         {[
           { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: totalUsers, color: usrColor },
+          { label: "Users", total: usersTotal, color: usrColor },
         ].map((item) => (
           <Stack
             key={item.label}
@@ -585,6 +582,7 @@ function EventsUsersChart({
 EventsUsersChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
+  usersTotal: PropTypes.number,
   deployMarkers: PropTypes.array,
   loading: PropTypes.bool,
 };
@@ -2876,6 +2874,7 @@ export default function OverviewTab({
               <EventsUsersChart
                 flat
                 data={eventsOverTime}
+                usersTotal={overview?.users_in_window ?? 0}
                 loading={isOverviewLoading && !overview}
               />
             ) : (

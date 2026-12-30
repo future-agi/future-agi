@@ -1,0 +1,62 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.e2b.dev
+serverSource: https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml
+tools:
+- name: list_e2b_sandboxes
+  title: List E2B sandboxes
+  description: List active Firecracker microVM sandboxes in your E2B account.
+  operation:
+    method: GET
+    path: /sandboxes
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_e2b_sandbox
+  title: Get E2B sandbox
+  description: Fetch status and metadata for one E2B sandbox by sandboxID.
+  operation:
+    method: GET
+    path: /sandboxes/{sandboxID}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      sandboxID: E2B sandbox identifier.
+    required:
+    - sandboxID
+- name: list_sandbox_templates
+  title: List E2B templates
+  description: List sandbox templates available in your E2B team.
+  operation:
+    method: GET
+    path: /templates
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_sandbox_template
+  title: Get E2B template
+  description: Fetch metadata and build history for an E2B sandbox template.
+  operation:
+    method: GET
+    path: /templates/{templateID}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      templateID: E2B template identifier.
+    required:
+    - templateID

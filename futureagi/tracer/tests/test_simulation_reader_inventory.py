@@ -1693,6 +1693,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.UserAlertMonitor",
         ),
+        "MonitorMetricsQueryBuilder._session_eval_rows_source": filed(
+            NO_SPAN_TABLE,
+            ROW_DRIVEN,
+            why=(
+                "session results of an eval monitor, whose spans come through "
+                "_session_members_subquery, for the project of the monitor row"
+            ),
+            table="tracer_eval_logger",
+            row="tracer.UserAlertMonitor",
+        ),
+        "MonitorMetricsQueryBuilder._session_members_subquery": filed(
+            ROW_DRIVEN,
+            why=(
+                "sessions of an eval monitor with a live span in the window, for "
+                "the project of the monitor row"
+            ),
+            row="tracer.UserAlertMonitor",
+        ),
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
@@ -2382,6 +2400,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+        "SessionListQueryBuilderV2.build_session_span_attributes_query": filed(
+            PROJECT_SET,
+            why=(
+                "requested custom-column values of a page's live member spans, for "
+                "the (project, session) pairs the list view passes in, each project "
+                "checked against the builder's project ids"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
@@ -2718,6 +2744,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "organization only narrows it"
             ),
         ),
+        "_root_search_column_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the input column; the project "
+                "only narrows them"
+            ),
+        ),
+        "_root_search_logical_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the logical input text; the "
+                "project only narrows them"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.trace_detail_reads": {
         "TraceDetailReadBuilder.build_annotation_query": filed(
@@ -2731,7 +2773,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="eval rows of a trace opened by id",
             table="tracer_eval_logger",
         ),
+        "TraceDetailReadBuilder.build_first_spans_query": _TRACE_DETAIL_BY_ID,
         "TraceDetailReadBuilder.build_identity_query": _TRACE_DETAIL_BY_ID,
+        "TraceDetailReadBuilder.build_large_trace_query": _TRACE_DETAIL_BY_ID,
         "TraceDetailReadBuilder.build_span_anchor_query": _TRACE_DETAIL_BY_ID,
     },
     "tracer.services.clickhouse.v2.trace_root_reads": {
@@ -2764,6 +2808,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reads root spans of one visible Observe project for the caller's "
                 "authorized project_id"
             ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.trace_session_dict_reader": {
+        "_lookup_clickhouse_session_ids": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves native session filter values against trace_sessions "
+                "and trace_session_id_remap for the caller's authorized project_ids"
+            ),
+            table="trace_sessions and trace_session_id_remap",
         ),
     },
     "tracer.services.clickhouse.v2.trajectory_lifecycle": {
@@ -3682,6 +3737,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
             PROJECT_SET,
@@ -3959,6 +4024,16 @@ HIDDEN_READERS = {
         "TraceDetailReadBuilder",
         frozenset({_DETAIL_FILE}),
     ),
+    # The two reads of a trace over the span limit. read_trace_detail sends them
+    # for the project ids its identity read was given.
+    f"{_DETAIL}:TraceDetailReadBuilder.build_large_trace_query": (
+        "TraceDetailReadBuilder",
+        frozenset({_DETAIL_FILE}),
+    ),
+    f"{_DETAIL}:TraceDetailReadBuilder.build_first_spans_query": (
+        "TraceDetailReadBuilder",
+        frozenset({_DETAIL_FILE}),
+    ),
     (
         "tracer.services.clickhouse.v2.physical_span_detail_reads:"
         "build_physical_span_detail_query"
@@ -4068,6 +4143,12 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_column_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_logical_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
     ),
     "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
         "takes the ids from the rows it is given and adds them to the where clause "

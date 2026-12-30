@@ -131,8 +131,9 @@ def _skill_rows(rows, catalog, project_id):
                 "agent_key": [str(project_id), row["service_name"], row["agent_name"]],
                 "evidence": row["evidence"],
                 "digest_status": digest,
-                # One row is one logical load (trace, version, evidence);
-                # further file-read batches only add span ids and root_file.
+                # One row is one logical load. Load spans carry no per-load id,
+                # so a repeat load by the same agent and request reads like a
+                # file-read batch: both only add span ids and root_file.
                 "loads": 1,
                 "root_file": False,
                 "span_ids": [],

@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,6 +21,9 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession, ReplaySessionStep
+from tracer.models.trace import Trace
+from tracer.models.trace_session import TraceSession
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.tests.test_replay_session_utils import (
     _VAPI_RAW_LOG,
     _ch_conversation_span,
@@ -87,6 +91,7 @@ def test_replay_session_create_list_retrieve_and_eval_configs(
     assert created["replay_type"] == "session"
     assert created["ids"] == [str(trace_session.id)]
     assert created["select_all"] is False
+    assert created["selected_count"] == 1
     assert created["current_step"] == ReplaySessionStep.INIT
     assert created["exists"] is False
     assert created["suggestions"]["agent_type"] == "text"
@@ -132,7 +137,7 @@ def test_replay_session_create_reads_a_voice_customer_that_is_not_an_object(
     span = _ch_conversation_span(json.dumps(raw_log))
     reader = MagicMock()
     reader.__enter__ = lambda s: s
-    reader.list_by_trace_ids.return_value = [span]
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
     reader.list_by_trace.return_value = [span]
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
@@ -150,6 +155,73 @@ def test_replay_session_create_reads_a_voice_customer_that_is_not_an_object(
     assert response.status_code == status.HTTP_201_CREATED, response.content
     suggestions = result(response)["suggestions"]
     assert suggestions["original_voice_config"]["contact_number"] == ""
+
+
+@pytest.mark.django_db
+def test_voice_config_is_read_from_a_consolidated_sessions_aliased_trace(
+    auth_client, observe_project, workspace, monkeypatch
+):
+    # The picked session's voice call was ingested under another id of its
+    # remap group, so the PG trace sits under that id only. Create's
+    # suggestions and generate's voice config both read it.
+    picked = TraceSession.objects.create(project=observe_project, name="picked")
+    alias = TraceSession.objects.create(project=observe_project, name="alias")
+    aliased_trace = Trace.objects.create(
+        project=observe_project, session=alias, name="call"
+    )
+    span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.resolve_ids.return_value = (
+        {str(picked.id): [str(picked.id)]},
+        {str(picked.id): str(picked.id), str(alias.id): str(picked.id)},
+    )
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
+    reader.list_by_trace.side_effect = lambda trace_id, **_k: (
+        [span] if trace_id == str(aliased_trace.id) else []
+    )
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    create = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(picked.id)],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert create.status_code == status.HTTP_201_CREATED, create.content
+    suggestions = result(create)["suggestions"]
+    assert suggestions["agent_type"] == "voice"
+    assert suggestions["original_voice_config"]["assistant_id"] == "asst-1"
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    _stub_generation(monkeypatch, agent)
+    voice_configs: list = []
+
+    def record_agent(**kwargs):
+        voice_configs.append(kwargs["original_voice_config"])
+        return agent
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_or_create_agent_definition", record_agent
+    )
+
+    generate = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{result(create)['id']}/generate-scenario/",
+        data={**RENAMED, "agent_type": "voice"},
+        format="json",
+    )
+
+    assert generate.status_code == status.HTTP_200_OK, generate.content
+    assert len(voice_configs) == 1
+    assert voice_configs[0]["assistant_id"] == "asst-1"
+    assert voice_configs[0]["agent_type"] == "voice"
+    # One remap read per request.
+    assert reader.resolve_ids.call_count == 2
 
 
 @pytest.mark.django_db
@@ -1027,7 +1099,7 @@ def test_voice_replay_does_not_copy_a_disabled_provider_agent(
     span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
     reader = MagicMock()
     reader.__enter__ = lambda s: s
-    reader.list_by_trace_ids.return_value = [span]
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
     reader.list_by_trace.return_value = [span]
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
     _stub_generation(monkeypatch, disabled)
@@ -1077,6 +1149,118 @@ def test_generate_scenario_passes_no_of_rows_limit_to_get_transcripts(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert recorded["limit"] == 10
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("trace_ids_read", "expected"),
+    [
+        ({"return_value": {}}, status.HTTP_400_BAD_REQUEST),
+        (
+            {"side_effect": ConnectionError("unreachable")},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        ),
+    ],
+    ids=["no-transcript", "failed-read"],
+)
+def test_generate_scenario_needs_a_transcript_of_the_picked_sessions(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    trace_ids_read,
+    expected,
+):
+    from tracer.utils.replay_session import get_transcripts
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    # Real transcript read over a ClickHouse that holds no span of the pick.
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", get_transcripts)
+    picked = str(trace_session.id)
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.__exit__ = MagicMock(return_value=False)
+    reader.resolve_ids.return_value = ({picked: [picked]}, {picked: picked})
+    reader.session_trace_ids_map.configure_mock(**trace_ids_read)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == expected, response.content
+    refused = "No transcripts were found" in response.content.decode()
+    assert refused is (expected == status.HTTP_400_BAD_REQUEST)
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
+def test_generate_scenario_takes_a_trace_select_all_without_transcripts(
+    auth_client, observe_project, workspace, monkeypatch
+):
+    # The ids of a select-all are the rows left out, so none of them is missing.
+    from tracer.utils.replay_session import get_transcripts
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="trace",
+        ids=[str(uuid.uuid4())],
+        select_all=True,
+        current_step=ReplaySessionStep.INIT,
+    )
+    calls = _stub_generation(monkeypatch, agent)
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", get_transcripts)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert calls == ["scenario", "workflow"]
+
+
+@pytest.mark.django_db
+def test_generate_scenario_refuses_a_legacy_session_select_all_row(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="session",
+        ids=[str(trace_session.id)],
+        select_all=True,
+        current_step=ReplaySessionStep.INIT,
+    )
+    calls = _stub_generation(monkeypatch, agent)
+
+    def never(**_kwargs):
+        raise AssertionError("get_transcripts must not run")
+
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", never)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "This page is out of date." in response.content.decode()
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.scenario_id is None
 
 
 @pytest.mark.django_db
@@ -1289,4 +1473,434 @@ def test_generate_scenario_logs_original_error_when_fail_cleanup_raises_db_error
         and call.args[0] == "Error generating scenario"
         and "original start failure" in str(call.kwargs.get("error", ""))
         for call in log_mock.call_args_list
+    )
+
+
+# --- Select-all replays the grid's filtered set minus the rows left out ---
+
+RESOLVER_PATH = "model_hub.services.bulk_selection.resolve_filtered_session_ids"
+
+
+def _last_week_filter() -> list[dict]:
+    now = datetime.now(UTC)
+    return [
+        {
+            "column_id": "created_at",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [
+                    (now - timedelta(days=7)).isoformat(),
+                    now.isoformat(),
+                ],
+            },
+        }
+    ]
+
+
+def _session_with_trace(project, name):
+    session = TraceSession.objects.create(project=project, name=name)
+    Trace.objects.create(
+        project=project,
+        session=session,
+        name=f"{name} trace",
+        input={"prompt": name},
+        output={"response": name},
+    )
+    return session
+
+
+def _resolver_returning(monkeypatch, ids, *, truncated=False, calls=None):
+    from model_hub.services.bulk_selection import ResolveResult
+
+    def fake(**kwargs):
+        if calls is not None:
+            calls.append(kwargs)
+        return ResolveResult(ids=ids, total_matching=len(ids), truncated=truncated)
+
+    monkeypatch.setattr(RESOLVER_PATH, fake)
+
+
+def _select_all_body(project, ids, filters=None):
+    body = {
+        "project_id": str(project.id),
+        "replay_type": "session",
+        "select_all": True,
+        "ids": [str(i) for i in ids],
+    }
+    if filters is not None:
+        body["filters"] = filters
+    return body
+
+
+@pytest.mark.django_db
+def test_select_all_replays_only_the_filtered_sessions_minus_exclusions(
+    auth_client, observe_project, workspace, user, monkeypatch
+):
+    from tracer.utils.replay_session import MAX_REPLAY_SELECT_ALL_SESSIONS
+
+    excluded = _session_with_trace(observe_project, "S1")
+    kept_a = _session_with_trace(observe_project, "S2")
+    kept_b = _session_with_trace(observe_project, "S3")
+    _session_with_trace(observe_project, "S4")  # outside the filter
+    filters = _last_week_filter()
+    calls: list[dict] = []
+    _resolver_returning(monkeypatch, [kept_a.id, kept_b.id], calls=calls)
+    # Both read ClickHouse; the test keeps to PG traces.
+    monkeypatch.setattr(
+        "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
+    )
+    for owner in ("tracer.utils.replay_session", "tracer.views.replay_session"):
+        monkeypatch.setattr(f"{owner}._session_alias_map", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        "tracer.utils.replay_session._get_transcripts_from_session_query",
+        lambda q, aliases=None: {
+            str(sid): [{"input": "hi", "output": "hello"}]
+            for sid in q.values_list("session_id", flat=True)
+        },
+    )
+
+    create = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [excluded.id], filters),
+        format="json",
+    )
+
+    assert create.status_code == status.HTTP_201_CREATED, create.content
+    assert len(calls) == 1
+    call = calls[0]
+    # The validated filter list as sent (the field may only canonicalise it).
+    assert [f["column_id"] for f in call["filters"]] == ["created_at"]
+    assert call["filters"][0]["filter_config"]["filter_op"] == "between"
+    assert call["exclude_ids"] == [str(excluded.id)]
+    assert call["workspace"] is None
+    assert call["cap"] == MAX_REPLAY_SELECT_ALL_SESSIONS
+    assert call["user"] == user
+    created = result(create)
+    expected_ids = [str(kept_a.id), str(kept_b.id)]
+    assert created["ids"] == expected_ids
+    assert created["select_all"] is False
+    assert created["selected_count"] == 2
+    row = ReplaySession.no_workspace_objects.get(id=created["id"])
+    assert row.ids == expected_ids
+    assert row.select_all is False
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    _stub_generation(monkeypatch, agent)
+    # Real transcript read over the stored ids.
+    from tracer.utils.replay_session import get_transcripts
+
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", get_transcripts)
+    workflow_data: list[dict] = []
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        lambda **kwargs: (
+            workflow_data.append(kwargs["validated_data"]) or "workflow-test"
+        ),
+    )
+
+    generate = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data={**RENAMED, "no_of_rows": 20},
+        format="json",
+    )
+
+    assert generate.status_code == status.HTTP_200_OK, generate.content
+    assert result(generate)["selected_count"] == 2
+    assert set(workflow_data[0]["transcripts"]) == set(expected_ids)
+
+
+@pytest.mark.django_db
+def test_select_all_over_the_cap_is_refused(auth_client, observe_project, monkeypatch):
+    from tracer.utils.replay_session import MAX_REPLAY_SELECT_ALL_SESSIONS
+
+    _resolver_returning(monkeypatch, [uuid.uuid4()], truncated=True)
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], _last_week_filter()),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert f"{MAX_REPLAY_SELECT_ALL_SESSIONS:,} sessions" in response.content.decode()
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_select_all_matching_nothing_is_refused(
+    auth_client, observe_project, monkeypatch
+):
+    _resolver_returning(monkeypatch, [])
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], _last_week_filter()),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "No sessions match this selection." in response.content.decode()
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error",
+    ["read_incomplete", "ambiguous_identity", "deadline"],
+)
+def test_select_all_that_cannot_be_read_completely_is_refused(
+    auth_client, observe_project, monkeypatch, error
+):
+    from model_hub.services.bulk_selection import (
+        BulkSelectionAmbiguousIdentity,
+        BulkSelectionReadIncomplete,
+    )
+
+    exc = {
+        "read_incomplete": BulkSelectionReadIncomplete("read_incomplete"),
+        "ambiguous_identity": BulkSelectionAmbiguousIdentity("ambiguous"),
+        "deadline": ReadDeadlineExceeded("deadline"),
+    }[error]
+
+    def boom(**_kwargs):
+        raise exc
+
+    monkeypatch.setattr(RESOLVER_PATH, boom)
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], _last_week_filter()),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "could not be read completely" in response.content.decode()
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_select_all_takes_a_session_numeric_membership_filter(
+    auth_client, observe_project, monkeypatch
+):
+    # The sessions grid accepts numeric in/not_in on session aggregates.
+    session = _session_with_trace(observe_project, "S1")
+    calls: list[dict] = []
+    _resolver_returning(monkeypatch, [session.id], calls=calls)
+    monkeypatch.setattr(
+        "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
+    )
+    filters = _last_week_filter() + [
+        {
+            "column_id": "total_cost",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "number",
+                "filter_op": "in",
+                "filter_value": [0.5, 1],
+            },
+        }
+    ]
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], filters),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert [f["column_id"] for f in calls[0]["filters"]] == [
+        "created_at",
+        "total_cost",
+    ]
+    assert calls[0]["filters"][1]["filter_config"]["filter_op"] == "in"
+
+
+@pytest.mark.django_db
+def test_select_all_resolver_value_error_is_refused_with_its_message(
+    auth_client, observe_project, monkeypatch
+):
+    def refuse(**_kwargs):
+        raise ValueError("This filter needs a signed-in user.")
+
+    monkeypatch.setattr(RESOLVER_PATH, refuse)
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], _last_week_filter()),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "This filter needs a signed-in user." in response.content.decode()
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_filters_on_a_trace_select_all_are_refused(
+    auth_client, observe_project, monkeypatch
+):
+    def never(**_kwargs):
+        raise AssertionError("resolver must not run")
+
+    monkeypatch.setattr(RESOLVER_PATH, never)
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            **_select_all_body(observe_project, [], []),
+            "replay_type": "trace",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_filters_without_select_all_are_refused(
+    auth_client, observe_project, trace_session
+):
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(trace_session.id)],
+            "select_all": False,
+            "filters": [],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
+def test_session_select_all_without_filters_asks_for_a_reload(
+    auth_client, observe_project, monkeypatch
+):
+    def never(**_kwargs):
+        raise AssertionError("resolver must not run")
+
+    monkeypatch.setattr(RESOLVER_PATH, never)
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, []),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "This page is out of date." in response.content.decode()
+    assert not ReplaySession.no_workspace_objects.filter(
+        project=observe_project
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_select_all_with_an_empty_filter_list_is_accepted(
+    auth_client, observe_project, monkeypatch
+):
+    session = _session_with_trace(observe_project, "S1")
+    calls: list[dict] = []
+    _resolver_returning(monkeypatch, [session.id], calls=calls)
+    monkeypatch.setattr(
+        "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
+    )
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], []),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert calls[0]["filters"] == []
+    assert result(response)["selected_count"] == 1
+
+
+@pytest.mark.django_db
+def test_select_all_with_a_time_bound_passes_filters_unchanged(
+    auth_client, observe_project, monkeypatch
+):
+    session = _session_with_trace(observe_project, "S1")
+    calls: list[dict] = []
+    _resolver_returning(monkeypatch, [session.id], calls=calls)
+    monkeypatch.setattr(
+        "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
+    )
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data=_select_all_body(observe_project, [], _last_week_filter()),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    sent = calls[0]["filters"]
+    assert [f["column_id"] for f in sent] == ["created_at"]
+    assert len(sent) == 1
+
+
+@pytest.mark.django_db
+def test_explicit_pick_does_not_resolve_and_counts_the_picks(
+    auth_client, observe_project, monkeypatch
+):
+    def never(**_kwargs):
+        raise AssertionError("resolver must not run")
+
+    monkeypatch.setattr(RESOLVER_PATH, never)
+    picks = [uuid.uuid4(), uuid.uuid4()]
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(i) for i in picks],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert result(response)["selected_count"] == len(picks)
+
+
+@pytest.mark.django_db
+def test_create_response_matches_its_declared_schema(auth_client, observe_project):
+    from tracer.serializers.replay_session import (
+        CreateReplaySessionResponseSerializer,
+        ReplaySessionSuggestionsSerializer,
+    )
+
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(uuid.uuid4())],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    payload = result(response)
+    assert set(payload) == set(CreateReplaySessionResponseSerializer().fields)
+    assert set(payload["suggestions"]) <= set(
+        ReplaySessionSuggestionsSerializer().fields
     )

@@ -97,6 +97,9 @@ func TestValidateKeyRefusesOrgViewerPersonalKeys(t *testing.T) {
 		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`,
 		uuid.NewString(), member, org,
 	)
+	// A bound key of an org Member writes only with a writable grant on its
+	// workspace, as in Django's _key_workspace_permissions.
+	f.grant(member, ws, intPtr(orgLevelMember), "workspace_member")
 	memberAPI, memberSec := f.userKey("user", org, &ws, &member)
 
 	for _, state := range []columnState{columnsPresent, columnsMissing} {

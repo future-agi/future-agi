@@ -21,7 +21,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.deletion import ProtectedError, RestrictedError
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -94,6 +94,7 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
+    build_invite_accept_link,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -605,12 +606,25 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
-            if workspace_invite_has_deactivated_account(emails):
-                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
-
             from accounts.services.workspace_membership import workspace_role_and_level
 
             stored_ws_role, stored_ws_level = workspace_role_and_level(workspace_role)
+
+            # Below org Admin, only a workspace role below Workspace Admin may be
+            # given, as on the organization invite and workspace member endpoints.
+            if not has_org_permission and stored_ws_level >= Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                )
+
+            # The check locks the account rows, so it needs a transaction. It is
+            # a short one: the accounts are locked and read again with the writes.
+            with cooperative_pg_response_writer(), transaction.atomic():
+                has_deactivated_account = workspace_invite_has_deactivated_account(
+                    emails
+                )
+            if has_deactivated_account:
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             # Preflight every address once (case-insensitively, covering both
             # primary-org and secondary-org memberships) before writing
@@ -741,15 +755,61 @@ class WorkspaceInviteAPIView(APIView):
 
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
                 # Batch-lock ALL existing target users -> org memberships ->
                 # workspace seats in canonical PK order before iterating so
                 # concurrent multi-user invites cannot deadlock AB-BA.
+                # Invited accounts from other organizations join too: the loop
+                # locks them, and every account row comes before the first
+                # membership row. Accounts are matched on the lowercased
+                # address, as in the check above, since the loop looks them up
+                # by it and two accounts can differ only in letter case.
+                addresses = [email for email, _ in resolved_batch]
+                member_ids = [target.pk for _, target in resolved_batch if target]
+                invited_accounts = (
+                    User.objects.using("default")
+                    .alias(email_lower=Lower("email"))
+                    .filter(Q(email_lower__in=addresses) | Q(pk__in=member_ids))
+                )
+                accounts_to_lock = list(invited_accounts)
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    # The caller's rows join the same ordered statements, so
+                    # their organization role stays as read below until the
+                    # writes commit.
+                    accounts_to_lock.append(user)
                 locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
                     organization,
-                    [target for _, target in resolved_batch if target is not None],
+                    accounts_to_lock,
                     workspace_ids=target_workspace_ids,
                 )
+                # Read the caller's account and organization role again under
+                # those locks and before the first write, so a change made
+                # since the check above is respected.
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    caller = User.objects.filter(pk=user.pk, is_active=True).first()
+                    current_org_role = (
+                        resolve_org_role(caller, organization) if caller else None
+                    )
+                    if current_org_role not in [
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                    ]:
+                        return self._gm.forbidden_response(
+                            get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                        )
+                # Read every invited account again under the same locks and
+                # before the first write, so one deactivated since the check
+                # above refuses the whole request, whichever organization it
+                # belongs to.
+                for account in invited_accounts.all():
+                    if account.is_deactivated:
+                        logger.info(
+                            "workspace_invite_refused_deactivated_account",
+                            user_id=str(account.pk),
+                        )
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)
@@ -2008,7 +2068,9 @@ class ResendInviteAPIView(APIView):
 
             # Rotate the password under the user-first no-key row lock used by
             # sign-in token issuance, retiring any prior challenges and tokens
-            # inside the same transaction.
+            # inside the same transaction. Only the account's home organization
+            # does: the password also stands behind that one's earlier links,
+            # and another organization renews nothing but its own invitation.
             from accounts.services.two_factor_challenge import invalidate_challenges
             from sockets.membership import revalidate_user_sockets
 
@@ -2035,49 +2097,58 @@ class ResendInviteAPIView(APIView):
                     or not has_org_link
                 ):
                     return self._sent_response(target_user_id, current_workspace)
-                invalidate_challenges(locked_user)
-                locked_user.set_unusable_password()
-                locked_user.save(update_fields=["password"])
-
-                refresh_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.REFRESH.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
-
-                access_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.ACCESS.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
-                revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
+                is_home = locked_user.organization_id == organization.pk
+                if is_home:
+                    invalidate_challenges(locked_user)
+                    locked_user.set_unusable_password()
+                    locked_user.save(update_fields=["password"])
 
-            cache_after_commit(
-                "invite_resend",
-                partial(invalidate_challenges, target_user),
-                *(partial(cache.delete, f"refresh_token_{pk}") for pk in refresh_ids),
-                *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
-            )
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+                    revalidate_user_sockets(locked_user.pk)
+
+            if is_home:
+                cache_after_commit(
+                    "invite_resend",
+                    partial(invalidate_challenges, target_user),
+                    *(
+                        partial(cache.delete, f"refresh_token_{pk}")
+                        for pk in refresh_ids
+                    ),
+                    *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
+                )
 
             # Send invitation email with workspace context
             try:
-                # Generate token and uid for invitation link
-                token = invite_token_generator.make_token(target_user)
-                uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
+                from tfc.ee_gating import is_oss
+
+                invite_link = build_invite_accept_link(
+                    target_user, offer=pending_invite, mailbox_only=not is_oss()
+                )
+                uidb64, token = invite_link.rsplit("/", 2)[1:]
 
                 email_context = {
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
                     "ssl": ssl,
-                    "uid": str(uidb64),
+                    "uid": uidb64,
                     "token": token,
                 }
 

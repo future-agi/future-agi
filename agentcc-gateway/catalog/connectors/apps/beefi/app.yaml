@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: beefi
+version: 1.0.0
+name: Beefi
+description: 'US public company data from SEC EDGAR: financials, insider trades, 13F holdings, filings and macro.'
+vendor:
+  name: Beefi
+  domains:
+  - beefi.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.beefi.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.beefi.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

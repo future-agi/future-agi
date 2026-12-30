@@ -399,12 +399,16 @@ def write_scan_results(
     results: list,  # List[ScanResult] from agentic_eval
     project_id: str,
     scan_version: str,
+    stored: list[str] | None = None,
 ) -> int:
     """
     Write scanner results to DB. Returns count of successfully written results.
 
     Creates TraceScanResult + TraceScanIssue per trace.
     Failed writes still create a FAILED TraceScanResult to prevent re-scanning.
+
+    ``stored`` receives the id of each trace whose result this call wrote. A
+    trace has one result, so no other call ever adds the same id.
     """
 
     from tracer.models.trace_scan import (
@@ -475,6 +479,8 @@ def write_scan_results(
                 )
 
             written += 1
+            if stored is not None:
+                stored.append(str(result.trace_id))
 
         except Exception as e:
             logger.error(

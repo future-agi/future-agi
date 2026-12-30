@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: greenflagged
+version: 1.0.0
+name: Greenflagged
+description: Ask whether npm packages are reviewed and greenflagged, audit a package.json, and request imports.
+vendor:
+  name: Greenflagged
+  domains:
+  - greenflagged.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://greenflagged.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://greenflagged.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

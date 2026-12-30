@@ -30,7 +30,6 @@ from rest_framework.response import Response
 from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
-    _AccessTokenCache,
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
@@ -570,7 +569,9 @@ def _login_payload(user):
         org and org.is_new and membership and is_owner_membership(membership)
     )
 
-    return {**issue_tokens(user), "new_org": new_org}
+    # This sign-up set the password, where one was given.
+    tokens = issue_tokens(user, interactive=user.has_usable_password())
+    return {**tokens, "new_org": new_org}
 
 
 _UNIFORM_OPEN_SIGNUP_MESSAGE = (
@@ -1078,12 +1079,19 @@ def user_logout(request):
             close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
 
         # The tokens are retired in the database, and a cached sign-in is always
-        # checked there. A cache that is away does not undo the sign-out.
-        token_cache = _AccessTokenCache()
-        for rid in retired_access_ids:
-            token_cache.call("delete", f"access_token_{rid}")
-        for rid in retired_refresh_ids:
-            token_cache.call("delete", f"refresh_token_{rid}")
+        # checked there. A cache failure (including read-only replicas) does not
+        # undo the sign-out.
+        cache_after_commit(
+            "logout",
+            *(
+                partial(cache.delete, f"access_token_{rid}")
+                for rid in retired_access_ids
+            ),
+            *(
+                partial(cache.delete, f"refresh_token_{rid}")
+                for rid in retired_refresh_ids
+            ),
+        )
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
@@ -1717,7 +1725,8 @@ def change_password(request):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-            tokens = issue_tokens(user, accept_invites=False)
+            # The current password was checked above.
+            tokens = issue_tokens(user, accept_invites=False, interactive=True)
 
             transaction.on_commit(
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
@@ -1812,8 +1821,11 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         from accounts.models.organization_invite import OrganizationInvite
 
-        org = user.organization
-        if not org:
+        # A link from another organization than the account's home accepts the
+        # invitation it names; every other link accepts the home's own.
+        named_offer = invite_token_generator.offer_from_elsewhere(user, token)
+        org = named_offer.organization if named_offer else user.organization
+        if org is None or not user.organization:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
@@ -1839,7 +1851,6 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
         org_name = org.display_name if org.display_name else org.name
 
         # ------------------------------------------------------------------
@@ -1884,13 +1895,14 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            invite = (
-                OrganizationInvite.pending_for(user)
-                .select_for_update()
-                .filter(organization_id=user.organization_id)
-                .first()
-            )
-            if invite is None or org is None or user.organization_id != org.pk:
+            offers = OrganizationInvite.pending_for(user).select_for_update()
+            if named_offer is not None:
+                invite = offers.filter(pk=named_offer.pk).first()
+            elif user.organization_id == org.pk:
+                invite = offers.filter(organization_id=org.pk).first()
+            else:
+                invite = None
+            if invite is None:
                 return _gm.bad_request("This invitation has been cancelled or expired.")
             if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
@@ -1926,11 +1938,20 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                new_home = user.organization_id != org.pk
+                if new_home:
+                    # The organization joined first becomes the account's home.
+                    user.organization = org
+                    user.organization_role = Level.to_org_string(invite.level)
                 # Whoever opened the link chose this password. What the account
                 # makes from here on is offered for review once the address's
                 # owner completes a password reset.
                 user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
+                if new_home:
+                    # That save drops the inviter of the former home.
+                    user.invited_by_id = invite.invited_by_id
+                    user.save(update_fields=["invited_by"])
                 activated_password = True
 
                 retired_refresh_ids = list(
@@ -1963,7 +1984,10 @@ def accept_invitation_mail(request, uidb64, token):
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
-            tokens = issue_tokens(user, accept_invites=False)
+            # An invitee who was already active typed no password here.
+            tokens = issue_tokens(
+                user, accept_invites=False, interactive=activated_password
+            )
 
         saved = True
         if is_new_invitee:
@@ -2393,6 +2417,7 @@ def update_user(request):
         lock_member_role_rows,
         locked_org_level,
     )
+    from tfc.utils.audit import log_audit
     from tfc.utils.error_codes import get_error_message
     from tracer.services.derived_metrics.pg_response_hooks import (
         cooperative_pg_response_writer,
@@ -2401,6 +2426,7 @@ def update_user(request):
     _gm = GeneralMethods()
     data = request.validated_data
     current_org = getattr(request, "organization", None) or request.user.organization
+    role_changes: dict[str, object] | None = None
 
     try:
         user = User.objects.get(
@@ -2418,7 +2444,7 @@ def update_user(request):
             actor_id=request.user.pk,
             target_user_id=user.pk,
             lock_invites=False,
-            lock_seats=False,
+            lock_seats="organization_role" in data,
             include_owner_rows="organization_role" in data,
         )
         if not locked.active_by_id.get(request.user.pk):
@@ -2454,6 +2480,10 @@ def update_user(request):
             ):
                 return _gm.bad_request("Cannot demote the last owner.")
 
+            # The level this change replaces, read under the locks.
+            user.refresh_from_db(fields=["organization_role"])
+            old_level = locked_org_level(user, current_org, locked.org_memberships)
+
             # ``user`` is looked up in this organization above, so
             # User.organization_role here describes this organization.
             user.organization_role = data["organization_role"]
@@ -2467,11 +2497,45 @@ def update_user(request):
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
             if new_level is not None:
-                OrganizationMembership.objects.filter(
+                updated = OrganizationMembership.objects.filter(
                     user=user,
                     organization=user.organization,
                     is_active=True,
                 ).update(level=new_level, role=Level.to_org_string(new_level))
+                # An account with no membership row holds its role in the legacy
+                # field. A deactivated member's row, seats and level stay as is.
+                if updated or not any(
+                    row.user_id == user.pk for row in locked.org_memberships
+                ):
+                    role_changes = {"org_level": {"old": old_level, "new": new_level}}
+                    # Leaving Admin/Owner lowers each of the member's seats in
+                    # this organization to at most the new role's workspace
+                    # level, as the other role endpoints do. The locked seats
+                    # belong to this organization only.
+                    seat_level = Level.get_default_ws_level(new_level)
+                    seats_to_lower = [
+                        seat
+                        for seat in locked.workspace_seats
+                        if old_level >= Level.ADMIN > new_level
+                        and seat.user_id == user.pk
+                        and seat.level_or_legacy > seat_level
+                    ]
+                    for seat in seats_to_lower:
+                        seat.level = seat_level
+                        seat.role = Level.to_ws_role(seat_level)
+                        seat.save(update_fields=["level", "role", "updated_at"])
+                    if seats_to_lower:
+                        role_changes["lowered_workspaces"] = len(seats_to_lower)
+
+    if role_changes is not None:
+        log_audit(
+            organization=current_org,
+            action="member.role_updated",
+            scope="organization",
+            target_id=user.pk,
+            changes=role_changes,
+            actor=request.user,
+        )
 
     return _gm.success_response("User updated successfully.")
 

@@ -158,23 +158,9 @@ export const COMMENT_STATUS_FILTERS = [
 ];
 
 /**
- * `{open, resolved, all}` threads from the N8 comment events, counted the
- * way the thread list filters them (a deleted root is never open).
- */
-export function commentStatusCounts(events) {
-  const c = (events ?? []).filter((e) => e?.type === "comment");
-  return {
-    open: c.filter((e) => !e.resolved && !e.deleted).length,
-    resolved: c.filter((e) => e.resolved).length,
-    all: c.length,
-  };
-}
-
-/**
  * `{open, resolved, all}` from the comments read's threads (`[{root,
  * replies}]`), counted the way the thread list filters them
- * (commentModel.filterThreads): the counts when comments show without the
- * row history (no N8 comment events to count).
+ * (commentModel.filterThreads; a deleted root is never open).
  */
 export function threadStatusCounts(threads) {
   const t = threads ?? [];

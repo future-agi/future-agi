@@ -20,6 +20,7 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+from datetime import datetime
 from itertools import islice
 
 import structlog
@@ -47,8 +48,8 @@ from tracer.models.insights import (
     InsightUnit,
     InsightUnitType,
 )
-from tracer.serializers.filters import SessionFilterListField
-from tracer.services import insights_split
+from tracer.serializers.filters import FilterListField, SessionFilterListField
+from tracer.services import insights_compare, insights_split
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
 from tracer.services.insight_lost_runs import settle_lost_runs
@@ -296,14 +297,6 @@ class InsightRunCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "This report reads rows handed over to it. Hand them over "
                     "again, or choose a date range to run it on."
-                )
-        elif ((attrs.get("scope") or {}).get("compare") or {}).get("split"):
-            # Rows handed over are put in their groups by their spans, read
-            # over the split's days: they carry none of their own.
-            split = attrs["scope"]["compare"]["split"]
-            if not (split.get("window") or attrs["scope"].get("window")):
-                raise serializers.ValidationError(
-                    "A report split by version or model needs the days its rows ran in."
                 )
         return attrs
 
@@ -1001,11 +994,16 @@ def _credit_verdict(
     what: str,
     unit: str | None = None,
     sizing: dict | None = None,
+    cap: float | None = None,
+    used: float = 0.0,
 ):
     """The organization's credit cap against a step costing about
     ``cost_usd``: None when it may run, else why not, what is left and, for a
     report, the largest sample that fits."""
-    refused = billing.check(org, cost_usd)
+    if cap is None:
+        refused = billing.check(org, cost_usd)
+    else:
+        refused = billing.check(org, cost_usd, cap=cap, used=used)
     if refused is None:
         return None
     needed = billing.credits(cost_usd)
@@ -1134,7 +1132,9 @@ def _step_cost(
     if step == "run":
         return billing.run_cost(sample_size or DEFAULT_SAMPLE, **sizing)
     if step == "preview":
-        return billing.preview_cost(sizing.get("models"))
+        return billing.preview_cost(
+            sizing.get("models"), units=sample_size if sample_size else None
+        )
     if step == "ask":
         return billing.ask_cost(
             agent=bool(sizing.get("contract")), models=sizing.get("models")
@@ -1214,6 +1214,8 @@ def _credits_refused(
     project=None,
     engine=None,
     saved_categories=False,
+    project_cap: float | None = None,
+    project_used: float = 0.0,
 ):
     """A 402/403 when billing refuses a step: why, what it needs, what is
     left and, for a report, the largest sample that fits on ``engine`` (into
@@ -1232,6 +1234,8 @@ def _credits_refused(
             what=_STEPS[step],
             unit=unit,
             sizing=sizing,
+            cap=project_cap,
+            used=project_used,
         )
     except billing.CreditCheckUnavailable:
         # Fail closed: reports run on Future AGI's model keys, so an outage
@@ -1244,7 +1248,7 @@ def _credits_refused(
         return None
     refused = verdict["refused"]
     return gm.custom_error_response(
-        402 if refused.error_code == "PAYMENT_REQUIRED" else 403,
+        402 if refused.error_code in ("PAYMENT_REQUIRED", "PROJECT_CAP") else 403,
         {
             "message": verdict["message"],
             "error_code": refused.error_code or "INSIGHTS_CREDITS",
@@ -1263,7 +1267,7 @@ def _is_date_item(item) -> bool:
     ) in ("datetime", "date")
 
 
-def _scope_filters(scope: dict) -> list[dict]:
+def _scope_filters(scope: dict, *, unit: str) -> list[dict]:
     """The scope's filters, its window among them as their created_at item.
     A scope without a window can't be read on the server."""
     filters = [dict(item) for item in scope.get("filters") or [] if item]
@@ -1272,7 +1276,20 @@ def _scope_filters(scope: dict) -> list[dict]:
         if len(window) != 2:
             raise serializers.ValidationError("Choose a date range for the report.")
         filters.append(_window_item(window))
-    return SessionFilterListField().run_validation(filters)
+    field = FilterListField() if unit == "users" else SessionFilterListField()
+    return field.run_validation(filters)
+
+
+def _scope_days(scope: dict, unit: str) -> tuple[datetime, datetime] | None:
+    """The [start, end] a run over ``scope`` reads, or None when unknown."""
+    try:
+        _, start, end = rows_service._frozen_filters(
+            _scope_filters(scope, unit=unit), rows_service.ROW_TYPE[unit]
+        )
+    # PopulationUnavailable is a ValueError; TypeError covers non-dict items.
+    except (serializers.ValidationError, ValueError, TypeError):
+        return None
+    return start, end
 
 
 def _scope_population(request, project, unit: str, scope: dict, *, finish=False):
@@ -1282,7 +1299,7 @@ def _scope_population(request, project, unit: str, scope: dict, *, finish=False)
         bind_request_my_annotations_principal,
     )
 
-    filters = _scope_filters(scope)
+    filters = _scope_filters(scope, unit=unit)
     search = (scope.get("search") or "").strip()
     if unit == "users":
         validate_users_filter_capabilities(filters)
@@ -1332,13 +1349,15 @@ def _split_window(split, scope):
 
 
 def _split_population(
-    gm, project, unit, scope, ids, found, window, wanted, entries=None
+    gm, project, unit, scope, ids, found, window, wanted, entries=None, carried=False
 ):
     """The sample of a split report from ``ids`` (in the order to keep them),
     each unit with its group ("a" ran the candidate, "b" another version or
     model), half from each group, read over ``window``; each keeps its
     handed-over entry (``entries``). Or the response refusing it: the units'
-    spans can't be read (503), or a group has no unit (400)."""
+    spans can't be read (503), or a group has no unit (400). A split carried
+    from the saved report (``carried``) with an empty group gives None, to
+    run without it."""
     entries = entries or {}
     try:
         groups = insights_split.classify(project.id, unit, ids, found, *window)
@@ -1351,6 +1370,8 @@ def _split_population(
     held = {group for _, group in chosen}
     compare = scope.get("compare") or {}
     for group in insights_split.GROUPS:
+        if group not in held and carried:
+            return None
         if group not in held:
             label = (compare.get(group) or {}).get("label") or found.get("label")
             return gm.bad_request(
@@ -1456,6 +1477,9 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
                 )
                 if refused:
                     return self._gm.bad_request(refused)
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, config.unit), config.project
+            )
             config.scope = scope
             fields.add("scope")
         if reset and (config.taxonomy or {}).get("subs"):
@@ -1603,7 +1627,13 @@ def preview_report(
     if not _spend("draft", org.id, DRAFTS_PER_HOUR):
         return _rate_limited(gm, "Too many previews this hour. Try again later.")
     refused = _credits_refused(
-        gm, org, "preview", unit=unit, project=project, engine=engine
+        gm,
+        org,
+        "preview",
+        sample_size=len(unit_ids),
+        unit=unit,
+        project=project,
+        engine=engine,
     )
     if refused:
         return refused
@@ -1771,6 +1801,8 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 code=setup["code"],
             )
         scope = normalize_scope(data.get("scope"))
+        # Groups the request names itself, not ones carried from the report.
+        sent_compare = "compare" in scope
         config = None
         if data.get("config_id"):
             config = (
@@ -1788,6 +1820,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 )
             unit = config.unit
             size = data.get("sample_size") or config.sample_size
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, unit), project
+            )
         else:
             spec = data["config"]
             unit = spec["unit"]
@@ -1815,11 +1850,20 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 return self._gm.bad_request(
                     "This prompt version isn't one this project can see."
                 )
+        # A carried split these units can't fill both groups of: this run
+        # goes without it, and the report keeps it.
+        unsplit = None
         # How many rows were handed over, for a split that keeps a sample.
         handed = None
-        if population and found is not None:
+        if population and split and found is not None:
             # Rows handed over (a topic's sessions) are put in their groups
-            # over the split's days, in a uniform order, half from each.
+            # over the split's days, in a uniform order, half from each. They
+            # carry no days of their own, so a split sent or carried needs its
+            # own or the scope's.
+            if not (split.get("window") or scope.get("window")):
+                return self._gm.bad_request(
+                    "A report split by version or model needs the days its rows ran in."
+                )
             start, end = _split_window(split, scope)
             if start is None:
                 return self._gm.bad_request("Use ISO times for the split's days.")
@@ -1834,11 +1878,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 (start, end),
                 min(int(data.get("sample_size") or size), len(entries)),
                 entries=entries,
+                carried=not sent_compare,
             )
-            if not isinstance(grouped, list):
+            if grouped is None:
+                unsplit = scope.pop("compare")
+            elif not isinstance(grouped, list):
                 return grouped
-            handed = len(entries)
-            population = grouped
+            else:
+                handed = len(entries)
+                population = grouped
         if not population:
             # The scope's own rows: every unit of it counted, and a sample of
             # them read in hash order (a uniform sample, the same every time).
@@ -1881,10 +1929,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                     found,
                     (resolved.date_from, resolved.date_to),
                     wanted,
+                    carried=not sent_compare,
                 )
-                if not isinstance(grouped, list):
+                if grouped is None:
+                    unsplit = scope.pop("compare")
+                    population = [{"id": rid} for rid, _ in picked[:wanted]]
+                elif not isinstance(grouped, list):
                     return grouped
-                population = grouped
+                else:
+                    population = grouped
             else:
                 population = [{"id": rid} for rid, _ in picked]
             scope["window"] = [
@@ -1940,7 +1993,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
 
         def create(locked: InsightConfig) -> InsightRun:
             if scope:
-                locked.scope = scope
+                locked.scope = (
+                    scope if unsplit is None else {**scope, "compare": unsplit}
+                )
                 locked.save(update_fields=["scope", "updated_at"])
             return pipeline.create_run(
                 config=locked,

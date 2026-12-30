@@ -337,7 +337,7 @@ func (p *CopilotUpstreamProvider) doChatRequest(ctx context.Context, req *models
 	payload := *req
 	payload.Model = model
 	payload.Stream = stream
-	bodyBytes, err := json.Marshal(&payload)
+	bodyBytes, err := payload.MarshalJSON()
 	if err != nil {
 		return nil, err
 	}
@@ -483,21 +483,22 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		var end common.StreamEnd
+		finished := false // a finish_reason has arrived
 		for scanner.Scan() {
 			if ctx.Err() != nil {
-				select {
-				case errCh <- ctx.Err():
-				case <-ctx.Done():
-				}
-				return
+				return // the caller reads the end of the call from ctx
 			}
 			line := strings.TrimSpace(scanner.Text())
 			if !strings.HasPrefix(line, "data:") {
 				continue
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if data == "" || data == "[DONE]" {
+			if data == "" {
 				continue
+			}
+			if data == "[DONE]" {
+				return
 			}
 			if err := answer.Check(data); err != nil {
 				select {
@@ -510,6 +511,10 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 			if err := answer.UnmarshalEvent(ctx, data, &chunk); err != nil {
 				continue
 			}
+			end.Sees(&chunk)
+			for _, choice := range chunk.Choices {
+				finished = finished || choice.FinishReason != nil && *choice.FinishReason != ""
+			}
 			select {
 			case chunks <- chunk:
 			case <-ctx.Done():
@@ -517,11 +522,15 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 			}
 			answer.Taken(ctx, chunks, len(data))
 		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			select {
-			case errCh <- readError(err):
-			case <-ctx.Done():
+		if err := scanner.Err(); err != nil {
+			// After a finish_reason the answer is complete, however its connection closes.
+			if ctx.Err() == nil && !finished {
+				errCh <- readError(err)
 			}
+			return
+		}
+		if broken := end.Err(ctx); broken != nil {
+			errCh <- broken
 		}
 	}()
 

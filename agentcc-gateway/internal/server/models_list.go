@@ -204,7 +204,8 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
 			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
@@ -253,7 +254,30 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
-			for _, m := range orgCfg.Providers[providerID].Models {
+			pc := orgCfg.Providers[providerID]
+			providerModels := []string(nil)
+			if pc != nil {
+				providerModels = pc.Models
+			}
+			// Vercel's public catalog is the bounded fallback for an org key
+			// saved without explicit model IDs. Normal org providers still
+			// require their pushed Models list; we do not assume arbitrary
+			// unlisted IDs are routable.
+			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() &&
+				strings.EqualFold(providerID, "vercel") && h.catalog != nil {
+				if cat := h.catalog.Load(); cat != nil {
+					for _, snap := range cat.Snapshots() {
+						if !strings.EqualFold(snap.ProviderID, providerID) {
+							continue
+						}
+						for _, model := range snap.Sorted() {
+							providerModels = append(providerModels, model.ID)
+						}
+						break
+					}
+				}
+			}
+			for _, m := range providerModels {
 				if m == "" {
 					continue
 				}
@@ -304,6 +328,7 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 						base, _ = db.ForProvider(owner, m)
 					}
 					base = db.WithSourcedPricing(base, priceKey, m, owner, table)
+					base = db.OnTable(table).ConnectionPriced(base, owner, m)
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
@@ -484,7 +509,8 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
 			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}

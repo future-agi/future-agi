@@ -172,7 +172,23 @@ class ExecutionMetricsSerializer(serializers.ModelSerializer):
 # ── Output Serializers: /simulation/runs/ ──
 
 
-class CallRunDetailSerializer(serializers.ModelSerializer):
+class _CallRunSerializer(serializers.ModelSerializer):
+    """A call that names its scenario only when the caller may read it.
+
+    The view passes the ids of the readable scenarios as
+    ``readable_scenario_ids``. For any other scenario the response has no
+    ``scenario_id`` and no ``scenario_name``.
+    """
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.scenario_id not in self.context.get("readable_scenario_ids", ()):
+            data.pop("scenario_id", None)
+            data.pop("scenario_name", None)
+        return data
+
+
+class CallRunDetailSerializer(_CallRunSerializer):
     """Full detail for a single call execution in /simulation/runs/."""
 
     call_execution_id = serializers.UUIDField(source="id")
@@ -219,7 +235,7 @@ class CallRunDetailSerializer(serializers.ModelSerializer):
         }
 
 
-class CallRunSummarySerializer(serializers.ModelSerializer):
+class CallRunSummarySerializer(_CallRunSerializer):
     """Summary for a call execution in paginated call results."""
 
     call_execution_id = serializers.UUIDField(source="id")

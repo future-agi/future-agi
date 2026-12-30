@@ -60,6 +60,7 @@ test('GW-E2E-084: A gateway admin who reads that request logging is off finds th
     await expect(setting).toHaveText('Off: do not store request logs', { timeout: UI_READY });
     await setting.click();
     await page.getByRole('option', { name: /Raw gateway logs/ }).click();
+    await page.getByRole('button', { name: 'Store logs' }).click();
     await expect(setting).toContainText('Raw gateway logs', { timeout: UI_READY });
     await expect.poll(mode, { timeout: UI_READY }).toBe('raw_050');
 

@@ -64,13 +64,13 @@ func fitLevel(tc *geminiThinkingConfig, model string, vertexAI bool) (changed bo
 	if asked < 0 {
 		return false // a budget, or a word that only Google can know
 	}
-	if hasFamily(model, "gemini-2.5-flash-lite") || vertexAI && (hasFamily(model, "gemini-2.5-flash") || hasFamily(model, "gemini-2.5-pro")) {
+	if hasFamily(model, "gemini-2.5-flash-lite") || hasFamily(model, "gemini-2.5-flash") || hasFamily(model, "gemini-2.5-pro") {
 		budget := levelBudgets[tc.ThinkingLevel]
 		if budget == 0 && hasFamily(model, "gemini-2.5-pro") {
 			budget, changed = 128, true // its least
 		}
 		// Thoughts cannot be asked for when there are none.
-		*tc = geminiThinkingConfig{IncludeThoughts: budget > 0, ThinkingBudget: &budget}
+		*tc = geminiThinkingConfig{IncludeThoughts: tc.IncludeThoughts && budget > 0, ThinkingBudget: &budget}
 		return changed
 	}
 	for _, known := range thinkingLevels {
@@ -85,6 +85,7 @@ func fitLevel(tc *geminiThinkingConfig, model string, vertexAI bool) (changed bo
 		}
 		changed = fit != tc.ThinkingLevel
 		tc.ThinkingLevel = fit
+		tc.ThinkingBudget = nil
 		return changed
 	}
 	return false

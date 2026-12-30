@@ -7,6 +7,7 @@ Returns typed dataclasses from tracer.types.feed_types.
 """
 
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import structlog
 
@@ -142,22 +143,33 @@ def get_traces_tab(
     limit: int = 50,
     offset: int = 0,
     organization: Any = None,
+    search: str = "",
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list.
+    """Traces tab: aggregates + paginated trace list, narrowed by ``search``
+    (blank: every linked trace).
 
     Each row's input is served under the recording gate of its trace in
     ``organization``; where it is ``None``, with no URL at all.
     """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
+        cluster_id,
+        project_ids,
+        limit=limit,
+        offset=offset,
+        organization=organization,
+        search=search,
     )
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, *, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
     """Trends tab: KPI metrics, daily events, score trends, heatmap."""
-    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days)
+    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days, tz=tz)
 
 
 def get_sidebar(

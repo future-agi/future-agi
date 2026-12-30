@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: banksync
+version: 1.0.0
+name: BankSync
+description: Connect AI agents to bank accounts, transactions, balances, and investments.
+vendor:
+  name: BankSync
+  domains:
+  - banksync.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://banksync.io/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://banksync.io/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

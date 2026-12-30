@@ -39,6 +39,7 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 vi.mock("./hooks/useApiKeys", () => ({
   useApiKeys: () => state.query,
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: undefined, isLoading: false }),
   useSyncApiKeys: () => ({ mutate: state.sync, isPending: false }),
   useRevokeApiKey: () => ({ mutate: state.revoke, isPending: false }),

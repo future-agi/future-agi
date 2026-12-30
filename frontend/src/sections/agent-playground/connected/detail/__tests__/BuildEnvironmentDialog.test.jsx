@@ -1811,4 +1811,37 @@ describe("BuildEnvironmentDialog", () => {
       );
     });
   });
+
+  it("invalidates both Agent Tab and My Environments caches after creating a build", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockResolvedValueOnce({ job: { job_id: "job-new-1" } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const keys = [
+      ["agents", "detail", "a1"],
+      ["agents", "environments", "a1"],
+      ["agents", "connected"],
+      ["agent-definition-versions", "a1"],
+      ["simulate-environments", "list", { page: 1, limit: 25 }],
+    ];
+    keys.forEach((key) => client.setQueryData(key, { cached: true }));
+
+    render(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(buildButton());
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(
+        expect.stringContaining("job-new-1"),
+      ),
+    );
+    keys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+    );
+  });
 });

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: everyreview
+version: 1.0.0
+name: every.review
+description: Multilingual reviews of products and services. Search, read and post your own reviews via AI.
+vendor:
+  name: every.review
+  domains:
+  - everyreview.org
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://everyreview.org/en/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://everyreview.org/en/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

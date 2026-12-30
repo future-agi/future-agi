@@ -97,6 +97,7 @@ def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
     )
     if content is not None:
         return content
+    llm._require_vertex_credentials()
     import litellm
 
     from model_hub.utils import model_endpoints

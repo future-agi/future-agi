@@ -81,6 +81,9 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *TopicGuardrail) Name() string            { return "topic-restriction" }
 func (g *TopicGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *TopicGuardrail) ChecksRequestOnly() {}
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *TopicGuardrail) ChecksRequestTextOnly() {}
 

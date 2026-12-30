@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: exit1-mcp
+version: 1.0.0
+name: Exit1 Uptime Monitoring
+description: 'Set up uptime monitoring from your editor: create checks, alerts, and query uptime. Can sign you up.'
+vendor:
+  name: Exit1 Uptime Monitoring
+  domains:
+  - exit1.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://exit1.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://exit1.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

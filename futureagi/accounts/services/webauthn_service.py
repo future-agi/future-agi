@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from webauthn import (
     generate_authentication_options,
@@ -213,11 +214,14 @@ def get_authentication_options(
     return options_json, options.challenge
 
 
+@transaction.atomic
 def verify_authentication(
     credential_response, expected_challenge, user=None, require_user_verification=None
 ):
     """Verify the WebAuthn authentication response.
     require_user_verification: None means required only when user is None.
+    The credential row stays locked from lookup to save, so sign-ins with one
+    passkey, and its removal, run one after the other.
     Returns: (user, credential)
     """
     if require_user_verification is None:
@@ -228,7 +232,7 @@ def verify_authentication(
     lookup = {"credential_id": raw_id}
     if user is not None:
         lookup["user"] = user
-    credential = WebAuthnCredential.objects.get(**lookup)
+    credential = WebAuthnCredential.objects.select_for_update().get(**lookup)
 
     verification = verify_authentication_response(
         credential=credential_response,

@@ -167,7 +167,13 @@ func (s *Server) AdminStatus(orgID string) (*gatewayadmin.MCPAdminStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
+	accessDefault := "deny"
+	if v.snapshot != nil {
+		if d := v.snapshot.MCPAccess().Default; d == "allow" || d == "deny" {
+			accessDefault = d
+		}
+	}
+	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, AccessDefault: accessDefault, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
 	for _, ps := range v.pool.Servers() {
 		row := &gatewayadmin.MCPAdminServerStatus{
 			ServerID: ps.ID, Era: strPtr(ps.Era), Transport: strPtr(ps.Transport),
@@ -307,7 +313,7 @@ type TestToolResult struct {
 	// policy:<id>, ...), so a caller can say why without reading Error.
 	Rule string `json:"rule,omitempty"`
 	// Attribution is the cause of an upstream failure from the denial's
-	// metadata.attribution ("timeout", "network", "upstream" or "gateway"), so a
+	// metadata.attribution ("timeout", "network", or "upstream"), so a
 	// caller can tell a timeout apart from a network or upstream error.
 	Attribution string `json:"attribution,omitempty"`
 	// Dispatched is true when the call's bytes were sent to the upstream

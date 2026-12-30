@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
-import { OMEGA_STATE } from "../../shared/omegaStates";
+import { MALFORMED_RESPONSE } from "../../shared/omegaClient";
+import { OMEGA_STATE, OmegaError } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
 import { waitsForKey, wasNotSent, wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
@@ -63,6 +64,7 @@ const placeChanged = (error) => error?.message === PLACE_CHANGED;
  * many" can come from both: the server's own is `rate_limited`.
  */
 const turnedBack = (error) =>
+  Boolean(error?.signInExpired) ||
   placeChanged(error) ||
   TURNED_BACK_STATUS.has(error?.status) ||
   TURNED_BACK_CODES.has(error?.code) ||
@@ -107,6 +109,12 @@ const connectionLost = (error) =>
     error.status == null &&
     (error.code ?? "network_error") === "network_error");
 
+const isMalformedOk = (error) =>
+  error?.code === MALFORMED_RESPONSE &&
+  typeof error.status === "number" &&
+  error.status >= 200 &&
+  error.status < 300;
+
 /**
  * Nobody can say whether the work was done, or what came of it. A plain refusal
  * is an answer.
@@ -116,7 +124,9 @@ export const isUnanswered = (error) =>
   isStillWorking(error) ||
   gatewayGaveUp(error) ||
   connectionLost(error) ||
+  isMalformedOk(error) ||
   Boolean(error?.leftBefore) ||
+  (Boolean(error?.signInExpired) && !wasNotSent(error)) ||
   isSandboxMachineDown(error);
 
 /** Soon after a lost answer, then slower while the server is still working. */
@@ -132,6 +142,7 @@ export const sendAgainDelay = (count) =>
  * knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
+  if (error?.signInExpired) return false;
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
   if (isStillWorking(error)) return true;
   if (connectionLost(error)) return count < SENDS_WHEN_LOST;
@@ -150,10 +161,58 @@ export function makeErrorText(error, { what, where }) {
     return `${what} was made, but the answer did not arrive here. Look in ${where}.`;
   if (isStillWorking(error) || tookTooLong(error))
     return `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`;
-  const why = brokeOff(error)
-    ? "The answer did not arrive complete."
-    : sandboxErrorText(error);
+  const why =
+    !error?.signInExpired && brokeOff(error)
+      ? "The answer did not arrive complete."
+      : sandboxErrorText(error);
   return `${why} ${what} may have been made all the same: look in ${where} in a few minutes, before you try again.`;
+}
+
+function cloneWithSignInExpired(prev, expired) {
+  if (prev instanceof OmegaError) {
+    return Object.assign(
+      new OmegaError({
+        state: prev.state,
+        status: prev.status,
+        code: prev.code,
+        reason: prev.reason,
+        title: prev.title,
+        message: prev.message,
+        retryAfter: prev.retryAfter,
+        detail: prev.detail,
+        signInExpired: expired,
+      }),
+      prev,
+      { signInExpired: expired },
+    );
+  }
+  const copy = new Error(prev.message || "");
+  if (prev.leftBefore) copy.leftBefore = true;
+  if (expired) copy.signInExpired = true;
+  return copy;
+}
+
+function priorSendUnanswered() {
+  return Object.assign(
+    new OmegaError({
+      state: OMEGA_STATE.ERROR,
+      status: null,
+      code: "prior_send_unanswered",
+      message: "No answer came back from the earlier request.",
+    }),
+    { leftBefore: true },
+  );
+}
+
+function markSignInExpired(prev, fallback) {
+  if (!prev || typeof prev !== "object") return fallback;
+  return cloneWithSignInExpired(prev, true);
+}
+
+function clearSignInExpired(prev) {
+  if (!prev || typeof prev !== "object" || !prev.signInExpired) return prev;
+  const cleared = cloneWithSignInExpired(prev, false);
+  return isUnanswered(cleared) ? cleared : priorSendUnanswered();
 }
 
 /**
@@ -258,8 +317,12 @@ export function useMakeOnce(
         });
         return await send();
       } catch (error) {
-        if (!turnedBack(error) || !isUnanswered(request.failure))
+        if (error?.signInExpired) request.signInExpired = true;
+        if (!turnedBack(error) || !isUnanswered(request.failure)) {
           request.failure = error;
+        } else if (error?.signInExpired && !request.failure?.signInExpired) {
+          request.failure = markSignInExpired(request.failure, error);
+        }
         throw request.failure;
       }
     },
@@ -268,6 +331,7 @@ export function useMakeOnce(
       // the connection, because only the server can say what became of it.
       networkMode: "offlineFirst",
       retry: (count, error) =>
+        !last.current.signInExpired &&
         !wouldWait(error) &&
         maySendAgain(count, error, Date.now() - last.current.sentAt),
       retryDelay: sendAgainDelay,
@@ -323,7 +387,7 @@ export function useMakeOnce(
       subject,
       place: requestPlace(),
       // Still true when this press is turned back on the way.
-      failure: again ? before.failure : null,
+      failure: again ? clearSignInExpired(before.failure) : null,
       // An older server counts from the first send of the key.
       sentAt: again ? before.sentAt : null,
     };

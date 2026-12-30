@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: observatory
+version: 1.0.0
+name: Factcard observatory
+description: Daily, read-only measurements of the text AI models read from MCP servers and A2A agent cards.
+vendor:
+  name: Factcard observatory
+  domains:
+  - factcard.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://factcard.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://factcard.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

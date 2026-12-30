@@ -62,6 +62,21 @@ Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
 `TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
 `TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
 
+### Streams that wait for a check on the answer take less memory
+
+- When a check can block the answer, the gateway holds the stream until the check has read
+  all of it. The text that it puts together for the check is now kept as the stream itself
+  is: packed, while the held streams take much memory together.
+- What the checks read, what they decide and what the client gets do not change.
+
+**Who notices:** people who run a gateway with checks that can block the answer of a stream.
+**What to do:** nothing.
+
+Proof: `TestTheTextForTheChecksIsWhatTheStreamSent`,
+`TestTheTextForTheChecksCountsAsHeld`, `TestATextThatIsLostIsNotComplete`,
+`TestATextThatComesAfterTheRequestIsNotCounted`,
+`TestStreamHold_TheTextIsGoneWhenTheClientGetsTheStream`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another
@@ -380,6 +395,15 @@ Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
 
+### A Messages request takes less processor time
+
+- A request to `POST /v1/messages` takes less processor time and memory when no guardrail
+  needs a second reading of it. Checks, key policies and answers stay the same.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestTheViewOfAMessagesRequestIsMadeForItsReader`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
@@ -657,6 +681,34 @@ This is for a gateway on Linux. **What to do:** nothing.
 Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
 `TestAConnectionIsBoundedAtItsFirstUse`.
 
+### A slow client holds less memory
+
+- This is for streams with large events over HTTP/1.1. The connection to the client takes only
+  a small part of such a stream before it can send it. The rest waits in the gateway, where it
+  counts in the memory for answers.
+- So a large event needs a smaller part of that memory, and more of these streams run at the
+  same time.
+- Such a request lasts until the client has received nearly all of it. The time limit of the
+  request counts for that too.
+- The connection stays as it was for all other answers, over HTTP/2, and for a gateway
+  without a memory limit.
+
+**Who notices:** operators with many slow clients that read such streams, on Linux. **What to
+do:** nothing.
+
+Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
+`TestEachListenerBoundsWhatASlowClientLeaves`.
+
+### The connector catalog takes less memory
+
+- The gateway uses less memory, most of all when MCP is on. It keeps the records of the
+  connector catalog, and no longer the text that they were read from.
+- The first tool search after a start takes a little longer, because it reads that text again.
+
+**Who notices:** operators of a gateway. **What to do:** nothing.
+
+Proof: `TestTheBundleIsKeptPacked`, `TestOnlyLoadSealedAttestsTheBundle`.
+
 ### The gateway closes an HTTP/2 connection that takes nothing for a minute
 
 - This is for clients that connect to the gateway over HTTP/2. When such a connection takes
@@ -683,6 +735,19 @@ nothing to do.
 
 Proof: `TestFindersFindWhatTheirPatternsFind`,
 `TestATextFullOfStartsTakesTimeInProportion`, `TestMatchesAreThoseOfThePlainExpression`.
+
+### Relaying a stream of Claude takes less processor time
+
+- Reading a stream takes less processor time. This is for `POST /v1/messages` with a provider
+  that has this API itself. What the client gets, what a call costs and what the checks read
+  do not change.
+- A large event of any stream is also copied less often while it arrives.
+
+**Who notices:** nobody, apart from the processor time. **What to do:** nothing.
+
+Proof: `TestATextDeltaIsReadAsTheLongWayReadsIt`,
+`TestAStreamOfTextDeltasIsRelayedAsOneInAnotherForm`, `TestALargeEventHasMemoryOfItsSize`,
+`TestALargeEventKeepsEveryByte`.
 
 ### Reading a long error answer of a provider takes less processor time
 
@@ -1283,10 +1348,11 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   under `refused_classes`). They are named, too. Write their characters as a range,
   for Old Persian `[\x{103A0}-\x{103D5}]`.
 - `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
-  read the same way. The gateway passes over a pattern that it cannot read, and the
-  answer names it now. MCP security has patterns and limits of its own, so it is always
-  saved. In a policy on a key inside the settings it runs only when its `config` names
-  the `provider`, as before. The note says so where it does not.
+  read the same way, and the answer names one that the gateway cannot read. A
+  keyword-blocklist passes over such a pattern. An MCP security check with one is saved,
+  and fails every tool call that it validates (`validate_inputs`, `validate_outputs`)
+  until the pattern is corrected. In a policy on a key inside the settings it runs only
+  when its `config` names the `provider`, as before. The note says so where it does not.
 - In a policy on a key one such pattern of input-validation or of a keyword-blocklist
   stops the whole check, and calls with the key are refused while the policy is enforced
   and the check blocks, unless guardrails fail open. The note says so, and a new pattern
@@ -1307,8 +1373,8 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are refused there in any case, as before.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
-  call, that the rest works, or that it may let through or block other calls than you
-  mean.
+  call, that it fails every tool call that it validates, that the rest works, or that it
+  may let through or block other calls than you mean.
 - `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
   unknown field of `request` is none, because a request may have fields of its own.
   It can answer `valid: false` for a rule that a save still takes, with a note.
@@ -1316,6 +1382,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 Proof: `TestSavedRulesActAsTheAppSays`,
 `TestPatternsCompileAsTheAppSays`,
+`TestCustomInjectionPatterns_InvalidEntryRefuses`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
@@ -2628,9 +2695,10 @@ again.
   (`server.max_in_flight_body_bytes`, `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`).
   Before, many long prompts or inline images at the same time could use all its
   memory, and every request on that gateway failed.
-- A large body that does not fit waits up to 30 seconds. Then it gets
-  `503 server_overloaded` with `Retry-After: 1`. A body up to 1/2048 of the
-  limit is not counted. At most 128 bodies wait, half of them from one
+- A large body that does not fit waits for up to half of the time of its call, and
+  at least 30 seconds. Then it gets `503 server_overloaded` with `Retry-After: 1`.
+  After 30 seconds, others go before it. A body up to 1/2048 of the limit is not
+  counted. At most 128 bodies wait, half of them from one
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
 - The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
@@ -2646,8 +2714,8 @@ again.
 - The platform's own calls share one count, up to half of the limit, or as much
   as one organization if that is more.
 - `server.max_request_timeout` and `x-agentcc-timeout` include the wait. The
-  default timeout of a model starts after it. After the wait, a body that is
-  not chunked still gets the full `server.read_timeout`.
+  default timeout of a model starts after it. After the wait, a body still gets
+  the full `server.read_timeout`.
 
 Proof: `TestInFlightBodyGate`,
 `TestMaxInFlightBodyBytesWaitsForRoom`,
@@ -2729,13 +2797,15 @@ Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlig
   every call needs stay fast. This is for bodies over 16 KiB of chat completions,
   completions, responses, messages and embeddings.
 - The next turn goes to the organization whose bodies cost least so far, by their
-  size or their time. A body that takes longer than a quarter of a second lets the
-  next one in.
-- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
-  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
-  the gateway takes at once. When all these places are taken, an
-  organization with fewer waiting bodies gets the place of the newest one of the
-  organization with the most.
+  size or their time. A body that takes longer than five seconds lets the next one
+  in. One of at most a tenth of the size of those at work gets its turn beside them
+  after a quarter of a second, at most two at once.
+- A body waits for up to half of the time of its call, and at least 30 seconds.
+  Then it gets `503 server_overloaded` with `Retry-After: 1`. At most 512 wait, and
+  at most half of the most requests that the gateway takes at once. When all these
+  places are taken, a new body gets the place of one that has waited for 30 seconds
+  or longer. If there is none, an organization with at least two fewer waiting
+  bodies gets the place of the newest one of the organization with the most.
 - A batch item waits until `server.max_request_timeout` instead.
 - `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
   a negative value turns this off.
@@ -2743,6 +2813,7 @@ Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlig
 Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 `TestBodyLineFullLineMakesRoom`,
 `TestBodyLineSlowBodyDoesNotBlock`,
+`TestAMuchSmallerBodyDoesNotWaitForTheEndOfALargeOne`,
 `TestBodyLineSlowBodiesCostTheirTime`,
 `TestBodyLineHowTheWaitEnds`,
 `TestBodyLineWhoWaits`,
@@ -4881,13 +4952,12 @@ sends again after each cooldown while traffic is stopped, nights and weekends
 too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
 `==` rules.
 
-**Not with Redis yet:** each gateway counts its own requests. With several
-gateways one of them can be idle while the others work, so with
-`redis.enabled` a rule for too little traffic is still silent while traffic is
-stopped. A pause of at least two windows is reported when traffic is back, as
-soon as the first request after it begins; until now that alert came when a
-request ended. With several gateways it can mean that only the one that sends
-it was idle.
+**With Redis** (`redis.enabled`) all gateways count together for such a rule,
+and one of them sends the alert, about 10 to 15 seconds after the window without
+traffic is over. While Redis cannot be reached, these rules send nothing. Every
+other rule still counts for each gateway by itself. While gateways of an older
+version still run beside new ones, as in a rolling update, the new ones do not
+see what the old ones count.
 
 **After a restart** the cooldowns begin anew, as before. A gateway that is
 restarted while traffic is stopped sends one more alert, one window later.
@@ -5464,6 +5534,25 @@ Proof: `ee/usage/tests/test_low_balance_alerts.py`,
 first email comes when the balance is below the default level.
 **What to do:** nothing, or choose another level. A self-hosted install needs
 email delivery set up.
+
+### The downloaded credit statement adds up
+
+- In the CSV file of a month's credit statement
+  (`/agentcc/managed-credits/statement/?format=csv`) the amount of a `spend` line
+  now has a minus, as in the download of the credit entries.
+- Platform usage in the credit ledger, such as evaluations paid from credits, has
+  lines of its own: `usage_debit`, with the kind of usage under `key` and a minus.
+  Before, the file left it out. All lines before the closing balance now add up to it.
+- The page and the JSON answer stay as they are: `spend_usd` is the amount that was
+  spent, and platform usage is only part of the closing balance.
+
+Proof: `test_the_lines_add_up_to_the_closing_balance`,
+`test_spend_has_a_minus_and_no_spend_has_none`,
+`test_platform_usage_paid_from_credits_has_its_own_lines`.
+
+**Who notices:** whoever reads the file with a script or a sheet.
+**What to do:** add the spend lines instead of taking them off, and expect the new
+kind of line.
 
 ### Google's SDK works without naming the API version
 

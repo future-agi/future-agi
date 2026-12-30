@@ -205,7 +205,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var br2 bedrockResponse
@@ -305,7 +305,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("bedrock: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+			errs <- p.refusal(resp, respBody)
 			return
 		}
 		models.MarkStreamAccepted(ctx)
@@ -322,7 +322,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
-				if ctx.Err() == nil {
+				if end.ReadFailed(ctx, err) {
 					errs <- common.ReadError(err, 0, "bedrock: stream read")
 				}
 				return
@@ -411,4 +411,12 @@ func (p *Provider) logSecrets() []string {
 		out = append(out, p.credentials.SessionToken)
 	}
 	return out
+}
+
+// refusal is resp, an answer of Bedrock's with an error status, and its body as an error,
+// with the time to wait that Bedrock names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseBedrockError(resp.StatusCode, body, p.errorSecrets()...)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }

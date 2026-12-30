@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentsidekick-directory
+version: 1.0.0
+name: AgentSidekick directory
+description: Search and compare MCP servers, agent skills, plugins and platforms, with evidence labels.
+vendor:
+  name: AgentSidekick directory
+  domains:
+  - agentsidekick.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.agentsidekick.dev/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.agentsidekick.dev/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -48,6 +48,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "actor" } }),
 }));
@@ -75,6 +81,7 @@ vi.mock("../hooks/useApiKeys", async (importOriginal) => ({
   ...(await importOriginal()),
   // Keep the real rotation hook, composition and React Query mutation cache.
   useApiKeys: () => ({ data: [fixture.key], isLoading: false, isError: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: fixture.key, isLoading: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
@@ -257,10 +264,13 @@ describe("rotation enforcement notes", () => {
     expect(fixture.post).toHaveBeenCalledTimes(1);
   });
 
-  it("lets a person try again when the key changed meanwhile", async () => {
+  it.each([
+    ["the key changed meanwhile", "key_changed_meanwhile"],
+    ["its budget did not move to the new key", "key_budget_not_moved"],
+  ])("lets a person try again when %s", async (_why, code) => {
     fixture.post.mockRejectedValueOnce(
-      Object.assign(new Error("This key was changed. Try again."), {
-        code: "key_changed_meanwhile",
+      Object.assign(new Error("This key was not replaced. Try again."), {
+        code,
       }),
     );
     const user = userEvent.setup();

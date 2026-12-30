@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: belo
+version: 1.0.0
+name: Belo AI
+description: Analyze your data and official statistics with SQL, R, and Python, with verifiable sources and code.
+vendor:
+  name: Belo AI
+  domains:
+  - belo.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://belo.ai/connectors
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://belo.ai/connectors
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

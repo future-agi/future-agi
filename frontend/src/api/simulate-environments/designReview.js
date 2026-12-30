@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
-import { myEnvironmentsListKey } from "./environments";
+import { refreshAfterEnvironmentDelete } from "./environments";
+import { refreshEnvironmentViews } from "./environmentViews";
 import { harnessEnvironmentKey } from "./environment";
 import { sourceReviewKey } from "./sourceImports";
 
@@ -118,7 +119,7 @@ export function useApproveDesign(envId) {
       queryClient.setQueryData(designReviewKey(envId), review);
       queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshEnvironmentViews(queryClient);
       const reviewId = approval?.sources?.review_id;
       if (reviewId)
         queryClient.invalidateQueries({ queryKey: sourceReviewKey(reviewId) });
@@ -138,7 +139,7 @@ function useSourcesMutation(envId, mutationFn) {
       queryClient.invalidateQueries({ queryKey: ["harness-source-review"] });
       queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshEnvironmentViews(queryClient);
     },
   });
 }
@@ -163,8 +164,7 @@ export function useDiscardDesign(envId) {
     onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: designReviewKey(envId) });
-      queryClient.removeQueries({ queryKey: harnessEnvironmentKey(envId) });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshAfterEnvironmentDelete(queryClient, [envId]);
     },
   });
 }

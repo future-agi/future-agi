@@ -278,6 +278,11 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 		if callErr != nil {
 			lastError = callErr
 			status := poolTestErrorStatus(callErr)
+			if status == http.StatusUnauthorized {
+				// As on ordinary traffic, an account whose own call is refused with
+				// a 401 is not selected again until its owner reconnects it.
+				s.accountPoolMgr.MarkReauthRequired(sel.Account.ID, true)
+			}
 			return accountpool.AttemptResult{StatusCode: status, Err: callErr}
 		}
 		resp = out
@@ -366,6 +371,22 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 				"attempts":        attempts,
 			}
 			if failure.status == 0 {
+				// Preserve the same safe provider/quota metadata on transport or
+				// unclassified upstream failures as on typed provider errors.
+				providerErrorType := failure.errorType
+				if providerErrorType == "" {
+					var apiErr *models.APIError
+					if errors.As(lastError, &apiErr) && apiErr != nil && poolTestErrorTypes[apiErr.Type] && !apiErr.SyntheticType {
+						providerErrorType = apiErr.Type
+					}
+				}
+				if providerErrorType == "" && sel != nil && sel.Account != nil && strings.EqualFold(sel.Account.OAuthProvider, "openai-codex") {
+					providerErrorType = "provider_error"
+				}
+				extra["provider_error_type"] = providerErrorType
+				if sel != nil && sel.Account != nil {
+					extra["quota"] = s.accountPoolMgr.Quota().Snapshot(sel.Account)
+				}
 				writePoolTestError(w, http.StatusBadGateway, "upstream_error", poolTestNoAnswerMessage(upstreamStatus), extra)
 				return
 			}
@@ -377,11 +398,22 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 					failure.retryAfter = max(failure.retryAfter, wholeSeconds(wait))
 				}
 			}
-			if failure.errorType != "" {
-				extra["provider_error_type"] = failure.errorType
+			providerErrorType := failure.errorType
+			if providerErrorType == "" {
+				var apiErr *models.APIError
+				if errors.As(lastError, &apiErr) && apiErr != nil && poolTestErrorTypes[apiErr.Type] && !apiErr.SyntheticType {
+					providerErrorType = apiErr.Type
+				}
 			}
+			if providerErrorType == "" && sel != nil && sel.Account != nil && strings.EqualFold(sel.Account.OAuthProvider, "openai-codex") {
+				providerErrorType = "provider_error"
+			}
+			extra["provider_error_type"] = providerErrorType
 			if failure.retryAfter > 0 {
 				extra["retry_after_seconds"] = failure.retryAfter
+			}
+			if sel != nil && sel.Account != nil {
+				extra["quota"] = s.accountPoolMgr.Quota().Snapshot(sel.Account)
 			}
 			writePoolTestError(w, http.StatusBadGateway, "upstream_error", failure.message(attempts, providerGaveTime), extra)
 		}

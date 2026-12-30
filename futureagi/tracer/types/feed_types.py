@@ -123,7 +123,6 @@ class FeedStats:
     acknowledged: int
     for_review: int
     resolved: int
-    affected_users: int
     reopened: int = 0
 
 
@@ -311,6 +310,8 @@ class OverviewResponse:
     # Total members in the cluster — representative_traces is capped by
     # rep_limit, so the FE needs this to render "showing N of M".
     representative_total: int = 0
+    # Distinct end users across events_over_time's window.
+    users_in_window: int = 0
     voice_provider: str | None = None
 
 
@@ -354,6 +355,8 @@ class TracesTabResponse:
     aggregates: TracesAggregates
     traces: list[TracesListRow] = field(default_factory=list)
     total: int = 0
+    # False when a search stopped early: ``total`` is then a lower bound.
+    total_exact: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +397,8 @@ class HeatmapCell:
 class TrendsTabResponse:
     """Payload for GET /tracer/feed/issues/{cluster_id}/trends/"""
 
+    # IANA key of the zone the day and hour buckets are cut in.
+    time_zone: str
     metrics: list[TrendMetric] = field(default_factory=list)
     events_over_time: list[EventsOverTimePoint] = field(default_factory=list)
     score_trends: list[ScoreTrend] = field(default_factory=list)

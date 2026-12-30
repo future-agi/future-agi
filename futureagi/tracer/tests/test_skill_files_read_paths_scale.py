@@ -386,15 +386,8 @@ def evidence_store():
         )
 
 
-@pytest.mark.integration
-def test_trace_detail_at_the_span_cap_serves_no_evidence(evidence_store):
-    analytics = _NativeAnalytics(evidence_store.native)
-    with ExitStack() as stack:
-        _patch_detail_read(stack)
-        result = retrieve_trace_detail_ch(
-            MagicMock(), MagicMock(), evidence_store.traces["capped"], analytics
-        )
-
+def _assert_first_spans_without_evidence(result):
+    """The first spans up to the cap, each with what a read may serve of it."""
     spans = list(_detail_spans(result))
     assert sorted(_span_index(span["id"]) for span in spans) == list(range(SPAN_CAP))
     for span in spans:
@@ -407,23 +400,63 @@ def test_trace_detail_at_the_span_cap_serves_no_evidence(evidence_store):
 
 
 @pytest.mark.integration
-def test_trace_detail_one_span_past_the_cap_is_refused(evidence_store):
+def test_trace_detail_at_the_span_cap_serves_no_evidence(evidence_store):
     analytics = _NativeAnalytics(evidence_store.native)
     with ExitStack() as stack:
         _patch_detail_read(stack)
-        with pytest.raises(trace_detail_reads.TraceDetailReadUnavailable) as refused:
-            retrieve_trace_detail_ch(
-                MagicMock(), MagicMock(), evidence_store.traces["over"], analytics
-            )
+        result = retrieve_trace_detail_ch(
+            MagicMock(), MagicMock(), evidence_store.traces["capped"], analytics
+        )
 
-    assert refused.value.code == "span_limit_exceeded"
+    _assert_first_spans_without_evidence(result)
+    assert not {"spans_truncated", "trace_span_count"} & set(result)
+
+
+@pytest.mark.integration
+def test_trace_detail_one_span_past_the_cap_serves_the_first_ones(evidence_store):
+    analytics = _NativeAnalytics(evidence_store.native)
+    statements = []
+
+    def execute_read(statement, params, *, timeout_ms, settings):
+        # The caps in ``settings`` are in the statement's own clause too.
+        statements.append(statement)
+        rows, columns = evidence_store.native.execute(
+            statement, params, with_column_types=True
+        )
+        return rows, columns, 0.0
+
+    with ExitStack() as stack:
+        _patch_detail_read(stack)
+        # A span is left out, so the recording gate reads every stored row of
+        # the trace, here from the seeded database.
+        stack.enter_context(
+            patch(
+                "simulate.utils.recording_visibility.organization_has_calls",
+                return_value=True,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+                return_value=SimpleNamespace(execute_read=execute_read),
+            )
+        )
+        result = retrieve_trace_detail_ch(
+            MagicMock(), MagicMock(), evidence_store.traces["over"], analytics
+        )
+
+    assert statements
+    _assert_first_spans_without_evidence(result)
+    assert result["spans_truncated"] is True
+    assert result["trace_span_count"] == SPAN_CAP + 1
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "trace,status_code,expected_code",
-    # Past the cap the read raises span_limit_exceeded (asserted above); the
-    # view logs that code and answers service_unavailable.
+    # The span view takes no partial trace: past the cap its read raises
+    # span_limit_exceeded; the view logs that code and answers
+    # service_unavailable.
     [("capped", 200, None), ("over", 503, "service_unavailable")],
     ids=["at-span-cap", "one-past-span-cap"],
 )

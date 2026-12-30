@@ -19,25 +19,11 @@ import TryOnOneRow from "../TryOnOneRow";
 import { ExperimentFormContext } from "../ExperimentFormContext";
 import { cardRunConfig } from "../tryOnOneRowModel";
 
-// The quick-tests route is not in the generated contract yet (the real
-// apiPath throws for it); only the transport and endpoint helpers change.
-vi.mock("src/utils/axios", () => ({
+// The transport only: the endpoint map is the app's own. An endpoint invented
+// here once hid that the app had none for the run read, and every try failed.
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn() },
-  endpoints: {
-    develop: {
-      r2: {
-        iterate: (experimentId) =>
-          `/model-hub/experiments/v2/${experimentId}/runs/`,
-        quickTests: (datasetId) =>
-          `/model-hub/datasets/${datasetId}/quick-tests/`,
-      },
-      datasetRuns: {
-        list: (datasetId) => `/model-hub/datasets/${datasetId}/runs/`,
-        results: (datasetId) => `/model-hub/datasets/${datasetId}/results/`,
-        run: (runId) => `/model-hub/experiment-runs/${runId}/`,
-      },
-    },
-  },
 }));
 const { dataset } = vi.hoisted(() => ({ dataset: { current: null } }));
 vi.mock("src/sections/common/Datasets/datasetKind", async (importOriginal) => ({

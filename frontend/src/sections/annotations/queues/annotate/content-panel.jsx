@@ -34,6 +34,7 @@ import { formatMs } from "src/utils/utils";
 import { replayBlockPropsForUrl } from "src/utils/replay-block";
 import SpanTreeTimeline from "src/components/traceDetail/SpanTreeTimeline";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import LeftPanelSplit from "src/components/traceDetail/TraceLeftPanel";
 import DrawerToolbar, {
   ToolbarPill,
@@ -186,6 +187,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useGetTraceDetail(traceId, {
     projectId: pinnedProjectId,
+    acceptPartial: true,
   });
   const projectId = data?.trace?.project || pinnedProjectId;
   const sessionId = data?.trace?.session;
@@ -467,6 +469,8 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
         onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
         onResetView={handleResetView}
       />
+
+      <PartialTraceNotice trace={data} traceId={traceId} spanId={spanId} />
 
       {/* Body: Imagine view OR trace tree / timeline + span detail */}
       <Box

@@ -41,6 +41,7 @@ _HARNESS_JOB_NOTIFY_FIELDS = frozenset(
         "state",
         "current_stage",
         "cancel_requested_at",
+        "cancel_reason",
         "completed_count",
         "failed_count",
         "stage_outputs",
@@ -62,6 +63,7 @@ _HARNESS_JOB_NOTIFY_FIELDS = frozenset(
         "suite_version",
         "suite_version_id",
         "name",
+        "deleted",
     }
 )
 _CONVERSATION_NOTIFY_FIELDS = frozenset(

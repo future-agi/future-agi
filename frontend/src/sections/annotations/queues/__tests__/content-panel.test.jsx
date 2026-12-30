@@ -620,6 +620,7 @@ describe("Annotation queue ContentPanel", () => {
     });
     expect(mockUseGetTraceDetail).toHaveBeenCalledWith("trace-voice-3", {
       projectId: "proj-item",
+      acceptPartial: true,
     });
   });
 

@@ -123,6 +123,7 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
     _generate_time_buckets,
+    calendar_preset_day,
 )
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_FILTER_COLUMNS,
@@ -185,6 +186,7 @@ from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
     resolve_property_catalog_project_scope,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.services.dataset_choice_values import (
     InvalidChoiceCell,
     evaluation_choice_labels,
@@ -1795,7 +1797,13 @@ def _validate_dashboard_rollup_result(result, expected_columns):
 
 
 def _read_dashboard_snapshot(
-    query_config, cache_identity, *, namespace, refresh, schedule_on_miss=True
+    query_config,
+    cache_identity,
+    *,
+    namespace,
+    refresh,
+    schedule_on_miss=True,
+    follow_admission_queue: bool = True,
 ):
     expected = cache_identity.get("eval_snapshot_semantics")
     requested_granularity = None
@@ -1824,6 +1832,7 @@ def _read_dashboard_snapshot(
         pending_payload=_pending_dashboard_payload(query_config),
         schedule_on_miss=schedule_on_miss,
         accept_snapshot=accepts_version if needs_guard else None,
+        follow_admission_queue=follow_admission_queue,
     )
 
 
@@ -6894,6 +6903,30 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         cache_identity_override=None,
         _read_deadline=None,
     ):
+        """Execute a query_config; every result, cached or fresh, leaves here."""
+        response = self._execute_ch_query_config_inner(
+            query_config,
+            workspace,
+            refresh=refresh,
+            _exact_worker=_exact_worker,
+            cache_identity_override=cache_identity_override,
+            _read_deadline=_read_deadline,
+        )
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and "result" in data:
+            data["result"] = with_series_shown(data["result"])
+        return response
+
+    def _execute_ch_query_config_inner(
+        self,
+        query_config,
+        workspace,
+        *,
+        refresh=False,
+        _exact_worker=False,
+        cache_identity_override=None,
+        _read_deadline=None,
+    ):
         """Execute a query_config against ClickHouse and return formatted results.
 
         Routes each metric to the appropriate builder based on source.
@@ -7026,6 +7059,24 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "query_config": deepcopy(query_config),
             }
         )
+        request_time_range = query_config.get("time_range") or {}
+        # A worker that predates ``time_range.timezone`` refuses a zoned
+        # identity; until every worker accepts it, the job and its snapshot
+        # carry the viewer's whole local day as concrete bounds instead.
+        zoned_ready = (
+            "timezone" not in request_time_range
+            or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
+        )
+        if cache_identity_override is None and not zoned_ready:
+            day_start, day_end = calendar_preset_day(
+                request_time_range["preset"],
+                request_time_range["timezone"],
+                datetime.now(UTC),
+            )
+            cache_identity["query_config"]["time_range"] = {
+                "custom_start": day_start.isoformat(),
+                "custom_end": day_end.isoformat(),
+            }
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
@@ -7033,8 +7084,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # project and trace id, so v2 snapshots are not served.
             # v4: Month on windows over 90 days is no longer coarsened to
             # weekly buckets, so v3 snapshots are not served.
+            # v5: series carry the whole-window aggregate_value and group-by
+            # series rank with Other last, so v4 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v4"
+                "physical-latest-complete-series-v5"
             )
 
         semantics = eval_snapshot_semantics(query_config)
@@ -7089,6 +7142,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     namespace=namespace,
                     refresh=False,
                     schedule_on_miss=False,
+                    # A poll of a queued read makes one claim attempt; an
+                    # explicit Refresh claims below with ``refresh=True``.
+                    follow_admission_queue=not refresh,
                 )
             except Exception:
                 logger.warning("dashboard_snapshot_probe_failed", exc_info=True)
@@ -7113,7 +7169,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if _dashboard_snapshot_is_renderable(rollup_payload):
                 return self._gm.success_response(rollup_payload)
-            if refresh and exact_refresh_workers_ready(namespace):
+            # Until workers accept a zoned identity, a light refresh reads inline.
+            if refresh and zoned_ready and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
 
         # One HTTP request (or explicit background refresh) owns one wall
@@ -7155,6 +7212,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             for index, result in zip(indices_by_source[source], results, strict=True):
                 results_by_index[index] = result
 
+        # One decision picks the trace-only formatter, which alone reads the
+        # whole-window rows; the trace statements add them only for it.
+        trace_only_format = (
+            bool(trace_metrics)
+            and not dataset_metrics
+            and not simulation_metrics
+            and query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE
+        )
         trace_analytics = None
         trace_builder = None
         trace_prepared = ()
@@ -7199,6 +7264,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             trace_builder = DashboardQueryBuilderV2(trace_config)
             trace_builder._latest_state_spans_required = True
+            trace_builder.include_period_aggregate = trace_only_format
             if project_ids:
                 trace_prepared = DashboardViewSet._prepare_metric_queries(trace_builder)
                 trace_query_groups = trace_builder.group_prepared_metric_queries(
@@ -7486,7 +7552,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if query_config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
             dist_builder = DashboardQueryBuilderV2(query_config)
             formatted = dist_builder.format_distribution_results(metric_results)
-        elif trace_metrics and not dataset_metrics and not simulation_metrics:
+        elif trace_only_format:
             project_ids = query_config.get("project_ids", [])
             project_names = dict(
                 Project.objects.filter(

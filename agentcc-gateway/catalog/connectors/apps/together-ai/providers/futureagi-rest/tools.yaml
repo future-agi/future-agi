@@ -1,0 +1,62 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.together.ai
+serverSource: https://docs.together.ai/openapi.yaml
+tools:
+- name: list_models
+  title: List Together AI models
+  description: List available Together AI serverless and dedicated models.
+  operation:
+    method: GET
+    path: /v1/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: list_files
+  title: List Together AI files
+  description: List uploaded files in your Together AI workspace.
+  operation:
+    method: GET
+    path: /v1/files
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_chat_completion
+  title: Create Together AI chat completion
+  description: Generate a chat completion via Together AI POST /v1/chat/completions.
+  operation:
+    method: POST
+    path: /v1/chat/completions
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+  params:
+    describe:
+      body: Chat completion payload with model and messages array.
+    required:
+    - body
+- name: rerank_documents
+  title: Rerank documents via Together AI
+  description: Rerank candidate documents against a search query via Together AI POST /v1/rerank.
+  operation:
+    method: POST
+    path: /v1/rerank
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      body: Rerank payload with model, query, and documents.
+    required:
+    - body

@@ -384,11 +384,10 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
     from model_hub.services.automation_destinations import (
         AutomationScopeError,
         resolve_project_scope,
-        sample_rule_ids,
+        rule_sampling_rate,
         select_unreceipted,
     )
     from model_hub.utils.annotation_queue_helpers import (
-        AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         _automation_rule_filter_error_message,
         _automation_scope_refusal,
         _update_rule_stats,
@@ -407,20 +406,13 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
     empty = {"matched": 0, "added": 0, "duplicates": 0}
     if not rule.enabled:
         return empty
-    if rule.sampling_rate == 0:
+    if rule_sampling_rate(rule) <= 0:
         if not dry_run:
             _update_rule_stats(rule, 0)
         return {**empty, "sampled": 0}
     try:
-        result = select_unreceipted(rule, project, workspace, user, cap)
-        if result.total_matching > len(result.ids):
-            return {
-                **empty,
-                "matched": result.total_matching,
-                "truncated": True,
-                "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
-            }
-        selected = sample_rule_ids(rule, result.ids)
+        batch = select_unreceipted(rule, project, workspace, user, cap)
+        selected = batch.ids
     except (
         bulk_selection.BulkSelectionReadIncomplete,
         bulk_selection.BulkSelectionAmbiguousIdentity,
@@ -434,7 +426,10 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
         )
         return {**empty, "error": _automation_rule_filter_error_message(exc)}
     if dry_run:
-        return {**empty, "matched": result.total_matching, "sampled": len(selected)}
+        out = {**empty, "matched": batch.matched, "sampled": len(selected)}
+        if batch.truncated:
+            out["truncated"] = True
+        return out
 
     deferred = 0
     if rule.destination == "webhook":
@@ -446,12 +441,15 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
     selected = selected[: len(selected) - unstarted]
     _update_rule_stats(rule, len(succeeded))
     out = {
-        "matched": result.total_matching,
+        "matched": batch.matched,
         "sampled": len(selected) + deferred,
         "added": len(succeeded),
         "duplicates": 0,
         "failed": failed,
+        "outcome": "partial" if failed or deferred or batch.truncated else "complete",
     }
+    if batch.truncated:
+        out["truncated"] = True
     if deferred:
         out["deferred"] = deferred
     return out

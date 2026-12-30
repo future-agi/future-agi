@@ -292,5 +292,34 @@ describe("EnvironmentFilters", () => {
         expect.objectContaining({ search: "ab" }),
       );
     });
+    it("caps search input and emitted value at 255 characters", () => {
+      const onChange = renderBar();
+      const input = screen.getByPlaceholderText(
+        "Search by environment or agent name, repository or exact ID",
+      );
+      expect(input).toHaveAttribute("maxlength", "255");
+      fireEvent.change(input, { target: { value: "a".repeat(300) } });
+      expect(input).toHaveValue("a".repeat(255));
+      act(() => vi.advanceTimersByTime(400));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith({
+        ...EMPTY_ENV_FILTERS,
+        search: "a".repeat(255),
+      });
+    });
+    it("clamps an overlong search seeded from props to 255 characters", () => {
+      const onChange = renderBar({
+        value: { ...EMPTY_ENV_FILTERS, search: "b".repeat(300) },
+      });
+      const input = screen.getByPlaceholderText(
+        "Search by environment or agent name, repository or exact ID",
+      );
+      expect(input).toHaveValue("b".repeat(255));
+      act(() => vi.advanceTimersByTime(400));
+      expect(onChange).toHaveBeenCalledWith({
+        ...EMPTY_ENV_FILTERS,
+        search: "b".repeat(255),
+      });
+    });
   });
 });

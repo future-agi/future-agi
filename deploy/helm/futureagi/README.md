@@ -357,11 +357,10 @@ contract an external datastore has to meet:
   for each worker Deployment, `pods × queues it polls × maxConcurrentActivities`,
   plus about 20 for the bootstrap job, the collector and your own tools.
   With live Topics on (`TOPICS_LIVE`), add `backend pods ×
-  backend.granian.workers × TOPICS_READER_CONNECTIONS`: up to 32 a pod with one
-  or two Granian workers, 48 with four and 96 with eight, held only while Topics
-  pages are read. That is 32 for the small size, 192 for medium at its 6 pods
-  and 768 for large at its 16, behind the pooler. A worker pod reading Topics
-  pages ahead may hold up to 32 more. Set it lower in
+  backend.granian.workers × TOPICS_READER_CONNECTIONS`: the default is 8 per
+  process. Deployments with four workers use 4 per process, while a single
+  worker can be explicitly sized up to 32. A worker pod reading Topics pages
+  ahead may hold up to 8 more by default. Set it lower in
   `config.extraEnv` if PostgreSQL cannot spare them.
   Put a pooler in front before raising `maxReplicas`.
 - Backups with point-in-time recovery: see [Backup and restore](#backup-and-restore).
@@ -1463,10 +1462,18 @@ writes fail, which `/metrics` counts.
 - **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
   Prometheus metrics at `/metrics` on port 9464 when authenticated with
   `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
-  mismatched). Set `agentccGateway.config.prometheus.enabled: true` to scrape
-  the self-hosted gateway at `/-/metrics` or the configured `prometheus.path`.
-  For a scraper without admin access, set `agentccGateway.metricsToken.existingSecret`
-  to the name of a Secret containing a distinct token under `AGENTCC_METRICS_TOKEN`
+  mismatched). The API serves its eval backlog at `/metrics` when
+  authenticated with `Authorization: Bearer <METRICS_AUTH_TOKEN>` (set it in
+  `secrets.extra`; `401` when unset or mismatched), and `worker.metricsPort`
+  exposes the workers' Temporal metrics. A sample dashboard for all three is
+  [`backend-eval-workers.json`](../../grafana/dashboards/backend-eval-workers.json).
+  The [metrics runbook](../../../docs/runbooks/platform-metrics.md) has scrape
+  settings, alert rules and what to check when one fires.
+
+  Set `agentccGateway.config.prometheus.enabled: true` to scrape the self-hosted
+  LLM gateway at `/-/metrics` or the configured `prometheus.path`. For a scraper
+  without admin access, set `agentccGateway.metricsToken.existingSecret` to
+  the name of a Secret containing a distinct token under `AGENTCC_METRICS_TOKEN`
   (override the key with `agentccGateway.metricsToken.key`). Send the token
   as a bearer credential. Restart the gateway pods after rotating the Secret.
   The admin token still works. Watch the datastores and Temporal with their own exporters.

@@ -124,9 +124,8 @@ def fallback_transcript_turn_counts(
     return counts
 
 
-_MACHINE_SCENARIO_NAME_RE = re.compile(
-    r"^(?:evidence-[0-9a-f]{8,}|case-\d+)$", re.IGNORECASE
-)
+MACHINE_SCENARIO_NAME_PATTERN = r"^(?:evidence-[0-9a-f]{8,}|case-\d+)$"
+_MACHINE_SCENARIO_NAME_RE = re.compile(MACHINE_SCENARIO_NAME_PATTERN, re.IGNORECASE)
 _SAFE_SCENARIO_TITLE_KEYS: tuple[str, ...] = (
     "title",
     "display_name",
@@ -249,6 +248,7 @@ def resolve_call_scenario_name(
 
 
 __all__ = [
+    "MACHINE_SCENARIO_NAME_PATTERN",
     "VOICE_AGENT_TURN_ROLES",
     "derive_canceled_live_run_status",
     "fallback_transcript_turn_counts",

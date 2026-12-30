@@ -118,6 +118,11 @@ SAFE_METADATA_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# A result's own labels: which check it was and what it decided. Its reason is free text.
+RESULT_SAFE_KEYS: frozenset[str] = SAFE_METADATA_KEYS | frozenset(
+    {"domain", "name", "output_type", "result", "subject"}
+)
+
 # Additional structural keys inside serialized job.metadata (such as draft basis
 # digests and saved piece labels) that are non-free-form identifiers and stay
 # readable even when historical held secrets are unavailable.
@@ -461,6 +466,22 @@ def resolve_job_read_scrub_context(
     )
 
 
+def resolve_latest_attempt_read_scrub_context(job: Any) -> ReadScrubContext:
+    """The context the job read (``serialize_job``) uses: a job that never ran an
+    attempt held no values, so its own text (why it could not start) stays readable."""
+    from simulate.models import HostedHarnessAttempt
+
+    attempt_id = (
+        HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
+        .order_by("-attempt_number")
+        .values_list("id", flat=True)
+        .first()
+    )
+    return resolve_job_read_scrub_context(
+        job, attempt_id=attempt_id, has_attempt=attempt_id is not None
+    )
+
+
 def resolve_version_runtime_read_scrub_context(
     version: Any | None,
     runtime: Any | None,
@@ -469,7 +490,7 @@ def resolve_version_runtime_read_scrub_context(
     if runtime is None:
         return ReadScrubContext()
     try:
-        from simulate.services.harness_agent_versions import version_values_for
+        from simulate.services.harness_agent_versions import redaction_values_for
 
         if not getattr(runtime, "credential_blob", None):
             has_declared_blob = bool(getattr(runtime, "credential_set_hash", None))
@@ -480,7 +501,9 @@ def resolve_version_runtime_read_scrub_context(
         )
         if version_id is None:
             return ReadScrubContext(held_values_unavailable=True)
-        flat = version_values_for(runtime, version_id, job=None)
+        flat = redaction_values_for(
+            runtime.organization_id, version_id, environment=None
+        )
         return ReadScrubContext(
             secret_values=redaction_values(flat) if flat else (),
             held_values_unavailable=False,

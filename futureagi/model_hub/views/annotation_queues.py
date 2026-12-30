@@ -1397,7 +1397,7 @@ def _validate_star_annotation_value(label, value):
 
 def _validate_thumbs_annotation_value(label, value):
     raw_value = value.get("value") if isinstance(value, dict) else value
-    if raw_value not in {"up", "down"}:
+    if not isinstance(raw_value, str) or raw_value not in {"up", "down"}:
         raise ValueError(f"{label.name} must be thumbs up or thumbs down.")
 
 
@@ -3190,6 +3190,15 @@ FILTER_MODE_RESOLVERS = {
 
 def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
+
+
+def _should_scope_navigation_by_assignment(queue, user) -> bool:
+    """Whether Next/Prev for ``user`` is limited to items assigned to them."""
+    is_manager = _is_queue_manager(queue, user)
+    has_assignments = _queue_has_any_item_assignments(queue.pk)
+    if queue.auto_assign:
+        return has_assignments and not is_manager
+    return not is_manager or has_assignments
 
 
 def _can_configure_queue(queue, request):
@@ -7487,16 +7496,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             user=user,
             is_reviewer=is_review_mode,
         )
-        if user and queue and not is_review_mode:
-            has_queue_assignments = _queue_has_any_item_assignments(queue_id)
-            is_queue_manager = _is_queue_manager(queue, user)
-            should_scope_by_assignment = (
-                has_queue_assignments and not is_queue_manager
-                if queue.auto_assign
-                else (not is_queue_manager or has_queue_assignments)
-            )
-
-        if user and queue and not is_review_mode and should_scope_by_assignment:
+        if (
+            user
+            and queue
+            and not is_review_mode
+            and _should_scope_navigation_by_assignment(queue, user)
+        ):
             base_qs = _queue_item_user_scope(
                 base_qs,
                 user,
@@ -8301,14 +8306,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 user=request.user,
                 is_reviewer=is_review_navigation,
             )
-            if (
-                queue
-                and not queue.auto_assign
-                and not is_review_navigation
-                and (
-                    not _is_queue_manager(queue, request.user)
-                    or _queue_has_any_item_assignments(queue_id)
-                )
+            if not is_review_navigation and _should_scope_navigation_by_assignment(
+                queue, request.user
             ):
                 prev_qs = _queue_item_user_scope(
                     prev_qs,
@@ -10667,9 +10666,9 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 "status": "scheduled",
                 "workflow_id": workflow_id,
                 "message": (
-                    "Run scheduled. Automation rules support up to 10,000 matching "
-                    "items per run. If this rule exceeds that limit, nothing will "
-                    "be added and the completion email will explain how to retry."
+                    "Run scheduled. One run adds up to 10,000 new items. If more "
+                    "are waiting, the completion email will say so and the next "
+                    "run continues with them."
                 ),
             },
             status=status.HTTP_202_ACCEPTED,

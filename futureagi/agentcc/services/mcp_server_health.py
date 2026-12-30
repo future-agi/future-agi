@@ -11,7 +11,7 @@ from agentcc.services.gateway_client import GatewayClientError
 
 logger = structlog.get_logger(__name__)
 
-_TOTALS = ("tools", "resources", "prompts")
+_TOTALS = ("sessions", "tools", "resources", "prompts")
 _REPORTED = ("tool_count", "last_refreshed_at", "era", "transport")
 
 # In seconds. The page waits 15 for its answer, and the settings are read first.
@@ -219,7 +219,9 @@ def reported_health(live: dict[str, Any], server_config: dict[str, Any]) -> bool
 
 
 def server_status(org_id: str, servers: dict[str, Any]) -> dict[str, Any]:
-    """``servers`` and the totals of an MCP status answer, or {} without a gateway.
+    """``servers`` and the totals of an MCP status answer. Without the gateway's
+    answer only ``live_status_unavailable``, and {} when it has nothing to say of
+    this organization.
 
     A server that the gateway does not list, or cannot judge yet, stays only
     "configured".
@@ -227,13 +229,17 @@ def server_status(org_id: str, servers: dict[str, Any]) -> dict[str, Any]:
     try:
         status = gateway_mcp_admin.get_status(org_id, timeout=_STATUS_TIMEOUT)
     except GatewayClientError as exc:
+        code = exc.error_code or exc.plain_error_code
+        if exc.status_code == 404 and code == "org_not_found":
+            # The gateway has not loaded this organization's servers yet.
+            return {}
         logger.warning(
             "mcp_status_gateway_unavailable",
             org_id=org_id,
             status_code=exc.status_code,
-            error_code=exc.error_code,
+            error_code=code,
         )
-        return {}
+        return {"live_status_unavailable": True}
     if not gateway_mcp_admin.is_org_scoped_status(status):
         # A gateway from before organizations had servers of their own answers
         # with the operator's.
@@ -256,7 +262,10 @@ def server_status(org_id: str, servers: dict[str, Any]) -> dict[str, Any]:
                 row.setdefault("tool_count", 0)
         rows.append(row)
     totals = {name: status.get(name) for name in _TOTALS}
-    return {
+    answer: dict[str, Any] = {
         "servers": rows,
         **{name: total for name, total in totals.items() if isinstance(total, int)},
     }
+    if isinstance(access := status.get("access_default"), str):
+        answer["access_default"] = access
+    return answer

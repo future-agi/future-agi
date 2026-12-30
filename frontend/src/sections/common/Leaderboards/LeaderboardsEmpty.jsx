@@ -70,7 +70,11 @@ function ExamplePreview() {
   );
 }
 
-export default function LeaderboardsEmpty({ onNew, onTemplate }) {
+export default function LeaderboardsEmpty({
+  onNew,
+  onTemplate,
+  readOnly = false,
+}) {
   return (
     <Stack
       alignItems="center"
@@ -86,44 +90,53 @@ export default function LeaderboardsEmpty({ onNew, onTemplate }) {
           rises to the top.
         </Typography>
       </Box>
-      <Button
-        variant="contained"
-        color="primary"
-        size="small"
-        startIcon={<Iconify icon="solar:add-linear" width={18} />}
-        onClick={onNew}
-        sx={{ typography: "body2" }}
-      >
-        New leaderboard
-      </Button>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        gap={1}
-        sx={{ width: "100%", maxWidth: 520 }}
-      >
-        {LEADERBOARD_TEMPLATES.map((t) => (
-          <ButtonBase
-            key={t.id}
-            onClick={() => onTemplate(t.initial)}
-            data-testid={`leaderboards-template-${t.id}`}
-            sx={{
-              flex: 1,
-              display: "block",
-              textAlign: "left",
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 1,
-              p: 1.5,
-              "&:hover": { bgcolor: "action.hover" },
-            }}
+      {readOnly ? (
+        <Typography variant="body2" color="text.secondary">
+          You have view access. Ask a member of this workspace to create a
+          leaderboard.
+        </Typography>
+      ) : (
+        <>
+          <Button
+            variant="contained"
+            color="primary"
+            size="small"
+            startIcon={<Iconify icon="solar:add-linear" width={18} />}
+            onClick={onNew}
+            sx={{ typography: "body2" }}
           >
-            <Typography variant="subtitle2">{t.title}</Typography>
-            <Typography typography="s3" color="text.secondary">
-              {t.description}
-            </Typography>
-          </ButtonBase>
-        ))}
-      </Stack>
+            New leaderboard
+          </Button>
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            gap={1}
+            sx={{ width: "100%", maxWidth: 520 }}
+          >
+            {LEADERBOARD_TEMPLATES.map((t) => (
+              <ButtonBase
+                key={t.id}
+                onClick={() => onTemplate(t.initial)}
+                data-testid={`leaderboards-template-${t.id}`}
+                sx={{
+                  flex: 1,
+                  display: "block",
+                  textAlign: "left",
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  p: 1.5,
+                  "&:hover": { bgcolor: "action.hover" },
+                }}
+              >
+                <Typography variant="subtitle2">{t.title}</Typography>
+                <Typography typography="s3" color="text.secondary">
+                  {t.description}
+                </Typography>
+              </ButtonBase>
+            ))}
+          </Stack>
+        </>
+      )}
     </Stack>
   );
 }
@@ -131,4 +144,5 @@ export default function LeaderboardsEmpty({ onNew, onTemplate }) {
 LeaderboardsEmpty.propTypes = {
   onNew: PropTypes.func.isRequired,
   onTemplate: PropTypes.func.isRequired,
+  readOnly: PropTypes.bool,
 };

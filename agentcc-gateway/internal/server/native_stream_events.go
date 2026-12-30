@@ -443,6 +443,7 @@ func (e *responsesEvents) read(data []byte) bool {
 		text := openai.ResponsesText(ev.Delta)
 		e.sawText = e.sawText || text != ""
 		e.text(0, text)
+		e.inMessage(key)
 	case "response.output_item.added", "response.output_item.done":
 		if e.out.truncated {
 			break
@@ -483,14 +484,15 @@ func (e *responsesEvents) read(data []byte) bool {
 	case "response.apply_patch_call_operation_diff.done":
 		e.askPart(key, "diff", 0, openai.ResponsesText(ev.Diff), true)
 	case "response.completed", "response.incomplete", "response.failed":
-		text, calls, err := openai.ResponsesOutput(ev.Response)
+		texts, calls, err := openai.ResponsesOutput(ev.Response)
 		if err != nil {
 			e.out.truncated = true // the client gets an output that nobody read
 			break
 		}
 		if !e.sawText {
-			e.text(0, text)
+			e.text(0, strings.Join(texts, ""))
 		}
+		e.wholeMessages(texts)
 		for _, call := range calls {
 			if !e.out.truncated {
 				e.done(responsesItemKey{call.Place, call.ItemID}, call)
@@ -508,6 +510,48 @@ func (e *responsesEvents) read(data []byte) bool {
 		}
 	}
 	return true
+}
+
+// inMessage notes that the text that just came is of the message of key. The place alone
+// tells messages apart where there is one: some servers give each event an id of its own.
+func (e *responsesEvents) inMessage(key responsesItemKey) {
+	if !e.out.hasText() {
+		return
+	}
+	cc := e.out.choice(0)
+	end, last := cc.content.Len(), len(cc.pieces)-1
+	if key.place != noPlace {
+		key.id = ""
+	}
+	if last >= 0 && (cc.pieces[last].end == end || cc.pieces[last].message == key) {
+		cc.pieces[last].end = end
+		return
+	}
+	if last >= 0 {
+		e.keep(pieceOverhead)
+	}
+	cc.pieces = append(cc.pieces, messagePiece{message: key, end: end})
+}
+
+// wholeMessages takes the messages of the last event, which has the answer whole, for
+// those of the deltas. Where the deltas sent another text, theirs stay.
+func (e *responsesEvents) wholeMessages(texts []string) {
+	if len(texts) == 0 {
+		return
+	}
+	cc := e.out.choice(0)
+	if len(texts) == 1 && len(cc.pieces) < 2 {
+		return // one message is the text itself
+	}
+	if !cc.content.holds(strings.Join(texts, "")) {
+		return
+	}
+	cc.pieces = nil
+	end := 0
+	for place, text := range texts {
+		end += len(text)
+		cc.pieces = append(cc.pieces, messagePiece{message: responsesItemKey{place: place}, end: end})
+	}
 }
 
 // find returns the call that an event is about, or nil: the one with this place and id,
@@ -629,10 +673,12 @@ func placeOf(raw json.RawMessage, without int) int {
 	return without
 }
 
-// What an item and a part of one take here beside their texts, about.
+// What an item, a part of one and a further piece of the answer's text take here beside
+// their texts, about.
 const (
-	itemOverhead = 350
-	partOverhead = 100
+	itemOverhead  = 350
+	partOverhead  = 100
+	pieceOverhead = 50
 )
 
 // keep takes the room of n more bytes. An answer that has none left is one that nobody

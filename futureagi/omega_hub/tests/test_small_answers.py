@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from omega_hub import errors
-from omega_hub.models import EmailOutbox, Entry
-from omega_hub.services import community
+from omega_hub import errors, rules
+from omega_hub.models import EmailOutbox, Entry, Submission
+from omega_hub.services import community, notify
 from omega_hub.tests.flows import publish
 
 pytestmark = pytest.mark.django_db
@@ -23,6 +23,33 @@ def test_a_mail_shows_the_words_as_they_were_written(world):
     mail = EmailOutbox.objects.get(template="moderation")
     assert f"Reason: {SIGNS}" in mail.body
     assert "&quot;" not in mail.body + mail.subject
+
+
+def test_a_mail_names_one_address_for_an_appeal(world):
+    """The sender of our mails is often an address that nobody reads."""
+    publish(world, token=world.token_c, publisher="c-test")
+    upload = Submission.objects.get()
+    upload.decision_reason = "No licence."
+    upload.decision = "reject"
+    notify.decision(upload, None)
+    notify.moderation(
+        "removed",
+        publisher=upload.publisher,
+        ref="c-test/first-agent",
+        reason="quality",
+    )
+    names = {"restored": [], "off": [], "days": 90}
+    left = ["c-test/first-agent"]
+    notify.unsuspended(upload.publisher, removed=left, gone=[], **names)
+    notify.unsuspended(upload.publisher, removed=[], gone=left, **names)
+    address = rules.contacts()["security"]
+    mails = EmailOutbox.objects.filter(
+        template__in=("rejected", "moderation", "unsuspended")
+    )
+    assert mails.count() == 4
+    for mail in mails:
+        assert f"write to {address}" in mail.body.replace("Write", "write")
+        assert "reply to" not in mail.body.lower() and "exists" not in mail.body
 
 
 def test_the_publisher_hears_that_an_entry_is_ranked_again(world):

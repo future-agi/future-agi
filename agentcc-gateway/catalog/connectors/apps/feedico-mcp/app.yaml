@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: feedico-mcp
+version: 1.0.0
+name: 'Feedico: coupons, deals & products'
+description: Free coupons, deals and products with tracked links; no key needed. Add a partner token to earn 65%.
+vendor:
+  name: 'Feedico: coupons, deals & products'
+  domains:
+  - feedico.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://feedico.io/ai-coupon-agent
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://feedico.io/ai-coupon-agent
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -665,3 +665,118 @@ def test_two_clients_have_independent_state():
     # Stash oversized on c1, must not leak to c2
     c1.last_oversized_attempt = {"tokens": 1, "guard": 0, "msg_count": 0, "model": "x"}
     assert c2.last_oversized_attempt is None
+
+
+def test_iteration_hints_after_tool_results_follow_an_unchanged_prompt():
+    captured = {"forwarded": []}
+
+    async def fake_stream(self, messages, tools=None):
+        captured["forwarded"].append(
+            [dict(m) if isinstance(m, dict) else m for m in messages]
+        )
+        yield {"choices": [{"delta": {"content": "ok"}}]}
+
+    FalconLLMClient.stream_completion = fake_stream
+    client = EvalLLMClient(
+        provider="vertex_ai",
+        model="vertex_ai/gemini-3.7-flash",
+        max_tokens=1024,
+        temperature=0.0,
+    )
+    client.max_iterations = 10
+
+    tool_loop_msgs = [
+        {"role": "system", "content": "Base judge instructions"},
+        {"role": "user", "content": "Evaluate this conversation."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "explore_trace", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "trace details"},
+    ]
+    for _ in range(10):
+        asyncio.run(_drain(client.stream_completion(list(tool_loop_msgs))))
+
+    prompt_length = len(tool_loop_msgs)
+    assert len(captured["forwarded"]) == 10
+    assert all(msgs[:prompt_length] == tool_loop_msgs for msgs in captured["forwarded"])
+    hints = [msg for msgs in captured["forwarded"] for msg in msgs[prompt_length:]]
+    assert [msg["role"] for msg in hints] == ["user", "user"]
+    assert "step(s) remaining" in hints[0]["content"]
+    assert "This is your final step" in hints[1]["content"]
+
+
+def test_mid_conversation_system_hints_become_user_turns_and_trailing_assistant_is_guarded():
+    captured = {"forwarded": []}
+
+    async def fake_stream(self, messages, tools=None):
+        captured["forwarded"].append(
+            [dict(m) if isinstance(m, dict) else m for m in messages]
+        )
+        yield {"choices": [{"delta": {"content": "ok"}}]}
+
+    FalconLLMClient.stream_completion = fake_stream
+    client = EvalLLMClient(
+        provider="vertex_ai",
+        model="vertex_ai/gemini-3.7-flash",
+        max_tokens=1024,
+        temperature=0.0,
+    )
+
+    after_tool = [
+        {"role": "system", "content": "SYS"},
+        {"role": "user", "content": "USR"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "explore_trace", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "result"},
+        {"role": "system", "content": "Avoid calling the same tool repeatedly."},
+    ]
+    asyncio.run(_drain(client.stream_completion(after_tool)))
+    assert captured["forwarded"][-1] == [
+        *after_tool[:-1],
+        {"role": "user", "content": "Avoid calling the same tool repeatedly."},
+    ]
+
+    trailing_assistant = [
+        {"role": "system", "content": "SYS"},
+        {"role": "user", "content": "USR"},
+        {"role": "assistant", "content": "Partial answer"},
+    ]
+    asyncio.run(_drain(client.stream_completion(trailing_assistant)))
+    forwarded_asst = captured["forwarded"][-1]
+    assert forwarded_asst[-1]["role"] == "user"
+    assert forwarded_asst[-2] == {"role": "assistant", "content": "Partial answer"}
+
+    trailing_tool_call = [
+        {"role": "system", "content": "SYS"},
+        {"role": "user", "content": "USR"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c2",
+                    "type": "function",
+                    "function": {"name": "explore_trace", "arguments": "{}"},
+                }
+            ],
+        },
+    ]
+    asyncio.run(_drain(client.stream_completion(trailing_tool_call)))
+    assert captured["forwarded"][-1][-1]["role"] == "assistant"

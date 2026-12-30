@@ -114,9 +114,6 @@ def allow_monitor_create(monkeypatch):
     monkeypatch.setattr(
         "tfc.ee_gating.check_ee_can_create", lambda *args, **kwargs: None
     )
-    monkeypatch.setattr(
-        "tracer.views.alerts.check_ee_can_create", lambda *args, **kwargs: None
-    )
 
 
 @pytest.fixture

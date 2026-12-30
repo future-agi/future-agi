@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bughunter
+version: 1.0.0
+name: OhMyBug
+description: 'The code review for your coding agent''s changes: a cloud bug hunt. From metered, when no real bug.'
+vendor:
+  name: OhMyBug
+  domains:
+  - ohmybug.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://ohmybug.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ohmybug.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

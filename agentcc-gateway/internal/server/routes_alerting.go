@@ -102,13 +102,18 @@ func (s *Server) handleAlertChannelTest(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var found bool
-	var kind, url string
+	var kind, url, secret string
 	var headers map[string]string
 	if s.TenantStore != nil {
 		if orgCfg := s.TenantStore.Get(orgID); orgCfg != nil && orgCfg.Alerting != nil {
 			for _, ch := range orgCfg.Alerting.Channels {
 				if ch != nil && ch.Name == name {
 					found, kind, url, headers = true, ch.Type, ch.URL, ch.Headers
+					if ch.Type == "pagerduty" {
+						secret = ch.RoutingKey
+					} else {
+						secret = ch.SigningSecret
+					}
 					break
 				}
 			}
@@ -125,13 +130,18 @@ func (s *Server) handleAlertChannelTest(w http.ResponseWriter, r *http.Request) 
 		models.WriteError(w, models.ErrInternal("the gateway's egress guard could not be built"))
 		return
 	}
-	ch, ok := alertpkg.NewOrgChannel(dialer.CallbackClient(alertpkg.ChannelTimeout), kind, url, headers)
+	ch, ok := alertpkg.NewOrgChannel(dialer.CallbackClient(alertpkg.ChannelTimeout), kind, url, headers, secret)
 	if !ok {
-		models.WriteError(w, models.ErrBadRequest("unknown_channel_type", "The channel's type is not one the gateway sends to (webhook, slack, teams or log)."))
+		models.WriteError(w, models.ErrBadRequest(
+			"unknown_channel_type",
+			"The channel type must be webhook, slack, teams, google_chat, pagerduty or log.",
+		))
 		return
 	}
 
-	status, sendErr := alertpkg.Deliver(ch, alertpkg.TestAlert(time.Now().UTC()))
+	sample := alertpkg.TestAlert(time.Now().UTC())
+	sample.Org, sample.Scope = orgID, "organization"
+	status, sendErr := alertpkg.Deliver(ch, sample)
 	result := alertChannelTestResult{Channel: name, Type: kind, StatusCode: status, Delivered: sendErr == nil}
 	if sendErr != nil {
 		result.Error = sendErr.Error()

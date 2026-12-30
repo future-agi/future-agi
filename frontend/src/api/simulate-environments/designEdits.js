@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
+import { harnessEnvironmentKey } from "./environment";
+import { refreshEnvironmentViews } from "./environmentViews";
 
 const editsRoot = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/design-edits/", {
@@ -85,6 +87,8 @@ export function useApproveDesignWithEdits(envId, questionId) {
   const mutation = useEditsMutation(envId, questionId, async (revision) => {
     const edits = (await axios.post(approvePath(envId), { revision })).data;
     queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
+    queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+    refreshEnvironmentViews(queryClient);
     return edits;
   });
   return mutation;

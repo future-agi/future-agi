@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: publishwith
+version: 1.0.0
+name: publishwith.ai
+description: Publish AI reports as managed native links with versions, access control, revocation, and audit.
+vendor:
+  name: publishwith.ai
+  domains:
+  - publishwith.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://publishwith.ai/ai-guide.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://publishwith.ai/ai-guide.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
