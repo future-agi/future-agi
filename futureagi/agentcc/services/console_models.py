@@ -59,7 +59,7 @@ KNOWN_PROVIDER_NAMES = frozenset(
 VERCEL_PROVIDERS = frozenset({"vercel", "vercel-ai-gateway"})
 
 # The modes of the gateway's model listing that a chat can run.
-_CHAT_MODES = frozenset({"chat", "completion", "responses"})
+_CHAT_MODES = frozenset({"chat", "completion", "language", "responses"})
 
 # Providers of connected accounts: the sign-ins the gateway offers, and the
 # clients they belong to. An organization's own OIDC app stays "custom".
@@ -97,11 +97,21 @@ _NON_CHAT_SUFFIX = (
     r"(?:image|audio|realtime|transcribe|tts|embed|embedding|guard|video|search)"
 )
 # Names of models a chat cannot run, for a listing that does not say the mode.
+# Search, audio and Gemini image models answer a chat, so they are not here.
 _NON_CHAT_NAME_RE = re.compile(
-    rf"(?:^|[/-])(?:{_NON_CHAT_SUFFIX}|decider|decisions?|happywan|live|rerank"
-    r"|seedance|seedream|stt|veo|voice|wan|whisper)(?=[-.]|$)"
+    r"(?:^|[/-])(?:realtime|transcribe|tts|embed|embedding|guard|video|decider"
+    r"|decisions?|happywan|live|rerank|seedance|seedream|stt|veo|voice|wan"
+    r"|whisper)(?=[-.]|$)"
+    r"|^(?!google/gemini-)(?:.*[/-])?image(?=[-.]|$)"
     r"|^(?:assemblyai|bfl|deepgram|elevenlabs|fish-audio|heygen|klingai|recraft"
-    r"|topaz|voyage)/",
+    r"|topaz|voyage)/"
+    # Video only.
+    r"|^minimax/minimax-(?:h\d+(?:\.\d+)?(?:-max)?|max)$"
+    # These score, classify or extract. They do not converse.
+    r"|^(?:baseten|nace-ai)/"
+    r"|^(?:convaiinnovations/laya|langchain/raven|liquid/d\d|modaic/mo"
+    r"|scaledown/(?:extract|scaledown-classify)|subquadratic/subq-snap"
+    r"|typesafe-ai/jev)(?=[-.]|$)",
     re.IGNORECASE,
 )
 _FLAGSHIP_VAR = rf"(?:-(?!mini\b|nano\b|{_NON_CHAT_SUFFIX}\b)[a-z]+(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+)*)?"

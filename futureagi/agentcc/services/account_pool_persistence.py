@@ -117,8 +117,13 @@ FALLBACK_MODELS = (
         ),
     ),
     (("xai", "grok", "xai-oauth"), (("grok-4.7", "grok-4.6", "grok-4.5"),)),
-    # The later list, with kimi-for-coding, holds this one.
-    (("kimi", "moonshot", "kimi-oauth"), (("kimi-k3.1-pro", "moonshot-v1-128k"),)),
+    (
+        ("kimi", "moonshot", "kimi-oauth"),
+        (
+            ("kimi-k3.1-pro", "moonshot-v1-128k"),
+            ("kimi-for-coding", "kimi-k3.1-pro", "moonshot-v1-128k"),
+        ),
+    ),
     (
         ("meta", "llama"),
         (
@@ -194,10 +199,14 @@ _FALLBACK_MODELS_BY_PROVIDER = {
 
 
 def holds_a_fallback_list(user_models, *providers) -> bool:
-    """Whether ``user_models`` names a whole fallback list of these providers."""
+    """Whether ``user_models`` is exactly a fallback list of these providers.
+
+    The order does not matter. A list with one more or one fewer model is a
+    person's own choice.
+    """
     chosen = set(_normalize_model_ids(user_models))
     return any(
-        chosen.issuperset(fallback)
+        chosen == set(fallback)
         for provider in providers
         for fallback in _FALLBACK_MODELS_BY_PROVIDER.get(
             str(provider or "").strip().lower(), ()
@@ -208,8 +217,8 @@ def holds_a_fallback_list(user_models, *providers) -> bool:
 def strip_polluted_fallback_user_models(
     provider, oauth_provider, user_models
 ) -> list[str]:
-    """Return ``[]`` when ``user_models`` holds a whole gateway fallback list
-    for ``provider``/``oauth_provider``; otherwise return normalized
+    """Return ``[]`` when ``user_models`` is exactly a gateway fallback list
+    for ``provider``/``oauth_provider``; otherwise return all of the normalized
     ``user_models``.
     """
     normalized = _normalize_model_ids(user_models)

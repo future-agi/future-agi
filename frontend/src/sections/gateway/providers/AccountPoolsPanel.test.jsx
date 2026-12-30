@@ -85,9 +85,6 @@ const ACCOUNTS = [
   },
 ];
 
-const openMore = async (id) =>
-  userEvent.click(await screen.findByTestId(`pool-more-btn-${id}`));
-
 function mockApis() {
   api.get.mockImplementation((url) =>
     Promise.resolve({
@@ -465,7 +462,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     await userEvent.click(dialog.getByText("Cancel"));
 
     // Disconnect via DS ConfirmDialog
-    await openMore("a1");
     await userEvent.click(screen.getByTestId("pool-remove-btn-a1"));
     const confirmBtn = await screen.findByTestId("confirm-remove-account-btn");
     // It says what happens here, and that the provider is not asked.
@@ -576,7 +572,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     ).toBeNull();
     expect(screen.getByText("Awaiting live usage")).toBeInTheDocument();
 
-    await openMore("p1");
     await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
     expect(api.patch).toHaveBeenCalledWith(
       "/agentcc/account-pools/p1",
@@ -606,25 +601,14 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "pool-limits-btn",
       "pool-remove-btn",
     ];
-    await openMore("a1");
     secondary.forEach((id) =>
-      expect(screen.getByTestId(`${id}-a1`)).toHaveAttribute(
-        "aria-disabled",
-        "true",
-      ),
-    );
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByTestId("pool-remove-btn-a1")).toBeNull(),
+      expect(screen.getByTestId(`${id}-a1`)).toBeDisabled(),
     );
 
     // Personal account a3 can be managed cleanly by its owner
     expect(screen.getByTestId("featured-oauth-btn-google")).not.toBeDisabled();
-    await openMore("a3");
     secondary.forEach((id) =>
-      expect(screen.getByTestId(`${id}-a3`)).not.toHaveAttribute(
-        "aria-disabled",
-      ),
+      expect(screen.getByTestId(`${id}-a3`)).toBeEnabled(),
     );
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-a3"));

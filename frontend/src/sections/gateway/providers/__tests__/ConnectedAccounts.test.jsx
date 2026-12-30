@@ -53,9 +53,6 @@ const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
   );
 };
 
-const openMore = async (id) =>
-  fireEvent.click(await screen.findByTestId(`pool-more-btn-${id}`));
-
 describe("ConnectedAccountsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -252,8 +249,7 @@ describe("ConnectedAccountsPage", () => {
       ]);
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
-      await openMore("acc_1");
-      fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_1"));
+      fireEvent.click(await screen.findByTestId("pool-pause-toggle-acc_1"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/acc_1"),
@@ -440,7 +436,6 @@ describe("ConnectedAccountsPage", () => {
       expect(
         await screen.findByText(/^0 \/ 5\.0K tokens\/day · Reset/),
       ).toBeTruthy();
-      await openMore("acc_1");
       fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
       fireEvent.change(await screen.findByLabelText("Daily token limit"), {
         target: { value: "1000" },
@@ -562,16 +557,8 @@ describe("ConnectedAccountsPage", () => {
         "pool-limits-btn",
         "pool-remove-btn",
       ];
-      await openMore("acc_ws");
       secondary.forEach((id) =>
-        expect(screen.getByTestId(`${id}-acc_ws`)).toHaveAttribute(
-          "aria-disabled",
-          "true",
-        ),
-      );
-      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-      await waitFor(() =>
-        expect(screen.queryByTestId("pool-remove-btn-acc_ws")).toBeNull(),
+        expect(screen.getByTestId(`${id}-acc_ws`)).toBeDisabled(),
       );
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_ws").disabled).toBe(
         true,
@@ -585,11 +572,8 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_me").disabled).toBe(
         false,
       );
-      await openMore("acc_me");
       secondary.forEach((id) =>
-        expect(screen.getByTestId(`${id}-acc_me`)).not.toHaveAttribute(
-          "aria-disabled",
-        ),
+        expect(screen.getByTestId(`${id}-acc_me`)).toBeEnabled(),
       );
       fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_me"));
       await waitFor(() =>

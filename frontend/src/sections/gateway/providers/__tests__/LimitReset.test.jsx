@@ -149,20 +149,60 @@ describe("an account's limit resets", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
   });
 
-  it("moves the less used actions into a menu when there are more than five", () => {
+  it.each([
+    [true, AVAILABLE],
+    [false, AVAILABLE],
+    [true, { state: "none", available_count: 0 }],
+    [false, { state: "none", available_count: 0 }],
+  ])("keeps every action in view (mobile %s, %j)", (mobile, limitReset) => {
     const actions = {
+      onViewUsage: vi.fn(),
       onTest: vi.fn(),
       onRefresh: vi.fn(),
       onEditLimits: vi.fn(),
       onTogglePause: vi.fn(),
+      onRemove: vi.fn(),
     };
-    row(AVAILABLE, actions);
-    expect(screen.queryByTestId("pool-remove-btn-a1")).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "More actions for Team Codex" }),
+    const reset = { onResetLimit: vi.fn() };
+    const props = {
+      account: account(limitReset),
+      mobile,
+      onToggleScope: vi.fn(),
+      ...actions,
+      ...reset,
+    };
+    render(
+      mobile ? (
+        <AccountPoolRow {...props} />
+      ) : (
+        <table>
+          <tbody>
+            <AccountPoolRow {...props} />
+          </tbody>
+        </table>
+      ),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Limits" }));
-    expect(actions.onEditLimits).toHaveBeenCalledTimes(1);
+
+    const offered = limitReset === AVAILABLE;
+    const labels = [
+      "Usage and logs",
+      "Test",
+      "Refresh",
+      ...(offered ? ["Reset limit"] : []),
+      "Limits",
+      "Pause",
+      "Disconnect",
+    ];
+    const buttons = labels.map((name) => screen.getByRole("button", { name }));
+    expect(screen.queryByRole("button", { name: /more actions/i })).toBeNull();
+    buttons.forEach((button) => {
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+    });
+    Object.values(actions).forEach((action) =>
+      expect(action).toHaveBeenCalledTimes(1),
+    );
+    expect(reset.onResetLimit).toHaveBeenCalledTimes(offered ? 1 : 0);
   });
 });
 

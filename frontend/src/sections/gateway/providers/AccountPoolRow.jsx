@@ -1,12 +1,9 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
-import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
-import Menu from "@mui/material/Menu";
-import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TableCell from "@mui/material/TableCell";
 import TableRow from "@mui/material/TableRow";
@@ -192,74 +189,6 @@ function QuotaAndCacheCell({ account }) {
 
 QuotaAndCacheCell.propTypes = { account: PropTypes.object.isRequired };
 
-const MAX_ACTION_BUTTONS = 5;
-
-// The less used actions: buttons while they fit, else a menu.
-function SecondaryActions({ accountId, accountName, actions, asMenu }) {
-  const [anchorEl, setAnchorEl] = useState(null);
-  if (!asMenu) {
-    return actions.map(({ testId, label, disabled, onClick }) => (
-      <Button
-        key={testId}
-        size="small"
-        variant="outlined"
-        disabled={disabled}
-        onClick={onClick}
-        data-testid={testId}
-      >
-        {label}
-      </Button>
-    ));
-  }
-  return (
-    <>
-      <IconButton
-        size="small"
-        aria-label={`More actions for ${accountName}`}
-        aria-haspopup="menu"
-        aria-expanded={anchorEl ? "true" : undefined}
-        onClick={(event) => setAnchorEl(event.currentTarget)}
-        data-testid={`pool-more-btn-${accountId}`}
-      >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
-      </IconButton>
-      <Menu
-        anchorEl={anchorEl}
-        open={Boolean(anchorEl)}
-        onClose={() => setAnchorEl(null)}
-      >
-        {actions.map(({ testId, label, disabled, onClick }) => (
-          <MenuItem
-            key={testId}
-            disabled={disabled}
-            onClick={() => {
-              setAnchorEl(null);
-              onClick();
-            }}
-            data-testid={testId}
-          >
-            {label}
-          </MenuItem>
-        ))}
-      </Menu>
-    </>
-  );
-}
-
-SecondaryActions.propTypes = {
-  accountId: PropTypes.string.isRequired,
-  accountName: PropTypes.string.isRequired,
-  actions: PropTypes.arrayOf(
-    PropTypes.shape({
-      testId: PropTypes.string.isRequired,
-      label: PropTypes.string.isRequired,
-      disabled: PropTypes.bool,
-      onClick: PropTypes.func.isRequired,
-    }),
-  ).isRequired,
-  asMenu: PropTypes.bool,
-};
-
 export default function AccountPoolRow({
   account,
   mobile,
@@ -405,10 +334,6 @@ export default function AccountPoolRow({
   ]
     .filter(Boolean)
     .map((action) => ({ ...action, disabled: busy || !canMutate }));
-  const actionCount =
-    1 +
-    [onTest, onRefresh || onReconnect, resets?.button].filter(Boolean).length +
-    secondaryActions.length;
 
   const actionButtons = (
     <Stack
@@ -470,12 +395,18 @@ export default function AccountPoolRow({
           </span>
         </Tooltip>
       )}
-      <SecondaryActions
-        accountId={account.id}
-        accountName={account.label || secondaryIdentity}
-        actions={secondaryActions}
-        asMenu={actionCount > MAX_ACTION_BUTTONS}
-      />
+      {secondaryActions.map(({ testId, label, disabled, onClick }) => (
+        <Button
+          key={testId}
+          size="small"
+          variant="outlined"
+          disabled={disabled}
+          onClick={onClick}
+          data-testid={testId}
+        >
+          {label}
+        </Button>
+      ))}
     </Stack>
   );
 

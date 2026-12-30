@@ -223,7 +223,16 @@ CODEX_FALLBACK = ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"]
     ("provider", "oauth_provider", "user_models", "expected"),
     [
         ("anthropic", "", FALLBACK, []),
-        ("anthropic", "", [*FALLBACK, "x"], []),
+        ("anthropic", "", FALLBACK[::-1], []),
+        ("anthropic", "", [*FALLBACK, "x"], [*FALLBACK, "x"]),
+        (
+            "openai",
+            "openai-codex",
+            [*CODEX_FALLBACK, "my-preview-model"],
+            [*CODEX_FALLBACK, "my-preview-model"],
+        ),
+        ("kimi", "", ["kimi-k3.1-pro", "moonshot-v1-128k"], []),
+        ("kimi", "", ["kimi-for-coding", "kimi-k3.1-pro", "moonshot-v1-128k"], []),
         ("openai", "openai-codex", CODEX_FALLBACK, []),
         ("anthropic", "", FALLBACK[:3], FALLBACK[:3]),
         ("anthropic", "", ["mine"], ["mine"]),
@@ -233,7 +242,11 @@ CODEX_FALLBACK = ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"]
     ],
     ids=[
         "fallback",
+        "fallback-in-another-order",
         "fallback-and-more",
+        "codex-fallback-and-more",
+        "kimi-first-fallback",
+        "kimi-later-fallback",
         "codex-oauth-provider",
         "part-of-it",
         "own-choice",
@@ -258,7 +271,14 @@ def test_saved_model_fields_and_rehydration_ignore_polluted_fallback_choices(
         # account: provider, oauth_provider, saved choice, discovered, expected choice & served
         "fallback": ("anthropic", "", FALLBACK, LIVE, [], LIVE),
         "never-checked": ("anthropic", "", FALLBACK, [], [], FALLBACK),
-        "fallback-and-more": ("anthropic", "", [*FALLBACK, "x"], LIVE, [], LIVE),
+        "fallback-and-more": (
+            "anthropic",
+            "",
+            [*FALLBACK, "x"],
+            LIVE,
+            [*FALLBACK, "x"],
+            [*FALLBACK, "x", LIVE[0]],
+        ),
         "codex": (
             "openai",
             "openai-codex",
@@ -383,7 +403,14 @@ def test_update_persisted_account_lazily_clears_polluted_fallback_choices(organi
         # account: provider, oauth_provider, saved choice, patch_discovered, expected choice & list
         "fallback": ("anthropic", "", FALLBACK, LIVE, [], LIVE),
         "never-checked": ("anthropic", "", FALLBACK, [], [], FALLBACK),
-        "fallback-and-more": ("anthropic", "", [*FALLBACK, "x"], LIVE, [], LIVE),
+        "fallback-and-more": (
+            "anthropic",
+            "",
+            [*FALLBACK, "x"],
+            LIVE,
+            [*FALLBACK, "x"],
+            [*FALLBACK, "x", LIVE[0]],
+        ),
         "codex": (
             "openai",
             "openai-codex",
@@ -473,6 +500,70 @@ def test_persist_account_record_lazily_clears_polluted_fallback_choices(organiza
         ["mine"],
         ["mine", *LIVE],
     )
+
+
+@pytest.mark.parametrize("field", ["models", "user_models"])
+def test_a_patched_choice_with_every_default_and_one_more_is_never_cleaned(
+    client, gateway, organization, field
+):
+    chosen = [*FALLBACK, "my-preview-model"]
+    served = [*chosen, LIVE[0]]
+    _connect(
+        organization,
+        scope="workspace_pool",
+        user_models=FALLBACK,
+        discovered_models=LIVE,
+        models_verified=True,
+    )
+    account = {
+        "id": "pool_1",
+        "provider": "anthropic",
+        "auth_type": "oauth",
+        "models": served,
+        "user_models": chosen,
+        **FOUND,
+    }
+
+    def saved():
+        row = _row()
+        return row.user_models, row.models_list
+
+    gateway.return_value = (200, {"account": account})
+    response = client.patch(f"{POOLS}/pool_1/", {field: chosen}, format="json")
+    assert response.status_code == 200, response.content
+    assert saved() == (chosen, served)
+
+    # Read, both from the gateway and from the saved record alone.
+    for answer in ((200, {"accounts": [account]}), (503, {})):
+        gateway.return_value = answer
+        (listed,) = client.get(f"{POOLS}/").json()["accounts"]
+        assert (listed["user_models"], listed["models"]) == (chosen, served)
+
+    # Refresh, a renewed sign-in, and what the gateway mirrors on its own.
+    gateway.return_value = (200, {"account": account, "models": {"status": "ok"}})
+    assert client.post(f"{POOLS}/pool_1/refresh/").status_code == 200
+    assert client.post(f"{POOLS}/pool_1/oauth/refresh/").status_code == 200
+    assert _mirror(organization.id, models=FOUND) == (200, {"mirrored": True})
+    assert saved() == (chosen, served)
+
+    # Restore, and the export a starting gateway reads.
+    sent = []
+
+    class Gateway:
+        def account_pools_request(self, method, path, *, json_body, **_kwargs):
+            sent.append(json_body)
+            return 200, {}
+
+    persistence.rehydrate_org_accounts_to_gateway(Gateway(), organization.id, {})
+    exported = [
+        a["account"]
+        for a in export_internal_rehydration_state()["accounts"]
+        if a["workspace_id"] == str(organization.id)
+    ]
+    assert [(p["user_models"], p["models"]) for p in (*sent, *exported)] == [
+        (chosen, served)
+    ] * 2
+    assert saved() == (chosen, served)
 
 
 # --- What the gateway tells on its own ---------------------------------------
