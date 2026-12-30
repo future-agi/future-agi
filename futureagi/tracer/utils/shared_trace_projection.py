@@ -177,6 +177,7 @@ _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
         "detail_limited",
         "detail_limited_reason",
         "spans_truncated",
+        "trace_span_count",
         "active_cluster_id",
     }
 )

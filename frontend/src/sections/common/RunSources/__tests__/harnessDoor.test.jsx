@@ -92,6 +92,7 @@ describe("Agent harness", () => {
 
     open();
     fireEvent.click(screen.getByTestId("source-card-code"));
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
     expect(screen.getByTestId("sdk-door-lang")).toBeInTheDocument();
     expect(screen.queryByTestId("sdk-door-agent-file")).toBeNull();
     expect(screen.getByTestId("sdk-door-script").textContent).not.toContain(

@@ -229,6 +229,7 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
             "name",
             "scope",
             "checks",
+            "mode",
             "is_active",
             "priority",
             "applied_keys",

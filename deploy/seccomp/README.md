@@ -172,17 +172,12 @@ This filter is mandatory. Do not remove or weaken it on the grounds that the
 container profile already exists: the container profile does not stop jailed
 code from creating namespaces.
 
-**The pinned default image does not have this filter yet.** The compose
-default pins `futureagi/code-executor` v1.59.1 (`deploy/code-executor-image.json`),
-the same build `:latest` resolved to before the pin. It was built before
-`egress_guard.py`, `executor-init` and the API token existed: it runs nsjail
-with `-N` for every run, applies no per-run filter, and ignores
-`network: "none"` and `require_sandbox`. Under these profiles that image's
-jailed code can still create namespaces and open netlink sockets. The pin
-makes the default immutable and verifiable; it does not make it current. A
-release must refresh the pin to an image built from a commit that contains
-this tree's executor before the protections above hold for a default install
-(INSTALLATION.md › Code executor image pin).
+**The published images v1.68.0 to v1.68.3 have an earlier, smaller filter.** It
+refuses the namespace calls of the first two lines and nothing else of the list.
+`docker-compose.yml` uses v1.68.0 unless `CODE_EXECUTOR_VERSION` in `.env` names
+another. An image has the whole filter when the commit it was built from has
+`futureagi/code-executor/egress_guard.py`; its
+`org.opencontainers.image.revision` label names that commit.
 
 ## The AppArmor profiles
 
@@ -361,12 +356,18 @@ Run `deploy/seccomp/qualify-host.sh` against a running `code-executor`
 container to produce a structured JSON qualification report:
 
 ```bash
-CODE_EXECUTOR_API_TOKEN="<token>" \
+sudo CODE_EXECUTOR_API_TOKEN="<token>" \
   deploy/seccomp/qualify-host.sh \
     --container code-executor \
     --api-url http://127.0.0.1:8060 \
     --output qualify-report.json
 ```
+
+Run it as root. It reads the kernel log to count AppArmor refusals, and
+Ubuntu keeps that log from other users; without it the `apparmor_denials` row
+fails with `kernel audit log unreadable`. `--container` takes a name or an id
+(`docker compose ps -q code-executor`). Compose publishes no port for the
+executor, so use the container's own address in `--api-url`.
 
 The runner checks:
 
@@ -388,5 +389,13 @@ The runner checks:
   evaluation phase and flagging any unexpected denial during the probe phase);
 - on a Docker daemon running with `userns-remap`, the documented clean refusal.
 
-Container-Optimized OS (`COS_CONTAINERD`) production qualification is covered
-separately as part of the production migration to unprivileged pods.
+### Which hosts
+
+No report is recorded in this file yet. A row gets its kernel and a link to its
+report when one is.
+
+| Host | Kernel | User namespaces | Report |
+| --- | --- | --- | --- |
+| Ubuntu 24.04, AppArmor 4 | | restricted to profiles that allow them | none recorded; `code-executor-image-ci.yml` runs the qualification on a new host at each change of the executor, its profiles or `docker-compose.yml`, and keeps the report as the artifact `code-executor-host-qualification` |
+| Docker daemon with `userns-remap` | | remapped | none recorded; the qualification expects a refusal |
+| Container-Optimized OS (`COS_CONTAINERD`) | | | covered by the production move to unprivileged pods |

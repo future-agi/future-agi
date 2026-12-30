@@ -3745,6 +3745,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 **dict.fromkeys(caps.get("mcp_features_off", ()), False),
             },
         }
+        # The sign-in needs the gateway too, which has switches of its own. One
+        # that is too old or down does not say, and then this platform's counts.
+        if caps.get("client_oauth") is False:
+            payload["features"]["client_oauth"] = False
         # Approvals are part of MCP: a gateway with MCP off, down or too old to
         # say has none, so it is not asked for their store.
         if caps.get("mcp_enabled") is True:

@@ -1163,7 +1163,11 @@ files ([Required settings](#required-settings-env)), generates
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 `docker compose` commands include Omega from then on. Before anything starts,
 Compose reads the whole stack, your own Compose files included. If it cannot,
-the installer says why, puts `.env` back and stops. With `--no-up` nothing
+the installer says why, puts `.env` back and stops. It puts `.env` back too when
+the run ends later but before the stack starts, for example with a build that
+fails or Ctrl-C at the account question. Once the stack starts, `.env` keeps
+Omega whatever happens, because the volumes are made with the passwords in it:
+run the command again, or take Omega out as below. With `--no-up` nothing
 starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
 names the service that does not run and exits with 1; Future AGI keeps running.
 

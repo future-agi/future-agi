@@ -1002,7 +1002,7 @@ class StandaloneEvalView_v2(APIView):
                     )
                 batch_size = next(iter(list_lengths), 0)
                 timing_batch_size = batch_size
-                if is_async and batch_size == 0:
+                if batch_size == 0:
                     return self._gm.custom_error_response(
                         400,
                         "Batched input lists must contain at least one item.",

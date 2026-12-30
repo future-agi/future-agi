@@ -42,6 +42,9 @@ def extract_gateway_surface_capabilities(gw_cfg: Any) -> dict[str, Any]:
         block = gw_cfg.get(block_key)
         if isinstance(block, dict) and isinstance(block.get("enabled"), bool):
             caps[field_key] = block["enabled"]
+    mcp = gw_cfg.get("mcp")
+    if isinstance(mcp, dict) and isinstance(mcp.get("client_oauth_enabled"), bool):
+        caps["client_oauth"] = mcp["client_oauth_enabled"]
     return caps
 
 

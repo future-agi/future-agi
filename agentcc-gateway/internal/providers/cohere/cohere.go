@@ -140,7 +140,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var cr2 cohereResponse
@@ -217,7 +217,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("cohere: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
+			errs <- p.refusal(resp, respBody)
 			return
 		}
 		models.MarkStreamAccepted(ctx)
@@ -354,7 +354,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var cr2 cohereEmbedResponse
@@ -405,7 +405,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var cr2 cohereRerankResponse
@@ -431,4 +431,12 @@ func (p *Provider) setHeaders(req *http.Request) {
 	for k, v := range p.headers {
 		req.Header.Set(k, v)
 	}
+}
+
+// refusal is resp, an answer of Cohere's with an error status, and its body as an error,
+// with the time to wait that Cohere names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseCohereError(resp.StatusCode, body, p.apiKey)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }

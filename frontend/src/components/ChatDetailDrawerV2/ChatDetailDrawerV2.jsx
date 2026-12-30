@@ -87,6 +87,7 @@ const ChatDetailDrawerV2 = ({
     data?.module === DRAWER_MODULE.OBSERVE ? data?.trace_id : null;
   const { data: traceDetail } = useGetTraceDetail(traceTagsId, {
     projectId: data?.project_id,
+    acceptPartial: true,
   });
   const chatTags =
     traceDetail?.trace?.tags ||

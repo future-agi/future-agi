@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -7,7 +7,7 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
@@ -26,7 +26,18 @@ export default function MoveDialog({ open, onClose, entry }) {
   const [note, setNote] = useState("");
   const navigate = useNavigate();
   const move = useEntryAction(entry.publisher.handle, entry.name);
+  // The answer can come late: whoever is on another page by then stays there.
+  const { publisher, name } = useParams();
+  const address = `${publisher}/${name}`;
+  const page = useRef(null);
+  useEffect(() => {
+    page.current = address;
+    return () => {
+      page.current = null;
+    };
+  }, [address]);
   const submit = async () => {
+    const from = page.current;
     let result;
     try {
       result = await move.mutateAsync({
@@ -39,6 +50,7 @@ export default function MoveDialog({ open, onClose, entry }) {
       return; // The dialog shows move.error.
     }
     onClose();
+    if (page.current !== from) return;
     const next = splitRef(result?.ref);
     if (next.publisher && next.name) navigate(hubPaths.entry(next.publisher, next.name), { replace: true });
   };

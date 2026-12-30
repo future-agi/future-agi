@@ -110,6 +110,26 @@ def test_app_export_is_refused_before_a_job_exists(
     assert not BulkExportJob.objects.filter(project=observe_project).exists()
 
 
+def test_a_retry_is_refused_before_a_job_exists(
+    auth_client, user, observe_project, storage
+):
+    failed = BulkExportJob.objects.create(
+        project=observe_project,
+        created_by=user,
+        row_type="traces",
+        filters={"filters": [], "attribute_keys": []},
+        status="failed",
+    )
+    storage("gcs", "")
+
+    response = auth_client.post(
+        f"/tracer/bulk-exports/{failed.id}/retry/", {}, format="json"
+    )
+
+    _assert_refused(response, NO_PRIVATE_BUCKET)
+    assert BulkExportJob.objects.get(project=observe_project) == failed
+
+
 @pytest.mark.parametrize(("backend", "bucket"), ACCEPTED)
 def test_app_export_is_queued(auth_client, observe_project, storage, backend, bucket):
     storage(backend, bucket)

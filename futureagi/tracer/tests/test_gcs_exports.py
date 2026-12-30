@@ -20,7 +20,12 @@ from requests import ConnectionError as RequestsConnectionError
 
 from tfc.utils import storage_client
 from tracer.models.bulk_export import BulkExportJob
-from tracer.services.bulk_export import ExportPage, run_export
+from tracer.services.bulk_export import (
+    EXPORT_CANCELLED_MESSAGE,
+    ExportPage,
+    fail_export,
+    run_export,
+)
 from tracer.services.export_destination import (
     PRIVATE_EXPORT_PREFIX,
     ExportConfigurationError,
@@ -188,6 +193,22 @@ def test_a_check_object_that_cannot_be_removed_does_not_fail_the_job(gcs, job):
 
     assert job.status == "completed"
     assert gcs.objects[(BUCKET, f"{job.file_location}.access-check")][0] == b""
+
+
+def test_a_job_that_ends_during_its_upload_keeps_no_file(gcs, job):
+    store = gcs.put_object
+
+    def end_after_the_file(**upload):
+        store(**upload)
+        if not upload["object_name"].endswith(".access-check"):
+            fail_export(job.pk, EXPORT_CANCELLED_MESSAGE)
+
+    with patch.object(gcs, "put_object", side_effect=end_after_the_file):
+        _run(job)
+
+    assert (job.status, job.error) == ("failed", EXPORT_CANCELLED_MESSAGE)
+    assert len(gcs.uploads) == 2
+    assert gcs.objects == {}
 
 
 def test_a_large_file_is_uploaded_from_its_stream(gcs):

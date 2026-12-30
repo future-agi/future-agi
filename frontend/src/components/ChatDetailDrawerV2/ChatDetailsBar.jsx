@@ -259,6 +259,7 @@ const ChatDetailsBar = ({ data, onAction }) => {
   const isObserve = data?.module === DRAWER_MODULE.OBSERVE;
   const { data: traceDetail } = useGetTraceDetail(isObserve ? traceId : null, {
     projectId: data?.project_id,
+    acceptPartial: true,
   });
   const tags =
     traceDetail?.trace?.tags ||

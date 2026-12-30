@@ -81,6 +81,7 @@ var toolCallReaders = map[string]string{
 	"internal/providers/bedrock/stream.go":            "refused before",
 	"internal/providers/bedrock/translate.go":         "refused before",
 	"internal/providers/cohere/stream.go":             "none to read",
+	"internal/providers/common/call_inputs.go":        "writes {} for the calls of a function; the adapters that use it read no others",
 	"internal/providers/cohere/translate.go":          "sent as the call of a function, with the text as its arguments",
 	"internal/providers/gemini/stream.go":             "refused before",
 	"internal/providers/gemini/translate.go":          "refused before",

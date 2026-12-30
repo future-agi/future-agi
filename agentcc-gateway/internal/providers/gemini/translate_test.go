@@ -2278,8 +2278,19 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"IMAGE_SAFETY", "content_filter"},
 		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
 		{"IMAGE_RECITATION", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "stop"},
-		{"OTHER", "stop"},
+		{"MALFORMED_FUNCTION_CALL", "length"},
+		{"UNEXPECTED_TOOL_CALL", "length"},
+		{"TOO_MANY_TOOL_CALLS", "length"},
+		{"MALFORMED_RESPONSE", "length"},
+		{"CONTINUATION", "length"},
+		{"MISSING_THOUGHT_SIGNATURE", "length"},
+		{"NO_IMAGE", "length"},
+		{"IMAGE_OTHER", "length"},
+		{"OTHER", "length"},
+		{"LANGUAGE", "content_filter"},
+		{"MODEL_ARMOR", "content_filter"},
+		{"ESCALATION", "content_filter"},
+		{"PUP_LIMITED_DISABLED", "content_filter"},
 		{"FINISH_REASON_UNSPECIFIED", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 		{"", "stop"},
@@ -2324,8 +2335,19 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 		{"IMAGE_SAFETY", "content_filter"},
 		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
 		{"IMAGE_RECITATION", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "stop"},
-		{"OTHER", "stop"},
+		{"MALFORMED_FUNCTION_CALL", "length"},
+		{"UNEXPECTED_TOOL_CALL", "length"},
+		{"TOO_MANY_TOOL_CALLS", "length"},
+		{"MALFORMED_RESPONSE", "length"},
+		{"CONTINUATION", "length"},
+		{"MISSING_THOUGHT_SIGNATURE", "length"},
+		{"NO_IMAGE", "length"},
+		{"IMAGE_OTHER", "length"},
+		{"OTHER", "length"},
+		{"LANGUAGE", "content_filter"},
+		{"MODEL_ARMOR", "content_filter"},
+		{"ESCALATION", "content_filter"},
+		{"PUP_LIMITED_DISABLED", "content_filter"},
 		{"FINISH_REASON_UNSPECIFIED", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 	}
@@ -2349,22 +2371,24 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 	}
 }
 
-// The token limit can cut an answer after its first call. "tool_calls" would tell the
-// client that these are all calls.
+// The token limit, or a further call that Gemini could not read, can end an answer after its
+// first call. "tool_calls" would tell the client that these are all calls.
 func TestFinishReason_TokenLimitAfterACall(t *testing.T) {
-	resp := &geminiResponse{Candidates: []geminiCandidate{{
-		Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
-		FinishReason: "MAX_TOKENS",
-	}}}
-	if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
-		t.Errorf("non-stream finish reason = %q, want length", got)
-	}
-	chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"MAX_TOKENS"}]}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
-		t.Errorf("stream finish reason = %v, want length", got)
+	for _, reason := range []string{"MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "OTHER"} {
+		resp := &geminiResponse{Candidates: []geminiCandidate{{
+			Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
+			FinishReason: reason,
+		}}}
+		if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
+			t.Errorf("%s: non-stream finish reason = %q, want length", reason, got)
+		}
+		chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"` + reason + `"}]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
+			t.Errorf("%s: stream finish reason = %v, want length", reason, got)
+		}
 	}
 }
 
@@ -2489,7 +2513,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 		}
 		translateResponse(resp, "gemini-3-flash-preview")
 		records := logs()
-		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "stop" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
+		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "length" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
 			t.Errorf("unexpected log records: %+v", records)
 		}
 	})
@@ -2505,7 +2529,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 			t.Fatalf("log records = %d, want 1 (%+v)", len(records), records)
 		}
 		record := records[0]
-		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "stop" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
+		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "length" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
 			t.Errorf("unexpected log record: %+v", record)
 		}
 	})

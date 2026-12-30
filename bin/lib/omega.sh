@@ -9,6 +9,7 @@
 # The Omega EE server the overlays start (profile omega-ee).
 OMEGA_BUNDLED_URL=http://omega-ee:8787
 OMEGA_GUIDE='deploy/README.md, "Add Omega with the installer"'
+OMEGA_TAKE_OUT="How to take it out: deploy/README.md, Take Omega out."
 # The settings that name key files, in the order init-keys.sh prints them.
 OMEGA_FILE_SETTINGS=(OMEGA_HOST_EVENTS_SECRETS_FILE OMEGA_ASSERTION_JWKS_FILE OMEGA_ISSUER_PRIVATE_KEY_PATH OMEGA_GATEWAY_ROUTE_POLICY_FILE)
 
@@ -552,9 +553,12 @@ omega_prepare_keys() {
 
 # What a run that adds Omega goes back to when it cannot: .env as it was, and
 # none of the key files it made. Kept in memory: a copy on disk would hold every
-# secret of .env, and a killed run would leave it there.
+# secret of .env, and a killed run would leave it there. OMEGA_ENV_WRITTEN is
+# .env as this run wrote it last: a build takes minutes, and what somebody else
+# changes in .env meanwhile is not taken away.
 OMEGA_CAN_GO_BACK=0
 OMEGA_ENV_BEFORE=""
+OMEGA_ENV_WRITTEN=""
 OMEGA_ENV_LINK=""
 OMEGA_KEY_FILES_MADE=()
 omega_remember_env() {
@@ -567,6 +571,7 @@ omega_remember_env() {
 omega_put_back() {
   local file
   if (( OMEGA_CAN_GO_BACK == 0 )); then return 0; fi
+  OMEGA_CAN_GO_BACK=0
   if [[ -n "$OMEGA_ENV_LINK" ]]; then
     # The first write of the installer puts a file where the link was.
     rm -f -- .env
@@ -601,15 +606,47 @@ omega_refuse() { # REASON [WHAT IS LEFT]
   die "$1 ${2:-.env and what runs are as they were.} Then re-run $(install_retry_command)"
 }
 
-# Between the first write of Omega's settings and the end of the check a run
-# that is stopped goes back too. omega_check_stack ends this.
-omega_catch_signals() {
+# Between the first write of Omega's settings and the start of the stack a run
+# that ends for any reason goes back too: Ctrl-C, a failed build or pull.
+# omega_keep ends this.
+omega_go_back_on_exit() {
   local signal
   if (( WITH_OMEGA == 0 )); then return 0; fi
+  trap omega_undo_run EXIT
   for signal in INT TERM HUP; do
     # shellcheck disable=SC2064
-    trap "omega_put_back; trap - INT TERM HUP; kill -s $signal \$\$" "$signal"
+    trap "omega_undo_run; omega_show_typing; trap - EXIT INT TERM HUP; kill -s $signal \$\$" "$signal"
   done
+}
+
+# Bash turns the terminal's echo back on when a signal ends a hidden question
+# (the password), but not when that signal has a trap.
+omega_show_typing() {
+  if [[ -t 0 ]]; then (trap '' TTOU; stty echo) 2>/dev/null || true; fi
+}
+
+omega_undo_run() {
+  if (( OMEGA_CAN_GO_BACK == 0 )); then return 0; fi
+  if [[ -n "$OMEGA_ENV_WRITTEN" ]] && ! omega_env_is_as_written; then
+    OMEGA_CAN_GO_BACK=0
+    warn "Nothing was started. .env was changed while the installer ran, so it stays as it is now and lists Omega. $OMEGA_TAKE_OUT"
+    return 0
+  fi
+  omega_put_back
+  warn "Nothing was started, and .env is as it was before this run."
+}
+
+omega_env_is_as_written() {
+  [[ "$(cat .env 2>/dev/null; printf x)" == "$OMEGA_ENV_WRITTEN" ]]
+}
+
+# Runs COMMAND, which writes .env, after the check of the stack.
+omega_writes_env() { # COMMAND...
+  local ours=1
+  if (( OMEGA_CAN_GO_BACK == 1 )) && ! omega_env_is_as_written; then ours=0; fi
+  "$@"
+  # One that somebody else changed stays unlike what is remembered.
+  if (( OMEGA_CAN_GO_BACK == 1 && ours == 1 )); then OMEGA_ENV_WRITTEN=$(cat .env; printf x); fi
 }
 
 # Puts the name of a setting where TEXT has its VALUE. Between two signs no
@@ -682,7 +719,6 @@ omega_check_stack() {
     said=$(omega_said "$said")
     if (( NO_UP == 1 )) && [[ "$said" =~ $open ]]; then
       warn "Before you start the stack: ${said}."
-      omega_keep
       return 0
     fi
     # With Omega in the list the setting is written as plain text.
@@ -695,14 +731,20 @@ omega_check_stack() {
   if compose_state_render && [[ "$COMPOSE_RENDER" != *$'\n'"S omega-gateway "* ]]; then
     omega_stop "The stack Docker Compose reads has no omega-gateway service, although Omega's overlay and profile are on. Look for omega-gateway in your own Compose files.$shell" "$left"
   fi
-  omega_keep
+  OMEGA_ENV_WRITTEN=$(cat .env; printf x)
 }
 
-# From here on what this run wrote stays.
+# From here on what this run wrote stays: containers and volumes are made with
+# the passwords in it.
 omega_keep() {
+  if (( WITH_OMEGA == 0 )); then return 0; fi
+  if [[ "$OMEGA_ENV_BEFORE" != *docker-compose.omega.* ]]; then
+    say "  ${DIM}.env lists Omega from here on. $OMEGA_TAKE_OUT${RESET}"
+  fi
   OMEGA_CAN_GO_BACK=0
   OMEGA_ENV_BEFORE=""
-  trap - INT TERM HUP
+  OMEGA_ENV_WRITTEN=""
+  trap - EXIT INT TERM HUP
 }
 
 omega_record_settings() {

@@ -14,11 +14,12 @@ Comprehensive tests for workspace_management.py endpoints:
 """
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock
 
 import pytest
-from django.db import connection
+from django.db import connection, connections
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
@@ -300,20 +301,35 @@ def _selects_naming(queries, model, account, *, lock):
     return positions
 
 
-def _change_role_before_the_locks(monkeypatch, change_role):
-    """Run ``change_role`` after the invite's first permission check and just
-    before its row locks, as a role change that commits in between does."""
+def _change_before_the_locks(monkeypatch, change):
+    """Run ``change`` after the invite's first checks and just before its row
+    locks, as a change that commits in between does."""
     import accounts.views.workspace_management as wm
 
     lock_rows = wm.lock_accounts_memberships_and_seats
 
-    def lock_after_role_change(*args, **kwargs):
-        change_role()
+    def lock_after_change(*args, **kwargs):
+        change()
         return lock_rows(*args, **kwargs)
 
-    monkeypatch.setattr(
-        wm, "lock_accounts_memberships_and_seats", lock_after_role_change
-    )
+    monkeypatch.setattr(wm, "lock_accounts_memberships_and_seats", lock_after_change)
+
+
+def _deactivate_on_another_connection(account, source):
+    """Deactivate ``account`` in a thread, which commits on its own connection.
+
+    A row lock the request still holds makes this fail instead of waiting."""
+
+    def deactivate():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '5s'")
+            assert account.deactivate_account(source)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(deactivate).result()
 
 
 @pytest.fixture
@@ -1136,7 +1152,7 @@ class TestWorkspaceInviteAPIView:
         member = _active_org_member(organization, "rolereadagain@futureagi.com")
         _add_viewer_seat(member, workspace)
         before = _seat_values(member, workspace)
-        _change_role_before_the_locks(
+        _change_before_the_locks(
             monkeypatch,
             lambda: OrganizationMembership.no_workspace_objects.filter(
                 user=admin_user, organization=organization
@@ -1163,7 +1179,7 @@ class TestWorkspaceInviteAPIView:
         """The same role change leaves no account, invite or email behind."""
         admin_client.set_workspace(workspace)
         email = "rolereadagainnew@futureagi.com"
-        _change_role_before_the_locks(
+        _change_before_the_locks(
             monkeypatch,
             lambda: OrganizationMembership.no_workspace_objects.filter(
                 user=admin_user, organization=organization
@@ -1193,7 +1209,7 @@ class TestWorkspaceInviteAPIView:
         member = _active_org_member(organization, "accountrole@futureagi.com")
         _add_viewer_seat(member, workspace)
         before = _seat_values(member, workspace)
-        _change_role_before_the_locks(
+        _change_before_the_locks(
             monkeypatch,
             lambda: User.objects.filter(pk=admin_user.pk).update(
                 organization_role=OrganizationRoles.MEMBER
@@ -1267,6 +1283,204 @@ class TestWorkspaceInviteAPIView:
             # One ordered statement takes both accounts, so two callers who
             # invite each other cannot wait on each other's rows.
             assert account.pk.hex in sql[account_locks[0]].replace("-", ""), sql
+
+    @pytest.mark.django_db(transaction=True)
+    def test_invite_gives_a_seat_without_a_surrounding_transaction(
+        self, auth_client, organization, workspace
+    ):
+        """The account locks are taken in a transaction the view opens itself."""
+        member = _active_org_member(organization, "autocommit@futureagi.com")
+
+        response = _workspace_invite(
+            auth_client, member.email, workspace, OrganizationRoles.WORKSPACE_MEMBER
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _has_active_ws_row(member, workspace)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deactivated_account_is_refused_without_a_surrounding_transaction(
+        self, auth_client, organization, workspace
+    ):
+        member = _active_org_member(organization, "autocommitoff@futureagi.com")
+        assert member.deactivate_account(organization.pk)
+
+        response = _workspace_invite(
+            auth_client, member.email, workspace, OrganizationRoles.WORKSPACE_MEMBER
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        assert _seat_values(member, workspace) == []
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("seat", ["none", "active", "removed"])
+    def test_account_is_read_again_under_the_locks(
+        self, seat, auth_client, organization, workspace, monkeypatch
+    ):
+        """A member deactivated while the request runs gets no seat, and nor
+        does anyone else in the same request. The deactivation commits on
+        another connection, so the first check must have released its locks."""
+        member = _active_org_member(
+            organization, f"accountreadagain-{seat}@futureagi.com"
+        )
+        other = _active_org_member(organization, f"samerequest-{seat}@futureagi.com")
+        if seat != "none":
+            _add_viewer_seat(member, workspace, deleted=seat == "removed")
+        before = _seat_values(member, workspace)
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(member, organization.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [other.email, member.email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        member.refresh_from_db()
+        assert member.is_deactivated
+        assert _seat_values(member, workspace) == before
+        assert _seat_values(other, workspace) == []
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "role",
+        [OrganizationRoles.WORKSPACE_MEMBER, OrganizationRoles.WORKSPACE_ADMIN],
+    )
+    @pytest.mark.parametrize("invitee", ["member", "new"])
+    def test_account_elsewhere_is_read_again_under_the_locks(
+        self,
+        invitee,
+        role,
+        auth_client,
+        organization,
+        workspace,
+        monkeypatch,
+        invite_mail,
+    ):
+        """An account of another organization deactivated while the request runs
+        refuses the whole request: the address ahead of it gets nothing too."""
+        tag = uuid.uuid4().hex[:8]
+        first_email = f"aheadofit-{tag}@futureagi.com"
+        member = None
+        if invitee == "member":
+            member = _active_org_member(organization, first_email)
+        home = Organization.objects.create(name="Elsewhere Org")
+        elsewhere = _active_org_member(home, f"elsewhere-{tag}@futureagi.com")
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(elsewhere, home.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [first_email, elsewhere.email],
+                "role": role,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        elsewhere.refresh_from_db()
+        assert elsewhere.is_deactivated
+        assert not OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).exists()
+        assert not OrganizationMembership._base_manager.filter(
+            organization=organization, user=elsewhere
+        ).exists()
+        assert _seat_values(elsewhere, workspace) == []
+        if member is None:
+            assert not User.objects.filter(email__iexact=first_email).exists()
+        else:
+            assert _seat_values(member, workspace) == []
+        invite_mail.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_accounts_differing_in_letter_case_are_all_read_again(
+        self, auth_client, organization, workspace, monkeypatch
+    ):
+        """The submitted spelling is one account and its lowercase another. The
+        second, deactivated while the request runs, refuses the request too."""
+        tag = uuid.uuid4().hex[:8]
+        member = _active_org_member(organization, f"aheadofit-{tag}@futureagi.com")
+        home = Organization.objects.create(name="Elsewhere Org")
+        submitted = _active_org_member(home, f"Elsewhere-{tag}@futureagi.com")
+        lowercase = _active_org_member(home, submitted.email.lower())
+        assert submitted.email != lowercase.email
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(lowercase, home.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [member.email, submitted.email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        assert not OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).exists()
+        assert _seat_values(member, workspace) == []
+
+    def test_accounts_here_and_elsewhere_are_locked_in_one_ordered_statement(
+        self, auth_client, organization, workspace
+    ):
+        """Every invited account row is locked in primary-key order, ahead of
+        the membership rows."""
+        member = _active_org_member(organization, "lockedhere@futureagi.com")
+        elsewhere = _active_org_member(
+            Organization.objects.create(name="Elsewhere Org"),
+            "lockedelsewhere@futureagi.com",
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [elsewhere.email, member.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "workspace_ids": [str(workspace.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        sql = [query["sql"] for query in queries.captured_queries]
+        member_locks = _selects_naming(queries, User, member, lock="FOR NO KEY UPDATE")
+        elsewhere_locks = _selects_naming(
+            queries, User, elsewhere, lock="FOR NO KEY UPDATE"
+        )
+        membership_locks = _selects_naming(
+            queries, OrganizationMembership, member, lock="FOR UPDATE"
+        )
+        assert member_locks, sql
+        assert elsewhere_locks, sql
+        assert membership_locks, sql
+        assert member_locks[0] == elsewhere_locks[0] < membership_locks[0], sql
+        assert f'ORDER BY "{User._meta.db_table}"."id"' in sql[member_locks[0]], sql
 
 
 # =============================================================================

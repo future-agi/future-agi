@@ -134,3 +134,36 @@ func ReportedUsage(prompt, completion, total ReportedCount) *Usage {
 	}
 	return u
 }
+
+// CountThinkingAsOutput adds to the output the thinking tokens of a provider that counts
+// them in total_tokens only. The provider's own count of them is taken when it states one,
+// else what the total holds beyond the input and output. A usage whose counts already add
+// up stays as it is.
+//
+// Without an output count, only a terminal reading (one no output can follow) takes the
+// output from the total. The total of an earlier one can lag, so the output stays
+// unmeasured there and the stated thinking is its floor.
+func (u *Usage) CountThinkingAsOutput(terminal bool) {
+	if u == nil || !u.promptReported || u.TotalTokens <= u.PromptTokens {
+		return
+	}
+	beyond := u.TotalTokens - u.PromptTokens - max(0, u.CompletionTokens)
+	if beyond <= 0 {
+		return
+	}
+	u.ParseDetails()
+	stated := u.CompletionDetails.ReasoningTokens
+	switch {
+	case u.completionReported && stated > 0:
+		u.CompletionTokens += min(beyond, stated)
+	case u.completionReported:
+		u.CompletionTokens += beyond
+		u.CompletionDetails.ReasoningTokens = beyond
+	case terminal:
+		u.CompletionTokens = beyond
+		u.completionReported = true
+	case stated > 0:
+		u.SetCompletionTokenFloor(min(beyond, stated))
+	}
+	u.MergeDetails()
+}

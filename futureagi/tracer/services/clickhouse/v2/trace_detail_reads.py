@@ -171,9 +171,13 @@ class TraceDetailRead:
     annotation_unavailable: bool = False
     # Only the recording gate reads these objects; they are not span payloads.
     resource_json_by_span: dict[str, str] = field(default_factory=dict)
-    # A span of the trace has a deleted or superseded stored row, so the latest
-    # content does not represent every stored row of the trace.
+    # A span of the trace has a deleted or superseded stored row, or is left out
+    # by the span limit, so the latest content does not represent every stored
+    # row of the trace.
     has_unserved_span_rows: bool = False
+    # How many live spans the trace has where only the first ones were read;
+    # None where every live span is in ``spans``.
+    truncated_span_count: int | None = None
 
 
 class TraceDetailReadBuilder:
@@ -230,6 +234,81 @@ class TraceDetailReadBuilder:
             {
                 "detail_project_ids": self.project_ids,
                 "detail_trace_id": self.trace_id,
+            },
+        )
+
+    def build_large_trace_query(self) -> tuple[str, dict[str, Any]]:
+        """The project whose copy of a trace over the span limit is served (the
+        most recently written one), its live span count and its first root."""
+        return (
+            f"""
+            SELECT
+                toString(grouped_project_id) AS project_id,
+                count() AS live_spans,
+                max(latest_version) AS newest_version,
+                argMinIf(span_id, (start_time, span_id), latest_parent = '')
+                    AS root_span_id
+            FROM (
+                SELECT
+                    project_id AS grouped_project_id,
+                    id AS span_id,
+                    start_time,
+                    ifNull(argMax(tuple(parent_span_id), _version).1, '')
+                        AS latest_parent,
+                    argMax(is_deleted, _version) AS latest_is_deleted,
+                    max(_version) AS latest_version
+                FROM {self.TABLE}
+                PREWHERE project_id IN %(detail_project_ids)s
+                  AND trace_id = %(detail_trace_id)s
+                GROUP BY project_id, trace_id, id, start_time
+                HAVING latest_is_deleted = 0
+            )
+            GROUP BY grouped_project_id
+            ORDER BY newest_version DESC, project_id DESC
+            LIMIT 1
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
+            {
+                "detail_project_ids": self.project_ids,
+                "detail_trace_id": self.trace_id,
+            },
+        )
+
+    def build_first_spans_query(
+        self, *, project_id: str, root_span_id: str
+    ) -> tuple[str, dict[str, Any]]:
+        """The first live spans of the trace in one project, in order of time.
+        The root is one of them even where its clock puts it after the limit."""
+        return (
+            f"""
+            SELECT
+                toString(grouped_project_id) AS project_id,
+                trace_id,
+                span_id,
+                start_time,
+                latest_is_deleted,
+                latest_version
+            FROM (
+                SELECT
+                    project_id AS grouped_project_id,
+                    trace_id,
+                    id AS span_id,
+                    start_time,
+                    argMax(is_deleted, _version) AS latest_is_deleted,
+                    max(_version) AS latest_version
+                FROM {self.TABLE}
+                PREWHERE project_id IN %(detail_project_ids)s
+                  AND trace_id = %(detail_trace_id)s
+                GROUP BY project_id, trace_id, id, start_time
+                HAVING latest_is_deleted = 0
+            )
+            ORDER BY span_id = %(detail_root_span_id)s DESC,
+                     start_time ASC, span_id ASC
+            LIMIT {_MAX_PHYSICAL_SPANS}
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
+            {
+                "detail_project_ids": (project_id,),
+                "detail_trace_id": self.trace_id,
+                "detail_root_span_id": root_span_id,
             },
         )
 
@@ -590,8 +669,13 @@ def read_trace_detail(
     ) = None,
     include_annotations: bool = True,
     deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
+    allow_truncated: bool = False,
 ) -> TraceDetailRead:
-    """Execute the finite identity/content/eval/annotation read plan."""
+    """Execute the finite identity/content/eval/annotation read plan.
+
+    A trace over the span limit raises ``span_limit_exceeded``. With
+    ``allow_truncated`` its first spans in order of time are read instead, and
+    ``truncated_span_count`` says how many it has."""
 
     builder = TraceDetailReadBuilder(project_ids=project_ids, trace_id=trace_id)
     started = monotonic()
@@ -633,43 +717,74 @@ def read_trace_detail(
         identity_params,
         max_result_rows=_MAX_IDENTITY_ROWS + 1,
     )
-    if len(identity_rows) > _MAX_IDENTITY_ROWS:
-        raise TraceDetailReadUnavailable("span_limit_exceeded")
 
-    live_rows = [
-        row
-        for row in identity_rows
-        if not row.get("latest_is_deleted")
-        and row.get("project_id")
-        and row.get("trace_id")
-        and row.get("span_id")
-        and isinstance(row.get("start_time"), datetime)
-    ]
-    if not live_rows:
-        raise TraceDetailNotFound
+    def served_identities() -> tuple[str, list[PhysicalSpanIdentity]]:
+        """The project served and its live spans among ``identity_rows``."""
+        live_rows = [
+            row
+            for row in identity_rows
+            if not row.get("latest_is_deleted")
+            and row.get("project_id")
+            and row.get("trace_id")
+            and row.get("span_id")
+            and isinstance(row.get("start_time"), datetime)
+        ]
+        if not live_rows:
+            raise TraceDetailNotFound
 
-    # A trace id is not unique across projects: a replay, re-import or shared
-    # provider account writes the same trace into several projects. Every
-    # candidate is already inside the authorized scope, so serve the most
-    # recently written copy as one project's coherent tree.
-    project_id = str(
-        max(
-            live_rows,
-            key=lambda row: (row.get("latest_version") or 0, str(row["project_id"])),
-        )["project_id"]
-    )
-    identities = [
-        PhysicalSpanIdentity(
-            project_id=project_id,
-            trace_id=str(row["trace_id"]),
-            span_id=str(row["span_id"]),
-            start_time=row["start_time"],
+        # A trace id is not unique across projects: a replay, re-import or shared
+        # provider account writes the same trace into several projects. Every
+        # candidate is already inside the authorized scope, so serve the most
+        # recently written copy as one project's coherent tree.
+        project_id = str(
+            max(
+                live_rows,
+                key=lambda row: (
+                    row.get("latest_version") or 0,
+                    str(row["project_id"]),
+                ),
+            )["project_id"]
         )
-        for row in live_rows
-        if str(row["project_id"]) == project_id
-    ]
-    if len(identities) > _MAX_PHYSICAL_SPANS:
-        raise TraceDetailReadUnavailable("span_limit_exceeded")
+        return project_id, [
+            PhysicalSpanIdentity(
+                project_id=project_id,
+                trace_id=str(row["trace_id"]),
+                span_id=str(row["span_id"]),
+                start_time=row["start_time"],
+            )
+            for row in live_rows
+            if str(row["project_id"]) == project_id
+        ]
+
+    truncated_span_count: int | None = None
+    # Deleted spans and copies in another project do not count toward the spans
+    # served, unless there are too many rows to have read them all.
+    over_limit = len(identity_rows) > _MAX_IDENTITY_ROWS
+    if not over_limit:
+        project_id, identities = served_identities()
+        over_limit = len(identities) > _MAX_PHYSICAL_SPANS
+    if over_limit:
+        if not allow_truncated:
+            raise TraceDetailReadUnavailable("span_limit_exceeded")
+        # The identity read may have stopped before the last row, so the live
+        # spans of the project served are counted.
+        large_query, large_params = builder.build_large_trace_query()
+        served = execute(large_query, large_params, max_result_rows=1)
+        if not served:
+            raise TraceDetailNotFound
+        first_query, first_params = builder.build_first_spans_query(
+            project_id=str(served[0]["project_id"]),
+            root_span_id=str(served[0]["root_span_id"] or ""),
+        )
+        identity_rows = sorted(
+            execute(first_query, first_params, max_result_rows=_MAX_PHYSICAL_SPANS),
+            key=lambda row: (row["start_time"], str(row["span_id"])),
+        )
+        live_spans = int(served[0]["live_spans"])
+        if live_spans > len(identity_rows):
+            truncated_span_count = live_spans
+        project_id, identities = served_identities()
+
     duplicate_ids = [
         span_id
         for span_id, count in Counter(
@@ -684,8 +799,9 @@ def read_trace_detail(
         raise TraceDetailReadUnavailable("ambiguous_span_identity")
 
     # A deleted or superseded row is not served, yet the recording verdict of
-    # the lists reads every stored row of the trace.
-    has_unserved_span_rows = any(
+    # the lists reads every stored row of the trace. Over the limit the rows
+    # left out are not known, so they are taken to exist.
+    has_unserved_span_rows = over_limit or any(
         row.get("latest_is_deleted") or row.get("has_superseded_rows")
         for row in identity_rows
         if str(row.get("project_id")) == project_id
@@ -799,6 +915,7 @@ def read_trace_detail(
         spans=tuple(content_rows),
         resource_json_by_span=resource_json_by_span,
         has_unserved_span_rows=has_unserved_span_rows,
+        truncated_span_count=truncated_span_count,
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
         eval_unavailable=eval_unavailable,

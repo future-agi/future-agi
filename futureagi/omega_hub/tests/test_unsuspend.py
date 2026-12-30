@@ -433,6 +433,89 @@ def test_only_what_could_come_back_is_left_on_purpose(world):
     assert (_status("notes-plugin"), _active(files)) == ("listed", 0)
 
 
+def _end_d_after_c(world, **data):
+    """d-test, decided on a page from before the suspension of c-test ended."""
+    _the_same_files_at_two_publishers(world)
+    _suspend_both(world)
+    shown = _row(world, "d-test")["removedBySuspension"]
+    assert shown == []
+    _act(world, "unsuspend", shownEntries=[])
+    if data.pop("named", False):
+        data["shownEntries"] = shown
+    return world.b.post(
+        f"{PUBLISHERS}/d-test/unsuspend", {**NOTE, **data}, format="json"
+    )
+
+
+def test_an_end_is_refused_when_the_page_offered_other_entries(world):
+    late = _end_d_after_c(world, named=True)
+    assert late.status_code == 409, late.content
+    assert "has changed since you opened" in late.json()["error"]["message"]
+    assert Publisher.objects.get(handle="d-test").suspended_at
+    row = _row(world, "d-test")
+    assert row["removedBySuspension"] == ["notes-plugin"]
+    assert row["freeAfterThis"] == ["c-test/first-agent"]
+    choice = {"restoreEntries": True, "shownEntries": row["removedBySuspension"]}
+    _act(world, "unsuspend", handle="d-test", **choice)
+    assert _status("notes-plugin") == "listed"
+
+
+def test_without_a_choice_nothing_is_left_on_purpose(world):
+    assert _end_d_after_c(world).status_code == 200
+    assert {_status("first-agent"), _status("notes-plugin")} == {"removed"}
+    assert not AuditEvent.objects.filter(action="entry.left_removed").exists()
+    # So neither of the two keeps the other one away.
+    for ref in ("c-test/first-agent", "d-test/notes-plugin"):
+        page = f"/omega-hub/v1/review/entries/{ref}/restore"
+        assert world.b.post(page, NOTE, format="json").status_code == 200
+
+
+def test_an_entry_that_only_waited_is_named_when_nothing_comes_back(world):
+    _the_same_files_at_two_publishers(world, "engineering-team")
+    newer = Version.objects.filter(entry__name="engineering-team")
+    BlockedDigest.objects.create(digest=newer.get().digest, category="security issue")
+    newer.update(entry=Entry.objects.get(name="notes-plugin"), version="1.1.0")
+    _suspend_both(world)
+    row = _row(world, "d-test")
+    assert (row["blockedFromComingBack"], row["freeAfterThis"]) == (
+        ["notes-plugin"],
+        [],
+    )
+    _act(world, "unsuspend", restoreEntries=True)
+    row = _row(world, "d-test")
+    assert (row["removedBySuspension"], row["blockedFromComingBack"]) == (
+        [],
+        ["notes-plugin"],
+    )
+    assert row["freeAfterThis"] == row["freeIfLeftRemoved"] == ["c-test/first-agent"]
+    _act(world, "unsuspend", handle="d-test", shownEntries=[])
+    page = "/omega-hub/v1/review/entries/c-test/first-agent/restore"
+    assert world.b.post(page, NOTE, format="json").status_code == 200
+    assert _status("first-agent") == "listed"
+
+
+@pytest.mark.parametrize("restore", [True, False])
+def test_an_entry_that_moved_to_a_suspended_publisher_waits_for_that_one(
+    world, restore
+):
+    _moved_while_suspended(world)
+    new = Publisher.objects.create(
+        handle="d-test", kind="user", owner_user=make_person("dora").user
+    )
+    Entry.objects.filter(name="first-agent").update(publisher=new)
+    _act(world, "suspend", handle="d-test")
+    row = _row(world)
+    assert row["removedBySuspension"] == ["notes-plugin"]
+    assert row["waitingElsewhere"] == ["d-test/first-agent"]
+    # Not while the suspension that removed it goes on.
+    assert _row(world, "d-test")["removedBySuspension"] == []
+    _act(world, "unsuspend", restoreEntries=restore)
+    assert _status("first-agent") == "removed"
+    assert _row(world, "d-test")["removedBySuspension"] == ["first-agent"]
+    _act(world, "unsuspend", handle="d-test", restoreEntries=True)
+    assert _status("first-agent") == "listed"
+
+
 def _two_versions(world) -> tuple[Version, Version]:
     for version in ("1.0.0", "1.1.0"):
         manifest = {"version": version}

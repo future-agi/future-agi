@@ -27,8 +27,13 @@ MONTHS = (
     "Dec",
 )
 
+# The Sync History note of an import that stopped because its connection was
+# paused (integrations/temporal/activities.py).
+PAUSED_DURING_SYNC = "The connection was paused during this sync."
+
 FIXED_NOTES = frozenset(
     {
+        PAUSED_DURING_SYNC,
         "Target project was deleted. Please reconfigure.",
         "Target project was deleted during sync. Please reconfigure.",
         "Project deleted during sync",

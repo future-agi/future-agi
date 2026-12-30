@@ -87178,6 +87178,12 @@ export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
     .describe(
       "Bring back the entries that this suspension removed, as they were",
     ),
+  shownEntries: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+    ),
 });
 
 export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({
@@ -162598,6 +162604,41 @@ export const TracerBulkExportsReadResponse = zod.object({
 });
 
 /**
+ * Stop the caller's queued or running one-off export.
+ */
+export const TracerBulkExportsCancelCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsCancelCreateBody = zod.object({});
+
+export const TracerBulkExportsCancelCreateResponse = zod.object({
+  id: zod.guid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.looseObject({}).optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  status: zod.enum(["queued", "running", "completed", "failed"]).optional(),
+  row_count: zod.number().optional(),
+  error: zod.string().min(1).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+  updated_at: zod.iso.datetime({ offset: true }).optional(),
+  started_at: zod.iso.datetime({ offset: true }).optional(),
+  finished_at: zod.iso.datetime({ offset: true }).optional(),
+  download_url: zod.string().min(1).optional(),
+});
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const TracerBulkExportsRetryCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsRetryCreateBody = zod.object({});
+
+/**
  * Handles 1M+ datapoints efficiently with:
 - Database-level time bucketing and aggregation
 - Subquery-based filtering (no large IN clauses)
@@ -201515,6 +201556,18 @@ export const TracerSharedTracesReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(
@@ -210574,6 +210627,18 @@ export const TracerTraceReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(

@@ -1480,11 +1480,38 @@ const (
 	geminiFinishReasonImageSafety            = "IMAGE_SAFETY"
 	geminiFinishReasonImageProhibitedContent = "IMAGE_PROHIBITED_CONTENT"
 	geminiFinishReasonImageRecitation        = "IMAGE_RECITATION"
+
+	// Vertex and the Gemini API name different ones of these.
+	geminiFinishReasonLanguage         = "LANGUAGE"
+	geminiFinishReasonModelArmor       = "MODEL_ARMOR"
+	geminiFinishReasonEscalation       = "ESCALATION"
+	geminiFinishReasonAccountLimited   = "PUP_LIMITED_DISABLED"
+	geminiFinishReasonMalformedCall    = "MALFORMED_FUNCTION_CALL"
+	geminiFinishReasonUnexpectedCall   = "UNEXPECTED_TOOL_CALL"
+	geminiFinishReasonTooManyCalls     = "TOO_MANY_TOOL_CALLS"
+	geminiFinishReasonMalformedAnswer  = "MALFORMED_RESPONSE"
+	geminiFinishReasonContinuation     = "CONTINUATION"
+	geminiFinishReasonMissingSignature = "MISSING_THOUGHT_SIGNATURE"
+	geminiFinishReasonNoImage          = "NO_IMAGE"
+	geminiFinishReasonImageOther       = "IMAGE_OTHER"
+	geminiFinishReasonOther            = "OTHER"
 )
 
 func mapGeminiFinishReason(reason string) string {
 	switch reason {
 	case geminiFinishReasonMaxTokens:
+		return finishReasonLength
+	case geminiFinishReasonMalformedCall,
+		geminiFinishReasonUnexpectedCall,
+		geminiFinishReasonTooManyCalls,
+		geminiFinishReasonMalformedAnswer,
+		geminiFinishReasonContinuation,
+		geminiFinishReasonMissingSignature,
+		geminiFinishReasonNoImage,
+		geminiFinishReasonImageOther,
+		geminiFinishReasonOther:
+		// The answer is not whole, and OpenAI has no finish reason that says why.
+		// native_finish_reason does.
 		return finishReasonLength
 	case geminiFinishReasonSafety,
 		geminiFinishReasonRecitation,
@@ -1493,7 +1520,11 @@ func mapGeminiFinishReason(reason string) string {
 		geminiFinishReasonSPII,
 		geminiFinishReasonImageSafety,
 		geminiFinishReasonImageProhibitedContent,
-		geminiFinishReasonImageRecitation:
+		geminiFinishReasonImageRecitation,
+		geminiFinishReasonLanguage,
+		geminiFinishReasonModelArmor,
+		geminiFinishReasonEscalation,
+		geminiFinishReasonAccountLimited:
 		return finishReasonContentFilter
 	default:
 		// Keep provider-specific reasons in native_finish_reason for strict OpenAI clients.
@@ -1502,11 +1533,12 @@ func mapGeminiFinishReason(reason string) string {
 }
 
 func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string {
-	// An answer that the token limit cut can lack a further call.
-	if hasToolCalls && reason != geminiFinishReasonMaxTokens {
+	mapped := mapGeminiFinishReason(reason)
+	// An answer that is not whole can lack a further call.
+	if hasToolCalls && mapped != finishReasonLength {
 		return finishReasonToolCalls
 	}
-	return mapGeminiFinishReason(reason)
+	return mapped
 }
 
 func hasZeroOutputTokens(usage *models.Usage) bool {
@@ -1518,7 +1550,8 @@ func logCandidateFinish(model, rawReason, mappedReason string, emptyCandidate, s
 	switch {
 	case emptyCandidate:
 		level, message = slog.LevelWarn, "gemini: candidate returned empty content"
-	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop:
+	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop,
+		mappedReason == finishReasonLength && rawReason != geminiFinishReasonMaxTokens:
 		level, message = slog.LevelWarn, "gemini: candidate finished with unmapped or error reason"
 	case rawReason == geminiFinishReasonStop || rawReason == "":
 		level, message = slog.LevelDebug, "gemini: candidate finished"

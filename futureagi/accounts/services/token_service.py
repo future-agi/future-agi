@@ -225,9 +225,9 @@ def issue_tokens(
     ``accept_sign_in_invites`` covers; True accepts every pending invite and
     False none.
 
-    ``interactive`` is True only where this request itself checked the
-    person's password, passkey or second factor: the access row then records
-    that check (``AuthToken.interactive_auth_at``).
+    ``interactive`` is True only where this request itself checked or set the
+    person's password, or checked a passkey or second factor: the access row
+    then records that (``AuthToken.interactive_auth_at``).
     """
     user = lock_current_user(user)
     if accept_invites is None:

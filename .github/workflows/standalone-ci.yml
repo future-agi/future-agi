@@ -154,6 +154,7 @@ jobs:
               - '.env.example'
               # What else these tests read.
               - '.github/workflows/*-ci.yml'
+              - '.github/workflows/secret-scan.yml'
               - '.release-please-manifest.json'
               - 'Dockerfile*'
               - 'agentcc-gateway/internal/config/admin_token.go'

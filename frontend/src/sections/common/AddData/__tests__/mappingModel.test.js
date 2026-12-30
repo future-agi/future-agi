@@ -263,6 +263,14 @@ describe("copy", () => {
         summary: { total_spans: 4, total_latency_ms: 2142, error_count: 0 },
       }),
     ).toBe("support-agent · 4 spans · 2.1 s · OK");
+    // Only the first spans came: their count and state are not the trace's.
+    expect(
+      traceItemLabel({
+        trace: { name: "support-agent" },
+        summary: { total_spans: 1000, error_count: 0 },
+        spans_truncated: true,
+      }),
+    ).toBeNull();
     expect(startStateSummary({ orders: [{ id: "A-8830" }] })).toBe(
       "1 order · A-8830",
     );

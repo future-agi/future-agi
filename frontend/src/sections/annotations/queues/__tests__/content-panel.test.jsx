@@ -660,6 +660,7 @@ describe("Annotation queue ContentPanel", () => {
     });
     expect(mockUseGetTraceDetail).toHaveBeenCalledWith("trace-voice-3", {
       projectId: "proj-item",
+      acceptPartial: true,
     });
   });
 
@@ -924,6 +925,7 @@ describe("Annotation queue ContentPanel", () => {
       await user.click(screen.getByRole("button", { name: "Only A" }));
       expect(mockUseGetTraceDetail).toHaveBeenCalledWith("trace-a", {
         projectId: "project-1",
+        acceptPartial: true,
       });
     });
 

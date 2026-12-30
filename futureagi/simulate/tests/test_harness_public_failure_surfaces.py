@@ -667,7 +667,7 @@ def test_l10_adaptation_failure_uses_public_failure_for_customer(
     assert customer_fail["attribution"] == "platform_internal"
     assert customer_fail["incident_ref"] == "HX-7Q2M9KDA"
     _assert_clean_for_customer(customer_fail)
-    _assert_present_for_staff(staff_fail)
+    _assert_staff_debug_without_secret(staff_fail)
 
 
 # L11: Readiness excerpt hides REPORTED_PREFIX and raw ALK text from customers.

@@ -3344,7 +3344,8 @@ class TestLiveTrialEvidenceAccessAndPerformance:
         assert len(small_live["turns"]) == 2
         assert len(large_live["turns"]) == 20
         assert len(small_live_ctx) == len(large_live_ctx)
-        assert len(large_live_ctx) <= 8
+        # Two of them read what the job held, to scrub the text shown.
+        assert len(large_live_ctx) <= 9
 
         # 2) Final mode: 2 transcript rows vs 20 transcript rows must also be O(1) SQL queries.
         for _job, attempt, exec_item, turn_total in (
