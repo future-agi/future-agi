@@ -181,6 +181,19 @@ func TestANativeStreamAddsTheTextAfterItsLastCounts(t *testing.T) {
 	}
 }
 
+// A Messages call with an estimated output keeps the cache counts of its input.
+func TestAnEstimatedMessagesCallKeepsItsCacheCounts(t *testing.T) {
+	body := "event: message_start\n" + `data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"some-model","content":[],"usage":{"input_tokens":500,"cache_read_input_tokens":300,"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":50,"ephemeral_1h_input_tokens":150},"output_tokens":1}}}` + "\n\n" +
+		"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + strings.Repeat("a", 40) + `"}}` + "\n\n"
+	usage, _, _ := recordedCounts(t, "anthropic", body, true)
+	if usage == nil || usage.PromptTokens != 1000 || usage.CompletionTokens != 10 || !usage.Estimated {
+		t.Fatalf("recorded %+v, want 1000 and 10 tokens as an estimate", usage)
+	}
+	if d := usage.PromptDetails; d.CachedTokens != 300 || d.CacheWriteTokens != 200 || usage.CacheCreation == nil {
+		t.Errorf("recorded %+v and %+v of the cache, want 300 read and 200 written", d, usage.CacheCreation)
+	}
+}
+
 // A Gemini stream without any counts is priced on an estimate from all of its text.
 func TestAGeminiStreamWithoutCountsIsEstimatedFromAllItsText(t *testing.T) {
 	event := `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"` + strings.Repeat("a", 400) + `"}]}}]}` + "\n\n"

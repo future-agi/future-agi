@@ -1163,7 +1163,12 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 			prompt = &metered.PromptTokens
 		}
 		completion := (outputChars + 3) / 4
+		stated := metered
 		metered = models.NewUsage(prompt, &completion)
+		if stated != nil { // the cache has its own prices
+			metered.PromptDetails, metered.CacheCreation = stated.PromptDetails, stated.CacheCreation
+			metered.MergeDetails()
+		}
 		metered.Estimated = true
 		metered.ServiceTier = usage.ServiceTier()
 		rc.Metadata["usage_estimated"] = "true"
