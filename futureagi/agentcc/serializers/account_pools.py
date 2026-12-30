@@ -2,6 +2,8 @@
 
 from rest_framework import serializers
 
+from tfc.utils.serializer_fields import JsonValueField
+
 
 class AccountPoolItemSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True)
@@ -30,7 +32,7 @@ class AccountPoolItemSerializer(serializers.Serializer):
     daily_token_cap = serializers.IntegerField(required=False)
     monthly_usd_cap = serializers.FloatField(required=False)
     needs_reconnect = serializers.BooleanField(required=False)
-    quota = serializers.DictField(required=False, allow_null=True)
+    quota = serializers.DictField(child=JsonValueField(allow_null=True), required=False, allow_null=True)
     status = serializers.CharField(required=False, allow_blank=True)
     reauth_required = serializers.BooleanField(required=False)
     key_fingerprint = serializers.CharField(required=False, allow_blank=True)
@@ -58,8 +60,8 @@ class AccountPoolUsageSnapshotSerializer(serializers.Serializer):
     label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     status = serializers.CharField(required=False, allow_blank=True)
     paused = serializers.BooleanField(required=False)
-    quota = serializers.DictField(required=False, allow_null=True)
-    usage = serializers.DictField(required=False, allow_null=True)
+    quota = serializers.DictField(child=JsonValueField(allow_null=True), required=False, allow_null=True)
+    usage = serializers.DictField(child=JsonValueField(allow_null=True), required=False, allow_null=True)
     updated_at = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
@@ -73,7 +75,7 @@ class AccountPoolsListResponseSerializer(serializers.Serializer):
     rehydrated = serializers.BooleanField(required=False)
     source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     oauth_client_configs = serializers.ListField(
-        child=serializers.DictField(), required=False, default=list
+        child=serializers.DictField(child=JsonValueField(allow_null=True)), required=False, default=list
     )
 
 
@@ -84,7 +86,7 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
     auth_type = serializers.CharField(required=False, allow_blank=True)
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     owner_user_id = serializers.CharField(required=False, allow_blank=True)
-    credentials = serializers.DictField(required=False, allow_null=True)
+    credentials = serializers.DictField(child=JsonValueField(allow_null=True), required=False, allow_null=True)
     models = serializers.ListField(child=serializers.CharField(), required=False)
     user_models = serializers.ListField(child=serializers.CharField(), required=False)
     oauth_provider = serializers.CharField(required=False, allow_blank=True)
@@ -340,7 +342,7 @@ class AccountPoolModelSummarySerializer(serializers.Serializer):
     auth_types = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
     )
-    quota = serializers.DictField(required=False, allow_null=True)
+    quota = serializers.DictField(child=JsonValueField(allow_null=True), required=False, allow_null=True)
 
 
 class AccountPoolsModelsResponseSerializer(serializers.Serializer):

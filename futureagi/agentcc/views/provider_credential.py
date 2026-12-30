@@ -113,7 +113,7 @@ _PERPLEXITY_BASE_URL = "https://api.perplexity.ai"
 _PERPLEXITY_HOST = "api.perplexity.ai"
 _PERPLEXITY_KEY_PATH = "/orchestrator/v1/models"
 _KEY_CHECK_URLS = {
-    _PERPLEXITY_HOST: "https://api.perplexity.ai/v1/models",
+    _PERPLEXITY_HOST: f"https://api.perplexity.ai{_PERPLEXITY_KEY_PATH}",
 }
 _KEY_CHECK_SECONDS = 3
 _PRESET_DEFAULT_BASE_URLS = {
@@ -1292,6 +1292,8 @@ class AgentccProviderCredentialViewSet(
                 self._refuse_key_of_public_listing(
                     base_url, api_key, provider_name=cred.provider_name
                 )
+                if _is_perplexity_host(base_url):
+                    return outcome("connected", "Connected.")
                 self._fetch_models_from_provider(
                     cred.provider_name,
                     base_url,
@@ -1343,14 +1345,14 @@ class AgentccProviderCredentialViewSet(
                 not base_url and (provider_name or "").lower() == "huggingface"
             ):
                 refusals = (401,)
-                self._probe_key(_HUGGING_FACE_KEY_URL, api_key)
+                self._probe_key(_HUGGING_FACE_KEY_URL, api_key, within=_KEY_CHECK_SECONDS)
             elif _is_vercel_gateway_host(base_url) or (
                 not base_url
                 and (provider_name or "").lower() in ("vercel", "vercel-ai-gateway")
             ):
                 refusals = (401,)
                 self._probe_key(
-                    _vercel_gateway_key_url(base_url), api_key, base_url=base_url
+                    _vercel_gateway_key_url(base_url), api_key, base_url=base_url, within=_KEY_CHECK_SECONDS
                 )
             elif (check_url := _KEY_CHECK_URLS.get(_url_host(base_url))) or (
                 not base_url and (provider_name or "").lower() == "perplexity"

@@ -2,6 +2,8 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
+from tfc.utils.serializer_fields import JsonValueField
+
 from agentcc.models import AgentccAPIKey
 from agentcc.services.key_metadata import (
     PLATFORM_ALLOWED_IPS,
@@ -203,7 +205,7 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
-    metadata = serializers.DictField(required=False)
+    metadata = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
     )
@@ -420,10 +422,10 @@ class AgentccAPIKeyLimitsResultSerializer(serializers.Serializer):
 
     object = serializers.CharField(required=False, allow_blank=True)
     key_id = serializers.CharField(required=False, allow_blank=True)
-    rate_limits = serializers.DictField(required=False)
-    budgets = serializers.ListField(child=serializers.DictField(), required=False)
-    credits = serializers.DictField(required=False)
-    account_pools = serializers.ListField(child=serializers.DictField(), required=False)
+    rate_limits = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    budgets = serializers.ListField(child=serializers.DictField(child=JsonValueField(allow_null=True)), required=False)
+    credits = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    account_pools = serializers.ListField(child=serializers.DictField(child=JsonValueField(allow_null=True)), required=False)
     resets_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 

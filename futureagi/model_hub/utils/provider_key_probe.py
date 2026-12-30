@@ -148,6 +148,8 @@ def key_rejected_as_bad_request(response: Any) -> bool:
     except (ValueError, TypeError, AttributeError, RecursionError):
         return False
     error = body.get("error") if isinstance(body, dict) else None
+    if _xai_key_rejected(response) or _google_key_rejected(response):
+        return True
     if isinstance(error, str):
         return error.lower().startswith(_XAI_KEY_REJECTED_PREFIX)
     if not isinstance(error, dict):
