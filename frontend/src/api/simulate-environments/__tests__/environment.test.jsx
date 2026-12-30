@@ -1300,6 +1300,46 @@ describe("building environment scenario counts", () => {
     expect(result.current.env?.counts?.scenarios).toBe(30);
   });
 
+  it.each([
+    ["http", "chat"],
+    ["auto", undefined],
+  ])(
+    "takes the channel of a %s agent before the contract is ready",
+    async (connector, surface) => {
+      const id = `job-channel-${connector}`;
+      getHarnessJob.mockResolvedValue({
+        job: { job_id: id, metadata: { name: "env" } },
+        status: { stage: "understanding_agent" },
+        stage_outputs: [],
+      });
+      getHarnessEnvironment.mockResolvedValue({
+        id,
+        overview: {
+          id,
+          name: "env",
+          status: "building",
+          stage: "understanding_agent",
+          agent_type: "chat",
+          agent: { id: "agent-1", name: "agent", active_version: "v1" },
+        },
+        contract: null,
+        world: null,
+        scenarios: [],
+        evaluations: { selected: [], suggested: [], results: [] },
+        settings: { agent: { connector } },
+      });
+      const { Wrapper } = makeWrapper();
+      const { result } = renderHook(() => useEnvironment(id), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() =>
+        expect(result.current.env?.connector).toBe(connector),
+      );
+      expect(result.current.detailReady).toBe(false);
+      expect(result.current.env?.surface).toBe(surface);
+    },
+  );
+
   it("lets the live job poll scenario_count win over a stale early detail count", async () => {
     getHarnessJob.mockResolvedValue({
       job: {

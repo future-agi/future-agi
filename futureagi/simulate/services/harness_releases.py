@@ -2259,7 +2259,11 @@ def connected_agent_connection(
                 409,
             )
         secret_values: dict[str, str] = {}
-        from simulate.services.agent_definition import same_endpoint
+        from simulate.services.agent_definition import (
+            STORED_KEY_NEEDS_HTTPS,
+            same_endpoint,
+            takes_stored_key,
+        )
 
         same_url = same_endpoint(
             config["url"], getattr(definition, "websocket_url", None)
@@ -2272,11 +2276,9 @@ def connected_agent_connection(
         )
         if not api_key and same_url:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
-        if api_key and not str(config["url"]).lower().startswith("https://"):
-            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
-
-            # An adaptation sends a stored key only over https. Neither the key
-            # nor the URL is logged.
+        if api_key and not takes_stored_key(config["url"]):
+            # An adaptation sends a stored key only over https or wss. Neither the
+            # key nor the URL is logged.
             logger.warning(
                 "chat_endpoint_key_withheld",
                 reason="endpoint_not_https",

@@ -91,8 +91,22 @@ TRANSFORM_RETRY_POLICY = RetryPolicy(
 )
 
 # =============================================================================
+# Patch IDs
+# =============================================================================
+
+# A graph scenario fails when any of its intents fails to generate cases.
+# Histories without this marker keep building the dataset from the intents that
+# succeeded. Checked only when an intent fails, so other runs record nothing.
+FAILED_INTENTS_PATCH = "graph-scenario-failed-intents-v1"
+
+# =============================================================================
 # Helper Functions
 # =============================================================================
+
+# Limits that keep the failed-intent summary small in the workflow output.
+_MAX_REPORTED_INTENTS = 5
+_MAX_INTENT_ID_CHARS = 64
+_MAX_INTENT_ERROR_CHARS = 200
 
 
 def get_result_field(result: Any, field: str, default: Any = None) -> Any:
@@ -100,6 +114,21 @@ def get_result_field(result: Any, field: str, default: Any = None) -> Any:
     if isinstance(result, dict):
         return result.get(field, default)
     return getattr(result, field, default)
+
+
+def failed_intents_error(failures: list[tuple[str, str]], total: int) -> str:
+    """Summarize (intent ID, reason) pairs in a bounded message."""
+    details = [
+        f"{intent_id[:_MAX_INTENT_ID_CHARS]}: {reason[:_MAX_INTENT_ERROR_CHARS]}"
+        for intent_id, reason in failures[:_MAX_REPORTED_INTENTS]
+    ]
+    omitted = len(failures) - len(details)
+    if omitted:
+        details.append(f"and {omitted} more")
+    return (
+        f"Case generation failed for {len(failures)} of {total} intents: "
+        + "; ".join(details)
+    )
 
 
 # =============================================================================
@@ -647,19 +676,22 @@ class CreateGraphScenarioWorkflow:
                         heartbeat_timeout=timedelta(minutes=5),
                         retry_policy=LLM_RETRY_POLICY,
                     )
-                    intent_handles.append(handle)
+                    intent_handles.append((intent_id, handle))
 
                 # Await all handles — activities are already running in parallel
-                intent_results = []
-                for handle in intent_handles:
+                intent_results: list[tuple[str, Any]] = []
+                for intent_id, handle in intent_handles:
                     try:
                         result = await handle
-                        intent_results.append(result)
+                        intent_results.append((intent_id, result))
                     except Exception as e:
-                        intent_results.append(e)
+                        intent_results.append((intent_id, e))
 
-                for r in intent_results:
+                failed_intents: list[tuple[str, str]] = []
+                for intent_id, r in intent_results:
                     if isinstance(r, BaseException):
+                        # An ActivityError carries the activity's own error as cause
+                        failed_intents.append((intent_id, str(r.__cause__ or r)))
                         continue
                     if get_result_field(r, "status") == "COMPLETED":
                         # Prefer Redis key; fall back to inline cases (in-flight compat)
@@ -674,6 +706,16 @@ class CreateGraphScenarioWorkflow:
                         cb = get_result_field(r, "categorized_branches", {})
                         if cb:
                             all_categorized_branches.update(cb)
+                    else:
+                        reason = get_result_field(r, "error") or "unknown error"
+                        failed_intents.append((intent_id, str(reason)))
+
+                # Every intent is required. Raise after the merge above so the
+                # failure path also cleans up the successful intents' Redis keys.
+                if failed_intents and workflow.patched(FAILED_INTENTS_PATCH):
+                    raise RuntimeError(
+                        failed_intents_error(failed_intents, len(intent_handles))
+                    )
             else:
                 # No intents — single generation with "default" intent
                 gen_result = await workflow.execute_activity(

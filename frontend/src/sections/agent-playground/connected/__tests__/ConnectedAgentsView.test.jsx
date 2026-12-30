@@ -234,6 +234,23 @@ describe("ConnectedAgentsView", () => {
     });
   });
 
+  it("shows the skeleton, not the old page's rows, while the next page loads", async () => {
+    axios.get.mockImplementation((_, { params }) =>
+      params.page === 1
+        ? Promise.resolve({ data: connectedAgentsPage(params) })
+        : new Promise(() => {}),
+    );
+    renderView();
+    await screen.findByText("Clinic receptionist");
+
+    fireEvent.click(nextPageButton());
+
+    await waitFor(() =>
+      expect(screen.queryByText("Clinic receptionist")).toBeNull(),
+    );
+    expect(screen.getByText("26–37 of 37")).toBeInTheDocument();
+  });
+
   it("pages through the list 25 at a time", async () => {
     renderView();
     await screen.findByText("1–25 of 37");

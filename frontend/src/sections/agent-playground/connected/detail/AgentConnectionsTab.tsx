@@ -22,6 +22,7 @@ import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/pl
 import { noCodeChangesLabel } from "src/sections/common/agents/versionLabels";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import { chatTransportLabel } from "../../connect/chatTransport";
 import {
   isProviderSource,
   isTestedByEnvironment,
@@ -31,6 +32,7 @@ import AddVersionDialog from "./AddVersionDialog";
 import { deleteBlockedReason } from "./agentDelete";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
+  agentChannel,
   ConnectionAgent,
   ConnectionVersion,
   connectionCategoryOf,
@@ -238,9 +240,9 @@ export default function AgentConnectionsTab() {
   const platformLogo = PLATFORM_LOGOS[platformId];
   const hostedTargetId = currentHostedTargetId(agent, displayVersion);
   const maskedKey = currentHostedMaskedKey(agent, displayVersion);
-  const hasEndpointKey = Boolean(
-    currentEndpointMaskedKey(agent, displayVersion),
-  );
+  const endpointMaskedKey = currentEndpointMaskedKey(agent, displayVersion);
+  const hasEndpointKey = Boolean(endpointMaskedKey);
+  const chatTransport = displayVersion?.chatTransport ?? null;
   const livekitUrl =
     agent.livekitUrl || displayVersion?.config?.livekit_url || null;
   const lastCheckedAt = effectiveSourceCheckedAt(agent, {
@@ -316,6 +318,7 @@ export default function AgentConnectionsTab() {
   const deleteBlocked = deleteBlockedReason(agent, environments);
   const testedByEnvs = isTestedByEnvironment(agent);
 
+  const isChat = agentChannel(agent) === "chat";
   const callSummaryParts = [
     typeof agent.inbound === "boolean"
       ? agent.inbound
@@ -324,8 +327,10 @@ export default function AgentConnectionsTab() {
       : null,
     typeof agent.targetSpeaksFirst === "boolean"
       ? agent.targetSpeaksFirst
-        ? "Agent speaks first"
-        : "Caller speaks first"
+        ? `Agent ${isChat ? "writes" : "speaks"} first`
+        : isChat
+          ? "User writes first"
+          : "Caller speaks first"
       : null,
   ].filter(Boolean);
 
@@ -524,6 +529,28 @@ export default function AgentConnectionsTab() {
             </KvRow>
           )}
 
+          {category === "endpoint" && chatTransport && (
+            <KvRow label="Transport" testId="connections-transport-row">
+              <Typography sx={{ typography: "s1" }}>
+                {chatTransportLabel(chatTransport)}
+              </Typography>
+            </KvRow>
+          )}
+
+          {editableEndpoint && (
+            <KvRow label="API key" testId="connections-endpoint-key-row">
+              <Typography
+                sx={{
+                  typography: "s1",
+                  fontFamily: endpointMaskedKey ? MONO : undefined,
+                  color: endpointMaskedKey ? "text.primary" : "text.secondary",
+                }}
+              >
+                {endpointMaskedKey || "Not saved"}
+              </Typography>
+            </KvRow>
+          )}
+
           {/* GitHub source facts */}
           {category === "github" &&
             (versionQuery.isLoading ||
@@ -638,7 +665,7 @@ export default function AgentConnectionsTab() {
 
           {(isHosted || category === "phone") &&
             callSummaryParts.length > 0 && (
-              <KvRow label="Calls">
+              <KvRow label={isChat ? "Chat" : "Calls"}>
                 <Typography sx={{ typography: "s1" }}>
                   {callSummaryParts.join(" · ")}
                 </Typography>

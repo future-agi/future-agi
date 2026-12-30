@@ -435,10 +435,8 @@ export default function DataTable({
   const emptyRef = useRef({ emptyContent, emptyMessage });
   emptyRef.current = { emptyContent, emptyMessage };
   const loadingRef = useRef({ hasRows: false, rowHeight });
-  loadingRef.current = {
-    hasRows: (gr.rows ?? data ?? []).length > 0,
-    rowHeight,
-  };
+  const hasRows = (gr.rows ?? data ?? []).length > 0;
+  loadingRef.current = { hasRows, rowHeight };
   const slots = useMemo(
     () => ({
       noRowsOverlay: function EmptyOverlay() {
@@ -932,7 +930,10 @@ export default function DataTable({
             outline: `2px solid ${theme.palette.border?.focus ?? theme.palette.primary.main}`,
             outlineOffset: "-2px",
           },
-          "& .MuiDataGrid-overlayWrapper": { minHeight: 200 },
+          // Over rows the overlay must take no height, or it pushes them down.
+          ...(!hasRows && {
+            "& .MuiDataGrid-overlayWrapper": { minHeight: 200 },
+          }),
           // W9 A3: group header rows: a quiet band, no checkbox.
           "& .MuiDataGrid-row.fa-group-row": {
             bgcolor: alpha(theme.palette.text.primary, 0.03),

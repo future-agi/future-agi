@@ -5,7 +5,11 @@ These are separate from activities to avoid Django imports in workflow sandbox.
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, List, Optional
+
+# The longest one attempt of run_single_evaluation_activity may run.
+EVALUATION_ACTIVITY_TIMEOUT = timedelta(hours=12)
 
 # =============================================================================
 # On-Demand Single Evaluation Types (SDK async evaluations)

@@ -970,6 +970,25 @@ describe("ChatCallDrawer provider, words, and tool calls", () => {
     expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
       "Provider :retell",
     );
+
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      provider: "others",
+      providerLabel: "Chat endpoint",
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{
+          id: "chat-call-endpoint",
+          status: "completed",
+          provider: "others",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
+      "Provider :Chat endpoint",
+    );
     mocks.callDetail = null;
   });
 });
