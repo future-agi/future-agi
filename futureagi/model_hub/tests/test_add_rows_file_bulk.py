@@ -70,9 +70,7 @@ def test_import_uses_batched_inserts(
     )
     assert list(values) == [(2, ""), *((7 + i, f"item-{i}") for i in range(64))]
     assert (
-        Cell.objects.filter(
-            dataset=dataset, column__name="missing", value="None"
-        ).count()
+        Cell.objects.filter(dataset=dataset, column__name="missing", value="").count()
         == 64
     )
     assert not Cell.objects.filter(dataset=dataset, column__name="experiment").exists()

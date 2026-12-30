@@ -1174,6 +1174,10 @@ class AddRowsFromFile(CreateAPIView):
             validate_file_url(url_value, file_type)
 
         def resolve(index, column, value):
+            # A column the file leaves out reads as None and an empty file cell
+            # as NaN: both are an empty cell, never the text "None" or "nan".
+            if pd.api.types.is_scalar(value) and pd.isna(value):
+                return ""
             if (
                 column.data_type
                 not in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
@@ -9659,6 +9663,18 @@ class EditAndRunUserEvalView(APIView):
                     )
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
+                from model_hub.utils.composite_weight_checks import (
+                    check_binding_weights,
+                )
+
+                try:
+                    check_binding_weights(
+                        request_data,
+                        eval_metric.template,
+                        metric=eval_metric,
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -10289,6 +10305,14 @@ class AddUserEvalView(CreateAPIView):
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
                 validated_data["config"] = jury_payload["config"]
+                from model_hub.utils.composite_weight_checks import (
+                    check_binding_weights,
+                )
+
+                try:
+                    check_binding_weights(validated_data, template)
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
 
             # Validate JEV binding, required mapping keys, and runtime config
             # before any save-as-template copy is written, so a refused request
@@ -17191,8 +17215,11 @@ class AddCompareExperimentEvalView(APIView):
                 selected_template = _scoped_eval_template(request, template_id)
             if selected_template is None:
                 return self._gm.not_found("Eval template not found")
+            from model_hub.utils.composite_weight_checks import check_binding_weights
+
             # Create a deep copy of the config to avoid modifying the original across iterations
             try:
+                check_binding_weights(validated_data, selected_template)
                 normalized_config = normalize_eval_runtime_config(
                     selected_template.config, validated_data.get("config", {})
                 )

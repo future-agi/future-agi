@@ -644,8 +644,8 @@ def _require_eval_metric_entries(
 def _resolve_experiment_eval_entries(
     eval_entries, organization, workspace, *, existing_metrics=None
 ):
-    """Validate all references, then pins, then Choices score overrides,
-    before any create/update writes."""
+    """Validate all references, then pins, then Choices score overrides and
+    composite child weights, before any create/update writes."""
     _require_eval_metric_entries(
         eval_entries, organization, workspace, existing_metrics=existing_metrics
     )
@@ -655,10 +655,18 @@ def _resolve_experiment_eval_entries(
         accessible_templates=_accessible_eval_templates(organization, workspace),
         existing_metrics=existing_metrics,
     )
+    from model_hub.utils.composite_weight_checks import check_binding_weights
     from model_hub.utils.scoring import validate_choice_score_override
 
-    for entry, (template, _pin) in zip(eval_entries, resolved, strict=True):
+    stored = existing_metrics or {}
+    for entry, (template, pin) in zip(eval_entries, resolved, strict=True):
         validate_choice_score_override(template, entry.get("config"))
+        check_binding_weights(
+            entry,
+            template,
+            version=None if pin is PIN_UNSET else pin,
+            metric=stored.get(str(entry.get("id"))),
+        )
     return resolved
 
 
@@ -4252,12 +4260,22 @@ class AddExperimentEvalView(APIView):
                 return self._gm.not_found("Eval template not found")
             workspace = request_workspace(request)
             try:
+                _require_knowledge_base(
+                    validated_data.get("kb_id"),
+                    organization,
+                    caller_workspace(request),
+                )
                 selected_template, pin = resolve_eval_entries(
                     [validated_data],
                     organization,
                     accessible_templates=accessible_templates,
                 )[0]
                 pin = None if pin is PIN_UNSET else pin
+                from model_hub.utils.composite_weight_checks import (
+                    check_binding_weights,
+                )
+
+                check_binding_weights(validated_data, selected_template, version=pin)
                 if save_as_template and pin is not None:
                     return self._gm.bad_request(
                         "Save a new template separately before selecting its version"
