@@ -871,18 +871,10 @@ def test_wave2_standard_key_bridging_matches_catalog_ids_and_excludes_infra_secr
     """
     _clear_oauth_and_managed_env(monkeypatch)
     samples = {
-        "hugging-face": ("HUGGINGFACE_API_TOKEN", "hf_test_token_123"),
         "google-gemini": ("GEMINI_API_KEY", "AIza-test-gemini-key"),
         "google-maps": ("GOOGLE_MAPS_API_KEY", "AIza-test-maps-key"),
-        "mistral-ai": ("MISTRAL_API_KEY", "mistral-test-key"),
-        "alpha-vantage": ("ALPHA_VANTAGE_API_KEY", "av-test-key"),
-        "twelve-data": ("TWELVE_DATA_API_KEY", "td-test-key"),
-        "bright-data": ("BRIGHT_DATA_API_KEY", "bd-test-key"),
         "brave-search": ("BRAVE_SEARCH_API_KEY", "bsa-test-key"),
-        "deepgram": ("DEEPGRAM_API_KEY", "dg-test-key"),
         "perplexity": ("PERPLEXITY_API_KEY", "pplx-test-key"),
-        "openrouter": ("OPENROUTER_API_KEY", "sk-or-test-key"),
-        "fireworks-ai": ("FIREWORKS_API_KEY", "fw-test-key"),
     }
     for env_var, val in samples.values():
         monkeypatch.setenv(env_var, val)

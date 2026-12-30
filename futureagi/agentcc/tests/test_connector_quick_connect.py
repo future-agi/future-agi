@@ -1831,9 +1831,11 @@ def test_microsoft_6_apps_gated_when_disabled_and_1click_when_enabled(
         assert blocked.json()["code"] == "microsoft_coming_soon"
 
     # 2a. With MICROSOFT_CONNECT_ENABLED=true on raw manifests lacking
-    # x-gateway.connectionEnablement + platform clientSources, REST apps stay off.
+    # x-gateway.connectionEnablement + platform clientSources, REST-only apps
+    # (sharepoint, onedrive, excel) stay off (no dead-end consent redirect!),
+    # while apps with direct vendor_mcp (outlook/teams workiq) only offer vendor_mcp.
     monkeypatch.setenv("MICROSOFT_CONNECT_ENABLED", "true")
-    for app_id in m365_ids:
+    for app_id in ("microsoft-sharepoint", "microsoft-onedrive", "microsoft-excel"):
         detail = auth_client.get(f"/agentcc/connectors/catalog/{app_id}/")
         assert detail.status_code == 200
         assert detail.json()["result"]["one_click"] is False, (app_id, detail.json())

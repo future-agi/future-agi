@@ -605,6 +605,10 @@ def _is_ready_k2_rest_oauth(
     sources = oauth2.get("clientSources") if isinstance(oauth2, Mapping) else None
     if isinstance(sources, list) and sources and "platform" not in sources:
         return False
+    if microsoft.is_microsoft(provider, app_id=app_id) and (
+        not isinstance(sources, list) or "platform" not in sources
+    ):
+        return False
 
     if rest_runtime_configured is None and (
         connector_k2.rest_runtime_url() is None and connector_k2.runtime_url() is None
