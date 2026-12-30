@@ -55,7 +55,7 @@ describe("what a waiting run waits on", () => {
   it("the drawer's line follows the launched cards", () => {
     expect(launchedHowLine([{ mode: "ci" }])).toMatch(/^Commit the workflow/);
     expect(launchedHowLine([{ mode: "local" }])).toMatch(
-      /^Run the script below on your machine/,
+      /^Run the command below on your machine/,
     );
     expect(launchedHowLine([null])).toMatch(/^Post your results/);
     expect(launchedHowLine([{ mode: "ci" }, { mode: "local" }])).toMatch(

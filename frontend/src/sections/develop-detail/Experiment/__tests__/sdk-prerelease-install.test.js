@@ -80,14 +80,16 @@ describe("published default state", () => {
     expect(sdkInstallInfo()).toEqual({ install: SDK_INSTALL_LINE });
   });
 
-  it("gives a waiting run its script run and retry-failed commands", () => {
+  it("gives a waiting run its fagi command, and the full script's run and retry-failed lines", () => {
     const w = waitingOf(run);
-    expect(w.command).toContain("python run_and_upload.py --agent");
-    expect(w.resumeCommand).toContain("--rows failed --run");
+    expect(w.command).toContain(`fagi eval run --dataset-id`);
+    expect(w.command).toContain(`--run-id ${RUN}`);
+    expect(w.standalone.command).toContain("python run_and_upload.py --agent");
+    expect(w.standalone.resumeCommand).toContain("--rows failed --run");
     expect(w.unavailable).toBe(null);
     expect(terminalCommandOf(run)).toBe(w.command);
     expect(launchedHowLine([{ mode: "local" }])).toMatch(
-      /^Run the script below/,
+      /^Run the command below/,
     );
     const all = JSON.stringify([sdkInstallInfo(), w]);
     expect(all).not.toContain("http://");

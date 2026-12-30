@@ -6,8 +6,13 @@
 //     timeoutS, params, rows, sideEffects, noSandbox}) → string   (I6)
 //   runStartCommand({label, kind, entryId, lang, ids, …}) →
 //     {label, command, scriptName, script, install, folder, cli, keys}
-//   startItPlan({ordinal, runs, sandbox}) →
+//   startItPlan({ordinal, runs, sandbox, short}) →
 //     {runs[], shell, shellName, ci, ciName, secrets}
+//
+// `short` (what Review shows) starts a code run with one `fagi` command, or
+// with the short SDK script where the CLI cannot (shortWayFor); its full
+// runner rides along as `standalone`. A harness run, and a run on a suite's
+// tool sandbox (only the full runner sets its state), keep the full runner.
 //
 // Each run's script lives in its own folder (`run-4A/`), so two harness
 // runs (Claude Code, Codex CLI) never overwrite one another's file.
@@ -22,6 +27,19 @@ import { CI_PATH, runnerCommand } from "./lines";
 import { SANDBOX_COMMAND, SANDBOX_PORT } from "./sandbox";
 import { ciSecrets } from "./ci";
 import { defaultRecipe, installLine } from "../recipe/recipeModel";
+import { FRAMEWORK_PIP } from "./python";
+import { npmPackages } from "./typescript";
+import { cliAgentFile } from "./cliAgent";
+import {
+  CLI_INSTALL,
+  PY_SDK_INSTALL,
+  TS_SDK_INSTALL,
+  cliCommands,
+  shellArg,
+  shortScript,
+  shortWayFor,
+  shortWayGapsLine,
+} from "./sdkShort";
 
 const slug = (label) =>
   `run-${String(label ?? "")
@@ -218,16 +236,114 @@ export function runStartCommand(args = {}) {
   };
 }
 
+/**
+ * A code run's short start (pure): the same entry shape as runStartCommand,
+ * with no script to save when the CLI runs it, and the full runner's entry as
+ * `standalone`.
+ */
+export function shortStartCommand(args = {}) {
+  const full = runStartCommand(args);
+  const { ids = {}, limits, flags, useFolder = true, label } = args;
+  if (full.kind !== "code" || (ids.sandbox && !flags?.noSandbox)) return full;
+  const entry = catalogEntry(args.entryId);
+  const lang = full.lang;
+  const own = {
+    ...ids,
+    runLabel: label,
+    tries: ids.tries ?? limits?.tries,
+  };
+  const cli = shortWayFor({ lang, tries: own.tries }) === "cli";
+  const agent = cli ? cliAgentFile({ entry, ids: own }) : null;
+  const script = cli ? null : shortScript({ lang, ...own });
+  const at = (file) => (useFolder ? `${full.folder}/${file}` : file);
+  return {
+    ...full,
+    way: cli ? "cli" : "script",
+    // what the run was set to that this command leaves out
+    gaps: shortWayGapsLine({
+      way: cli ? "cli" : "sdk",
+      tries: own.tries,
+      limits,
+      params: flags?.params,
+    }),
+    scriptName: script?.fileName ?? null,
+    script: script?.code ?? null,
+    agentFile: agent?.fileName ?? null,
+    agentText: agent?.text ?? null,
+    command: cli
+      ? cliCommands({ ...own, target: agent.target }).local
+      : script.runCommand.replace(script.fileName, at(script.fileName)),
+    install:
+      lang === "typescript"
+        ? `${TS_SDK_INSTALL} ${npmPackages(entry)}`
+        : [
+            PY_SDK_INSTALL,
+            ...(FRAMEWORK_PIP[entry?.id] ?? []).map(shellArg),
+          ].join(" "),
+    cli: cli ? CLI_INSTALL : null,
+    standalone: {
+      command: full.command,
+      scriptName: full.scriptName,
+      script: full.script,
+    },
+  };
+}
+
+/**
+ * The files a started run offers to copy (pure): the script its command runs,
+ * or the agent file `fagi` runs, then the full runner that needs no SDK.
+ * @returns {{label: string, name: string, text: string, testId: string,
+ *   quiet?: boolean}[]}
+ */
+export function fileLinksOf(r) {
+  const at = (file) => (r.folder === "." ? file : `${r.folder}/${file}`);
+  return [
+    r.scriptName
+      ? {
+          label: `Copy ${at(r.scriptName)}`,
+          name: at(r.scriptName),
+          text: r.script,
+          testId: "start-it-copy-script",
+        }
+      : null,
+    !r.scriptName && r.agentText
+      ? {
+          label: `Copy an example ${r.agentFile}`,
+          name: r.agentFile,
+          text: r.agentText,
+          testId: "start-it-copy-agent",
+        }
+      : null,
+    r.standalone
+      ? {
+          label: `Standalone script without SDK: copy ${at(r.standalone.scriptName)}`,
+          name: at(r.standalone.scriptName),
+          text: `${r.lang === "typescript" ? "//" : "#"} Run it with: ${r.standalone.command}\n${r.standalone.script}`,
+          testId: "start-it-copy-standalone",
+          quiet: true,
+        }
+      : null,
+  ].filter(Boolean);
+}
+
 const uniq = (xs) => [...new Set(xs.filter(Boolean))];
 
 /**
  * The whole experiment: per-run commands, `run-experiment-4.sh` (starts
  * them with `&` and `wait`) and a GitHub Action that runs the same file.
- * @param {{ordinal: number|null, runs: object[], sandbox?: object|null}} p
+ * @param {{ordinal: number|null, runs: object[], sandbox?: object|null,
+ *   short?: boolean}} p
  */
-export function startItPlan({ ordinal, runs = [], sandbox = null } = {}) {
+export function startItPlan({
+  ordinal,
+  runs = [],
+  sandbox = null,
+  short = false,
+} = {}) {
   const useFolder = runs.length > 1;
-  const list = runs.map((r) => runStartCommand({ ...r, useFolder }));
+  const start = short ? shortStartCommand : runStartCommand;
+  const list = runs.map((r) => start({ ...r, useFolder }));
+  const saved = list.filter((r) => r.scriptName);
   const n = ordinal ?? "next";
   const shellName = `run-experiment-${n}.sh`;
   const ciName = CI_PATH;
@@ -235,13 +351,24 @@ export function startItPlan({ ordinal, runs = [], sandbox = null } = {}) {
   const shell = [
     "#!/usr/bin/env bash",
     `# ${shellName} · starts the ${list.length} ${list.length === 1 ? "run" : "runs"} of Experiment #${n} on this machine.`,
-    useFolder
-      ? "# Save each run's script (Copy complete script on its card) in its folder:"
-      : "# Save the run's script (Copy complete script on its card) next to this file:",
-    ...list.map(
+    ...(!saved.length
+      ? []
+      : useFolder
+        ? [
+            "# Save each run's script (Copy complete script on its card) in its folder:",
+          ]
+        : [
+            "# Save the run's script (Copy complete script on its card) next to this file:",
+          ]),
+    ...saved.map(
       (r) =>
         `#   ${useFolder ? `${r.folder}/` : ""}${r.scriptName}  (${r.label} ${r.name})`,
     ),
+    ...(list.some((r) => r.way === "cli")
+      ? [
+          `# fagi runs the target function of your agent file: ${CLI_INSTALL}, then ${PY_SDK_INSTALL}`,
+        ]
+      : []),
     "set -euo pipefail",
     ...(sandbox
       ? [
