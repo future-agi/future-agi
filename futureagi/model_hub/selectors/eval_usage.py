@@ -297,8 +297,12 @@ def read_eval_usage(
     bucket_minutes: int,
     page: int,
     page_size: int,
+    pass_threshold: float | None = None,
 ) -> EvalUsageRead:
     """Read one eval template's stats, chart, and page from ClickHouse.
+
+    ``pass_threshold`` is set for an evaluator that returns a score and no
+    verdict: a score at or above it counts as a pass, one below as a fail.
 
     Every query bounds work and narrows to the tenant/template candidate slice
     before collapsing physical versions. Production's historical table is
@@ -387,13 +391,16 @@ def read_eval_usage(
     output_label = (
         f"lowerUTF8(JSONExtractString({config_expr}, 'output', 'output', 'label'))"
     )
+    # JSONType names a fractional number 'Double'.
     score_expr = (
         "multiIf("
-        f"{output_type} IN ('Int64', 'UInt64', 'Float64'), "
+        f"{output_type} IN ('Int64', 'UInt64', 'Double'), "
         f"toFloat64OrNull({output_raw}), "
         f"{output_type} = 'Object' AND "
         f"JSONHas({config_expr}, 'output', 'output', 'score'), "
-        f"toNullable(JSONExtractFloat({config_expr}, 'output', 'output', 'score')), "
+        # NULL for a null score, which JSONExtractFloat would read as 0.
+        f"JSONExtract({config_expr}, 'output', 'output', 'score', "
+        "'Nullable(Float64)'), "
         f"{output_text} IN ('passed', 'pass'), toNullable(1.0), "
         f"{output_text} IN ('failed', 'fail'), toNullable(0.0), "
         "CAST(NULL, 'Nullable(Float64)'))"
@@ -418,6 +425,15 @@ def read_eval_usage(
         f"OR {output_label} IN ('failed', 'fail') "
         f"OR {output_text} IN ('failed', 'fail')"
     )
+    if pass_threshold is not None:
+        params["pass_threshold"] = pass_threshold
+        no_verdict = f"NOT (({pass_expr}) OR ({fail_expr}))"
+        pass_expr, fail_expr = (
+            f"({pass_expr}) OR ({no_verdict} "
+            f"AND ifNull({score_expr} >= %(pass_threshold)s, 0))",
+            f"({fail_expr}) OR ({no_verdict} "
+            f"AND ifNull({score_expr} < %(pass_threshold)s, 0))",
+        )
     chart_query = f"""
         SELECT
             toStartOfInterval(
