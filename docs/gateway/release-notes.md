@@ -7,6 +7,17 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Calls to Anthropic with many tool results in a row are prepared faster
+
+- The gateway puts tool results and user messages that follow each other into one message for
+  Anthropic and MiniMax. It now reads and adds each of them once. What they get is the same.
+
+**Who notices:** agents that call many tools in one turn with a model of Anthropic
+or MiniMax.
+**What to do:** nothing.
+
+Proof: `TestTranslateRequest_UserTurnsInARow`, `TestTranslateRequest_ManyUserTurnsInARow`.
+
 ### The checks at the end of a streamed answer take turns
 
 - A guardrail that can block an answer reads the whole answer before the caller gets it, so
