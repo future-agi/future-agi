@@ -1,0 +1,385 @@
+"""Unit tests for Security Pack gating on Gateway API Key IP Allowlist and SIEM Export."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from agentcc.views.api_key import AgentccAPIKeyViewSet
+from agentcc.views.siem import (
+    SIEMConnectionTestView,
+    SIEMDeliveryRetryView,
+    SIEMDestinationDetailView,
+    SIEMDestinationListView,
+    SIEMDestinationRotateView,
+)
+from tfc.capabilities import service as cap_service
+from tfc.capabilities.registry import OSS_LOCKED_FEATURES, PAID_FEATURES
+from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+from tfc.constants.levels import Level
+from tfc.ee_gating import EEFeature
+
+
+class _StubCloudPlanResolver:
+    def __init__(self, allowed_features: set[str]):
+        self.allowed_features = allowed_features
+
+    def has_feature(self, org_id: str, feature_id: str) -> bool:
+        return feature_id in self.allowed_features
+
+    def get_upgrade_cta(self, org_id: str, feature_id: str) -> dict | None:
+        return {"text": "Add Security Pack", "plan": "business"}
+
+
+def _configure_cloud(allowed_features: set[str]) -> None:
+    cap_service.configure(
+        flavor=DeploymentFlavor.CLOUD,
+        location=DeploymentLocation.CLOUD,
+        cloud_plan_resolver=_StubCloudPlanResolver(allowed_features),
+    )
+
+
+def _fake_admin_request(factory_call, *, org_id: uuid.UUID):
+    user = SimpleNamespace(
+        id=uuid.uuid4(),
+        pk=uuid.uuid4(),
+        is_authenticated=True,
+        is_active=True,
+        organization_id=org_id,
+        get_membership_level=lambda _org: Level.OWNER,
+        can_write_to_workspace=lambda _ws: True,
+    )
+    org = SimpleNamespace(id=org_id, pk=org_id, name="Test Org")
+    ws = SimpleNamespace(id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=org_id)
+    req = factory_call
+    force_authenticate(req, user=user)
+    req.organization = org
+    req.workspace = ws
+    return req, org, user
+
+
+class TestCapabilityRegistration:
+    def test_ip_allowlist_and_siem_export_registered_for_cloud_gating(self):
+        assert EEFeature.IP_ALLOWLIST.value in PAID_FEATURES
+        assert EEFeature.SIEM_EXPORT.value in PAID_FEATURES
+        # Off-cloud / self-hosted remains unaffected (matches SAML SSO contract)
+        assert EEFeature.IP_ALLOWLIST.value not in OSS_LOCKED_FEATURES
+        assert EEFeature.SIEM_EXPORT.value not in OSS_LOCKED_FEATURES
+
+    def test_upgrade_cta_targets_security_pack(self):
+        from ee.usage.services.entitlements import _find_upgrade_cta
+
+        for feat in ("has_ip_allowlist", "ip_allowlist", "has_siem_export", "siem_export"):
+            cta = _find_upgrade_cta(str(uuid.uuid4()), feat)
+            assert cta is not None
+            assert cta.text == "Add Security Pack"
+            assert cta.plan == "business"
+
+
+class TestAPIKeyIPAllowlistSecurityPackGate:
+    def teardown_method(self):
+        if hasattr(cap_service, "_reset_for_tests"):
+            cap_service._reset_for_tests()
+        elif hasattr(cap_service, "reset_for_testing"):
+            cap_service.reset_for_testing()
+
+    def test_create_with_allowed_ips_denied_402_without_security_pack(self):
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        req, _org, _user = _fake_admin_request(
+            rf.post(
+                "/agentcc/api-keys/",
+                {"name": "free-ip-key", "allowed_ips": ["203.0.113.10/32"]},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        view = AgentccAPIKeyViewSet.as_view({"post": "create"})
+        with (
+            patch("agentcc.views.api_key.active_workspace", return_value=req.workspace),
+            patch("agentcc.views.api_key.key_name_budget_conflict", return_value=None),
+            patch("agentcc.views.api_key.owner_budget_refusal", return_value=None),
+            patch("agentcc.views.api_key.is_gateway_admin", return_value=True),
+            patch("agentcc.views.api_key.CanManageGatewayAPIKeys.has_permission", return_value=True),
+            patch("agentcc.views.api_key.auth_bridge.provision_key") as mock_prov,
+        ):
+            resp = view(req)
+        assert resp.status_code == 402
+        mock_prov.assert_not_called()
+
+    def test_create_without_allowed_ips_succeeds_without_security_pack(self):
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        req, org, user = _fake_admin_request(
+            rf.post("/agentcc/api-keys/", {"name": "plain-free-key"}, format="json"),
+            org_id=org_id,
+        )
+        fake_key = MagicMock(id=uuid.uuid4(), gateway_key_id="gw_1", name="plain-free-key", key_prefix="sk-test", metadata={})
+        view = AgentccAPIKeyViewSet.as_view({"post": "create"})
+        with (
+            patch("agentcc.views.api_key.active_workspace", return_value=req.workspace),
+            patch("agentcc.views.api_key.key_name_budget_conflict", return_value=None),
+            patch("agentcc.views.api_key.owner_budget_refusal", return_value=None),
+            patch("agentcc.views.api_key.is_gateway_admin", return_value=True),
+            patch("agentcc.views.api_key.CanManageGatewayAPIKeys.has_permission", return_value=True),
+            patch("agentcc.views.api_key.restored_workspace_context"),
+            patch("agentcc.views.api_key.auth_bridge.provision_key", return_value=(fake_key, "sk-raw")) as mock_prov,
+            patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+            patch("tfc.utils.audit.log_audit"),
+        ):
+            mock_ser.return_value.data = {"id": str(fake_key.id), "name": "plain-free-key"}
+            resp = view(req)
+        assert resp.status_code == 201
+        mock_prov.assert_called_once()
+
+    def test_create_with_allowed_ips_succeeds_with_security_pack(self):
+        _configure_cloud({"ip_allowlist"})
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        req, _org, _user = _fake_admin_request(
+            rf.post(
+                "/agentcc/api-keys/",
+                {"name": "entitled-ip-key", "allowed_ips": ["203.0.113.10/32"]},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        fake_key = MagicMock(id=uuid.uuid4(), gateway_key_id="gw_2", name="entitled-ip-key", key_prefix="sk-test", metadata={})
+        view = AgentccAPIKeyViewSet.as_view({"post": "create"})
+        with (
+            patch("agentcc.views.api_key.active_workspace", return_value=req.workspace),
+            patch("agentcc.views.api_key.key_name_budget_conflict", return_value=None),
+            patch("agentcc.views.api_key.owner_budget_refusal", return_value=None),
+            patch("agentcc.views.api_key.is_gateway_admin", return_value=True),
+            patch("agentcc.views.api_key.CanManageGatewayAPIKeys.has_permission", return_value=True),
+            patch("agentcc.views.api_key.restored_workspace_context"),
+            patch("agentcc.views.api_key.auth_bridge.provision_key", return_value=(fake_key, "sk-raw")) as mock_prov,
+            patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+            patch("tfc.utils.audit.log_audit"),
+        ):
+            mock_ser.return_value.data = {"id": str(fake_key.id), "allowed_ips": ["203.0.113.10/32"]}
+            resp = view(req)
+        assert resp.status_code == 201
+        mock_prov.assert_called_once()
+
+    def test_patch_adding_allowed_ips_denied_402_but_clearing_allowed(self):
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        fake_key = SimpleNamespace(
+            id=uuid.uuid4(),
+            status="active",
+            name="existing-key",
+            owner="",
+            key_prefix="sk-test",
+            gateway_key_id="gw_3",
+            organization=SimpleNamespace(id=org_id),
+            metadata={"auth_allowed_ips": ["198.51.100.1/32"]},
+        )
+
+        # Adding/changing allowed_ips without Security Pack -> 402
+        req_add, _org, _user = _fake_admin_request(
+            rf.patch(
+                f"/agentcc/api-keys/{fake_key.id}/",
+                {"allowed_ips": ["203.0.113.5/32"]},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        view = AgentccAPIKeyViewSet.as_view({"patch": "partial_update"})
+        with (
+            patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+            patch.object(AgentccAPIKeyViewSet, "_refuse_key_change", return_value=None),
+            patch("agentcc.views.api_key.CanManageGatewayAPIKeys.has_permission", return_value=True),
+            patch("agentcc.views.api_key.auth_bridge.update_key") as mock_upd,
+        ):
+            resp = view(req_add, pk=str(fake_key.id))
+        assert resp.status_code == 402
+        mock_upd.assert_not_called()
+
+        # Clearing allowed_ips to [] after detaching Security Pack -> 200
+        req_clear, _org, _user = _fake_admin_request(
+            rf.patch(
+                f"/agentcc/api-keys/{fake_key.id}/",
+                {"allowed_ips": []},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        with (
+            patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+            patch.object(AgentccAPIKeyViewSet, "_refuse_key_change", return_value=None),
+            patch("agentcc.views.api_key.CanManageGatewayAPIKeys.has_permission", return_value=True),
+            patch("agentcc.views.api_key.auth_bridge.update_key", return_value=fake_key) as mock_upd,
+            patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+            patch("tfc.utils.audit.log_audit"),
+        ):
+            mock_ser.return_value.data = {"id": str(fake_key.id), "allowed_ips": []}
+            resp = view(req_clear, pk=str(fake_key.id))
+        assert resp.status_code == 200
+        mock_upd.assert_called_once()
+
+
+class TestSIEMExportSecurityPackGate:
+    def teardown_method(self):
+        if hasattr(cap_service, "_reset_for_tests"):
+            cap_service._reset_for_tests()
+        elif hasattr(cap_service, "reset_for_testing"):
+            cap_service.reset_for_testing()
+
+    def test_siem_create_denied_402_without_security_pack_and_allowed_with_pack(self):
+        org_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        payload = {
+            "name": "Splunk Prod",
+            "kind": "webhook",
+            "url": "https://siem.example.com/hook",
+            "streams": ["audit_events"],
+        }
+
+        _configure_cloud(set())
+        req_denied, _org, _user = _fake_admin_request(
+            rf.post("/agentcc/siem/destinations/", payload, format="json"),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+            patch("agentcc.views.siem.service.create") as mock_create,
+        ):
+            resp = SIEMDestinationListView.as_view()(req_denied)
+        assert resp.status_code == 402
+        mock_create.assert_not_called()
+
+        _configure_cloud({"siem_export"})
+        req_ok, _org, _user = _fake_admin_request(
+            rf.post("/agentcc/siem/destinations/", payload, format="json"),
+            org_id=org_id,
+        )
+        fake_dest = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="Splunk Prod",
+            kind="webhook",
+            url="https://siem.example.com/hook",
+            streams=["audit_events"],
+            enabled=True,
+            auth_header="",
+            encrypted_secret="enc",
+            secret_hint="...1234",
+            created_at=None,
+            updated_at=None,
+            last_delivered_at=None,
+            last_failed_at=None,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+            patch("agentcc.views.siem.service.create", return_value=(fake_dest, "whsec_test")) as mock_create,
+        ):
+            resp = SIEMDestinationListView.as_view()(req_ok)
+        assert resp.status_code == 201
+        mock_create.assert_called_once()
+
+    def test_siem_patch_enable_denied_402_but_pure_disable_allowed(self):
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        dest_id = uuid.uuid4()
+        rf = APIRequestFactory()
+        fake_dest = MagicMock(
+            id=dest_id,
+            organization=SimpleNamespace(id=org_id),
+            name="Dest",
+            kind="webhook",
+            url="https://siem.example.com/hook",
+            streams=["audit_events"],
+            enabled=False,
+            auth_header="",
+            encrypted_secret="",
+            secret_hint="",
+            created_at=None,
+            updated_at=None,
+            last_delivered_at=None,
+            last_failed_at=None,
+        )
+
+        # Re-enabling without Security Pack -> 402
+        req_enable, _org, _user = _fake_admin_request(
+            rf.patch(f"/agentcc/siem/destinations/{dest_id}/", {"enabled": True}, format="json"),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+            patch.object(SIEMDestinationDetailView, "_destination", return_value=fake_dest),
+            patch("agentcc.views.siem.service.update") as mock_upd,
+        ):
+            resp = SIEMDestinationDetailView.as_view()(req_enable, pk=dest_id)
+        assert resp.status_code == 402
+        mock_upd.assert_not_called()
+
+        # Pure disable without Security Pack -> 200
+        req_disable, _org, _user = _fake_admin_request(
+            rf.patch(f"/agentcc/siem/destinations/{dest_id}/", {"enabled": False}, format="json"),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+            patch.object(SIEMDestinationDetailView, "_destination", return_value=fake_dest),
+            patch("agentcc.views.siem.service.update") as mock_upd,
+            patch("agentcc.views.siem._counts", return_value={}),
+        ):
+            resp = SIEMDestinationDetailView.as_view()(req_disable, pk=dest_id)
+        assert resp.status_code == 200
+        mock_upd.assert_called_once()
+
+    def test_siem_test_connection_rotate_and_retry_denied_402_without_security_pack(self):
+        _configure_cloud(set())
+        org_id = uuid.uuid4()
+        pk = uuid.uuid4()
+        rf = APIRequestFactory()
+
+        req_test, _org, _user = _fake_admin_request(
+            rf.post(
+                "/agentcc/siem/destinations/test-connection/",
+                {"url": "https://splunk.example.com:8088/services/collector/event", "token": "hec-test-token"},
+                format="json",
+            ),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.IsOrgGatewayAdmin.has_permission", return_value=True),
+            patch("agentcc.views.siem.test_connection") as mock_tc,
+        ):
+            resp = SIEMConnectionTestView.as_view()(req_test)
+        assert resp.status_code == 402
+        mock_tc.assert_not_called()
+
+        req_rot, _org, _user = _fake_admin_request(
+            rf.post(f"/agentcc/siem/destinations/{pk}/rotate-secret/", {}, format="json"),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+        ):
+            resp = SIEMDestinationRotateView.as_view()(req_rot, pk=pk)
+        assert resp.status_code == 402
+
+        req_retry, _org, _user = _fake_admin_request(
+            rf.post(f"/agentcc/siem/deliveries/{pk}/retry/", {}, format="json"),
+            org_id=org_id,
+        )
+        with (
+            patch("agentcc.views.siem.export_enabled", return_value=True),
+            patch("agentcc.views.siem.is_gateway_admin", return_value=True),
+        ):
+            resp = SIEMDeliveryRetryView.as_view()(req_retry, pk=pk)
+        assert resp.status_code == 402

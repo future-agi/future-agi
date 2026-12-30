@@ -26,6 +26,8 @@ _LEGACY_TO_CAPABILITY_ID: dict[str, str] = {
     "project_rbac": "project_rbac",
     "custom_roles": "custom_roles",
     "data_masking": "data_masking",
+    "ip_allowlist": "ip_allowlist",
+    "siem_export": "siem_export",
     "extended_retention": "extended_retention",
     "custom_brand": "custom_brand",
     "dedicated_support": "dedicated_support",

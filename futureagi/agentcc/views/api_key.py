@@ -62,6 +62,7 @@ from agentcc.services.key_metadata import (
     with_new_limits,
 )
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
@@ -332,6 +333,9 @@ class AgentccAPIKeyViewSet(
                 else request.user
             )
 
+            if data.get("allowed_ips"):
+                check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
+
             provision_kwargs = {
                 "name": data["name"],
                 "owner": data.get("owner", ""),
@@ -467,6 +471,8 @@ class AgentccAPIKeyViewSet(
             return self._gm.not_found("API key not found")
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
+        except FeatureUnavailable:
+            raise
         except GatewayClientError as e:
             return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
@@ -659,6 +665,14 @@ class AgentccAPIKeyViewSet(
             ):
                 return self._gm.forbidden_response(refusal)
 
+            if (
+                org is not None
+                and "allowed_ips" in data
+                and data["allowed_ips"]
+                and list(data["allowed_ips"]) != list(key_allowed_ips(api_key.metadata) or [])
+            ):
+                check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
+
             # Read first: update_key changes api_key in place.
             before = {field: _key_field_value(api_key, field) for field in data}
             old_name = api_key.name
@@ -705,6 +719,8 @@ class AgentccAPIKeyViewSet(
 
         except Http404:
             return self._gm.not_found("API key not found")
+        except FeatureUnavailable:
+            raise
         except GatewayClientError as e:
             return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:

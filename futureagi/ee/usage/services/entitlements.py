@@ -434,6 +434,12 @@ _SECURITY_PACK_FEATURES = frozenset(
         "data_masking",
         "has_hipaa_baa",
         "hipaa_baa",
+        "has_ip_allowlist",
+        "ip_allowlist",
+        "has_siem_export",
+        "siem_export",
+        "has_zdr_attestation",
+        "zdr_attestation",
     }
 )
 
