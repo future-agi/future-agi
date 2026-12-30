@@ -607,6 +607,21 @@ def test_create_without_a_row_count_stops_when_the_size_lookup_fails(
     assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("size", [{}, {"num_rows": None}], ids=["omitted", "null"])
+def test_create_without_any_row_count_is_refused(
+    auth_client, organization, import_boundary, monkeypatch, size
+):
+    _size_reply(monkeypatch, [{"config": "SelfRC", "split": "train", **size}])
+
+    response = auth_client.post(CREATE_URL, _subset_request(), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Unable to create dataset from Hugging Face" in str(response.json())
+    assert import_boundary == {"preview": [], "activity": [], "usage": []}
+    assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
+
+
 # --- configuration: one resolved commit -------------------------------------
 
 
