@@ -1,7 +1,7 @@
 import React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, render, screen, waitFor, within } from "src/utils/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCreateOrganizationModal, useCreateWorkspaceModal } from "../states";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
@@ -325,6 +325,51 @@ describe("WorkspaceSwitcher keyboard use", () => {
       expect(screen.queryByRole("group", { name: "Appearance" })).toBeNull();
       expect(menu).toBeInTheDocument();
     });
+  });
+
+  describe("submenus on a narrow screen", () => {
+    const setNarrow = (narrow) =>
+      window.matchMedia.mockImplementation((query) => ({
+        matches: narrow && query.includes("max-width:639.95px"),
+        media: query,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+    beforeEach(() => setNarrow(true));
+    afterEach(() => setNarrow(false));
+
+    // The sidebar is a drawer under the menu there. A list inside it would take
+    // focus while the menu hides it.
+    it.each([
+      ["Workspace A", "Workspaces"],
+      ["Org One", "Organizations"],
+      ["Theme", "Appearance"],
+    ])(
+      "%s opens %s above the menu, not in the sidebar",
+      async (name, label) => {
+        const { user, trigger, menu, row } = await openMenu();
+        focus(row(name));
+        await user.keyboard("{Enter}");
+
+        const list = await screen.findByRole("group", { name: label });
+        await waitFor(() =>
+          expect(list).toContainElement(document.activeElement),
+        );
+        const layer = list.parentElement;
+        const menuLayer = menu.closest(".MuiPopover-root");
+        expect(layer.parentElement).toBe(document.body);
+        expect(trigger.parentElement).not.toContainElement(list);
+        expect(Number(getComputedStyle(layer).zIndex)).toBeGreaterThan(
+          Number(getComputedStyle(menuLayer).zIndex),
+        );
+
+        await user.keyboard("{Escape}");
+        expect(row(name)).toHaveFocus();
+        expect(menu).toBeInTheDocument();
+      },
+    );
   });
 
   describe("hover", () => {
