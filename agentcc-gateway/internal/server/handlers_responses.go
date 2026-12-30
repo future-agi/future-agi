@@ -1061,7 +1061,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// and the usage its last event reports, which prices it.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newResponsesEvents)
 	if held != nil {
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	usage := responsesStreamUsage{onResponse: func(body []byte) {
 		// Kept or not as the client asked (continuation.store), never on the

@@ -611,7 +611,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// keeps bodies.
 	capture := newStreamCapture(h.captureStreamContent || rc.Flags.AnswerReaders != 0)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
