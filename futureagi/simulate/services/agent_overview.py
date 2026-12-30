@@ -458,7 +458,7 @@ def filter_agent_queryset(
         source_values = [
             item for value in values for item in AGENT_SOURCE_VALUES[value]
         ]
-        queryset = _with_source(queryset, first_kinds).filter(
+        queryset = _with_source(queryset, first_kinds).filter(  # type: ignore[misc]
             _f_source__in=source_values
         )
     return queryset

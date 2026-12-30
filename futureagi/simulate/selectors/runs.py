@@ -126,7 +126,7 @@ def run_agent_versions(
     } - {None}
     if not agent_ids:
         return named
-    latest = {
+    latest: dict[Any, AgentVersion] = {
         version.agent_definition_id: version
         for version in AgentVersion.objects.filter(agent_definition_id__in=agent_ids)
         .order_by("agent_definition_id", "-version_number")

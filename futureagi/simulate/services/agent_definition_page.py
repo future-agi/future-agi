@@ -65,7 +65,7 @@ def flow_entry(behaviour: Sequence[Mapping[str, Any]]) -> str | None:
     A single agent and the first step of a chain start their flow. Otherwise a
     name that says so decides, then the hand-offs: the only agent nobody hands
     off to that reaches every other, or the only one that hands off to all."""
-    ids = [unit["id"] for unit in behaviour]
+    ids: list[str] = [unit["id"] for unit in behaviour]
     if not ids:
         return None
     handoffs = {
