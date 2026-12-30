@@ -573,7 +573,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
@@ -1191,7 +1191,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 

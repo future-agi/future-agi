@@ -132,7 +132,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	captureForRules := streamChecker.Stops() && rc.Flags.AnswerReaders != 0 && !h.captureStreamContent && readers == 0
 	capture := newStreamCapture(h.captureStreamContent || readers != 0 || captureForRules)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	// heldErr is the refusal of a held stream whose whole answer the checks
 	// could not read (refuseUnreadHeldChat), set by finalizeStream.
@@ -218,6 +218,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		// even when bodies are captured for the request log so log status and
 		// guardrail_results stay identical with and without body logging.
 		if captureForRules && !capture.hasMoreThanText() {
+			capture.drop()
 			capture = nil
 		}
 		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
