@@ -10,6 +10,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from omega_hub.api.request_schema import HubAutoSchema
 from omega_hub.auth import (
     CheckerAuthentication,
@@ -89,7 +90,12 @@ class PublicView(HubView):
 
 
 class MaintainerView(HubView):
-    permission_classes = [TokenScope, HubAuthenticated, IsHubMaintainer]
+    permission_classes = [
+        TokenScope,
+        RefusesSupportSession,
+        HubAuthenticated,
+        IsHubMaintainer,
+    ]
 
 
 class CheckerView(APIView):

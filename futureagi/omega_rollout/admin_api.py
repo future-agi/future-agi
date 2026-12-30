@@ -19,6 +19,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession
 from omega_rollout import ops
 from omega_rollout import products as p
 from omega_rollout import serializers as s
@@ -50,7 +51,12 @@ class IsRolloutStaff(BasePermission):
 
 
 class StaffView(APIView):
-    permission_classes = [SessionOnly, IsAuthenticated, IsRolloutStaff]
+    permission_classes = [
+        RefusesSupportSession,
+        SessionOnly,
+        IsAuthenticated,
+        IsRolloutStaff,
+    ]
 
 
 def _refused(exc: ops.RolloutChangeRefused) -> Response:

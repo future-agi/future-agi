@@ -25,9 +25,11 @@ from django.core.exceptions import ValidationError
 from accounts.authentication import WORKSPACE_WRITE_DENIED
 from accounts.models import Workspace
 from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
+from sockets.org_scope import check_socket_org_2fa
 
 NOT_FOUND = "not_found"
 PERMISSION_DENIED = "permission_denied"
+ORG_2FA_REQUIRED = "2fa_required"
 
 
 @dataclass
@@ -110,6 +112,13 @@ class WorkspaceAccessGate:
                 workspace=None,
                 reason=PERMISSION_DENIED,
                 message="You do not have permission to use this workspace.",
+            )
+
+        if not await check_socket_org_2fa(self.user, workspace.organization_id):
+            return WorkspaceAccessResult(
+                workspace=None,
+                reason=ORG_2FA_REQUIRED,
+                message="2FA required",
             )
 
         if require_write:

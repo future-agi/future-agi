@@ -19,11 +19,16 @@ import pytest
 from django.contrib.auth.models import Permission
 from django.core.management import CommandError, call_command
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.authentication import NO_ORGANIZATION_WRITE_DENIED
+from accounts.authentication import (
+    NO_ORGANIZATION_WRITE_DENIED,
+    generate_encrypted_message,
+)
 from accounts.models import OrgApiKey, User
 from accounts.models.audit_log import AuditLog
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from omega_hub.tests.helpers import jwt_for, make_person
 from omega_rollout import admin_api, audit, ops, service
@@ -96,6 +101,43 @@ def nothing_changed():
 
 
 class TestApiKeysAreNotPeople:
+    def test_support_session_cannot_change_rollout_for_a_non_staff_operator(
+        self, tenants
+    ):
+        support = APIClient()
+        sos_row = AuthToken.no_workspace_objects.create(
+            user=tenants.operator.user,
+            auth_type=AuthTokenType.ACCESS.value,
+            auth_origin=SOS_ORIGIN,
+            last_used_at=timezone.now(),
+            is_active=True,
+        )
+        support_access = generate_encrypted_message(
+            {"user_id": str(tenants.operator.user.pk), "id": str(sos_row.pk)}
+        )
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {support_access}",
+            HTTP_X_ORGANIZATION_ID=str(tenants.operator.organization.id),
+            HTTP_X_WORKSPACE_ID=str(tenants.operator.workspace.id),
+        )
+        url = reverse("omega_rollout:admin-kill", kwargs={"product": p.CONSOLE})
+        before_events = RolloutAuditEvent.objects.count()
+        before_products = ProductRollout.objects.count()
+
+        refused = support.post(
+            url, {"reason": "support must not operate"}, format="json"
+        )
+
+        assert refused.status_code == 403, refused.content
+        assert refused.json()["code"] == "support_session"
+        assert RolloutAuditEvent.objects.count() == before_events
+        assert ProductRollout.objects.count() == before_products
+
+        allowed = client_for(tenants.operator).post(
+            url, {"reason": "operator change"}, format="json"
+        )
+        assert allowed.status_code == 200, allowed.content
+
     def test_a1_a_member_with_the_system_key_cannot_kill_as_the_staff_operator(
         self, tenants
     ):

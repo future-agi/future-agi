@@ -50,23 +50,34 @@ func knownJSONFields(t reflect.Type) map[string]bool {
 
 // captureExtra records keys t does not name. For optional accounting fields,
 // keepEmpty also retains a reported zero or null that omitempty would erase.
-func captureExtra(data []byte, t reflect.Type, keepEmpty ...string) (map[string]json.RawMessage, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
+// The caller has decoded data into a struct before, so it is valid JSON, an object or
+// null. It is walked once and not decoded again.
+func captureExtra(data []byte, t reflect.Type, keepEmpty ...string) map[string]json.RawMessage {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '{' {
+		return nil
 	}
 	known := knownJSONFields(t)
 	var extra map[string]json.RawMessage
-	for k, v := range raw {
-		if known[k] && !(slices.Contains(keepEmpty, k) && (string(v) == "0" || string(v) == "-0" || string(v) == "null")) {
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+		keyEnd := skipJSONString(data, pos)
+		name := jsonKeyName(data[pos:keyEnd])
+		start := jsonMemberValue(data, keyEnd)
+		pos = skipJSONValue(data, start)
+		v := data[start:pos]
+		if known[string(name)] && !(slices.Contains(keepEmpty, string(name)) && (string(v) == "0" || string(v) == "-0" || string(v) == "null")) {
+			delete(extra, string(name)) // of a repeated key, the last one counts
 			continue
 		}
 		if extra == nil {
 			extra = make(map[string]json.RawMessage)
 		}
-		extra[k] = v
+		extra[string(name)] = bytes.Clone(v)
 	}
-	return extra, nil
+	if len(extra) == 0 {
+		return nil
+	}
+	return extra
 }
 
 // mergeExtra writes the captured keys back beside the ones the struct names.

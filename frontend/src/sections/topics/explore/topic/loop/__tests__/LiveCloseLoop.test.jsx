@@ -742,6 +742,30 @@ describe("Create eval", () => {
     ).toBeVisible();
   });
 
+  it.each([
+    "Greets {{customer_name}} by name.",
+    "{% if refund %}Says pending{% endif %}",
+    "Says pending {# note #}",
+  ])("refuses template code in Passes when: %s", async (value) => {
+    const { panel, create } = await openEval();
+    // Ready on the topic's own text, so only the braces disable it below.
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.change(within(panel).getByLabelText("Passes when"), {
+      target: { value },
+    });
+    expect(
+      await within(panel).findByText(
+        "A question can't contain {{ }}, {% %} or {# #}.",
+      ),
+    ).toBeVisible();
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(h.start).not.toHaveBeenCalled();
+    // Reworded without braces, it can be created again.
+    reword(panel);
+    await waitFor(() => expect(create).toBeEnabled());
+  });
+
   it("takes the running rate from the past week where the page shows an hour", async () => {
     const { panel } = await openEval({
       topic: { ...topic, share: 0.1 },

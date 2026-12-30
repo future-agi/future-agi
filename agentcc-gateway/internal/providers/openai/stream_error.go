@@ -8,6 +8,16 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
+// completionEvent is common.ChatEvent for a text completion, whose chunk keeps no
+// extra fields.
+func completionEvent(data []byte, secrets ...string) (chunk models.CompletionStreamChunk, failure *models.APIError, err error) {
+	err = json.Unmarshal(data, &chunk)
+	if err != nil || models.FieldValue(data, "error") != nil {
+		failure, _ = streamErrorEnvelope(data, secrets...)
+	}
+	return chunk, failure, err
+}
+
 // An SSE error after HTTP 200 is not an empty successful completion. Both
 // OpenRouter's error object and event:error providers carry this envelope.
 // Retain a real accompanying usage report, but never synthesize one here.

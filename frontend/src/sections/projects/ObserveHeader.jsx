@@ -974,14 +974,17 @@ const ObserveHeader = ({
             </CustomTooltip>
 
             {/* Share */}
-            <CustomTooltip show title="Share" arrow size="small" type="black">
-              <ObserveIconButton
-                size="small"
-                onClick={() => setOpenShareUrl(true)}
-              >
-                <Iconify icon="solar:share-linear" width={14} />
-              </ObserveIconButton>
-            </CustomTooltip>
+            {canEditProject && (
+              <CustomTooltip show title="Share" arrow size="small" type="black">
+                <ObserveIconButton
+                  size="small"
+                  aria-label="Share project"
+                  onClick={() => setOpenShareUrl(true)}
+                >
+                  <Iconify icon="solar:share-linear" width={14} />
+                </ObserveIconButton>
+              </CustomTooltip>
+            )}
           </Box>
         </Box>
       </Box>
