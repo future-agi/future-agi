@@ -167,11 +167,15 @@ func TestCapabilitiesKeyScoped(t *testing.T) {
 	if c := capCell(t, m, capabilities.EndpointImages, "operator"); c.Status != capabilities.StatusSupported || c.CredentialType != "byok" || c.ManagedAllowed {
 		t.Errorf("org operator images = %+v", c)
 	}
-	// Admin-token and global-registry endpoints are not this key's.
-	for _, ep := range []string{capabilities.EndpointBatch, capabilities.EndpointAsync, capabilities.EndpointScheduled} {
+	// Global-registry endpoints are not this key's.
+	for _, ep := range []string{capabilities.EndpointAsync, capabilities.EndpointScheduled} {
 		if c := capCell(t, m, ep, "operator"); c.Status != capabilities.StatusUnsupported {
 			t.Errorf("%s for an org-only key = %s, want unsupported", ep, c.Status)
 		}
+	}
+
+	if c := capCell(t, m, capabilities.EndpointBatch, "operator"); c.Status != capabilities.StatusSupported {
+		t.Errorf("batch for an org key = %s, want supported", c.Status)
 	}
 
 	// Opted in: the managed provider joins; the operator's FutureAGI
@@ -207,8 +211,8 @@ func TestCapabilitiesKeyScoped(t *testing.T) {
 	if c := capCell(t, m, capabilities.EndpointAsync, "operator"); c.Status != capabilities.StatusSupported {
 		t.Errorf("async for an internal key = %s", c.Status)
 	}
-	if c := capCell(t, m, capabilities.EndpointBatch, "operator"); c.Status != capabilities.StatusUnsupported {
-		t.Errorf("batch for a key = %s, want unsupported (admin route)", c.Status)
+	if c := capCell(t, m, capabilities.EndpointBatch, "operator"); c.Status != capabilities.StatusSupported {
+		t.Errorf("batch for an internal key = %s, want supported", c.Status)
 	}
 
 	// The admin view lists every global provider; the token is required.
