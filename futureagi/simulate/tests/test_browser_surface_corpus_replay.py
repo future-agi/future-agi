@@ -1587,3 +1587,212 @@ def test_non_media_pdf_artifact_is_never_presigned_as_pdf_url_or_media_url(
     assert "pdf_url" not in ev2["corpus_episode"]
 
 
+@pytest.mark.django_db
+def test_build_visual_evidence_source_upload_backfills_multipage_and_pdf_with_tenant_isolation(
+    monkeypatch, organization
+):
+    """P2-N1: source-upload/versioned replay backfills media_pages & pdf_artifact_id from
+    HostedHarnessScenario.materialization_spec when matching media_artifact_id, preserving
+    strict scenario_pdf kind, version-digest safety, and tenant/job isolation."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from accounts.models import Organization
+    from simulate.models.hosted_harness import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+    )
+    from simulate.services import browser_surface
+
+    other_org = Organization.objects.create(name=f"Other Org {uuid4().hex[:6]}")
+
+    def _make_job(org, label: str, *, environment: HostedHarnessJob | None = None):
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=org,
+            environment=environment,
+            run_id=uuid4(),
+            idempotency_key=f"{label}-{uuid4().hex}",
+            request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            schema_version="futureagi.harness-job.v1",
+            payload={"metadata": {}},
+            seed=42,
+            scenario_count=1,
+            artifact_level="traces-and-recordings",
+            max_artifact_bytes=10 * 1024 * 1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+        )
+
+    env_job = _make_job(organization, "s2-env")
+    run_job = _make_job(organization, "s2-run", environment=env_job)
+    foreign_job = _make_job(other_org, "foreign-env")
+
+    p1_sha = "61" * 32
+    p2_sha = "62" * 32
+    p3_sha = "63" * 32
+    pdf_sha = "64" * 32
+    foreign_pdf_sha = "65" * 32
+    older_p1_sha = "66" * 32
+
+    p1_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p1_sha}.png"
+    p2_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p2_sha}.png"
+    p3_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p3_sha}.png"
+    pdf_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{pdf_sha}.pdf"
+    foreign_pdf_key = (
+        f"harness-trial-media/{other_org.id}/scenarios/{foreign_job.id}/{foreign_pdf_sha}.pdf"
+    )
+    older_p1_key = (
+        f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{older_p1_sha}.png"
+    )
+
+    for sha, key, sk in (
+        (p1_sha, p1_key, "gst_invoice_s2"),
+        (p2_sha, p2_key, "gst_invoice_s2#page:2"),
+        (p3_sha, p3_key, "gst_invoice_s2#page:3"),
+        (older_p1_sha, older_p1_key, "gst_invoice_s2_old"),
+    ):
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=env_job,
+            sha256=sha,
+            kind="scenario_image",
+            size=1024,
+            content_type="image/png",
+            object_key=key,
+            scenario_key=sk,
+        )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=pdf_sha,
+        kind="scenario_pdf",
+        size=4096,
+        content_type="application/pdf",
+        object_key=pdf_key,
+        scenario_key="shared_other_key#pdf",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=foreign_job,
+        sha256=foreign_pdf_sha,
+        kind="scenario_pdf",
+        size=4096,
+        content_type="application/pdf",
+        object_key=foreign_pdf_key,
+        scenario_key="gst_invoice_s2#pdf",
+    )
+
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=env_job,
+        scenario_key="gst_invoice_s2",
+        name="3-page AP invoice",
+        media_kind="image",
+        media_artifact_id=f"sha256:{p1_sha}",
+        split="test",
+        materialization_spec={
+            "type": "document",
+            "media_pages": [
+                {
+                    "page_number": 1,
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "media_mime": "image/png",
+                    "media_kind": "image",
+                },
+                {
+                    "page_number": 2,
+                    "media_artifact_id": f"sha256:{p2_sha}",
+                    "media_mime": "image/png",
+                    "media_kind": "image",
+                },
+                {
+                    "page_number": 3,
+                    "media_artifact_id": f"sha256:{p3_sha}",
+                    "media_mime": "image/png",
+                    "media_kind": "image",
+                },
+            ],
+            "pdf_artifact_id": f"sha256:{pdf_sha}",
+        },
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        lambda key: f"https://signed.example.com/{key}",
+    )
+
+    # Receipt omits both media_pages and pdf_artifact_id, and the scenario_pdf row
+    # was stored under a different scenario_key (shared digest dedupe): backfill from
+    # materialization_spec resolves all 3 pages AND the presigned pdf_url!
+    call_receipt_minimal = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_invoice_s2",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "score": 0.95,
+                    "passed": True,
+                }
+            },
+        },
+    )
+    ev = browser_surface.build_visual_evidence(call_receipt_minimal)
+    assert ev is not None
+    ep = ev["corpus_episode"]
+    assert [p["page_number"] for p in ep["media_pages"]] == [1, 2, 3]
+    assert [p["url"] for p in ep["media_pages"]] == [
+        f"https://signed.example.com/{p1_key}",
+        f"https://signed.example.com/{p2_key}",
+        f"https://signed.example.com/{p3_key}",
+    ]
+    assert ep["pdf_url"] == f"https://signed.example.com/{pdf_key}"
+    assert ep["pdf_artifact_id"] == f"sha256:{pdf_sha}"
+
+    # Version safety: an older run whose media_artifact_id differs from the current
+    # scenario row MUST NOT inherit the newer version's media_pages or pdf_artifact_id.
+    call_older_version = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_invoice_s2",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{older_p1_sha}",
+                    "score": 0.5,
+                    "passed": False,
+                }
+            },
+        },
+    )
+    ev_old = browser_surface.build_visual_evidence(call_older_version)
+    assert ev_old is not None
+    ep_old = ev_old["corpus_episode"]
+    assert ep_old["media_url"] == f"https://signed.example.com/{older_p1_key}"
+    assert "media_pages" not in ep_old
+    assert "pdf_url" not in ep_old
+
+    # Cross-tenant isolation: pointing pdf_artifact_id at another org's scenario_pdf MUST NOT resolve.
+    call_cross_tenant = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_invoice_s2",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "pdf_artifact_id": f"sha256:{foreign_pdf_sha}",
+                    "score": 0.9,
+                    "passed": True,
+                }
+            },
+        },
+    )
+    ev_foreign = browser_surface.build_visual_evidence(call_cross_tenant)
+    assert ev_foreign is not None
+    assert "pdf_url" not in ev_foreign["corpus_episode"]
+
+
+

@@ -3132,6 +3132,251 @@ def test_corpus_episode_serializer_accepts_bounded_prediction_and_rejects_invali
     assert "reference" in unknown_key.errors.get("corpus_episode", {})
 
 
+@pytest.mark.django_db
+def test_source_upload_versioned_build_indexes_multipage_and_pdf_from_per_scenario_json(
+    monkeypatch, settings
+) -> None:
+    """P2-N1: source-upload / versioned suite builds (S2/S3) whose scenarios.json omits
+    media_pages and metadata.pdf_path still index every page and document.pdf from
+    scenarios/<key>/scenario.json across record_authoring, archive_body, and live polls."""
+    from simulate.models import HarnessSuiteVersion
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.versions import record_authoring
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    p1 = _PNG_BYTES + b"S2_P1"
+    p2 = _PNG_BYTES + b"S2_P2"
+    p3 = _PNG_BYTES + b"S2_P3"
+    pdf_bytes = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
+    sha1 = hashlib.sha256(p1).hexdigest()
+    sha2 = hashlib.sha256(p2).hexdigest()
+    sha3 = hashlib.sha256(p3).hexdigest()
+    sha_pdf = hashlib.sha256(pdf_bytes).hexdigest()
+
+    scenario_key = "gst_s2_three_page_ap_invoice"
+    # scenarios.json omits media_pages and metadata.pdf_path (exact S2/S3 shape!)
+    stripped_index_entry = {
+        "scenario_key": scenario_key,
+        "name": "3-page AP Invoice",
+        "brief": "Extract invoice fields and verify PO.",
+        "instruction": "Return JSON.",
+        "split": "test",
+        "folder": f"scenarios/{scenario_key}",
+        "media_path": f"scenarios/{scenario_key}/media.png",
+        "media_kind": "image",
+        "media_mime": "image/png",
+        "media_artifact_id": f"sha256:{sha1}",
+        "materialization_spec": {"type": "document", "spec": {"family": "invoice"}},
+    }
+    # scenarios/<key>/scenario.json has the full media_pages + metadata.pdf_path + pdf_sha256
+    full_scenario_doc = {
+        **stripped_index_entry,
+        "media_pages": [
+            {
+                "page_number": 1,
+                "media_path": f"scenarios/{scenario_key}/page_1.png",
+                "media_mime": "image/png",
+                "media_kind": "image",
+                "media_artifact_id": f"sha256:{sha1}",
+            },
+            {
+                "page_number": 2,
+                "media_path": f"scenarios/{scenario_key}/page_2.png",
+                "media_mime": "image/png",
+                "media_kind": "image",
+                "media_artifact_id": f"sha256:{sha2}",
+            },
+            {
+                "page_number": 3,
+                "media_path": f"scenarios/{scenario_key}/page_3.png",
+                "media_mime": "image/png",
+                "media_kind": "image",
+                "media_artifact_id": f"sha256:{sha3}",
+            },
+        ],
+        "metadata": {
+            "pdf_path": f"scenarios/{scenario_key}/document.pdf",
+            "pdf_sha256": f"sha256:{sha_pdf}",
+        },
+    }
+
+    tree = {
+        "contract.json": json.dumps({"agent": "ap", "tools": []}).encode(),
+        "sub_goals.json": json.dumps({"sub_goals": []}).encode(),
+        "scenarios.json": json.dumps([stripped_index_entry]).encode(),
+        f"scenarios/{scenario_key}/scenario.json": json.dumps(full_scenario_doc).encode(),
+        f"scenarios/{scenario_key}/media.png": p1,
+        f"scenarios/{scenario_key}/page_1.png": p1,
+        f"scenarios/{scenario_key}/page_2.png": p2,
+        f"scenarios/{scenario_key}/page_3.png": p3,
+        f"scenarios/{scenario_key}/document.pdf": pdf_bytes,
+    }
+    archive_bytes = archives.pack_archive(tree)
+
+    stored_archives: dict[str, bytes] = {}
+    uploaded_media: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        archives,
+        "put_archive",
+        lambda key, body: stored_archives.__setitem__(key, body),
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded_media.append((key, content_type)),
+    )
+
+    # 1. authoring_stage_outputs_from_archive merges media_pages & pdf_path from scenario.json
+    stage_outputs = gateway.authoring_stage_outputs_from_archive(archive_bytes)
+    scenarios_stage = next(o for o in stage_outputs if o["kind"] == "scenarios")
+    assert len(scenarios_stage["data"][0]["media_pages"]) == 3
+    assert (
+        scenarios_stage["data"][0]["pdf_path"]
+        == f"scenarios/{scenario_key}/document.pdf"
+    )
+
+    # 2. Versioned record_authoring indexes all 3 pages + scenario_pdf and persists on
+    #    BOTH HostedHarnessScenario.materialization_spec AND HarnessSuiteVersion.documents!
+    recorded = record_authoring(job, archive_bytes, origin="authoring")
+    assert recorded is not None
+    assert any(ct == "application/pdf" for _, ct in uploaded_media)
+
+    pdf_art = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=sha_pdf)
+    assert pdf_art.kind == "scenario_pdf"
+    assert pdf_art.scenario_key == f"{scenario_key}#pdf"
+    for page_sha in (sha1, sha2, sha3):
+        art = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=page_sha)
+        assert art.kind == "scenario_image"
+
+    row = HostedHarnessScenario.no_workspace_objects.get(
+        job=job, scenario_key=scenario_key
+    )
+    assert [p["media_artifact_id"] for p in row.materialization_spec["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+    assert row.materialization_spec["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    suite_ver = HarnessSuiteVersion.no_workspace_objects.get(id=recorded.suite.id)
+    stored_doc = suite_ver.documents["scenarios"][0]
+    assert len(stored_doc["media_pages"]) == 3
+    assert stored_doc["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # 3. Re-indexing the stripped scenarios.json (same primary media_artifact_id) MUST NOT
+    #    wipe media_pages or pdf_artifact_id from materialization_spec!
+    harness_scenarios.index_scenarios(job, [stripped_index_entry])
+    row.refresh_from_db()
+    assert len(row.materialization_spec["media_pages"]) == 3
+    assert row.materialization_spec["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # 4. _index_authoring_scenario_media with archive_body on stripped scenarios.json
+    #    also extracts scenario.json + all 3 pages + document.pdf!
+    job2 = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    enriched_from_archive = gateway._index_authoring_scenario_media(
+        job2, [stripped_index_entry], archive_body=archive_bytes
+    )
+    assert [
+        p["media_artifact_id"] for p in enriched_from_archive[0]["media_pages"]
+    ] == [f"sha256:{sha1}", f"sha256:{sha2}", f"sha256:{sha3}"]
+    assert enriched_from_archive[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # 5. Frozen-archive fallback (archive_body=None, sandbox=None) reads scenario.json +
+    #    all 3 pages + document.pdf in one archive download, and a subsequent live poll
+    #    on stripped scenarios.json does ZERO sandbox reads while preserving pages & PDF!
+    job3 = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    frozen_key = f"harness-authoring/{org.id}/{job3.id}/frozen-s2.tar.gz"
+    job3.payload = {
+        **(job3.payload or {}),
+        "metadata": {
+            **((job3.payload or {}).get("metadata") or {}),
+            "authoring_object_key": frozen_key,
+        },
+    }
+    job3.save(update_fields=["payload", "updated_at"])
+
+    downloads: list[str] = []
+    fallback_uploads: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        gateway,
+        "_download_frozen_authoring_archive",
+        lambda key: (downloads.append(key) or archive_bytes) if key == frozen_key else None,
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: fallback_uploads.append((key, content_type)),
+    )
+    enriched_fallback = gateway._index_authoring_scenario_media(
+        job3, [stripped_index_entry]
+    )
+    assert downloads == [frozen_key]
+    assert [p["media_artifact_id"] for p in enriched_fallback[0]["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+    assert enriched_fallback[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+    assert any(ct == "application/pdf" for _, ct in fallback_uploads)
+    harness_scenarios.index_scenarios(job3, enriched_fallback)
+
+    sandbox_reads: list[str] = []
+    fallback_uploads.clear()
+    monkeypatch.setattr(
+        gateway,
+        "read_confined_file_head",
+        lambda _sb, _root, rel, _cap, *, timeout: (
+            sandbox_reads.append(rel) or tree[rel]
+        ),
+    )
+    poll_after = gateway._index_authoring_scenario_media(
+        job3, [stripped_index_entry], sandbox=object()
+    )
+    assert sandbox_reads == []
+    assert fallback_uploads == []
+    assert [p["media_artifact_id"] for p in poll_after[0]["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+    assert poll_after[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # 6. Security fail-closed: path traversal or non-%PDF- bytes in scenario.json rejected!
+    traversal_files = {
+        f"scenarios/{scenario_key}/scenario.json": json.dumps(
+            {
+                **stripped_index_entry,
+                "metadata": {"pdf_path": "../private/secret.pdf"},
+            }
+        ).encode(),
+        "private/secret.pdf": pdf_bytes,
+    }
+    with pytest.raises(harness_releases.HostedHarnessError):
+        harness_releases._index_scenario_media_artifacts_from_files(
+            job3, [stripped_index_entry], traversal_files
+        )
+
+    forged_pdf_files = {
+        f"scenarios/{scenario_key}/scenario.json": json.dumps(
+            {
+                **stripped_index_entry,
+                "metadata": {"pdf_path": f"scenarios/{scenario_key}/document.pdf"},
+            }
+        ).encode(),
+        f"scenarios/{scenario_key}/document.pdf": b"<html>not a pdf</html>",
+    }
+    with pytest.raises(harness_releases.HostedHarnessError):
+        harness_releases._index_scenario_media_artifacts_from_files(
+            job3, [stripped_index_entry], forged_pdf_files
+        )
+
+
+
 
 
 

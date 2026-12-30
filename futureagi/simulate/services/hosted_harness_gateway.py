@@ -18133,7 +18133,29 @@ def authoring_stage_outputs_from_archive(
             else:
                 documents[name] = value
     scenarios = documents.get("scenarios.json")
-    if not isinstance(scenarios, list) and scenario_documents:
+    if isinstance(scenarios, list) and scenario_documents:
+        from simulate.services.harness_releases import _merge_scenario_media_metadata
+
+        per_scenario_by_key = {
+            str(item.get("scenario_key") or item.get("key") or "").strip(): item
+            for item in scenario_documents
+            if isinstance(item, Mapping)
+        }
+        enriched_stage_scenarios: list[Any] = []
+        for entry in scenarios:
+            if isinstance(entry, Mapping):
+                entry_key = str(
+                    entry.get("scenario_key") or entry.get("key") or ""
+                ).strip()
+                per_doc = per_scenario_by_key.get(entry_key)
+                if per_doc is not None:
+                    enriched_stage_scenarios.append(
+                        _merge_scenario_media_metadata(entry, per_doc)
+                    )
+                    continue
+            enriched_stage_scenarios.append(entry)
+        scenarios = enriched_stage_scenarios
+    elif not isinstance(scenarios, list) and scenario_documents:
         scenarios = sorted(
             scenario_documents,
             key=lambda scenario: str(scenario.get("scenario_key") or ""),
@@ -19145,6 +19167,19 @@ def _download_frozen_authoring_archive(object_key: str) -> bytes | None:
             response.release_conn()
 
 
+def _doc_may_have_scenario_json_media(doc: Any) -> bool:
+    if not isinstance(doc, Mapping):
+        return False
+    return bool(
+        str(doc.get("media_path") or "").strip()
+        or str(doc.get("media_artifact_id") or "").strip()
+        or str(doc.get("media_kind") or "").strip()
+        or isinstance(doc.get("media_pages"), list)
+        or isinstance(doc.get("materialization_spec"), Mapping)
+        or isinstance(doc.get("materialization"), Mapping)
+    )
+
+
 def _index_authoring_scenario_media(
     job: HostedHarnessJob,
     docs: list[dict[str, Any]],
@@ -19168,15 +19203,21 @@ def _index_authoring_scenario_media(
         _canonical_scenario_media_path_for,
         _doc_declared_pdf_sha256,
         _doc_has_media_paths,
+        _doc_needs_scenario_json_media_backfill,
         _doc_pdf_path,
         _index_scenario_media_artifacts_from_files,
+        _merge_scenario_json_media_from_files,
+        _scenario_json_archive_path,
     )
     from simulate.services.harness_versioning.archives import (
         AUTHORING_KEY_ROOTS,
         own_key,
     )
 
-    if not any(_doc_has_media_paths(doc) for doc in docs):
+    if not any(
+        _doc_has_media_paths(doc) or _doc_may_have_scenario_json_media(doc)
+        for doc in docs
+    ):
         return docs
 
     if archive_body is not None:
@@ -19184,16 +19225,42 @@ def _index_authoring_scenario_media(
         for doc in docs:
             if isinstance(doc, Mapping):
                 needed_paths.update(_scenario_media_candidate_paths(doc))
+                if _doc_needs_scenario_json_media_backfill(doc):
+                    sj_path = _scenario_json_archive_path(doc)
+                    if sj_path:
+                        needed_paths.add(sj_path)
         media_files = _extract_archive_files_for_paths(archive_body, needed_paths)
-        return _index_scenario_media_artifacts_from_files(job, docs, media_files)
+        working_docs = _merge_scenario_json_media_from_files(docs, media_files)
+        extra_paths: set[str] = set()
+        for doc in working_docs:
+            if isinstance(doc, Mapping):
+                extra_paths.update(_scenario_media_candidate_paths(doc))
+        extra_paths -= set(media_files)
+        if extra_paths:
+            media_files.update(
+                _extract_archive_files_for_paths(archive_body, extra_paths)
+            )
+        return _index_scenario_media_artifacts_from_files(job, working_docs, media_files)
 
     if bundle_dir is not None:
         needed_paths = set()
         for doc in docs:
             if isinstance(doc, Mapping):
                 needed_paths.update(_scenario_media_candidate_paths(doc))
+                if _doc_needs_scenario_json_media_backfill(doc):
+                    sj_path = _scenario_json_archive_path(doc)
+                    if sj_path:
+                        needed_paths.add(sj_path)
         media_files = _read_bundle_media_files(bundle_dir, needed_paths)
-        return _index_scenario_media_artifacts_from_files(job, docs, media_files)
+        working_docs = _merge_scenario_json_media_from_files(docs, media_files)
+        extra_paths = set()
+        for doc in working_docs:
+            if isinstance(doc, Mapping):
+                extra_paths.update(_scenario_media_candidate_paths(doc))
+        extra_paths -= set(media_files)
+        if extra_paths:
+            media_files.update(_read_bundle_media_files(bundle_dir, extra_paths))
+        return _index_scenario_media_artifacts_from_files(job, working_docs, media_files)
 
     # Live poll or post-freeze poll without an in-memory archive: only fetch media
     # for scenarios whose HostedHarnessArtifact has not yet been registered on `job`.
@@ -19254,10 +19321,57 @@ def _index_authoring_scenario_media(
             if pdf_hex and pdf_hex in existing_by_sha:
                 existing_pdf_by_key.setdefault(sc_key, existing_by_sha[pdf_hex])
 
+    existing_pages_list_by_key: dict[str, list[dict[str, Any]]] = {}
+    for (sc_key, pnum), art in sorted(existing_pages_by_key.items()):
+        art_sha = str(art.get("sha256") or "").strip().lower()
+        if not art_sha:
+            continue
+        existing_pages_list_by_key.setdefault(sc_key, []).append(
+            {
+                "page_number": pnum,
+                "media_artifact_id": f"sha256:{art_sha}",
+                "media_mime": str(art.get("content_type") or "image/png").strip().lower(),
+                "media_kind": "image",
+            }
+        )
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    frozen_key = own_key(job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS)
+    frozen_archive: bytes | None = None
+
+    working_docs: list[dict[str, Any]] = []
+    if frozen_key and sandbox is None:
+        sj_paths = {
+            sj_path
+            for doc in docs
+            if _doc_needs_scenario_json_media_backfill(doc)
+            and (
+                str(doc.get("scenario_key") or doc.get("key") or "").strip()
+                not in existing_pages_list_by_key
+                or str(doc.get("scenario_key") or doc.get("key") or "").strip()
+                not in existing_pdf_by_key
+            )
+            and (sj_path := _scenario_json_archive_path(doc)) is not None
+        }
+        if sj_paths:
+            frozen_archive = _download_frozen_authoring_archive(frozen_key)
+            if frozen_archive is not None:
+                sj_files = _extract_archive_files_for_paths(frozen_archive, sj_paths)
+                working_docs = _merge_scenario_json_media_from_files(docs, sj_files)
+            else:
+                working_docs = list(docs)
+        else:
+            working_docs = list(docs)
+    else:
+        working_docs = list(docs)
+
+    if not any(_doc_has_media_paths(doc) for doc in working_docs):
+        return working_docs
+
     docs_with_existing: list[dict[str, Any]] = []
     missing_docs_candidates: list[list[str]] = []
     has_invalid_media_path = False
-    for doc in docs:
+    for doc in working_docs:
         if not isinstance(doc, Mapping):
             docs_with_existing.append(doc)
             continue
@@ -19265,6 +19379,7 @@ def _index_authoring_scenario_media(
         scenario_key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
         raw_media_path = doc.get("media_path")
         canonical_primary_path: str | None = None
+        primary_matches_existing = False
         if isinstance(raw_media_path, str) and raw_media_path.strip():
             try:
                 canonical_path = _canonical_scenario_media_path(doc)
@@ -19282,7 +19397,7 @@ def _index_authoring_scenario_media(
                 )
                 declared_hex = match.group(1).lower() if match else ""
                 if declared_hex and declared_hex in existing_by_sha:
-                    pass
+                    primary_matches_existing = True
                 elif not declared_id and scenario_key and scenario_key in existing_by_key:
                     art = existing_by_key[scenario_key]
                     doc_copy["media_artifact_id"] = (
@@ -19294,6 +19409,7 @@ def _index_authoring_scenario_media(
                         )
                     if not doc_copy.get("media_mime") and art.get("content_type"):
                         doc_copy["media_mime"] = art["content_type"]
+                    primary_matches_existing = True
                 else:
                     missing_docs_candidates.append([canonical_path])
 
@@ -19362,6 +19478,14 @@ def _index_authoring_scenario_media(
                     missing_docs_candidates.append([canonical_page_path])
                 updated_pages.append(page_copy)
             doc_copy["media_pages"] = updated_pages
+        elif (
+            primary_matches_existing
+            and scenario_key
+            and scenario_key in existing_pages_list_by_key
+        ):
+            # Re-attach already-indexed media_pages when a subsequent poll reads
+            # scenarios.json (which omits media_pages).
+            doc_copy["media_pages"] = list(existing_pages_list_by_key[scenario_key])
 
         raw_pdf_path = _doc_pdf_path(doc)
         if raw_pdf_path:
@@ -19383,6 +19507,14 @@ def _index_authoring_scenario_media(
                     )
                 else:
                     missing_docs_candidates.append([canonical_pdf_path])
+        elif (
+            primary_matches_existing
+            and scenario_key
+            and scenario_key in existing_pdf_by_key
+            and not str(doc_copy.get("pdf_artifact_id") or "").strip()
+        ):
+            pdf_art = existing_pdf_by_key[scenario_key]
+            doc_copy["pdf_artifact_id"] = f"sha256:{str(pdf_art['sha256']).lower()}"
 
         docs_with_existing.append(doc_copy)
 
@@ -19391,10 +19523,9 @@ def _index_authoring_scenario_media(
 
     missing_paths = {path for group in missing_docs_candidates for path in group}
     media_files: dict[str, bytes] = {}
-    metadata = (job.payload or {}).get("metadata") or {}
-    frozen_key = own_key(job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS)
     if frozen_key and missing_paths:
-        frozen_archive = _download_frozen_authoring_archive(frozen_key)
+        if frozen_archive is None:
+            frozen_archive = _download_frozen_authoring_archive(frozen_key)
         if frozen_archive is not None:
             media_files.update(
                 _extract_archive_files_for_paths(frozen_archive, missing_paths)

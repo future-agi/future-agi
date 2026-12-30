@@ -2427,19 +2427,14 @@ def _resolve_hosted_job_id_for_call(call_execution: Any) -> Any | None:
     return None
 
 
-def _resolve_materialized_scenario_corpus_episode(
+def _lookup_materialized_scenario_for_call(
     call_execution: Any,
     meta: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    """Synthesize a replay ``corpus_episode`` from a materialized ``HostedHarnessScenario``.
-
-    Unified materialized runs store scenario media on ``HostedHarnessScenario`` rather than
-    repeating it inside ``call_metadata["alk_visual_artifacts"]["corpus_episode"]``. Looking
-    up the matching registered scenario lets the Run Replay ``CorpusEpisodePanel`` render the
-    exact PNG/WAV input alongside deterministic verifier metrics while keeping INV-2 held-out
-    redaction enforced downstream in ``sanitize_corpus_episode_evidence``.
-    """
-    if (
+    *,
+    require_model: bool = True,
+) -> Any:
+    """Tenant/workspace/job-scoped lookup of the ``HostedHarnessScenario`` row for ``call_execution``."""
+    if require_model and (
         getattr(call_execution, "_state", None) is None
         or getattr(call_execution, "id", None) is None
     ):
@@ -2517,6 +2512,101 @@ def _resolve_materialized_scenario_corpus_episode(
             rows[0] if rows else None
         )
     if reg is None or not _non_empty_text(getattr(reg, "media_artifact_id", None)):
+        return None
+    return reg
+
+
+def _backfill_corpus_episode_from_scenario(
+    call_execution: Any,
+    meta: Mapping[str, Any],
+    episode_payload: Any,
+) -> Any:
+    """Backfill ``media_pages`` / ``pdf_artifact_id`` from scoped ``HostedHarnessScenario.materialization_spec``
+    when the live run receipt omitted them and the primary ``media_artifact_id`` matches."""
+    if not isinstance(episode_payload, Mapping):
+        return episode_payload
+    raw_media = episode_payload.get("media")
+    media_map = raw_media if isinstance(raw_media, Mapping) else {}
+    declared_media_kind = (
+        str(episode_payload.get("media_kind") or media_map.get("kind") or "")
+        .strip()
+        .lower()
+    )
+    if declared_media_kind == "audio":
+        return episode_payload
+    has_pages = isinstance(episode_payload.get("media_pages"), list) and bool(
+        episode_payload["media_pages"]
+    )
+    has_pdf = bool(
+        _parse_corpus_media_artifact_id(
+            episode_payload.get("pdf_artifact_id") or media_map.get("pdf_artifact_id")
+        )[0]
+    ) or any(
+        _is_safe_media_url(str(candidate or ""))
+        for candidate in (
+            episode_payload.get("pdf_url"),
+            media_map.get("pdf_url"),
+        )
+    )
+    if has_pages and has_pdf:
+        return episode_payload
+
+    reg = _lookup_materialized_scenario_for_call(
+        call_execution, meta, require_model=False
+    )
+    if reg is None:
+        return episode_payload
+    reg_mat_spec = getattr(reg, "materialization_spec", None)
+    if not isinstance(reg_mat_spec, Mapping):
+        return episode_payload
+
+    ep_art_canonical, _ = _parse_corpus_media_artifact_id(
+        episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
+    )
+    reg_art_canonical, _ = _parse_corpus_media_artifact_id(
+        getattr(reg, "media_artifact_id", None)
+    )
+    # Never mix pages/PDF from a newer scenario version onto an older run's media digest.
+    if ep_art_canonical and reg_art_canonical and ep_art_canonical != reg_art_canonical:
+        return episode_payload
+
+    merged = dict(episode_payload)
+    changed = False
+    if not has_pages and isinstance(reg_mat_spec.get("media_pages"), list):
+        from simulate.services.harness_scenarios import _sanitize_scenario_media_pages
+
+        sanitized_reg_pages = _sanitize_scenario_media_pages(
+            reg_mat_spec.get("media_pages")
+        )
+        if sanitized_reg_pages:
+            merged["media_pages"] = sanitized_reg_pages
+            changed = True
+    if not has_pdf:
+        pdf_canonical, _ = _parse_corpus_media_artifact_id(
+            reg_mat_spec.get("pdf_artifact_id")
+        )
+        if pdf_canonical:
+            merged["pdf_artifact_id"] = pdf_canonical
+            changed = True
+    return merged if changed else episode_payload
+
+
+def _resolve_materialized_scenario_corpus_episode(
+    call_execution: Any,
+    meta: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Synthesize a replay ``corpus_episode`` from a materialized ``HostedHarnessScenario``.
+
+    Unified materialized runs store scenario media on ``HostedHarnessScenario`` rather than
+    repeating it inside ``call_metadata["alk_visual_artifacts"]["corpus_episode"]``. Looking
+    up the matching registered scenario lets the Run Replay ``CorpusEpisodePanel`` render the
+    exact PNG/WAV input alongside deterministic verifier metrics while keeping INV-2 held-out
+    redaction enforced downstream in ``sanitize_corpus_episode_evidence``.
+    """
+    reg = _lookup_materialized_scenario_for_call(
+        call_execution, meta, require_model=True
+    )
+    if reg is None:
         return None
 
     episode: dict[str, Any] = {
@@ -2853,7 +2943,12 @@ def _enrich_corpus_episode_media(
         if not matches:
             return None
         if call_scenario_key:
-            exact_scenario = [a for a in matches if a.scenario_key == call_scenario_key]
+            preferred_keys = (
+                (f"{call_scenario_key}#pdf", call_scenario_key)
+                if pdf_only
+                else (call_scenario_key,)
+            )
+            exact_scenario = [a for a in matches if a.scenario_key in preferred_keys]
             if exact_scenario:
                 matches = exact_scenario
         return next((a for a in matches if a.job_id == job_id), None) or matches[0]
@@ -3488,6 +3583,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     if raw_corpus_episode is None:
         raw_corpus_episode = _resolve_materialized_scenario_corpus_episode(
             call_execution, meta
+        )
+    else:
+        raw_corpus_episode = _backfill_corpus_episode_from_scenario(
+            call_execution, meta, raw_corpus_episode
         )
     raw_corpus_episode = _enrich_corpus_episode_media(
         call_execution, raw_corpus_episode

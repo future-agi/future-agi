@@ -3534,6 +3534,7 @@ def _normalize_scenario_key_segment(raw_key: Any) -> str | None:
 
 
 _MAX_SCENARIO_MEDIA_PAGES = 20
+_SCENARIO_DOC_JSON_MAX_BYTES = 2 * 1024 * 1024
 _ALLOWED_PAGE_MEDIA_MIMES: frozenset[str] = frozenset(
     {"image/png", "image/jpeg", "image/webp"}
 )
@@ -3573,6 +3574,113 @@ def _doc_declared_pdf_sha256(doc: Mapping[str, Any]) -> tuple[str | None, bool]:
             match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(normalized)
             return (match.group(1).lower() if match else None), True
     return None, False
+
+
+def _scenario_json_archive_path(doc: Any) -> str | None:
+    """Strictly confined archive-relative path ``scenarios/<scenario_key>/scenario.json``."""
+    if not isinstance(doc, Mapping):
+        return None
+    clean_key = _normalize_scenario_key_segment(
+        doc.get("scenario_key") or doc.get("key")
+    )
+    if not clean_key:
+        return None
+    return f"scenarios/{clean_key}/scenario.json"
+
+
+def _doc_needs_scenario_json_media_backfill(doc: Any) -> bool:
+    """Whether ``doc`` (e.g. from ``scenarios.json``) may be missing per-scenario ``media_pages``/``pdf_path``."""
+    if not isinstance(doc, Mapping):
+        return False
+    if _scenario_json_archive_path(doc) is None:
+        return False
+    has_media_path = isinstance(doc.get("media_path"), str) and bool(
+        doc["media_path"].strip()
+    )
+    media_kind = str(doc.get("media_kind") or "").strip().lower()
+    if media_kind == "audio" and has_media_path:
+        return False
+    has_pages = isinstance(doc.get("media_pages"), list) and bool(doc["media_pages"])
+    has_pdf = bool(_doc_pdf_path(doc)) or bool(str(doc.get("pdf_artifact_id") or "").strip())
+    return not (has_media_path and has_pages and has_pdf)
+
+
+def _merge_scenario_media_metadata(
+    doc: Mapping[str, Any], scenario_doc: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Non-destructively backfill media fields omitted by ``scenarios.json`` from ``scenario.json``."""
+    merged = dict(doc)
+    if not (isinstance(merged.get("media_path"), str) and merged["media_path"].strip()):
+        per_media_path = scenario_doc.get("media_path")
+        if isinstance(per_media_path, str) and per_media_path.strip():
+            merged["media_path"] = per_media_path.strip()
+            for field in ("media_kind", "media_mime", "media_artifact_id"):
+                if not str(merged.get(field) or "").strip() and str(
+                    scenario_doc.get(field) or ""
+                ).strip():
+                    merged[field] = scenario_doc[field]
+    if not (isinstance(merged.get("media_pages"), list) and merged["media_pages"]):
+        per_pages = scenario_doc.get("media_pages")
+        if isinstance(per_pages, list) and per_pages:
+            merged["media_pages"] = list(per_pages)
+    if not _doc_pdf_path(merged):
+        per_pdf_path = _doc_pdf_path(scenario_doc)
+        if per_pdf_path:
+            merged["pdf_path"] = per_pdf_path
+    _, already_declared_pdf = _doc_declared_pdf_sha256(merged)
+    if not already_declared_pdf:
+        raw_per_pdf_id = str(scenario_doc.get("pdf_artifact_id") or "").strip()
+        if raw_per_pdf_id:
+            merged["pdf_artifact_id"] = raw_per_pdf_id
+        else:
+            per_meta = scenario_doc.get("metadata")
+            if isinstance(per_meta, Mapping):
+                raw_per_pdf_sha = str(per_meta.get("pdf_sha256") or "").strip()
+                if raw_per_pdf_sha:
+                    merged_meta = (
+                        dict(merged.get("metadata"))
+                        if isinstance(merged.get("metadata"), Mapping)
+                        else {}
+                    )
+                    merged_meta["pdf_sha256"] = raw_per_pdf_sha
+                    merged["metadata"] = merged_meta
+    return merged
+
+
+def _merge_scenario_json_media_from_files(
+    docs: list[dict[str, Any]], normalized_files: Mapping[str, bytes]
+) -> list[dict[str, Any]]:
+    """Backfill missing ``media_pages``/``pdf_path``/``media_path`` from ``scenarios/<key>/scenario.json``."""
+    if not normalized_files:
+        return docs
+    merged_docs: list[dict[str, Any]] = []
+    changed = False
+    for doc in docs:
+        if not _doc_needs_scenario_json_media_backfill(doc):
+            merged_docs.append(doc)
+            continue
+        scenario_json_path = _scenario_json_archive_path(doc)
+        raw_json = (
+            normalized_files.get(scenario_json_path) if scenario_json_path else None
+        )
+        if not raw_json or len(raw_json) > _SCENARIO_DOC_JSON_MAX_BYTES:
+            merged_docs.append(doc)
+            continue
+        try:
+            parsed = json.loads(raw_json.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            merged_docs.append(doc)
+            continue
+        if not isinstance(parsed, Mapping):
+            merged_docs.append(doc)
+            continue
+        merged = _merge_scenario_media_metadata(doc, parsed)
+        if merged != doc:
+            changed = True
+            merged_docs.append(merged)
+        else:
+            merged_docs.append(doc)
+    return merged_docs if changed else docs
 
 
 def _canonical_scenario_media_path_for(
@@ -3742,15 +3850,16 @@ def _index_scenario_media_artifacts_from_files(
     Single source of truth shared by Mode 1 (sealed suite releases) and Mode 2/3
     (authoring archives, bundle directories, and live sandbox polls).
     """
-    needs_files = any(_doc_has_media_paths(doc) for doc in docs)
-    if not needs_files:
-        return docs
-
     normalized_archive: dict[str, bytes] = {}
     for member_name, body in files.items():
         clean_name = _normalize_archive_relative_path(member_name)
         if clean_name:
             normalized_archive[clean_name] = body
+
+    working_docs = _merge_scenario_json_media_from_files(docs, normalized_archive)
+    needs_files = any(_doc_has_media_paths(doc) for doc in working_docs)
+    if not needs_files:
+        return docs
 
     uploaded_shas: set[str] = set()
 
@@ -3788,7 +3897,7 @@ def _index_scenario_media_artifacts_from_files(
         return sha256_hex
 
     enriched_docs: list[dict[str, Any]] = []
-    for doc in docs:
+    for doc in working_docs:
         if not isinstance(doc, Mapping):
             enriched_docs.append(doc)
             continue

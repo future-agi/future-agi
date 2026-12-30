@@ -41,15 +41,20 @@ DECIDED_HARNESS_STATUSES = (
     *HARNESS_INCONCLUSIVE,
     *HARNESS_NO_SCORE,
 )
-# Per-item diagnostic breakdown checks emitted by threshold-graded corpus verifiers
-# (e.g. ``field:bank_name`` alongside ``document_fields.v1`` = Passed). Shown in the
-# evaluation breakdown for inspection, never allowed to overturn a passing primary
-# verifier or harness verdict.
-DIAGNOSTIC_HARNESS_NAME_PREFIXES: tuple[str, ...] = ("field:", "entity:")
+# Per-item diagnostic breakdown and non-gating advisory checks emitted by corpus
+# verifiers (e.g. ``field:bank_name`` alongside ``document_fields.v1`` = Passed, or
+# ``diagnostic:asr_error_rate.v1`` alongside ``spoken_entities.v1`` = Passed). Shown
+# in the evaluation breakdown for inspection, never allowed to overturn a passing
+# primary verifier or harness verdict.
+DIAGNOSTIC_HARNESS_NAME_PREFIXES: tuple[str, ...] = (
+    "field:",
+    "entity:",
+    "diagnostic:",
+)
 
 
 def is_diagnostic_harness_name(name: str | None) -> bool:
-    """Whether a check name is a per-item diagnostic breakdown (``field:*`` / ``entity:*``)."""
+    """Whether a check name is a diagnostic or advisory breakdown (``field:*`` / ``entity:*`` / ``diagnostic:*``)."""
     if not isinstance(name, str):
         return False
     normalized = name.strip(" ").lower()

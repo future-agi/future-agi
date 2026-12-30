@@ -1098,7 +1098,7 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
     skipped_primary |= Q(
         _NativeHarnessVerdict(configured_ids, "skipped", diagnostic=False)
     )
-    # Per-field diagnostic breakdowns (`field:*` / `entity:*`) only decide a call
+    # Diagnostic/advisory breakdowns (`field:*` / `entity:*` / `diagnostic:*`) only decide a call
     # when neither a primary/configured eval nor a harness outcome decided it.
     has_primary_or_harness = Case(
         When(

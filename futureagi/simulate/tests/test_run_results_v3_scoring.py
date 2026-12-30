@@ -940,12 +940,20 @@ def test_build_call_rows_sets_fixed_outcome_reason_for_voice_dispatch_unacknowle
     assert by_id[str(unknown.id)]["outcome_reason"] == "Agent raised runtime error"
 
 
-@pytest.mark.parametrize("diagnostic_name", ["field:bank_name", "entity:gstin"])
+@pytest.mark.parametrize(
+    "diagnostic_name",
+    [
+        "field:bank_name",
+        "entity:gstin",
+        "diagnostic:asr_error_rate.v1",
+        "  Diagnostic:no_hallucinated_occluded",
+    ],
+)
 @pytest.mark.parametrize("harness_status", ["passed", None])
 def test_optional_diagnostic_field_failure_does_not_overturn_passing_primary_verifier(
     diagnostic_name, harness_status
 ):
-    """Per-field/per-entity diagnostic breakdowns must not fail a call when the primary verifier passed."""
+    """Diagnostic/advisory breakdowns (field:*, entity:*, diagnostic:*) must not fail a call when the primary verifier passed."""
     call = SimpleNamespace(
         call_metadata={"harness_outcome_status": harness_status}
         if harness_status

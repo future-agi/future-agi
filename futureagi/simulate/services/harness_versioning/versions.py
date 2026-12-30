@@ -1331,6 +1331,34 @@ def record_authoring(
         archives.put_archive(sealed_key, sealed_body)
     contract = pieces.contract
     documents = pieces.scenarios
+    suite_fields = dict(pieces.suite_fields)
+    from simulate.services.harness_releases import (
+        _index_scenario_media_artifacts_from_files,
+    )
+
+    try:
+        enriched_documents = _index_scenario_media_artifacts_from_files(
+            job, documents, split.suite
+        )
+    except Exception:  # noqa: BLE001 - media indexing must not block version recording
+        logger.exception(
+            "could not index versioned suite scenario media job=%s origin=%s",
+            job.id,
+            origin,
+        )
+    else:
+        if enriched_documents is not documents:
+            documents = enriched_documents
+            suite_docs = dict(suite_fields.get("documents") or {})
+            suite_docs["scenarios"] = documents
+            if isinstance(suite_docs.get("stage_outputs"), list):
+                suite_docs["stage_outputs"] = [
+                    {**one, "data": documents}
+                    if isinstance(one, Mapping) and one.get("kind") == "scenarios"
+                    else one
+                    for one in suite_docs["stage_outputs"]
+                ]
+            suite_fields["documents"] = suite_docs
 
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -1385,7 +1413,7 @@ def record_authoring(
             locked,
             hash=pieces.suite_hash,
             values={
-                **pieces.suite_fields,
+                **suite_fields,
                 "origin": origin,
                 "parent": base_suite,
                 "summary": suite_summary,

@@ -1560,9 +1560,9 @@ def pair_scenarios(
                 job=job, scenario_key=planned.key, **fields
             )
         else:
-            # Preserve already-indexed media linkage (including multi-page media_pages)
-            # if a subsequent poll re-indexes scenarios.json where media_path/media_pages
-            # or materialization_spec is present without resolved artifact IDs yet (P2-4).
+            # Preserve already-indexed media linkage (including multi-page media_pages
+            # and pdf_artifact_id) if a subsequent poll or versioned suite re-index
+            # reads scenarios.json where media_pages / pdf_path were omitted (P2-4 / P2-N1).
             doc_has_media_pages = isinstance(
                 planned.doc.get("media_pages"), list
             ) and bool(planned.doc["media_pages"])
@@ -1570,6 +1570,19 @@ def pair_scenarios(
                 row.materialization_spec
                 if isinstance(row.materialization_spec, Mapping)
                 else None
+            )
+            same_primary_media = bool(
+                row.media_artifact_id
+                and (
+                    fields["media_artifact_id"] == row.media_artifact_id
+                    or (
+                        not fields["media_artifact_id"]
+                        and (
+                            str(planned.doc.get("media_path") or "").strip()
+                            or fields["materialization_spec"] is not None
+                        )
+                    )
+                )
             )
             existing_pages = (
                 existing_mat_spec.get("media_pages")
@@ -1583,7 +1596,11 @@ def pair_scenarios(
                 if isinstance(fields["materialization_spec"], Mapping)
                 else None
             )
-            if doc_has_media_pages and not incoming_pages and existing_pages:
+            if (
+                (doc_has_media_pages or same_primary_media)
+                and not incoming_pages
+                and existing_pages
+            ):
                 fields["materialization_spec"] = {
                     **(fields["materialization_spec"] or {}),
                     "media_pages": list(existing_pages),
@@ -1610,7 +1627,11 @@ def pair_scenarios(
                 if isinstance(fields["materialization_spec"], Mapping)
                 else ""
             )
-            if doc_has_pdf and not incoming_pdf_id and existing_pdf_id:
+            if (
+                (doc_has_pdf or same_primary_media)
+                and not incoming_pdf_id
+                and existing_pdf_id
+            ):
                 fields["materialization_spec"] = {
                     **(fields["materialization_spec"] or {}),
                     "pdf_artifact_id": existing_pdf_id,
