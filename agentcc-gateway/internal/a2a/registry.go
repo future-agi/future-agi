@@ -114,7 +114,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 	}
 	r.mu.RUnlock()
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: refuseRedirects}
 
 	for _, agent := range agents {
 		go func(a *Agent) {

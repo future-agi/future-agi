@@ -55,6 +55,14 @@ type Client struct {
 	agent      *Agent
 }
 
+// refuseRedirects is the CheckRedirect of every HTTP client that sends an
+// agent's credentials. net/http copies a custom API key header to whatever host
+// a redirect names, so no redirect is followed. The redirect itself is the
+// agent's answer: callers handle it as any other status that is not 200.
+func refuseRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // NewClient creates an A2A client for a specific agent.
 func NewClient(agent *Agent) *Client {
 	return &Client{
@@ -64,6 +72,7 @@ func NewClient(agent *Agent) *Client {
 				MaxIdleConnsPerHost: 5,
 				IdleConnTimeout:     90 * time.Second,
 			}),
+			CheckRedirect: refuseRedirects,
 		},
 		agent: agent,
 	}

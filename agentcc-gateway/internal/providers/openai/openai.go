@@ -546,7 +546,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
 
 		for scanner.Scan() {
@@ -867,7 +867,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
 		var end common.StreamEnd
 		var thinking *streamedThinking

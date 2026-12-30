@@ -108,6 +108,9 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *SecretsGuardrail) Name() string            { return "secret-detection" }
 func (g *SecretsGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ComputesOnly marks that Check only computes.
+func (g *SecretsGuardrail) ComputesOnly() bool { return true }
+
 // ChecksMessageTexts marks that Check also reads each message of an answer by itself.
 func (g *SecretsGuardrail) ChecksMessageTexts() {}
 

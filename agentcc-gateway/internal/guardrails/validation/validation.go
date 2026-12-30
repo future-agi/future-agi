@@ -101,6 +101,9 @@ func (g *ValidationGuardrail) Stage() guardrails.Stage { return guardrails.Stage
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *ValidationGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *ValidationGuardrail) ComputesOnly() bool { return true }
+
 // JudgesShape marks the check as one that judges the answer's shape: its
 // length limits and the patterns the whole text must match are structural
 // rules (guardrails.ShapeCheck), so they do not apply to a model's refusal.

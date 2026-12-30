@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -73,11 +74,57 @@ func (r *ChatCompletionRequest) cloneJSON() (*ChatCompletionRequest, error) {
 	return &out, nil
 }
 
+// Clone is a copy of the answer that shares no memory with it: the answer as
+// encoding and decoding it gives it. A content that is one text is copied
+// directly, because it can be long and JSON reads it many times. All other
+// fields go through JSON, so a new field cannot be forgotten here.
+// Choice.MessageTexts, which no JSON has, are copied too.
+func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
+	if r == nil {
+		return nil, nil
+	}
+	rest, texts := *r, make([]json.RawMessage, len(r.Choices))
+	if !hasField(r.Extra, "choices") {
+		rest.Choices = slices.Clone(r.Choices)
+		for i := range rest.Choices {
+			content := &rest.Choices[i].Message.Content
+			if len(*content) == 0 || (*content)[0] != '"' {
+				continue
+			}
+			var err error
+			if texts[i], err = json.Marshal(*content); err != nil {
+				return nil, err
+			}
+			*content = nil
+		}
+	}
+	data, err := json.Marshal(&rest)
+	if err != nil {
+		return nil, err
+	}
+	var out ChatCompletionResponse
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	for i := range min(len(out.Choices), len(r.Choices)) {
+		if texts[i] != nil {
+			out.Choices[i].Message.Content = texts[i]
+		}
+		out.Choices[i].MessageTexts = slices.Clone(r.Choices[i].MessageTexts)
+	}
+	return &out, nil
+}
+
 // extraMessages says whether an extra field takes the place of the messages
 // when the request is encoded.
 func (r *ChatCompletionRequest) extraMessages() bool {
-	for name := range r.Extra {
-		if strings.EqualFold(name, "messages") {
+	return hasField(r.Extra, "messages")
+}
+
+// hasField says whether extra has a field that decoding takes for the one of this name.
+func hasField(extra map[string]json.RawMessage, field string) bool {
+	for name := range extra {
+		if strings.EqualFold(name, field) {
 			return true
 		}
 	}

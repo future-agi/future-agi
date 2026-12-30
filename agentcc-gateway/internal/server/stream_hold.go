@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // A stream that a blocking check on the answer reads is held.
@@ -83,6 +85,15 @@ func newHeldStream(rc *models.RequestContext, w http.ResponseWriter, all *heldMe
 	s := &heldStream{w: w, flusher: flusher, buf: heldBuffer{all: all}, holding: true}
 	rc.AddFinalizer(s.buf.drop)
 	return s
+}
+
+// holds reports whether the client still gets nothing. Safe on nil.
+func (s *heldStream) holds() bool { return s != nil && s.holding }
+
+// inLine is what the line of the streams knows of rc's stream. held is nil when it is not
+// held, and ctx is that of the call to the provider: it ends with the request at the latest.
+func inLine(ctx context.Context, rc *models.RequestContext, held *heldStream) streaming.Stream {
+	return streaming.Stream{Since: rc.StartTime, Org: rc.Metadata["org_id"], Done: ctx.Done(), Held: held.holds}
 }
 
 func (s *heldStream) Header() http.Header { return s.w.Header() }
@@ -204,7 +215,8 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 // values: the request's deadline, or a client gone, may end the request
 // before the checks start or while one is still running, and the checks
 // that decide whether a held answer goes out must then run to their end,
-// each within its own timeout. On ctx, a check cut off by the request's end
+// each within its own timeout. They wait for their turns there
+// (answer.WithCheckTurns). On ctx, a check cut off by the request's end
 // fails, and under fail_open (off by default; an operator or an org may
 // set it) a failed check lets the answer through unread. A stream that is
 // not held runs them on ctx, or
@@ -213,7 +225,7 @@ func endStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc
 func checksContext(ctx context.Context, held *heldStream, detach bool) context.Context {
 	switch {
 	case held != nil:
-		return context.WithoutCancel(ctx)
+		return answer.WithCheckTurns(context.WithoutCancel(ctx))
 	case detach:
 		return context.Background()
 	}

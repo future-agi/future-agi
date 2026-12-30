@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -25,6 +27,8 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HarnessBenchmarkImport,
+    HarnessNudge,
     HarnessSourceReview,
     HarnessSourceScenarioGeneration,
     HostedHarnessConversation,
@@ -779,3 +783,181 @@ def test_harness_job_soft_delete_publishes_ws_update_on_commit(
     assert payload["data"]["environment_id"] == str(job.id)
     assert payload["data"]["state"] == HostedHarnessJob.State.COMPLETED
     assert payload["data"]["stage"] == "completed"
+
+
+def _events_from(save: Callable[[], None], capture_on_commit) -> list[dict]:
+    layer = MagicMock(group_send=AsyncMock())
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        capture_on_commit(execute=True),
+    ):
+        save()
+    return [payload["data"] for _, payload in _group_calls(layer)]
+
+
+def _saved_events(job, capture_on_commit) -> list[dict]:
+    def save() -> None:
+        job.state = HostedHarnessJob.State.RUNNING
+        job.save(update_fields=["state", "updated_at"])
+
+    return _events_from(save, capture_on_commit)
+
+
+@pytest.mark.parametrize("link", ["version", "metadata", "run_test"])
+def test_environment_event_names_the_agent_it_tests(
+    link, organization, workspace, django_capture_on_commit_callbacks
+):
+    version, _ = _make_agent_runtime(
+        organization,
+        workspace,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+    agent_id = version.agent_definition_id
+    job = _make_job(organization, workspace)
+    if link == "version":
+        job.agent_version = version
+    elif link == "metadata":
+        job.payload = {"metadata": {"build_agent_version_id": str(version.id)}}
+    else:
+        job.run_test = RunTest.no_workspace_objects.create(
+            name=f"RunTest {uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            agent_definition_id=agent_id,
+        )
+    job.save()
+
+    [event] = _saved_events(job, django_capture_on_commit_callbacks)
+
+    assert event["resource"] == EnvironmentUpdateResource.HARNESS_JOB
+    assert event["agent_definition_id"] == str(agent_id)
+
+
+def _save_event_row(resource: EnvironmentUpdateResource, job: HostedHarnessJob) -> None:
+    scope = {"organization": job.organization, "workspace": job.workspace}
+    match resource:
+        case EnvironmentUpdateResource.HARNESS_JOB:
+            job.save(update_fields=["state", "updated_at"])
+        case EnvironmentUpdateResource.SOURCE_REVIEW:
+            HarnessSourceReview.objects.create(
+                **scope,
+                owner=job,
+                owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
+                state=HarnessSourceReview.State.READING,
+                basis={"version": 1},
+                expires_at=timezone.now() + timedelta(hours=1),
+            )
+        case EnvironmentUpdateResource.VERSIONING:
+            HarnessNudge.no_workspace_objects.create(
+                **scope, job=job, target=HarnessNudge.Target.SUITE
+            )
+        case EnvironmentUpdateResource.BENCHMARK_IMPORT:
+            HarnessBenchmarkImport.no_workspace_objects.create(
+                **scope,
+                environment_job=job,
+                benchmark_id="sample-benchmark",
+                upstream_revision="v1.0.0",
+                release_id="sample-benchmark@v1.0.0",
+                name="Sample benchmark",
+            )
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        EnvironmentUpdateResource.HARNESS_JOB,
+        EnvironmentUpdateResource.SOURCE_REVIEW,
+        EnvironmentUpdateResource.VERSIONING,
+        EnvironmentUpdateResource.BENCHMARK_IMPORT,
+    ],
+)
+def test_every_environment_resource_names_the_agent_it_tests(
+    resource, organization, workspace, django_capture_on_commit_callbacks
+):
+    version, _ = _make_agent_runtime(
+        organization,
+        workspace,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+    job = _make_job(organization, workspace)
+    job.agent_version = version
+    job.save()
+
+    [event] = _events_from(
+        partial(_save_event_row, resource, job), django_capture_on_commit_callbacks
+    )
+
+    assert event["resource"] == resource
+    assert event["environment_id"] == str(job.id)
+    assert event["agent_definition_id"] == str(version.agent_definition_id)
+
+
+def test_deleted_environment_event_still_names_its_agent(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness import _soft_delete
+
+    version, _ = _make_agent_runtime(
+        organization,
+        workspace,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+    run_test = RunTest.no_workspace_objects.create(
+        name=f"RunTest {uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        agent_definition_id=version.agent_definition_id,
+    )
+    job = _make_job(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        run_test=run_test,
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        _soft_delete(job)
+
+    assert RunTest.all_objects.get(pk=run_test.pk).deleted is True
+    [(_, payload)] = _group_calls(layer)
+    assert payload["data"]["agent_definition_id"] == str(version.agent_definition_id)
+
+
+def test_environment_event_is_sent_when_its_agent_cannot_be_read(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    job = _make_job(organization, workspace)
+
+    with patch(
+        "simulate.utils.websocket_notifications.environment_agent_id",
+        side_effect=RuntimeError("database down"),
+    ) as lookup:
+        [event] = _saved_events(job, django_capture_on_commit_callbacks)
+
+    lookup.assert_called_once()
+    assert event["environment_id"] == str(job.id)
+    assert "agent_definition_id" not in event
+
+
+def test_run_event_does_not_look_its_agent_up(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    environment = _make_job(organization, workspace)
+    run = _make_job(organization, workspace, environment=environment)
+
+    with patch("simulate.utils.websocket_notifications.environment_agent_id") as lookup:
+        [event] = _saved_events(run, django_capture_on_commit_callbacks)
+
+    lookup.assert_not_called()
+    assert event["environment_id"] == str(environment.id)

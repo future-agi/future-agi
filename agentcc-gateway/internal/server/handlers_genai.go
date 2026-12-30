@@ -577,14 +577,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
-		answer.giveTo(rc)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
@@ -631,7 +632,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(streamCallCtx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -725,7 +726,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flushes.Sent()
+				flushes.Sent(len(out))
 			}
 		}
 		if readErr == io.EOF {
@@ -1198,15 +1199,16 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var failure *models.APIError   // the provider's, which can tell what the call used
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
 		}
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]
@@ -1243,7 +1245,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1287,7 +1289,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flushes.Sent()
+		flushes.Sent(len(event))
 		return nil
 	}
 	for {
