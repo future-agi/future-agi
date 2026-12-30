@@ -586,6 +586,11 @@ const isRunOfListedEnvironment = (event, data) =>
       : !row.last_run || row.last_run.run_test_id === event.run_test_id,
   );
 
+const isAnotherAgentsEnvironment = (event, agentId, data) =>
+  Boolean(event.agent_definition_id) &&
+  event.agent_definition_id !== String(agentId) &&
+  !(data?.results ?? []).some((row) => row.id === event.environment_id);
+
 const agentEnvironmentsStatusSignature = (data) =>
   (data?.results ?? [])
     .map(
@@ -606,12 +611,9 @@ export function useAgentEnvironments(agentId, { enabled = true } = {}) {
     enabled: isEnabled,
     dedupeKey: agentKeys.environments(agentId),
     matches: (event) => {
-      if (isRunEvent(event)) {
-        return isRunOfListedEnvironment(
-          event,
-          queryClient.getQueryData(agentKeys.environments(agentId)),
-        );
-      }
+      const listed = queryClient.getQueryData(agentKeys.environments(agentId));
+      if (isRunEvent(event)) return isRunOfListedEnvironment(event, listed);
+      if (isAnotherAgentsEnvironment(event, agentId, listed)) return false;
       const matched =
         event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
         event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||

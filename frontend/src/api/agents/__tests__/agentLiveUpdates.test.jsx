@@ -242,6 +242,59 @@ describe("useAgentEnvironments live updates", () => {
     });
   });
 
+  const LIFECYCLE_EVENTS = [
+    ["build", { resource: HARNESS_JOB, job_id: "env-9" }],
+    ["version change", { resource: ENVIRONMENT_UPDATE_RESOURCE.VERSIONING }],
+    ["source review", { resource: ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW }],
+    [
+      "benchmark import",
+      { resource: ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT },
+    ],
+  ];
+
+  it.each(LIFECYCLE_EVENTS)(
+    "reloads nothing for another agent's %s",
+    async (_, event) => {
+      const data = {
+        ...event,
+        environment_id: "env-9",
+        agent_definition_id: "a2",
+      };
+      expect(await reloadsAfter(data, { lastRun: COMPLETED_RUN })).toEqual({
+        environments: 0,
+        detail: 0,
+      });
+    },
+  );
+
+  it.each(LIFECYCLE_EVENTS)(
+    "reloads the list and the detail for its own %s",
+    async (_, event) => {
+      const data = {
+        ...event,
+        environment_id: "env-9",
+        agent_definition_id: "a1",
+      };
+      expect(await reloadsAfter(data, { lastRun: COMPLETED_RUN })).toEqual({
+        environments: 1,
+        detail: 1,
+      });
+    },
+  );
+
+  it("reloads both when a listed environment now names another agent", async () => {
+    const event = {
+      resource: HARNESS_JOB,
+      environment_id: "env-1",
+      job_id: "env-1",
+      agent_definition_id: "a2",
+    };
+    expect(await reloadsAfter(event, { lastRun: COMPLETED_RUN })).toEqual({
+      environments: 1,
+      detail: 1,
+    });
+  });
+
   it.each([
     [
       "a new run of an environment that ran before",

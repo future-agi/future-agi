@@ -55,6 +55,37 @@ class EnvironmentUpdateResource(StrEnum):
     DEBUG_ANALYSIS = "debug_analysis"
 
 
+_AGENT_SCOPED_RESOURCES = frozenset(
+    {
+        EnvironmentUpdateResource.HARNESS_JOB,
+        EnvironmentUpdateResource.SOURCE_REVIEW,
+        EnvironmentUpdateResource.VERSIONING,
+        EnvironmentUpdateResource.BENCHMARK_IMPORT,
+    }
+)
+
+
+def _names_an_agent(resource: str, environment_id: Any, job_id: Any) -> bool:
+    if environment_id is None or resource not in _AGENT_SCOPED_RESOURCES:
+        return False
+    return job_id is None or str(job_id) == str(environment_id)
+
+
+def _environment_agent_id(environment_id: Any) -> Any:
+    """The agent an environment tests, or ``None`` when it has none or cannot be read."""
+    from simulate.selectors.agent_environments import environment_agent_id
+
+    try:
+        return environment_agent_id(environment_id)
+    except Exception:
+        logger.warning(
+            "environment_ws_agent_lookup_failed",
+            environment_id=str(environment_id),
+            exc_info=True,
+        )
+        return None
+
+
 def notify_simulation_update(
     organization_id,
     run_test_id,
@@ -354,6 +385,10 @@ def notify_environment_update(
         if isinstance(resource, EnvironmentUpdateResource)
         else str(resource)
     )
+    if agent_definition_id is None and _names_an_agent(
+        resource_value, environment_id, job_id
+    ):
+        agent_definition_id = _environment_agent_id(environment_id)
     data: dict[str, Any] = {
         "resource": resource_value,
         "organization_id": str(organization_id),
