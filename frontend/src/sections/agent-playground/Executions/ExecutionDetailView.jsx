@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AgentGraph } from "src/components/AgentGraph";
 import { isSelectableExecutionNode } from "src/components/AgentGraph/nodeUtils";
 import NodeOutputDetail from "../AgentBuilder/RunAgentPanel/NodeOutputDetail";
+import NodeErrorAlert from "../AgentBuilder/RunAgentPanel/NodeErrorAlert";
 import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
@@ -154,55 +155,87 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     );
   }
 
+  // A run can fail before any step starts (a missing input): then no step
+  // carries the reason, only the run does.
+  const status = executionData?.status?.toLowerCase();
+  const runError =
+    status === EXECUTION_STATUS.FAILED || status === EXECUTION_STATUS.ERROR
+      ? executionData.error_message
+      : null;
   return (
-    <ResizablePanels
-      initialLeftWidth={50}
-      minLeftWidth={15}
-      maxLeftWidth={80}
-      leftPanel={
-        <AgentGraph
-          executionData={executionData}
-          onNodeClick={handleGraphNodeClick}
-          selectedNodeId={selectedNodeId}
-        />
-      }
-      rightPanel={
-        isPending ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexDirection: "column",
-              gap: 1,
-              height: "100%",
-            }}
-          >
-            <CircularProgress size={24} />
-            <Typography typography="s2" color="text.secondary">
-              Execution is waiting to start
-            </Typography>
-          </Box>
-        ) : (
-          <Box sx={{ display: "flex", height: "100%" }}>
-            <NodeOutputListView
-              showTitle={false}
-              nodes={listNodes}
+    <Box
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {runError && (
+        <Box
+          sx={{
+            px: 1.5,
+            pt: 1.5,
+            flexShrink: 0,
+            maxHeight: "40%",
+            overflow: "auto",
+          }}
+        >
+          <NodeErrorAlert title="Run failed" errorMessage={runError} />
+        </Box>
+      )}
+      <Box sx={{ flex: 1, minHeight: 0 }}>
+        <ResizablePanels
+          initialLeftWidth={50}
+          minLeftWidth={15}
+          maxLeftWidth={80}
+          leftPanel={
+            <AgentGraph
+              executionData={executionData}
+              onNodeClick={handleGraphNodeClick}
               selectedNodeId={selectedNodeId}
-              onNodeSelect={(id) => handleGraphNodeClick(null, { id })}
             />
-            <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
-              <NodeOutputDetail
-                executionId={resolvedExecutionId}
-                nodeExecutionId={selectedNodeExecutionId}
-                runStatus={resolvedRunStatus}
-              />
-            </Box>
-          </Box>
-        )
-      }
-    />
+          }
+          rightPanel={
+            isPending ? (
+              <Box
+                sx={{
+                  flex: 1,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexDirection: "column",
+                  gap: 1,
+                  height: "100%",
+                }}
+              >
+                <CircularProgress size={24} />
+                <Typography typography="s2" color="text.secondary">
+                  Execution is waiting to start
+                </Typography>
+              </Box>
+            ) : (
+              <Box sx={{ display: "flex", height: "100%" }}>
+                <NodeOutputListView
+                  showTitle={false}
+                  nodes={listNodes}
+                  selectedNodeId={selectedNodeId}
+                  onNodeSelect={(id) => handleGraphNodeClick(null, { id })}
+                />
+                <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+                  <NodeOutputDetail
+                    executionId={resolvedExecutionId}
+                    nodeExecutionId={selectedNodeExecutionId}
+                    runStatus={resolvedRunStatus}
+                  />
+                </Box>
+              </Box>
+            )
+          }
+        />
+      </Box>
+    </Box>
   );
 }
 

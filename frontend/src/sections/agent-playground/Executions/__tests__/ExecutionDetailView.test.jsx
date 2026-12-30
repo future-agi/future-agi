@@ -198,6 +198,35 @@ const subAgentRun = {
   node_connections: [],
 };
 
+describe("ExecutionDetailView run failure", () => {
+  const show = (data) => {
+    useGetExecutionDetail.mockReturnValue({
+      data,
+      isLoading: false,
+      isError: false,
+    });
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+  };
+  const reason = "Missing required input: 'w4qa5_audience'";
+
+  it("says why a run failed before any step ran", () => {
+    const nodes = subAgentRun.nodes.map((node) => ({
+      ...node,
+      node_execution: { id: `ne-${node.id}`, status: "skipped" },
+      sub_graph: null,
+    }));
+    show({ ...subAgentRun, status: "failed", error_message: reason, nodes });
+    expect(screen.getByRole("alert")).toHaveTextContent(`Run failed${reason}`);
+    expect(screen.getByTestId("agent-graph")).toBeInTheDocument();
+  });
+
+  it("shows no failure on a run that did not fail or gave no reason", () => {
+    show({ ...subAgentRun, error_message: reason });
+    show({ ...subAgentRun, status: "failed" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
 describe("ExecutionDetailView node output list", () => {
   beforeEach(() => {
     // One stable object, as react-query returns between renders.
