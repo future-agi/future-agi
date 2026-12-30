@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ type accountQuotaState struct {
 	rpmResetAt               time.Time
 	tpmResetAt               time.Time
 	windows                  map[string]QuotaWindow
+	representativeWindow     string
+	planType                 string
+	overageStatus            string
 	dailyTokensUsed          int64
 	dailyResetDay            string // YYYY-MM-DD (UTC)
 	monthlyUSDUsed           float64
@@ -530,6 +534,9 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	dailyReset := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
 	monthlyReset := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	snap := QuotaSnapshot{
+		RepresentativeWindow:     cp.representativeWindow,
+		PlanType:                 cp.planType,
+		OverageStatus:            cp.overageStatus,
 		Windows:                  cloneQuotaWindows(cp.windows),
 		RPMResetAt:               timePtr(cp.rpmResetAt),
 		TPMResetAt:               timePtr(cp.tpmResetAt),
@@ -570,6 +577,9 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 }
 
 func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) {
+	if st.windows == nil {
+		st.windows = make(map[string]QuotaWindow)
+	}
 	// OpenAI / standard x-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "x-ratelimit-limit-requests"); ok {
 		st.rpmLimit = v
@@ -590,15 +600,18 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 		st.tpmResetAt = t
 	}
 
-	for _, spec := range []struct{ name, used, reset, limit string }{
-		{"5h", "anthropic-ratelimit-unified-5h-utilization", "anthropic-ratelimit-unified-5h-reset", "anthropic-ratelimit-unified-5h-limit"},
-		{"7d", "anthropic-ratelimit-unified-7d-utilization", "anthropic-ratelimit-unified-7d-reset", "anthropic-ratelimit-unified-7d-limit"},
-		{"primary", "x-codex-primary-used-percent", "x-codex-primary-reset-at", "x-codex-primary-limit"},
-		{"secondary", "x-codex-secondary-used-percent", "x-codex-secondary-reset-at", "x-codex-secondary-limit"},
+	for _, spec := range []struct {
+		name, used, reset, limit string
+		isFraction               bool
+	}{
+		{"5h", "anthropic-ratelimit-unified-5h-utilization", "anthropic-ratelimit-unified-5h-reset", "anthropic-ratelimit-unified-5h-limit", true},
+		{"7d", "anthropic-ratelimit-unified-7d-utilization", "anthropic-ratelimit-unified-7d-reset", "anthropic-ratelimit-unified-7d-limit", true},
+		{"primary", "x-codex-primary-used-percent", "x-codex-primary-reset-at", "x-codex-primary-limit", false},
+		{"secondary", "x-codex-secondary-used-percent", "x-codex-secondary-reset-at", "x-codex-secondary-limit", false},
 	} {
 		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
 			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
-				if !strings.Contains(raw, "%") && pct <= 1 {
+				if spec.isFraction && !strings.Contains(raw, "%") && pct <= 1.5 {
 					pct *= 100
 				}
 				w := st.windows[spec.name]
@@ -616,6 +629,54 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 				st.windows[spec.name] = w
 			}
 		}
+	}
+	for _, spec := range []struct {
+		name, status, reset         string
+		statusAliases, resetAliases []string
+		seconds                     int64
+	}{
+		{"5h", "x-codex-5h-status", "x-codex-5h-reset-after-seconds", []string{"x-codex-5h-status", "x-codex-primary-5h-status"}, []string{"x-codex-5h-reset-after-seconds", "x-codex-primary-5h-reset-after-seconds"}, 18000},
+		{"7d", "x-codex-7d-status", "x-codex-7d-reset-after-seconds", []string{"x-codex-7d-status", "x-codex-secondary-7d-status"}, []string{"x-codex-7d-reset-after-seconds", "x-codex-secondary-7d-reset-after-seconds"}, 604800},
+		{"representative", "x-codex-representative-claim", "", []string{"x-codex-representative-claim", "x-codex-primary-representative-claim"}, nil, 0},
+		{"overage", "x-codex-overage-status", "", []string{"x-codex-overage-status", "x-codex-primary-overage-status"}, nil, 0},
+	} {
+		status := ""
+		for _, key := range spec.statusAliases {
+			if status = strings.TrimSpace(h.Get(key)); status != "" {
+				break
+			}
+		}
+		if status != "" {
+			w := st.windows[spec.name]
+			w.Name, w.Status = spec.name, status
+			if w.WindowSeconds == 0 {
+				w.WindowSeconds = spec.seconds
+			}
+			st.windows[spec.name] = w
+		}
+		if len(spec.resetAliases) > 0 {
+			for _, key := range spec.resetAliases {
+				if secs, ok := parseHeaderInt64(h, key); ok {
+					w := st.windows[spec.name]
+					w.Name, w.ResetAfterSec = spec.name, secs
+					if secs > 0 {
+						t := now.Add(time.Duration(secs) * time.Second)
+						w.ResetsAt = &t
+					}
+					st.windows[spec.name] = w
+					break
+				}
+			}
+		}
+	}
+	if v := firstNonEmptyHeader(h, "x-codex-representative-claim", "x-codex-primary-representative-claim"); v != "" {
+		st.representativeWindow = v
+	}
+	if v := strings.TrimSpace(h.Get("x-codex-plan-type")); v != "" {
+		st.planType = v
+	}
+	if v := firstNonEmptyHeader(h, "x-codex-overage-status", "x-codex-primary-overage-status"); v != "" {
+		st.overageStatus = v
 	}
 	// Anthropic anthropic-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-limit"); ok {
@@ -641,14 +702,22 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time, failures int) time.Duration {
 	if h != nil {
 		if d, ok := parseRetryAfter(h.Get("retry-after"), now); ok && d > 0 {
-			return minDuration(d, maxCooldownDuration)
+			return minDuration(d, maxExplicitResetCooldown)
 		}
 	}
 	if !st.rpmResetAt.IsZero() && st.rpmResetAt.After(now) {
-		return minDuration(st.rpmResetAt.Sub(now), maxCooldownDuration)
+		return minDuration(st.rpmResetAt.Sub(now), maxExplicitResetCooldown)
 	}
 	if !st.tpmResetAt.IsZero() && st.tpmResetAt.After(now) {
-		return minDuration(st.tpmResetAt.Sub(now), maxCooldownDuration)
+		return minDuration(st.tpmResetAt.Sub(now), maxExplicitResetCooldown)
+	}
+	for _, w := range st.windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(now) {
+			return minDuration(w.ResetsAt.Sub(now), maxExplicitResetCooldown)
+		}
+		if w.ResetsAt == nil && w.ResetAfterSec > 0 {
+			return minDuration(time.Duration(w.ResetAfterSec)*time.Second, maxExplicitResetCooldown)
+		}
 	}
 	if failures < 1 {
 		failures = 1
@@ -659,6 +728,15 @@ func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time
 	}
 	d := baseCooldownDuration << shift
 	return minDuration(d, maxCooldownDuration)
+}
+
+func firstNonEmptyHeader(h http.Header, keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(h.Get(key)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func parseHeaderInt64(h http.Header, key string) (int64, bool) {
@@ -738,6 +816,12 @@ func cloneQuotaWindows(in map[string]QuotaWindow) []QuotaWindow {
 	for _, w := range in {
 		out = append(out, w)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name == out[j].Name {
+			return out[i].WindowSeconds < out[j].WindowSeconds
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
 }
 

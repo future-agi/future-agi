@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -482,33 +483,7 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		code := "codex_upstream_error"
-		message := fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode)
-		var detail struct {
-			Type     string `json:"type"`
-			Code     string `json:"code"`
-			Message  string `json:"message"`
-			ResetsAt string `json:"resets_at"`
-			ResetsIn int64  `json:"resets_in_seconds"`
-		}
-		if json.Unmarshal(body, &detail) == nil {
-			if detail.Code != "" {
-				code = detail.Code
-			}
-			if detail.Type != "" && code == "codex_upstream_error" {
-				code = detail.Type
-			}
-			if detail.Message != "" {
-				message = detail.Message
-			}
-		}
-		if resp.StatusCode == http.StatusTooManyRequests && codexPlanUsedUp(body, resp.Header) {
-			code = "codex_quota_exceeded"
-		}
-		return nil, payload.Model, &models.APIError{
-			Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, ProviderStatus: resp.StatusCode, Code: code, Message: message,
-			UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After"),
-		}
+		return nil, payload.Model, parseCodexHTTPError(resp.StatusCode, resp.Header, body, p.accessToken)
 	}
 	return resp, payload.Model, nil
 }
@@ -1142,60 +1117,234 @@ func extractMessagePlainText(raw json.RawMessage) string {
 	return ""
 }
 
+func normalizeCodexResponsesPayload(reqBody []byte) ([]byte, error) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(reqBody, &payload); err != nil {
+		return nil, &models.APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "request body must be valid JSON"}
+	}
+	if raw, ok := payload["model"]; ok {
+		var model string
+		if json.Unmarshal(raw, &model) == nil {
+			if prefix, suffix, found := strings.Cut(strings.TrimSpace(model), "/"); found && (strings.EqualFold(prefix, "openai") || strings.EqualFold(prefix, "openai-codex") || strings.EqualFold(prefix, "codex")) {
+				model = strings.TrimSpace(suffix)
+			}
+			if model != "" {
+				payload["model"], _ = json.Marshal(model)
+			}
+		}
+	}
+	payload["store"], _ = json.Marshal(false)
+	payload["stream"], _ = json.Marshal(true)
+	if raw, ok := payload["instructions"]; !ok || strings.TrimSpace(extractMessagePlainText(raw)) == "" {
+		payload["instructions"], _ = json.Marshal("You are a helpful assistant.")
+	}
+	delete(payload, "temperature")
+	delete(payload, "max_output_tokens")
+	return json.Marshal(payload)
+}
+
+func applyCodexUpstreamHeaders(req *http.Request, accountID string) {
+	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
+	req.Header.Set("originator", codexOriginatorHeader)
+	if accountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", accountID)
+	}
+}
+
+func aggregateCodexResponsesSSE(body []byte) []byte {
+	if len(bytes.TrimSpace(body)) == 0 || !bytes.Contains(body, []byte("data:")) {
+		return body
+	}
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
+		}
+		data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+			continue
+		}
+		var ev struct {
+			Type     string          `json:"type"`
+			Response json.RawMessage `json:"response"`
+		}
+		if json.Unmarshal(data, &ev) == nil && ev.Type == "response.completed" && len(ev.Response) > 0 {
+			return ev.Response
+		}
+	}
+	return body
+}
+
+type codexHTTPErrorDetail struct {
+	Type     string          `json:"type"`
+	Code     string          `json:"code"`
+	Message  string          `json:"message"`
+	ResetsAt json.RawMessage `json:"resets_at"`
+	ResetsIn json.RawMessage `json:"resets_in_seconds"`
+}
+
+func parseCodexResetAfter(detail codexHTTPErrorDetail, now time.Time) (retry string, retrySec int) {
+	if len(detail.ResetsIn) > 0 {
+		var text string
+		if json.Unmarshal(detail.ResetsIn, &text) != nil {
+			text = string(detail.ResetsIn)
+		}
+		if f, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil && f > 0 {
+			sec := int(f)
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	if len(detail.ResetsAt) == 0 || bytes.Equal(bytes.TrimSpace(detail.ResetsAt), []byte("null")) {
+		return "", 0
+	}
+	var text string
+	if json.Unmarshal(detail.ResetsAt, &text) == nil && strings.TrimSpace(text) != "" {
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(text)); err == nil {
+			sec := int(t.Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+		if n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil {
+			sec := int(time.Unix(n, 0).Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	var n json.Number
+	if json.Unmarshal(detail.ResetsAt, &n) == nil {
+		if f, err := strconv.ParseFloat(string(n), 64); err == nil && f > 0 {
+			sec := int(time.Unix(int64(f), 0).Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	return "", 0
+}
+
+func parseCodexHTTPError(status int, headers http.Header, body []byte, secret string) *models.APIError {
+	detail := codexHTTPErrorDetail{}
+	_ = json.Unmarshal(body, &detail)
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
+		var nested codexHTTPErrorDetail
+		if json.Unmarshal(envelope.Error, &nested) == nil {
+			if nested.Type != "" {
+				detail.Type = nested.Type
+			}
+			if nested.Code != "" {
+				detail.Code = nested.Code
+			}
+			if nested.Message != "" {
+				detail.Message = nested.Message
+			}
+			if len(nested.ResetsAt) > 0 {
+				detail.ResetsAt = nested.ResetsAt
+			}
+			if len(nested.ResetsIn) > 0 {
+				detail.ResetsIn = nested.ResetsIn
+			}
+		}
+	}
+	code := strings.TrimSpace(detail.Code)
+	if code == "" {
+		code = strings.TrimSpace(detail.Type)
+	}
+	if code == "" {
+		code = "codex_upstream_error"
+	}
+	if status == http.StatusTooManyRequests && !strings.EqualFold(code, "codex_quota_exceeded") {
+		code = "codex_upstream_error"
+	}
+	if status == http.StatusTooManyRequests && codexPlanUsedUp(body, headers) {
+		code = "codex_quota_exceeded"
+	} else if status == http.StatusTooManyRequests && (strings.EqualFold(detail.Type, "usage_limit_reached") || strings.EqualFold(detail.Code, "usage_limit_reached")) {
+		limit := strings.ToLower(strings.TrimSpace(headers.Get("x-codex-active-limit")))
+		if limit == "" || !strings.HasPrefix(strings.ReplaceAll(limit, "-", "_"), "codex_") {
+			code = "codex_quota_exceeded"
+		} else {
+			code = "codex_upstream_error"
+		}
+	}
+	message := fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", status)
+	err := &models.APIError{
+		Status: status, UpstreamStatus: status, ProviderStatus: status, Code: common.RedactProviderText(code, secret),
+		Message: message, UpstreamHeaders: models.CopyRateLimitHeaders(headers), RetryAfter: strings.TrimSpace(headers.Get("Retry-After")),
+	}
+	if retry, sec := parseCodexResetAfter(detail, time.Now().UTC()); err.RetryAfter == "" && retry != "" {
+		err.RetryAfter, err.RetryAfterSec = retry, sec
+	}
+	return err
+}
+
 func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, int, error) {
 	if !isAllowedCodexEndpoint(p.endpointURL) {
 		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(reqBody))
+	body, err := normalizeCodexResponsesPayload(reqBody)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+p.accessToken)
-	if p.chatGPTAccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
-	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
-	req.Header.Set("originator", codexOriginatorHeader)
-	resp, err := p.httpClient.Do(req)
+	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
+	resp, err := common.DoStream(p.httpClient, req)
 	if err != nil {
-		return nil, 0, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
 	}
 	defer resp.Body.Close()
 	models.ObserveUpstreamHeaders(ctx, resp.Header)
-	body, readErr := answer.Read(ctx, resp, 10*1024*1024)
+	respBody, readErr := answer.Read(ctx, resp, 10*1024*1024)
 	if readErr != nil {
 		return nil, resp.StatusCode, readErr
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, &models.APIError{Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, Code: "codex_upstream_error", Message: fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode), UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After")}
+		return nil, resp.StatusCode, parseCodexHTTPError(resp.StatusCode, resp.Header, respBody, p.accessToken)
 	}
-	return body, resp.StatusCode, nil
+	return aggregateCodexResponsesSSE(respBody), resp.StatusCode, nil
 }
+
 func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error) {
 	if !isAllowedCodexEndpoint(p.endpointURL) {
 		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(reqBody))
+	body, err := normalizeCodexResponsesPayload(reqBody)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+p.accessToken)
-	if p.chatGPTAccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
-	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
+	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
 	resp, err := common.DoStream(p.httpClient, req)
 	if err != nil {
-		return nil, 0, err
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
 	}
 	models.ObserveUpstreamHeaders(ctx, resp.Header)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := answer.Read(ctx, resp, 4096)
 		resp.Body.Close()
-		return nil, resp.StatusCode, &models.APIError{Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, Code: "codex_upstream_error", Message: fmt.Sprintf("OpenAI Codex upstream returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After")}
+		return nil, resp.StatusCode, parseCodexHTTPError(resp.StatusCode, resp.Header, body, p.accessToken)
 	}
+	models.MarkStreamAccepted(ctx)
 	return resp.Body, resp.StatusCode, nil
 }

@@ -128,11 +128,28 @@ type Manager struct {
 	wsLastModelsRefreshAttemptAt map[string]time.Time                          // ws -> last model refresh attempt timestamp
 	wsLastModelsRefreshError     map[string]string                             // ws -> last model refresh failure reason
 	refreshClient                *http.Client
+	usageMu                      sync.Mutex
+	usageRefresh                 map[string]usageRefreshResult
+	usageInflight                map[string]chan struct{}
+	modelDiscoveryMu             sync.Mutex
+	modelDiscoveryCache          map[string]modelDiscoveryResult
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
 	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
 	stopOnce                     sync.Once
 	stopCh                       chan struct{}
+}
+
+type modelDiscoveryResult struct {
+	at     time.Time
+	models []string
+}
+
+type usageRefreshResult struct {
+	at     time.Time
+	quota  QuotaSnapshot
+	source string
+	err    error
 }
 
 // NewManager constructs an account pool Manager.
@@ -207,6 +224,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		wsLastModelsRefreshAttemptAt: make(map[string]time.Time),
 		wsLastModelsRefreshError:     make(map[string]string),
 		refreshClient:                newSSRFSafeHTTPClient(5 * time.Second),
+		usageRefresh:                 make(map[string]usageRefreshResult),
+		usageInflight:                make(map[string]chan struct{}),
+		modelDiscoveryCache:          make(map[string]modelDiscoveryResult),
 		stopCh:                       make(chan struct{}),
 	}, nil
 }
@@ -1861,6 +1881,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	type agg struct {
 		provider  string
 		quota     QuotaSnapshot
+		hasQuota  bool
 		total     int
 		active    int
 		cooling   int
@@ -1895,9 +1916,12 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			} else if !capped {
 				entry.active++
 			}
-			if snap.HeadroomPct > entry.headroom {
+			// Keep a real snapshot even when all accounts are cooling or exhausted
+			// (their headroom is legitimately zero).
+			if !entry.hasQuota || snap.HeadroomPct > entry.headroom {
 				entry.headroom = snap.HeadroomPct
 				entry.quota = snap
+				entry.hasQuota = true
 			}
 			entry.scopes[a.Scope] = true
 			entry.authTypes[string(a.AuthType)] = true
@@ -2432,9 +2456,82 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		return nil, false, errors.New("missing account credentials")
 	}
 	if IsCodexOAuthAccount(acct, creds) {
-		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
-		// report static fallback honestly rather than counting as live-synced.
-		return codexFallbackModels(), true, nil
+		// Codex OAuth exposes model discovery through the ChatGPT backend. Cache
+		// successful discovery briefly so refresh storms do not hammer upstream.
+		m.modelDiscoveryMu.Lock()
+		if cached, ok := m.modelDiscoveryCache[acct.ID]; ok && m.now().Sub(cached.at) < 5*time.Minute && len(cached.models) > 0 {
+			out := append([]string(nil), cached.models...)
+			m.modelDiscoveryMu.Unlock()
+			return out, false, nil
+		}
+		m.modelDiscoveryMu.Unlock()
+		if m.refreshClient == nil {
+			return codexFallbackModels(), true, nil
+		}
+		ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, "https://chatgpt.com/backend-api/codex/models", nil)
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+secret)
+		if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
+			req.Header.Set("ChatGPT-Account-Id", id)
+		} else if id := strings.TrimSpace(creds.ChatGPTAccountID); id != "" {
+			req.Header.Set("ChatGPT-Account-Id", id)
+		}
+		resp, reqErr := m.refreshClient.Do(req)
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned HTTP %d", resp.StatusCode)
+		}
+		body, reqErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		if reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		var payload struct {
+			Data []struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"data"`
+			Models []struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if reqErr = json.Unmarshal(body, &payload); reqErr != nil {
+			return codexFallbackModels(), true, reqErr
+		}
+		var out []string
+		for _, item := range append(payload.Data, payload.Models...) {
+			id := strings.TrimSpace(item.ID)
+			if id == "" {
+				id = strings.TrimSpace(item.Slug)
+			}
+			if id == "" {
+				id = strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+			}
+			if id != "" {
+				out = append(out, id)
+			}
+		}
+		out = sanitizeModels(out)
+		if len(out) == 0 {
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned no valid model IDs")
+		}
+		if len(out) > maxModelsPerAccount {
+			out = out[:maxModelsPerAccount]
+		}
+		m.modelDiscoveryMu.Lock()
+		m.modelDiscoveryCache[acct.ID] = modelDiscoveryResult{at: m.now(), models: append([]string(nil), out...)}
+		m.modelDiscoveryMu.Unlock()
+		return out, false, nil
 	}
 	if IsGitHubCopilotOAuthAccount(acct, creds) {
 		// GitHub OAuth tokens require Copilot token exchange rather than a direct /models call.
@@ -2967,6 +3064,12 @@ func accountSupportsModel(a *Account, model string) bool {
 // case and without the provider's prefix, or "" when none does. One model has
 // one key however it is asked for, and a caller cannot make up new ones.
 func accountModelKey(a *Account, model string) string {
+	// Any qualified model must belong to the account's canonical provider.
+	// This prevents cross-provider aliases (openrouter/, vercel/, bedrock/,
+	// vertex/, azure/, or arbitrary prefixes) from hijacking native accounts.
+	if prefix, _, ok := strings.Cut(model, "/"); ok && prefix != "" && canonicalCatalogProvider(prefix) != canonicalCatalogProvider(a.Provider) {
+		return ""
+	}
 	found := ""
 	for _, m := range a.Models {
 		if m == "*" || !isValidModelID(m) {
@@ -2977,12 +3080,7 @@ func accountModelKey(a *Account, model string) string {
 			found = m
 			break
 		}
-		if prefix, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
-			// OpenRouter model IDs belong to OpenRouter; never let a native
-			// Anthropic account hijack openrouter/claude-* routing.
-			if strings.EqualFold(prefix, "openrouter") && !strings.EqualFold(a.Provider, "openrouter") {
-				continue
-			}
+		if _, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
 			if strings.EqualFold(m, suffix) {
 				found = m
 			}

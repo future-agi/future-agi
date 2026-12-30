@@ -110,6 +110,28 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/models did not include pooled model: %d; body=%s", w.Code, w.Body.String())
 	}
+	var listed struct {
+		Data []struct {
+			ID          string `json:"id"`
+			BillingMode string `json:"billing_mode"`
+			AccountPool bool   `json:"account_pool"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode GET /v1/models: %v", err)
+	}
+	foundPooled := false
+	for _, row := range listed.Data {
+		if row.ID == "grok-4.5" {
+			foundPooled = true
+			if row.BillingMode != "byos" || !row.AccountPool {
+				t.Fatalf("pooled model metadata = billing_mode %q account_pool %v, want byos/true", row.BillingMode, row.AccountPool)
+			}
+		}
+	}
+	if !foundPooled {
+		t.Fatalf("pooled grok-4.5 row missing from decoded model list")
+	}
 
 	// 6. GET /v1/account-pools/health
 	w = doAuth(http.MethodGet, "/v1/account-pools/health", "")

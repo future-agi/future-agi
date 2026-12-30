@@ -169,6 +169,9 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("GET", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
+			if prefix == "/-/account-pools" {
+				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
+			}
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
@@ -436,9 +439,11 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 		}
 		seen[displayID] = true
 		em := models.EnrichedModelObject{
-			ID:      displayID,
-			Object:  "model",
-			OwnedBy: pm.Provider,
+			ID:          displayID,
+			Object:      "model",
+			OwnedBy:     pm.Provider,
+			BillingMode: "byos",
+			AccountPool: true,
 		}
 		if db != nil {
 			if info, ok := db.Get(pm.ID); ok {
@@ -1246,6 +1251,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		var hdrs http.Header
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) && apiErr != nil {
+			hdrs = apiErr.UpstreamHeaders
 			if status == 0 {
 				if apiErr.UpstreamStatus > 0 {
 					status = apiErr.UpstreamStatus
@@ -1253,11 +1259,20 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 					status = apiErr.Status
 				}
 			}
-			if apiErr.RetryAfter != "" {
-				hdrs = http.Header{"Retry-After": {apiErr.RetryAfter}}
-			} else if apiErr.RetryAfterSec > 0 {
-				hdrs = http.Header{"Retry-After": {strconv.Itoa(apiErr.RetryAfterSec)}}
+			if hdrs == nil {
+				hdrs = make(http.Header)
 			}
+			if apiErr.RetryAfter != "" {
+				hdrs.Set("Retry-After", apiErr.RetryAfter)
+			} else if apiErr.RetryAfterSec > 0 {
+				hdrs.Set("Retry-After", strconv.Itoa(apiErr.RetryAfterSec))
+			}
+		}
+		if hdrs == nil {
+			hdrs = rc.SnapshotUpstreamHeaders()
+		}
+		if hdrs == nil {
+			hdrs = make(http.Header)
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err), status, hdrs)
@@ -1280,14 +1295,22 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	}
 
 	if explicitStatus >= 400 {
-		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, nil)
+		hdrs := rc.SnapshotUpstreamHeaders()
+		if hdrs == nil {
+			hdrs = make(http.Header)
+		}
+		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, hdrs)
 		if explicitStatus == http.StatusUnauthorized {
 			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
+	hdrs := rc.SnapshotUpstreamHeaders()
+	if hdrs == nil {
+		hdrs = make(http.Header)
+	}
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, hdrs)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
 		return

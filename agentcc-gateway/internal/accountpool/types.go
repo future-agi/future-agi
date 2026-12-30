@@ -602,7 +602,7 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 // codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
 // when live provider model discovery is unavailable.
 func codexFallbackModels() []string {
-	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4", "o4-mini"}
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"}
 }
 
 // DefaultModelsForProvider returns suggested fallback model IDs when a caller omits models.

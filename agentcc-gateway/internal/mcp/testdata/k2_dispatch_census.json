@@ -103,6 +103,10 @@
     "count": 1,
     "reason": "GitHub Copilot session token exchange HTTP dispatch"
   },
+  "internal/accountpool/handlers.go|*Manager.refreshUsage|Do": {
+    "count": 1,
+    "reason": "Account pool live usage probe HTTP dispatch"
+  },
   "internal/accountpool/oauth.go|*OAuthManager.exchangeCode|Do": {
     "count": 1,
     "reason": "Account pool OAuth code exchange HTTP dispatch"
@@ -112,7 +116,7 @@
     "reason": "Account pool RFC 8628 device-flow token poll HTTP dispatch"
   },
   "internal/accountpool/oauth.go|*OAuthManager.refreshToken|Do": {
-    "count": 1,
+    "count": 2,
     "reason": "Account pool OAuth token refresh HTTP dispatch"
   },
   "internal/accountpool/oauth.go|*OAuthManager.startDeviceAuthorization|Do": {
@@ -124,7 +128,7 @@
     "reason": "Account pool live model discovery uses provider API key or OAuth bearer token"
   },
   "internal/accountpool/router.go|*Manager.fetchLiveProviderModelsWithCreds|Do": {
-    "count": 1,
+    "count": 2,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
   "internal/alerting/alerting.go|sendJSONAttempt|Do": {

@@ -23,6 +23,7 @@ import (
 
 const (
 	defaultAnthropicVersion = "2023-06-01"
+	anthropicClaudeCodeBeta = "claude-code-20250219"
 	anthropicOAuthBeta      = "oauth-2025-04-20"
 )
 
@@ -459,6 +460,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, resp.StatusCode, NativeError(resp.StatusCode, resp.Header, respBody, p.apiKey)
 	}
 
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
@@ -514,7 +516,30 @@ func (p *Provider) applyOAuthBearerHeaders(req *http.Request) {
 	}
 	req.Header.Del("x-api-key")
 	req.Header.Set("Authorization", "Bearer "+p.apiKey)
-	req.Header.Set("anthropic-beta", mergeAnthropicBeta(req.Header.Get("anthropic-beta"), anthropicOAuthBeta))
+	req.Header.Set("anthropic-beta", mergeOAuthAnthropicBetas(req.Header.Get("anthropic-beta")))
+}
+
+// mergeOAuthAnthropicBetas emits the OAuth beta contract in the order expected
+// by Claude Code, then preserves any caller betas without duplicates.
+func mergeOAuthAnthropicBetas(existing string) string {
+	seen := make(map[string]struct{}, 4)
+	out := make([]string, 0, 4)
+	for _, required := range []string{anthropicClaudeCodeBeta, anthropicOAuthBeta} {
+		seen[required] = struct{}{}
+		out = append(out, required)
+	}
+	for _, raw := range strings.Split(existing, ",") {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		if _, ok := seen[tok]; ok {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	return strings.Join(out, ",")
 }
 
 func mergeAnthropicBeta(existing, required string) string {

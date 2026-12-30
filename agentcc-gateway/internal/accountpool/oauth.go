@@ -1963,7 +1963,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		switch mat.TokenURL {
 		case OpenAICodexTokenURL:
 			clientID = OpenAICodexClientID()
-		case AnthropicOAuthTokenURL:
+		case AnthropicOAuthTokenURL, "https://console.anthropic.com/v1/oauth/token":
 			clientID = AnthropicOAuthClientID()
 		case XAIOAuthTokenURL:
 			clientID = XAIOAuthClientID()
@@ -2033,6 +2033,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		resp.Body.Close()
 		req2 := req.Clone(ctx)
 		req2.URL = to
+		req2.Host = to.Host
 		if req.GetBody != nil {
 			if body, berr := req.GetBody(); berr == nil {
 				req2.Body = body
@@ -2057,8 +2058,24 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 	var tok oauthTokenResponse
 	if err := json.Unmarshal(body, &tok); err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || tok.AccessToken == "" {
 		detail := strings.TrimSpace(tok.Error)
-		if detail == "" {
-			detail = strings.TrimSpace(tok.ErrorDesc)
+		desc := strings.TrimSpace(tok.ErrorDesc)
+		if detail == "" || desc == "" {
+			var rawDetail struct {
+				Error       string `json:"error"`
+				Description string `json:"error_description"`
+			}
+			_ = json.Unmarshal(body, &rawDetail)
+			if detail == "" {
+				detail = strings.TrimSpace(rawDetail.Error)
+			}
+			if desc == "" {
+				desc = strings.TrimSpace(rawDetail.Description)
+			}
+		}
+		if detail != "" && desc != "" && !strings.Contains(detail, desc) {
+			detail += ": " + desc
+		} else if detail == "" {
+			detail = desc
 		}
 		return CredentialMaterial{}, fmt.Errorf("%w: refresh status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, detail)
 	}

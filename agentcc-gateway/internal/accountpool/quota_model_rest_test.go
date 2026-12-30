@@ -137,7 +137,7 @@ func TestAccountModelKey(t *testing.T) {
 		"GROK-4.5":       "grok-4.5",
 		"xai/grok-4.5":   "grok-4.5",
 		"xai/grok-4.6":   "grok-4.6",
-		"vendor/m":       "vendor/m",
+		"vendor/m":       "",
 		"xai/vendor/m":   "vendor/m",
 		"grok-4.5:other": "",
 		"unknown":        "",
@@ -149,14 +149,14 @@ func TestAccountModelKey(t *testing.T) {
 		}
 	}
 	for i := range 1000 {
-		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "grok-4.5" {
+		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "" {
 			t.Fatalf("a made-up prefix gives the key %q", got)
 		}
 	}
 	// An exact entry wins over one that only matches without the prefix.
 	acct.Models = []string{"m", "other/m"}
-	if got := accountModelKey(acct, "other/m"); got != "other/m" {
-		t.Errorf("key = %q, want the exact entry", got)
+	if got := accountModelKey(acct, "other/m"); got != "" {
+		t.Errorf("cross-provider key = %q, want rejection", got)
 	}
 }
 

@@ -1,8 +1,10 @@
 package accountpool
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -572,28 +574,136 @@ func (h *HTTPHandler) RefreshUsage(w http.ResponseWriter, r *http.Request) {
 		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
 		return
 	}
-	view, err := h.mgr.GetAccount(caller, id)
+	_, err := h.mgr.GetAccount(caller, id)
 	if err != nil {
 		writeMappedError(w, err)
 		return
 	}
-	// A refresh without a provider-specific live usage endpoint still returns
-	// an explicit cached probe result. Keep the response useful to clients and
-	// make the anti-storm window observable instead of returning a bare
-	// refreshed=true stub.
-	if view.Quota.UsageSource == "" {
-		view.Quota.UsageSource = "cached"
+	acct, exists := h.mgr.store.Get(id)
+	if !exists || acct.WorkspaceID != caller.WorkspaceID {
+		writePoolError(w, http.StatusNotFound, "not_found", "Account not found")
+		return
 	}
-	if view.Quota.UsageSyncedAt == nil {
-		now := time.Now().UTC()
-		view.Quota.UsageSyncedAt = &now
+	if !CanAccess(caller, acct) {
+		writePoolError(w, http.StatusForbidden, "forbidden", "Insufficient permissions for this account")
+		return
+	}
+	quota, cached, source, probeErr := h.mgr.refreshUsage(r.Context(), acct)
+	if probeErr != nil {
+		// Probe failures are honest and visible, while retaining any prior quota.
+		if quota.UsageSource == "" {
+			quota.UsageSource = source
+		}
+		writePoolJSON(w, http.StatusOK, map[string]any{
+			"account_id": id, "quota": quota, "refreshed": false, "cached": cached,
+			"usage_source": source, "probe_error": probeErr.Error(), "next_refresh_after_seconds": 30,
+		})
+		return
 	}
 	writePoolJSON(w, http.StatusOK, map[string]any{
-		"account_id":                 id,
-		"quota":                      view.Quota,
-		"refreshed":                  true,
-		"cached":                     true,
-		"usage_source":               view.Quota.UsageSource,
-		"next_refresh_after_seconds": 30,
+		"account_id": id, "quota": quota, "refreshed": true, "cached": cached,
+		"usage_source": source, "next_refresh_after_seconds": 30,
 	})
+}
+
+// refreshUsage performs a provider-specific live usage probe, with a per-account
+// 30 second cache floor to prevent refresh storms. Failed probes are cached too.
+func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapshot, bool, string, error) {
+	if acct == nil {
+		return QuotaSnapshot{}, false, "probe_error", fmt.Errorf("account not found")
+	}
+	now := m.now().UTC()
+	m.usageMu.Lock()
+	if m.usageRefresh != nil {
+		if prev, ok := m.usageRefresh[acct.ID]; ok && now.Sub(prev.at) < 30*time.Second {
+			m.usageMu.Unlock()
+			return prev.quota, true, prev.source, prev.err
+		}
+	}
+	if m.usageInflight == nil {
+		m.usageInflight = make(map[string]chan struct{})
+	}
+	if wait, ok := m.usageInflight[acct.ID]; ok {
+		m.usageMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return QuotaSnapshot{}, false, "probe_error", ctx.Err()
+		}
+		return m.refreshUsage(ctx, acct)
+	}
+	wait := make(chan struct{})
+	m.usageInflight[acct.ID] = wait
+	m.usageMu.Unlock()
+	base := ""
+	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
+		base = "https://chatgpt.com/backend-api/wham/usage"
+	} else if strings.EqualFold(strings.TrimSpace(acct.Provider), "anthropic") || strings.EqualFold(strings.TrimSpace(acct.OAuthProvider), "anthropic") {
+		base = "https://api.anthropic.com/api/oauth/usage"
+	} else {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "unsupported_provider", fmt.Errorf("provider has no live usage endpoint"))
+	}
+	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
+	if err == nil && mat.ActiveSecret() == "" {
+		err = fmt.Errorf("account credentials are empty")
+	}
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "probe_error", err)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, base, nil)
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "probe_error", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+mat.ActiveSecret())
+	if strings.Contains(base, "anthropic.com") {
+		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	}
+	if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
+		req.Header.Set("ChatGPT-Account-Id", id)
+	} else if id := strings.TrimSpace(mat.ChatGPTAccountID); id != "" {
+		req.Header.Set("ChatGPT-Account-Id", id)
+	}
+	resp, err := m.refreshClient.Do(req)
+	if err != nil {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "upstream_probe_error", err)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if readErr != nil {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "upstream_probe_error", readErr)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "upstream_probe_error", fmt.Errorf("upstream usage returned HTTP %d", resp.StatusCode))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return m.cacheUsageProbe(acct.ID, QuotaSnapshot{}, false, "upstream_probe_error", fmt.Errorf("invalid upstream usage JSON"))
+	}
+	quota := m.quota.Snapshot(acct)
+	quota.UsageSource = "upstream_probe"
+	quota.UsageSyncedAt = &now
+	if v, ok := payload["plan_type"].(string); ok {
+		quota.PlanType = v
+	}
+	if v, ok := payload["overage_status"].(string); ok {
+		quota.OverageStatus = v
+	}
+	return m.cacheUsageProbe(acct.ID, quota, false, "upstream_probe", nil)
+}
+
+func (m *Manager) cacheUsageProbe(id string, quota QuotaSnapshot, cached bool, source string, probeErr error) (QuotaSnapshot, bool, string, error) {
+	m.usageMu.Lock()
+	defer m.usageMu.Unlock()
+	if m.usageRefresh == nil {
+		m.usageRefresh = make(map[string]usageRefreshResult)
+	}
+	m.usageRefresh[id] = usageRefreshResult{at: m.now().UTC(), quota: quota, source: source, err: probeErr}
+	if wait, ok := m.usageInflight[id]; ok {
+		delete(m.usageInflight, id)
+		close(wait)
+	}
+	return quota, cached, source, probeErr
 }

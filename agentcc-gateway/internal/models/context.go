@@ -876,7 +876,6 @@ func (rc *RequestContext) Release() {
 	}
 	rc.Errors = rc.Errors[:0]
 	rc.UpstreamHeaders = nil
-	rc.UpstreamHeaders = nil
 
 	requestContextPool.Put(rc)
 }
