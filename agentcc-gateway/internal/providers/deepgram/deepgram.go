@@ -109,8 +109,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		baseURL:  speechProvider.BaseURL(),
 		apiKey:   cfg.APIKey,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
+			Timeout:       timeout,
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 	}, nil
