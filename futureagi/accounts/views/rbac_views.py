@@ -73,6 +73,11 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
+from accounts.services.builder_plan_limit import (
+    active_builder_user_ids,
+    enforce_builders_plan_limit,
+    is_builder_level,
+)
 from accounts.services.workspace_members import list_workspace_members
 from accounts.signals.membership_signals import (
     schedule_virtual_bundle_group_resync,
@@ -534,6 +539,20 @@ class InviteCreateAPIView(APIView):
                 targets[key] = (address, account)
 
             with transaction.atomic():
+                if is_builder_level(target_org_level):
+                    existing_builder_ids = active_builder_user_ids(
+                        organization,
+                        [acc.pk for _, acc in targets.values() if acc is not None],
+                    )
+                    new_builders = sum(
+                        1
+                        for _, acc in targets.values()
+                        if acc is None or acc.pk not in existing_builder_ids
+                    )
+                    if new_builders > 0:
+                        enforce_builders_plan_limit(
+                            organization, increment=new_builders
+                        )
                 for key in sorted(targets, key=lambda k: (k.lower(), k)):
                     address, account = targets[key]
                     try:
@@ -1954,6 +1973,14 @@ class MemberRoleUpdateAPIView(APIView):
 
         user_id = data["user_id"]
 
+        requested_org_level = data.get("org_level")
+        if (
+            organization is not None
+            and is_builder_level(requested_org_level)
+            and user_id not in active_builder_user_ids(organization, [user_id])
+        ):
+            enforce_builders_plan_limit(organization, increment=1)
+
         try:
             changes = member_role_service.update_member_role(
                 organization=organization,
@@ -2615,6 +2642,8 @@ class MemberReactivateAPIView(APIView):
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
+            if is_builder_level(target_level):
+                enforce_builders_plan_limit(organization, increment=1)
             # Canonical lock order: accounts in pk order -> pending invites ->
             # organization memberships in pk order. Re-check caller rank under
             # lock so a demotion landing before the transaction is refused.

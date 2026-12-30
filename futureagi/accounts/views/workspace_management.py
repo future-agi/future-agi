@@ -105,6 +105,11 @@ from accounts.utils import (
     resolve_org_role,
     workspace_invite_has_deactivated_account,
 )
+from accounts.services.builder_plan_limit import (
+    active_builder_user_ids,
+    enforce_builders_plan_limit,
+    is_builder_role_string,
+)
 from accounts.views.workspace import enforce_workspace_plan_limit
 from analytics.utils import (
     MixpanelEvents,
@@ -764,6 +769,24 @@ class WorkspaceInviteAPIView(APIView):
                 # membership row. Accounts are matched on the lowercased
                 # address, as in the check above, since the loop looks them up
                 # by it and two accounts can differ only in letter case.
+                if is_builder_role_string(role):
+                    existing_builder_ids = active_builder_user_ids(
+                        organization,
+                        [
+                            target.pk
+                            for _, target in resolved_batch
+                            if target is not None
+                        ],
+                    )
+                    new_builders = sum(
+                        1
+                        for _, target in resolved_batch
+                        if target is None or target.pk not in existing_builder_ids
+                    )
+                    if new_builders > 0:
+                        enforce_builders_plan_limit(
+                            organization, increment=new_builders
+                        )
                 addresses = [email for email, _ in resolved_batch]
                 member_ids = [target.pk for _, target in resolved_batch if target]
                 invited_accounts = (
@@ -1046,6 +1069,9 @@ class WorkspaceInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except FeatureUnavailable:
+            # Plan / contract limit refusal: surface the 402 with its upgrade CTA.
+            raise
         except Exception as e:
             logger.exception(f"Error in inviting users to workspace: {str(e)}")
             return self._gm.bad_request("Error in inviting users to workspace")

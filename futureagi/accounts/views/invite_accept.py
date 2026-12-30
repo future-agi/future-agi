@@ -8,7 +8,14 @@ from rest_framework.views import APIView
 from accounts.authentication import is_support_session
 from accounts.invite_tokens import parse_existing_user_invite_token
 from accounts.models.organization_invite import OrganizationInvite
+from django.db import transaction
+
 from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.services.builder_plan_limit import (
+    active_builder_user_ids,
+    enforce_builders_plan_limit,
+    is_builder_level,
+)
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -148,7 +155,15 @@ class ExistingUserInviteAcceptAPIView(APIView):
             return error_response
 
         try:
-            invite.accept(request.user)
+            with transaction.atomic():
+                if is_builder_level(invite.level) and (
+                    request.user.pk
+                    not in active_builder_user_ids(
+                        invite.organization, [request.user.pk]
+                    )
+                ):
+                    enforce_builders_plan_limit(invite.organization, increment=1)
+                invite.accept(request.user)
         except ValueError:
             return GeneralMethods().bad_request(INVALID_INVITE_MESSAGE)
 
