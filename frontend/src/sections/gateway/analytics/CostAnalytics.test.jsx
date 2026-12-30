@@ -133,12 +133,13 @@ describe("CostAnalytics", () => {
   });
 
   it("uses a safer donut configuration and filters out zero-cost slices", () => {
+    const axisLabel = "checkout & café";
     mockUseAnalyticsCost.mockReturnValue({
       isLoading: false,
       data: {
         total_cost: "125.5",
         breakdown: [
-          { name: "gpt-4o", total_cost: "100" },
+          { name: axisLabel, total_cost: "100" },
           { name: "free-model", total_cost: "0" },
           { name: "gpt-4o-mini", total_cost: "25.5" },
         ],
@@ -160,6 +161,23 @@ describe("CostAnalytics", () => {
     expect(donutCall.options.plotOptions.pie.customScale).toBe(0.9);
     expect(donutCall.options.plotOptions.pie.donut.labels.name.show).toBe(
       false,
+    );
+    const payload = "<img src=x onerror=alert(1)> &'<>";
+    const escaped = "&lt;img src=x onerror=alert(1)&gt; &amp;&#039;&lt;&gt;";
+    const barCall = chartSpy.mock.calls
+      .map(([props]) => props)
+      .find((props) => props.type === "bar");
+    expect(barCall.options.xaxis.categories[0]).toBe(axisLabel);
+    expect(barCall.options.yaxis.labels.formatter).toBeUndefined();
+    expect(barCall.options.tooltip.x.formatter(payload)).toBe(escaped);
+    expect(barCall.options.tooltip.y.title.formatter(payload)).toBe(
+      `${escaped}: `,
+    );
+    expect(donutCall.options.legend.formatter(payload)).toBe(
+      "&lt;img src=x onerror=a…",
+    );
+    expect(donutCall.options.tooltip.y.title.formatter(payload)).toBe(
+      `${escaped}: `,
     );
   });
 
