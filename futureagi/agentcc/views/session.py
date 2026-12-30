@@ -18,6 +18,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models import AgentccRequestLog
 from agentcc.models.session import AgentccSession
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentcc.serializers.session import AgentccSessionSerializer
 from agentcc.services.cost_pricing import (
     PRICED_LOG_Q,
@@ -52,7 +53,9 @@ _STATS_AGGREGATES = {
 }
 
 
-class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccSessionViewSet(
+    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Session management — create, list, retrieve sessions with stats."""
 
     permission_classes = [IsAuthenticated]

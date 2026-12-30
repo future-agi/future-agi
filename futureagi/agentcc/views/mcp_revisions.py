@@ -12,7 +12,11 @@ import structlog
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from agentcc.permissions import IsOrgGatewayAdmin, is_gateway_admin
+from agentcc.permissions import (
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+    is_gateway_admin,
+)
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -42,7 +46,7 @@ _ERRORS = {
 _ORG_REQUIRED = "Organization context is required"
 
 
-class _RevisionView(APIView):
+class _RevisionView(RefusesSupportWritesMixin, APIView):
     """Reads need a login in the org; writes an org gateway admin."""
 
     permission_classes = [IsAuthenticated]
@@ -51,7 +55,7 @@ class _RevisionView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method == "POST":
-            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+            permissions.append(IsOrgGatewayAdmin())
         return permissions
 
     def _org(self, request):

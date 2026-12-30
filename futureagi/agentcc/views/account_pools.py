@@ -20,9 +20,11 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
 from accounts.utils import get_request_organization
 from agentcc import permissions as agentcc_perms
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
     AccountPoolMutationResponseSerializer,
@@ -500,7 +502,7 @@ def _forward_gateway(
         return exc.status_code, {"error": {"code": exc.error_code, "message": str(exc)}}
 
 
-class AccountPoolsCollectionView(APIView):
+class AccountPoolsCollectionView(RefusesSupportWritesMixin, APIView):
     """GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts."""
 
     permission_classes = [IsAuthenticated]
@@ -673,7 +675,7 @@ class AccountPoolsUsageView(APIView):
         return Response(body or {}, status=code)
 
 
-class AccountPoolsUsageRefreshView(APIView):
+class AccountPoolsUsageRefreshView(RefusesSupportWritesMixin, APIView):
     """Proxy one pooled account usage refresh to the gateway."""
 
     permission_classes = [IsAuthenticated]
@@ -696,7 +698,7 @@ class AccountPoolsUsageRefreshView(APIView):
         return Response(body or {}, status=code)
 
 
-class AccountPoolsDetailView(APIView):
+class AccountPoolsDetailView(RefusesSupportWritesMixin, APIView):
     """PATCH/DELETE /agentcc/account-pools/<account_id>[/]"""
 
     permission_classes = [IsAuthenticated]
@@ -781,7 +783,7 @@ class AccountPoolsHealthView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-class AccountPoolsPolicyView(APIView):
+class AccountPoolsPolicyView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -916,7 +918,7 @@ def _oauth_start_response(request, gw_status, body, caller):
     return resp
 
 
-class AccountPoolsOAuthStartView(APIView):
+class AccountPoolsOAuthStartView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -970,7 +972,7 @@ class AccountPoolsOAuthStartView(APIView):
         return _oauth_start_response(request, gw_status, body, caller)
 
 
-class AccountPoolOAuthExchangeView(APIView):
+class AccountPoolOAuthExchangeView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -1037,7 +1039,7 @@ class AccountPoolOAuthExchangeView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-class AccountPoolsOAuthRefreshView(APIView):
+class AccountPoolsOAuthRefreshView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -1082,7 +1084,7 @@ class AccountPoolsOAuthRefreshView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-class AccountPoolsOAuthClientConfigView(APIView):
+class AccountPoolsOAuthClientConfigView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -1167,7 +1169,7 @@ class AccountPoolsModelsView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-class AccountPoolsModelsRefreshView(APIView):
+class AccountPoolsModelsRefreshView(RefusesSupportWritesMixin, APIView):
     """POST /agentcc/account-pools/models/refresh[/]"""
 
     permission_classes = [IsAuthenticated]
@@ -1186,7 +1188,7 @@ class AccountPoolsModelsRefreshView(APIView):
         return Response(body or {}, status=gw_status)
 
 
-class AccountPoolsTestView(APIView):
+class AccountPoolsTestView(RefusesSupportWritesMixin, APIView):
     """POST /agentcc/account-pools/test[/]"""
 
     permission_classes = [IsAuthenticated]
@@ -1278,6 +1280,8 @@ class AccountPoolsOAuthCallbackView(APIView):
         )
 
         if getattr(getattr(request, "user", None), "is_authenticated", False):
+            # This GET connects an account, so it is a write to a support session.
+            refuse_support_session(request)
             caller, err = _verified_caller_context(request)
             if err is not None:
                 return err

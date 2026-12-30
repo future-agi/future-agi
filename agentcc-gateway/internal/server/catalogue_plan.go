@@ -45,6 +45,9 @@ func (h *Handlers) mixedCataloguePlan(rc *models.RequestContext, orgCfg *tenant.
 		if _, pc := nextOrgProviderListing(orgCfg, name, "", false); pc != nil {
 			continue
 		}
+		if id, _ := h.vercelKeyServing(orgCfg, name, nil); id != "" {
+			continue
+		}
 		p, upstream, ok := h.registry.ResolveManaged(name, h.catalogHas)
 		if !ok {
 			if id, _ := h.managedCatalogID(name); id != "" {

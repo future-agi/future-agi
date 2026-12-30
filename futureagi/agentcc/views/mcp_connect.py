@@ -39,7 +39,7 @@ from agentcc.mcp_personal_auth import (
     IsIndividualPrincipal,
     PersonalConnectionAuthentication,
 )
-from agentcc.permissions import is_gateway_admin
+from agentcc.permissions import RefusesSupportWritesMixin, is_gateway_admin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -151,7 +151,7 @@ for _logger_name in ("granian.access", "django.server"):
     logging.getLogger(_logger_name).addFilter(_CallbackAccessLogFilter())
 
 
-class _ConnectView(APIView):
+class _ConnectView(RefusesSupportWritesMixin, APIView):
     authentication_classes = [PersonalConnectionAuthentication]
     _gm = GeneralMethods()
 
@@ -190,6 +190,8 @@ class MCPOwnConnectionListView(_ConnectView):
 class MCPConnectStartView(_ConnectView):
     """GET sends a connect link to the console; POST starts the connect."""
 
+    permission_classes = [IsAuthenticated, IsIndividualPrincipal]
+
     def get_authenticators(self):
         # This public redirect starts nothing. Never run provisioning-capable
         # authentication merely because a connect link was opened.
@@ -200,7 +202,7 @@ class MCPConnectStartView(_ConnectView):
     def get_permissions(self):
         if self.request.method == "GET":
             return []
-        return [IsAuthenticated(), IsIndividualPrincipal()]
+        return super().get_permissions()
 
     def get(self, request, server_id):
         if not SERVER_ID.fullmatch(server_id):
