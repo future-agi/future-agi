@@ -153,6 +153,7 @@ def _lookup_org_byok_key(
     try:
         from agentcc.models.provider_credential import AgentccProviderCredential
         from integrations.services.credentials import CredentialManager
+        from model_hub.services.gateway_provider_keys import is_custom_base_url
 
         gw_qs = AgentccProviderCredential.no_workspace_objects.filter(
             organization_id=organization_id,
@@ -174,6 +175,10 @@ def _lookup_org_byok_key(
             gw_candidates.extend(list(gw_qs.order_by("-updated_at")[:2]))
 
         for gw_row in gw_candidates:
+            if is_custom_base_url(provider, gw_row):
+                # Prompt generation calls the provider's own address, so a key
+                # saved for another base URL is not one it can use.
+                continue
             try:
                 raw_blob = gw_row.encrypted_credentials
                 if isinstance(raw_blob, memoryview):

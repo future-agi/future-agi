@@ -813,6 +813,27 @@ def _direct_provider_url(provider: str) -> str:
     return _DIRECT_PROVIDER_URLS.get(provider, _DIRECT_PROVIDER_URLS["openai"])
 
 
+def _custom_provider_url(provider: str, api_base: str) -> str:
+    """The ``api_url`` of a key saved for a custom base URL, checked against the
+    deployment's address policy before the key is sent to it."""
+    from model_hub.utils.custom_model_credentials import api_base_url_error
+
+    base = api_base.strip().rstrip("/")
+    error = api_base_url_error(base, allow_unresolvable=False)
+    if error:
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+        )
+
+        raise InvalidProviderKeyError(provider, error)
+    if provider == "anthropic":
+        return base
+    if provider == "gemini":
+        return f"{base}/openai"
+    # The base already holds its version segment.
+    return f"{base}/chat/completions"
+
+
 _SAFE_OBS_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 
 
@@ -2588,6 +2609,8 @@ class AgentEvaluator:
                 if not api_key:
                     raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
                 gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+                if isinstance(creds, dict) and is_filled_secret(creds.get("api_base")):
+                    gemini_url = _custom_provider_url("gemini", creds["api_base"])
                 return native_model, {
                     "api_key": api_key,
                     "api_url": gemini_url,
@@ -2618,7 +2641,10 @@ class AgentEvaluator:
                 "require_explicit_credentials": True,
             }
 
-        default_url = _direct_provider_url(provider)
+        api_url = _direct_provider_url(provider)
+        if isinstance(creds, dict) and is_filled_secret(creds.get("api_base")):
+            # A key saved for a custom base URL is only sent there.
+            api_url = _custom_provider_url(provider, creds["api_base"])
         if isinstance(creds, str):
             api_key = creds.strip()
         elif isinstance(creds, dict):
@@ -2629,7 +2655,7 @@ class AgentEvaluator:
             raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
         return native_model, {
             "api_key": api_key,
-            "api_url": default_url,
+            "api_url": api_url,
             "require_explicit_credentials": True,
         }
 

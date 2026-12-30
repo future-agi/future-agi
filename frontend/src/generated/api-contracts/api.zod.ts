@@ -40391,6 +40391,16 @@ export const ModelHubDevelopsProviderStatusListResponse = zod.object({
           .describe(
             "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
           ),
+        gateway_connected: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here.",
+          ),
+        key_source: zod
+          .enum(["settings", "gateway", "both", "none"])
+          .optional()
+          .describe("Where a key for this provider is saved."),
       }),
     ),
   }),

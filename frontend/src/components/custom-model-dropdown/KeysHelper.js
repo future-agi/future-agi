@@ -179,6 +179,11 @@ export const normalizeProviderStatus = (provider = {}) => {
       "",
     hasKey: provider.hasKey ?? provider.has_key ?? false,
     maskedKey: provider.maskedKey ?? provider.masked_key ?? null,
+    // A key connected in AI Gateway, managed there. Never part of hasKey: the
+    // card's edit and delete act on the key saved here.
+    gatewayConnected:
+      provider.gatewayConnected ?? provider.gateway_connected ?? false,
+    keySource: provider.keySource ?? provider.key_source ?? null,
     // The server's sentence when it marks the stored key or settings as not
     // valid; null otherwise. Cards show it as the server words it.
     configurationError:

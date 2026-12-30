@@ -435,6 +435,11 @@ class LLM:
             return cleaned
 
         self._caller_supplied_api_key = _real_caller_key(api_key)
+        # Where the caller's key was saved for, when that is not the provider's
+        # own address; the key is only ever sent there.
+        self._caller_base_url = (
+            _dict_base_url(api_key) if isinstance(api_key, dict) else None
+        )
 
         def _key_for(name: str, env_var: str) -> str | None:
             # Never populate a provider slot with the platform env var when the
@@ -513,7 +518,7 @@ class LLM:
                 # caller's own key and never fall back to or leak the platform
                 # OPENAI_API_KEY to a custom endpoint.
                 resolved_key = _dict_api_key(api_key)
-                resolved_base = _dict_base_url(api_key)
+                resolved_base = self._caller_base_url
                 if not resolved_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 client_kwargs: dict[str, Any] = {"api_key": resolved_key}
@@ -548,8 +553,11 @@ class LLM:
             if self._platform_key_conflict is not None:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+                anthropic_kwargs: dict[str, Any] = {"api_key": anthropic_key}
+                if self._caller_base_url is not None:
+                    anthropic_kwargs["base_url"] = self._caller_base_url
+                self.llm_client = anthropic.Client(**anthropic_kwargs)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(**anthropic_kwargs)
         elif self.provider == "openrouter":
             # Left as None, not an SDK client, when no OpenRouter key is set or a
             # caller key conflicts with the platform env variable.
@@ -887,6 +895,7 @@ class LLM:
 
                 from model_hub.services.gateway_provider_keys import (
                     lookup_gateway_provider_credential,
+                    split_custom_endpoint,
                 )
             except ImportError:
                 has_gw_byok = False
@@ -898,6 +907,11 @@ class LLM:
                         workspace_id=getattr(self, "workspace_id", None),
                     )
                     has_gw_byok = bool(gw_plain_key or gw_cfg)
+                    if gw_cfg and not gw_plain_key:
+                        # Saved for a custom base URL: still the key to compare.
+                        gw_plain_key = split_custom_endpoint(gw_cfg)[0]
+                        if not isinstance(gw_plain_key, str):
+                            gw_plain_key = None
                 except (
                     ImproperlyConfigured,
                     DatabaseError,
@@ -3280,7 +3294,11 @@ class LLM:
             "OPENAI_API_KEY",
         )
 
-        openai_client = OpenAI(api_key=openai_api_key)
+        client_kwargs: dict[str, Any] = {"api_key": openai_api_key}
+        caller_base_url = getattr(self, "_caller_base_url", None)
+        if caller_base_url is not None and openai_api_key == caller_key:
+            client_kwargs["base_url"] = caller_base_url
+        openai_client = OpenAI(**client_kwargs)
         response = openai_client.audio.transcriptions.create(
             model="whisper-1", file=("audio.wav", audio_bytes)
         )

@@ -65,6 +65,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     PreviewDatasetOperationResponseSerializer,
 )
 from model_hub.services import column_code
+from model_hub.services.gateway_provider_keys import lookup_gateway_vendor_key
 from model_hub.services.rerun_cells import (
     give_every_rerun_row_a_cell,
     prepare_source_rerun_cells,
@@ -254,17 +255,22 @@ class AddVectorDBColumnView(APIView):
     organization_id = None
 
     def _get_api_key_for_provider(self, organization_id, workspace_id, provider):
-        """Get API key for a provider, filtering by workspace"""
+        """The workspace's saved key for a provider, else its AI Gateway key."""
         api_key_entry = ApiKey.objects.filter(
             organization_id=organization_id,
             workspace_id=workspace_id,
             provider=provider,
         ).first()
-        if not api_key_entry:
+        if api_key_entry:
+            return api_key_entry.actual_key
+        gateway_key = lookup_gateway_vendor_key(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if not gateway_key:
             raise ValueError(
                 f"API key not configured for {provider}. Please add your API key in settings."
             )
-        return api_key_entry.actual_key
+        return gateway_key
 
     @staticmethod
     def _secret_key(secret_id, dataset):

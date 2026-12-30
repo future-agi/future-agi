@@ -866,12 +866,20 @@ def prepare_eval_config(
 def _get_typesafe_api_key(organization_id, workspace_id=None):
     """The org's TypeSafe key from Settings -> AI Providers. Jev is bring your
     own key only, so a missing key fails like any other provider's."""
-    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        LiteLLMModelManager,
+        MissingProviderKeyError,
+    )
     from model_hub.models.choices import LiteLlmModelProvider
 
-    return LiteLLMModelManager("jev").get_provider_api_key(
-        organization_id, LiteLlmModelProvider.TYPESAFE.value, workspace_id
+    provider = LiteLlmModelProvider.TYPESAFE.value
+    credential = LiteLLMModelManager("jev").get_provider_api_key(
+        organization_id, provider, workspace_id
     )
+    if not isinstance(credential, str):
+        # A key for a custom base URL: Jev only calls TypeSafe's own address.
+        raise MissingProviderKeyError(provider)
+    return credential
 
 
 def _get_decision_api_key(model, organization_id, workspace_id):
@@ -885,9 +893,14 @@ def _get_decision_api_key(model, organization_id, workspace_id):
 
     provider = get_decision_model(model).connection
     try:
-        return LiteLLMModelManager(model).get_provider_api_key(
+        credential = LiteLLMModelManager(model).get_provider_api_key(
             organization_id, provider, workspace_id
         )
+        if not isinstance(credential, str):
+            # A key for a custom base URL: decision calls only reach the
+            # provider's own address.
+            raise MissingProviderKeyError(provider)
+        return credential
     except MissingProviderKeyError:
         raise DecisionGatewayError(
             provider, JevGatewayError("JEV_KEY_MISSING")
