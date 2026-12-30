@@ -273,12 +273,12 @@ class OrganizationInvite(BaseModel):
                 )
 
             from accounts.services.builder_plan_limit import (
-                enforce_new_builder_seats,
+                enforce_invitee_builder_seat,
                 invite_grants_builder,
             )
 
             if invite_grants_builder(self.level, self.workspace_access):
-                enforce_new_builder_seats(self.organization, [user.pk])
+                enforce_invitee_builder_seat(self.organization, user.pk)
             if org_membership is None:
                 try:
                     with transaction.atomic():

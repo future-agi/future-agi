@@ -3219,6 +3219,17 @@ class ManageTeamView(APIView):
                 seen_emails.add(member_data["email"])
                 eligible_members.append((index, member_data, org_role, workspace_role))
 
+            # Refuse the whole batch before metering, accounts and emails, so
+            # the owner hears about the limit instead of the invited people.
+            enforce_new_builder_seats(
+                organization,
+                [
+                    None
+                    for _, _, _, workspace_role in eligible_members
+                    if is_builder_role_string(workspace_role)
+                ],
+            )
+
             if eligible_members:
                 org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization=organization, is_active=True
@@ -3274,6 +3285,10 @@ class ManageTeamView(APIView):
                     # Keep the member, membership and accept-invite record
                     # together. Email failure must not roll back these records.
                     with transaction.atomic():
+                        # Checked again under the organization lock: another
+                        # request may have taken the seat since the batch check.
+                        if is_builder_role_string(workspace_role):
+                            enforce_new_builder_seats(organization, [None])
                         new_member = User.objects.create(
                             email=member_data["email"],
                             name=member_data["name"],
@@ -3333,6 +3348,14 @@ class ManageTeamView(APIView):
                         )
                     created_members.append(member_response)
 
+                except FeatureUnavailable as refusal:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": str(refusal.detail),
+                        }
+                    )
                 except IntegrityError:
                     errors.append(
                         {

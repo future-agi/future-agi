@@ -1,6 +1,7 @@
 import re
 import ssl
 from dataclasses import dataclass
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -35,6 +36,10 @@ from accounts.serializers.contracts import (
     WorkspaceMembersRequestSerializer,
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
+)
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
 )
 from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
@@ -1422,6 +1427,12 @@ class WorkspaceMembershipView(APIView):
         if workspace_invite_has_deactivated_account(emails):
             return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+        # The whole batch is checked before the first write, outside the
+        # per-entry error handling below, so a refusal stays a 402.
+        enforce_new_builder_seats(
+            organization, self._builder_seat_targets(users_data, locked_targets)
+        )
+
         # Define organization-level and workspace-level roles
         organization_level_roles = [
             OrganizationRoles.OWNER,
@@ -1930,6 +1941,27 @@ class WorkspaceMembershipView(APIView):
                     get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                 )
         return None
+
+    def _builder_seat_targets(self, users_data, locked_targets) -> list[UUID | None]:
+        """Who the batch gives a builder role, once per address: the account id,
+        or None for an address with no account in this organization. A removed
+        member is left out, because the add loop refuses that entry."""
+        targets: dict[str, UUID | None] = {}
+        for user_data in users_data:
+            email = (user_data.get("email") or "").strip().lower()
+            _, level = workspace_role_and_level(
+                user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            )
+            if not email or not is_builder_level(level):
+                continue
+            account = locked_targets.org_users_by_email.get(email)
+            membership = locked_targets.active_org_memberships_by_email.get(email)
+            if account is not None:
+                if account.pk not in locked_targets.removed_org_member_ids:
+                    targets[email] = account.pk
+            else:
+                targets[email] = membership.user_id if membership else None
+        return list(targets.values())
 
     def _lock_member_targets(
         self, organization, workspace, emails

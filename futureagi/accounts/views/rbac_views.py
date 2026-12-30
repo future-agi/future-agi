@@ -57,7 +57,6 @@ from accounts.serializers.rbac import (
 )
 from accounts.services import member_role_service
 from accounts.services.builder_plan_limit import (
-    enforce_builders_plan_limit,
     enforce_new_builder_seats,
     invite_grants_builder,
     is_builder_level,
@@ -2629,17 +2628,6 @@ class MemberReactivateAPIView(APIView):
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
-            restores_builder_seat = is_builder_level(target_level) or (
-                WorkspaceMembership.all_objects.filter(
-                    user_id=user_id,
-                    workspace__organization=organization,
-                    workspace__is_active=True,
-                    is_active=False,
-                    level__gt=Level.WORKSPACE_VIEWER,
-                ).exists()
-            )
-            if restores_builder_seat:
-                enforce_builders_plan_limit(organization, increment=1)
             # Canonical lock order: accounts in pk order -> pending invites ->
             # organization memberships in pk order. Re-check caller rank under
             # lock so a demotion landing before the transaction is refused.
@@ -2752,6 +2740,22 @@ class MemberReactivateAPIView(APIView):
             # Capture the removal timestamp before reactivating so we restore
             # only the workspace seats switched off by that removal.
             deactivated_at = target_membership.updated_at
+            ws_restore_qs = WorkspaceMembership._base_manager.filter(
+                user_id=user_id,
+                workspace__organization=organization,
+                is_active=False,
+                deleted=False,
+            )
+            if deactivated_at is not None:
+                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
+
+            # Only the roles this restore brings back count: an older builder
+            # seat that stays off does not make a Viewer a builder.
+            if is_builder_level(locked_target_level) or any(
+                is_builder_level(seat.level_or_legacy)
+                for seat in ws_restore_qs.filter(workspace__is_active=True)
+            ):
+                enforce_new_builder_seats(organization, [user_id])
 
             # Re-activate org membership
             target_membership.is_active = True
@@ -2763,14 +2767,6 @@ class MemberReactivateAPIView(APIView):
             )
 
             # Re-activate only workspace memberships deactivated by this removal.
-            ws_restore_qs = WorkspaceMembership._base_manager.filter(
-                user_id=user_id,
-                workspace__organization=organization,
-                is_active=False,
-                deleted=False,
-            )
-            if deactivated_at is not None:
-                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
             restored_ws_ids = list(ws_restore_qs.values_list("workspace_id", flat=True))
             ws_restored = ws_restore_qs.update(
                 is_active=True,

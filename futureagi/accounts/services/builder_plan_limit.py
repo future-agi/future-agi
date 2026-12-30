@@ -32,6 +32,10 @@ logger = structlog.get_logger(__name__)
 
 BUILDERS_LIMIT_RESOURCE = "builders_limit"
 PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
+INVITEE_LIMIT_MESSAGE = (
+    "This organization has reached its builder seat limit. Ask an organization "
+    "admin to upgrade the plan or invite you again as a Viewer."
+)
 
 
 def is_builder_level(level: int | None) -> bool:
@@ -211,6 +215,25 @@ def enforce_new_builder_seats(organization, user_ids: Iterable[UUID | None]) -> 
         organization,
         increment=sum(1 for uid in ids if uid is None or uid not in existing),
     )
+
+
+def enforce_invitee_builder_seat(organization, user_id: UUID) -> None:
+    """``enforce_new_builder_seats`` for a person accepting their own invite.
+
+    The invitee does not manage the plan, so a limit refusal tells them whom to
+    ask and carries no upgrade link or seat counts.
+    """
+    try:
+        enforce_new_builder_seats(organization, [user_id])
+    except FeatureUnavailable as refusal:
+        if refusal.error_code != "ENTITLEMENT_LIMIT":
+            raise
+        raise FeatureUnavailable(
+            BUILDERS_LIMIT_RESOURCE,
+            detail=INVITEE_LIMIT_MESSAGE,
+            code=refusal.error_code,
+            metadata={"resource": BUILDERS_LIMIT_RESOURCE},
+        ) from refusal
 
 
 def enforce_builders_plan_limit(organization, *, increment: int = 1) -> None:
