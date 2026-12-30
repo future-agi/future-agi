@@ -35,14 +35,15 @@ export function usageFields(kind, mode = "full", thinking = false, cost) {
   return { [kind === "gemini" ? "usageMetadata" : "usage"]: usage };
 }
 
-const json = (res, body) => {
-  res.writeHead(200, { "Content-Type": "application/json" });
+const json = (res, body, extraHeaders) => {
+  res.writeHead(200, { "Content-Type": "application/json", ...extraHeaders });
   res.end(JSON.stringify(body));
 };
-const start = (res) =>
+const start = (res, extraHeaders) =>
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
+    ...extraHeaders,
   });
 const event = (res, type, body) =>
   res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`);
@@ -68,7 +69,7 @@ export function withoutClock(content) {
 }
 
 export function nativeReply(req, res, path, body, options = {}) {
-  const { usage: mode, thinking, image, cost, served } = options;
+  const { usage: mode, thinking, image, cost, served, extraHeaders } = options;
   if (path === "/v1/messages") {
     const model = served ?? body.model ?? "claude-fixture";
     const text = `echo: ${JSON.stringify(withoutClock(body.messages?.at(-1)?.content) ?? "")}`;
@@ -84,10 +85,10 @@ export function nativeReply(req, res, path, body, options = {}) {
       ...usage,
     };
     if (!body.stream) {
-      json(res, message);
+      json(res, message, extraHeaders);
       return true;
     }
-    start(res);
+    start(res, extraHeaders);
     const initial = usage.usage ? { usage: { ...usage.usage } } : {};
     if (initial.usage && "output_tokens" in initial.usage)
       initial.usage.output_tokens = 0;
@@ -123,11 +124,15 @@ export function nativeReply(req, res, path, body, options = {}) {
   const [, requested, action] = match;
   if (action === "predict") {
     if (!requested.startsWith("lyria")) return false;
-    json(res, {
-      predictions: [{ audioContent: WAV, mimeType: "audio/wav" }],
-      model: served ?? requested,
-      usage: { generations: 1, ...(cost !== undefined ? { cost } : {}) },
-    });
+    json(
+      res,
+      {
+        predictions: [{ audioContent: WAV, mimeType: "audio/wav" }],
+        model: served ?? requested,
+        usage: { generations: 1, ...(cost !== undefined ? { cost } : {}) },
+      },
+      extraHeaders,
+    );
     return true;
   }
   const parts = thinking
@@ -147,10 +152,10 @@ export function nativeReply(req, res, path, body, options = {}) {
     ...usageFields("gemini", mode, thinking, cost),
   };
   if (action === "streamGenerateContent") {
-    start(res);
+    start(res, extraHeaders);
     res.write(`data: ${JSON.stringify(response)}\n\n`);
     res.end();
-  } else json(res, response);
+  } else json(res, response, extraHeaders);
   return true;
 }
 

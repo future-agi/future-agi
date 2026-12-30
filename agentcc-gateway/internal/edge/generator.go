@@ -215,6 +215,7 @@ function isVolatileResponseHeader(name) {
     lower === "x-agentcc-credits-used" ||
     lower === "x-agentcc-credits-remaining" ||
     lower === "x-agentcc-latency-ms" ||
+    lower === "x-agentcc-provider-latency-ms" ||
     lower === "x-agentcc-request-id" ||
     lower === "x-agentcc-trace-id" ||
     lower === "retry-after" ||

@@ -76,7 +76,19 @@ _billing_v2_urls = [
     path("usage/v2/remove-addon/", BillingV2AddonView.as_view(removing=True)),
 ]
 
+
+def _scale_stack_marker(_request):
+    import os
+
+    from django.http import JsonResponse
+
+    if os.environ.get("FUTURE_AGI_SCALE_STACK") != "1":
+        return JsonResponse({"detail": "not found"}, status=404)
+    return JsonResponse({"scale_stack": True})
+
+
 urlpatterns = [
+    path("e2e/scale-marker/", _scale_stack_marker),
     path("api/deployment-info/", GoogleFixtureDeploymentInfoView.as_view()),
     path("api/setup-checks/", FreshSignupSetupChecksView.as_view()),
     path("accounts/signup/", fresh_signup, name="user-signup"),

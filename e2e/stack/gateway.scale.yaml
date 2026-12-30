@@ -1,0 +1,148 @@
+# Agentcc Gateway configuration for isolated scale testing.
+# All providers point to local mock-llm; concurrency and pool sizes are raised
+# to 250 so 150-user gateway bursts are not clamped by the provider semaphore.
+
+server:
+  port: 8080
+  host: "0.0.0.0"
+  read_timeout: 5s
+  write_timeout: 300s
+  idle_timeout: 120s
+  shutdown_timeout: 30s
+  max_request_body_size: 10485760
+  default_request_timeout: 60s
+
+providers:
+  openai:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "openai"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models:
+      - gpt-4o
+      - gpt-4o-mini
+      - gpt-4-turbo
+      - gpt-3.5-turbo
+      - gpt-5.1
+      - o1
+      - o1-mini
+      - turing_flash
+      - turing_small
+      - turing_large
+      - turing_large_xl
+      - protect
+      - protect_flash
+      - protect_toxicity
+      - protect_bias
+      - protect_privacy
+      - protect_prompt_injection
+      - gpt-6-luna
+      - groq/llama-3.3-70b-versatile
+      - text-embedding-3-small
+      - scale-stack-marker
+
+  # Vertex/Gemini aliases used by scenario generation and evals route through
+  # mock-llm's OpenAI-compatible endpoint so error.code survives parseProviderError.
+  vertex:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "openai"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models:
+      - vertex_ai/gemini-3.8-flash
+      - vertex_ai/gemini-3.7-flash
+      - vertex_ai/gemini-3.6-flash
+      - vertex_ai/gemini-3.5-flash
+      - vertex_ai/gemini-3.5-flash-lite
+      - vertex_ai/gemini-3.1-flash-lite
+      - vertex_ai/gemini-3-flash-preview
+      - vertex_ai/gemini-3-pro-preview
+      - vertex_ai/gemini-2.5-flash
+      - vertex_ai/gemini-2.5-flash-lite
+      - vertex_ai/gemini-2.5-pro
+      - gemini-3.8-flash
+      - gemini-3.7-flash
+      - gemini-2.5-flash
+      - gemini-2.5-pro
+
+  anthropic:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "anthropic"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    headers:
+      anthropic-version: "2023-06-01"
+    models:
+      - claude-sonnet-4-20250514
+      - claude-3-5-sonnet-20241022
+      - claude-3-5-haiku-20241022
+      - claude-3-opus-20240229
+      - claude-fixture
+      - anthropic.claude-3-5-sonnet-20240620-v1:0
+
+  gemini:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "gemini"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models:
+      - gemini-2.0-flash
+      - gemini-2.0-pro
+      - gemini-1.5-pro
+
+  typesafe:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "systemone"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models: [jev-latest, jev-1.13.0, jev-1.14.0]
+
+  perplexity:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "systemone"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models: [pplx-decider-v1.2, pplx-decider-flash-v1.2]
+
+  openrouter:
+    base_url: "http://mock-llm:8080"
+    api_key: "scale-mock"
+    api_format: "systemone"
+    default_timeout: 60s
+    max_concurrent: 250
+    conn_pool_size: 250
+    models: [openai/gpt-6-luna-decisions, typesafe/jev-1.13, typesafe/jev-1.14, "~typesafe/jev-latest"]
+
+cache:
+  enabled: true
+  backend: memory
+  default_ttl: 30m
+  max_entries: 10000
+  semantic:
+    enabled: false
+  edge:
+    enabled: false
+
+logging:
+  level: info
+
+prometheus:
+  enabled: true
+  path: "/-/metrics"
+
+guardrails:
+  enabled: true
+  fail_open: true
+  default_timeout: 5s

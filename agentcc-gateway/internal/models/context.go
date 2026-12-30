@@ -1088,6 +1088,16 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Unlock()
 }
 
+// AddTiming accumulates a named duration across repeated attempts. Thread-safe.
+func (rc *RequestContext) AddTiming(name string, d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	rc.mu.Lock()
+	rc.Timings[name] += d
+	rc.mu.Unlock()
+}
+
 // SetOutputLimits puts the output limits that the gateway sends for the caller
 // into rc.Request. A guardrail policy that has checked the request keeps its
 // decision (InspectionState.Amend).

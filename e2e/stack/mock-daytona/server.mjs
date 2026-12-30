@@ -1,16 +1,49 @@
 import http from 'node:http';
+import https from 'node:https';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOOLBOX = process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
+const SCALE_MODE = process.env.MOCK_DAYTONA_SCALE_MODE === '1';
+const BOOT_MIN_MS = Math.max(0, Math.floor(Number(process.env.MOCK_DAYTONA_BOOT_MIN_MS) || 0));
+const BOOT_MAX_MS = Math.max(BOOT_MIN_MS, Math.floor(Number(process.env.MOCK_DAYTONA_BOOT_MAX_MS) || 0));
+const ORS_MIN_MS = Math.max(0, Math.floor(Number(process.env.MOCK_DAYTONA_ORS_MIN_MS) || 0));
+const ORS_MAX_MS = Math.max(ORS_MIN_MS, Math.floor(Number(process.env.MOCK_DAYTONA_ORS_MAX_MS) || 0));
+const TLS_PORT = Number(process.env.MOCK_DAYTONA_TLS_PORT || 8443);
+const TLS_CERT = process.env.MOCK_DAYTONA_TLS_CERT || '';
+const TLS_KEY = process.env.MOCK_DAYTONA_TLS_KEY || '';
+const PREVIEW_ORIGIN = (process.env.MOCK_DAYTONA_PREVIEW_ORIGIN || `https://mock-daytona:${TLS_PORT}`).replace(/\/$/, '');
+const MAX_SCALE_LOG_ENTRIES = Math.max(1, Math.floor(Number(process.env.MOCK_DAYTONA_MAX_LOG_ENTRIES) || 10000));
 const READING_DIR = '/work/reading';
 // Only the agent-reading session (plus pinned benchmark / uploaded-bundle sessions below)
 // is served here; other harness launch sessions intentionally 404 for SIM-E2E-067 parity.
 const READING_SESSION = 'agent-reading';
+const RL_SERVE_SESSION = 'rl-serve';
+const CAPABILITIES_FILE = '/run/futureagi/capabilities.json';
+
+function createPrng(rawSeed) {
+  let state = 2166136261 >>> 0;
+  const text = String(rawSeed ?? '0');
+  for (let i = 0; i < text.length; i++) {
+    state ^= text.charCodeAt(i);
+    state = Math.imul(state, 16777619) >>> 0;
+  }
+  if (!state) state = 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const scaleRng = createPrng(process.env.MOCK_DAYTONA_SEED ?? 'scale');
+const nextDelayMs = (minMs, maxMs) => (maxMs <= 0 ? 0 : minMs + Math.floor(scaleRng() * (maxMs - minMs + 1)));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const SCAN = {
   schema_version: 'futureagi.agent-scan.v1',
@@ -67,7 +100,15 @@ const FILES = {
 const sandboxes = new Map();
 const calls = [];
 const journal = [];
+let journalSeq = 0;
 const sessions = new Map();
+
+function appendBounded(list, item) {
+  list.push(item);
+  if (SCALE_MODE && list.length > MAX_SCALE_LOG_ENTRIES) {
+    list.splice(0, list.length - MAX_SCALE_LOG_ENTRIES);
+  }
+}
 // The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
@@ -121,8 +162,334 @@ async function callModel(grant) {
   return result;
 }
 
-function reply(res, status, body) {
-  res.writeHead(status, { 'content-type': 'application/json' });
+// Sensitive capabilities and job metadata stay in memory only and are never journaled.
+const scaleJobs = new Map();
+const scaleCapabilities = new Map();
+const scaleTimers = new Map();
+
+const SHELL_VALUE_RE = `(?:'(?:[^']|'"'"')*'|"(?:[^"\\\\]|\\\\.)*"|\\S+)`;
+const REDACT_ENV_RE = new RegExp(
+  `(ALK_SANDBOX_TOKEN|AGENTCC_API_KEY|ALK_AUTHORING_GATEWAY_API_KEY|ALK_CLAUDE_GATEWAY_API_KEY)=(${SHELL_VALUE_RE})`,
+  'g',
+);
+const RL_TOKEN_RE = new RegExp(`ALK_SANDBOX_TOKEN=(${SHELL_VALUE_RE})`);
+const MAX_EVENT_BATCH = 100;
+
+function redactCommandForJournal(command) {
+  if (typeof command !== 'string') return command;
+  return command.replace(REDACT_ENV_RE, '$1=[REDACTED]');
+}
+
+function platformUrlFor(rawUrl) {
+  const parsed = new URL(rawUrl);
+  return `${PLATFORM_URL.replace(/\/$/, '')}${parsed.pathname}${parsed.search}`;
+}
+
+function canonicalDigest(value) {
+  return 'sha256:' + createHash('sha256').update(canonical(value)).digest('hex');
+}
+
+function parseJobScenarios(job) {
+  const raw = Array.isArray(job?.metadata?.execution_manifest)
+    ? job.metadata.execution_manifest
+    : Array.isArray(job?.scenarios)
+      ? job.scenarios
+      : Array.isArray(job?.executions)
+        ? job.executions
+        : [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const scenarioKey = String(item.execution_key ?? item.scenario_key ?? item.key ?? '').trim();
+    const scenarioId = String(item.scenario_id ?? item.id ?? '').trim();
+    if (scenarioKey && scenarioId) out.push({ scenario_key: scenarioKey, scenario_id: scenarioId });
+  }
+  return out;
+}
+
+function addScaleTimer(sandboxId, cancelFn) {
+  let set = scaleTimers.get(sandboxId);
+  if (!set) {
+    set = new Set();
+    scaleTimers.set(sandboxId, set);
+  }
+  set.add(cancelFn);
+}
+
+function removeScaleTimer(sandboxId, cancelFn) {
+  const set = scaleTimers.get(sandboxId);
+  if (!set) return;
+  set.delete(cancelFn);
+  if (set.size === 0) scaleTimers.delete(sandboxId);
+}
+
+async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
+  const cap = scaleCapabilities.get(sandboxId);
+  const job = scaleJobs.get(sandboxId) || {};
+  const delayMs = nextDelayMs(BOOT_MIN_MS, BOOT_MAX_MS);
+  if (delayMs > 0) {
+    const aborted = await new Promise((resolve) => {
+      let cancelFn;
+      const timer = setTimeout(() => {
+        removeScaleTimer(sandboxId, cancelFn);
+        resolve(false);
+      }, delayMs);
+      cancelFn = () => {
+        clearTimeout(timer);
+        removeScaleTimer(sandboxId, cancelFn);
+        resolve(true);
+      };
+      addScaleTimer(sandboxId, cancelFn);
+    });
+    if (aborted || !sandboxes.has(sandboxId)) return;
+  }
+  if (!sandboxes.has(sandboxId)) return;
+  if (!cap || !PLATFORM_URL) {
+    cmdEntry.exitCode = 0;
+    return;
+  }
+  const authHeaders = {
+    Authorization: `Bearer ${cap.token}`,
+    'X-Harness-Fence': cap.fence,
+  };
+  const postJson = async (url, payload) => {
+    const resp = await fetch(platformUrlFor(url), {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!resp.ok) throw new Error(`callback ${resp.status} for ${url}`);
+    return resp;
+  };
+  const putArtifact = async (kind, bytes, contentType, scenarioKey = null) => {
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'utf8');
+    const hex = createHash('sha256').update(buf).digest('hex');
+    const baseArtifacts = cap.endpoints.artifacts.replace(/\/$/, '');
+    const headers = {
+      ...authHeaders,
+      'Content-Type': contentType,
+      'X-Artifact-Kind': kind,
+      'X-Artifact-Size': String(buf.length),
+      ...(scenarioKey ? { 'X-Scenario-Key': scenarioKey } : {}),
+    };
+    const resp = await fetch(platformUrlFor(`${baseArtifacts}/${hex}/`), {
+      method: 'PUT',
+      headers,
+      body: buf,
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!resp.ok) throw new Error(`artifact PUT ${resp.status} for ${kind}`);
+    return {
+      artifact_id: `sha256:${hex}`,
+      kind,
+      size: buf.length,
+      ...(scenarioKey ? { scenario_key: scenarioKey } : {}),
+    };
+  };
+
+  try {
+    let scenarios = parseJobScenarios(job);
+    const meta = job.metadata && typeof job.metadata === 'object' ? job.metadata : {};
+    const nonBuildMeta = Boolean(
+      meta.simulation_only
+      || meta.certify_only
+      || meta.adaptation
+      || meta.design
+      || meta.customization
+      || meta.benchmark_job,
+    );
+    const rawScenarioCount = Number(job.scenario_count);
+    let isBuildJob = false;
+    if (
+      scenarios.length === 0
+      && !nonBuildMeta
+      && cap.endpoints?.scenarios
+      && Number.isFinite(rawScenarioCount)
+      && rawScenarioCount > 0
+    ) {
+      isBuildJob = true;
+      const scenarioCount = Math.max(1, Math.floor(rawScenarioCount));
+      const personas = Array.from({ length: scenarioCount }, (_, idx) => ({
+        scenario_key: `scale-scenario-${idx + 1}`,
+        name: `Scale Scenario ${idx + 1}`,
+        role: 'customer',
+        situation: `Customer asks synthetic scale question ${idx + 1}.`,
+        outcome: 'Agent answers clearly and accurately.',
+      }));
+      const provResp = await postJson(cap.endpoints.scenarios, {
+        operation: 'provision',
+        name: `scale-build-${String(cap.job_id || sandboxId).slice(0, 8)}`,
+        modality: 'text',
+        description: 'Synthetic scale harness build',
+        agent_name: 'scale-agent',
+        personas,
+      });
+      const provBody = await provResp.json();
+      const provisioned = Array.isArray(provBody?.result?.scenarios) ? provBody.result.scenarios : [];
+      scenarios = provisioned
+        .map((sc) => ({
+          scenario_key: String(sc.scenario_key || '').trim(),
+          scenario_id: String(sc.scenario_id || '').trim(),
+        }))
+        .filter((sc) => sc.scenario_key && sc.scenario_id);
+      if (scenarios.length !== scenarioCount) {
+        throw new Error(`provision returned ${scenarios.length} scenarios, expected ${scenarioCount}`);
+      }
+      const box = sandboxes.get(sandboxId);
+      if (!box) return;
+      const contractDoc = {
+        schema_version: '1.0',
+        agent_name: 'scale-agent',
+        modality: 'text',
+        type: 'chat',
+        summary: 'Synthetic scale harness agent',
+      };
+      const scenarioDocs = personas.map((p) => ({
+        scenario_key: p.scenario_key,
+        name: p.name,
+        role: p.role,
+        situation: p.situation,
+        outcome: p.outcome,
+        instruction: p.situation,
+        tests: p.outcome,
+      }));
+      const bundleManifest = {
+        schema_version: 'futureagi.bundle.v2',
+        status: 'ready',
+        digest: canonicalDigest({ contract: contractDoc, scenarios: scenarioDocs }),
+      };
+      const contractBytes = Buffer.from(JSON.stringify(contractDoc), 'utf8');
+      const scenariosBytes = Buffer.from(JSON.stringify(scenarioDocs), 'utf8');
+      const bundleBytes = Buffer.from(JSON.stringify(bundleManifest), 'utf8');
+      const archiveEntries = {
+        'contract.json': contractBytes,
+        'scenarios.json': scenariosBytes,
+      };
+      for (const doc of scenarioDocs) {
+        archiveEntries[`scenarios/${doc.scenario_key}/scenario.json`] = Buffer.from(
+          JSON.stringify(doc),
+          'utf8',
+        );
+      }
+      box.files.set('/work/authoring/contract.json', contractBytes);
+      box.files.set('/work/bundle/manifest.json', bundleBytes);
+      box.files.set('/work/authoring/scenarios.json', scenariosBytes);
+      box.files.set('/work/suite-scenarios.json', scenariosBytes);
+      box.files.set('/tmp/authoring-rerun.tar.gz', tarGz(archiveEntries));
+    }
+    const artifactLevel = String(job.artifact_level || job.artifacts?.level || job.metadata?.artifact_level || 'traces');
+    let seq = 1;
+    const makeEvent = (stage, type, payload) => ({
+      event_id: `evt_${cap.attempt_id.replace(/-/g, '').slice(0, 12)}_${seq}`,
+      job_id: cap.job_id,
+      attempt_id: cap.attempt_id,
+      attempt_number: cap.attempt_number,
+      sequence: seq++,
+      emitted_at: new Date().toISOString(),
+      stage,
+      type,
+      payload,
+      digest: canonicalDigest(payload),
+    });
+
+    const startEvents = [
+      makeEvent('running', 'stage_changed', { from: 'queued', to: 'running' }),
+      ...scenarios.map((sc) => makeEvent('running', 'scenario_started', { scenario_key: sc.scenario_key })),
+    ];
+    for (let i = 0; i < startEvents.length; i += MAX_EVENT_BATCH) {
+      if (!sandboxes.has(sandboxId)) return;
+      await postJson(cap.endpoints.events, {
+        schema_version: 'futureagi.harness-event.v1',
+        events: startEvents.slice(i, i + MAX_EVENT_BATCH),
+      });
+    }
+
+    if (!sandboxes.has(sandboxId)) return;
+    const manifestEntries = [
+      await putArtifact('build', JSON.stringify({ status: 'ok', synthetic: true }), 'application/json'),
+      await putArtifact('result', JSON.stringify({ status: 'completed', synthetic: true }), 'application/json'),
+      await putArtifact('log', 'mock-daytona scale run completed\n', 'text/plain'),
+    ];
+
+    if (!isBuildJob) {
+      for (const sc of scenarios) {
+        if (!sandboxes.has(sandboxId)) return;
+        let transcriptArtifactId = null;
+        if (artifactLevel !== 'metadata-only') {
+          const transcriptEntry = await putArtifact(
+            'transcript',
+            JSON.stringify([
+              { role: 'user', content: `Scale test prompt for ${sc.scenario_key}` },
+              { role: 'assistant', content: `Scale test response for ${sc.scenario_key}` },
+            ]),
+            'application/json',
+            sc.scenario_key,
+          );
+          manifestEntries.push(transcriptEntry);
+          transcriptArtifactId = transcriptEntry.artifact_id;
+        }
+        const endedAt = new Date();
+        const startedAt = new Date(endedAt.getTime() - Math.max(10, delayMs));
+        const receiptUnsigned = {
+          schema_version: 'futureagi.harness-result.v1',
+          job_id: cap.job_id,
+          attempt_id: cap.attempt_id,
+          attempt_number: cap.attempt_number,
+          scenario_key: sc.scenario_key,
+          scenario_id: sc.scenario_id,
+          scenario_attempt: 1,
+          world_index: 0,
+          status: 'passed',
+          sub_goals: [],
+          evaluations: [],
+          call: {
+            started_at: startedAt.toISOString(),
+            ended_at: endedAt.toISOString(),
+            duration_ms: Math.max(10, endedAt.getTime() - startedAt.getTime()),
+            turns: 2,
+            transcript_artifact: transcriptArtifactId,
+            recording_artifacts: [],
+            stop_reason: 'completed',
+            script_completed: true,
+          },
+          failure: null,
+        };
+        await postJson(cap.endpoints.results, {
+          ...receiptUnsigned,
+          digest: canonicalDigest(receiptUnsigned),
+        });
+      }
+    }
+
+    if (!sandboxes.has(sandboxId)) return;
+    await postJson(cap.endpoints.events, {
+      schema_version: 'futureagi.harness-event.v1',
+      events: [makeEvent('completed', 'terminal', { stage: 'completed', reason: null })],
+    });
+
+    const manifestUnsigned = {
+      schema_version: 'futureagi.harness-manifest.v1',
+      job_id: cap.job_id,
+      attempt_id: cap.attempt_id,
+      attempt_number: cap.attempt_number,
+      entries: manifestEntries,
+      complete: true,
+    };
+    const manifestUrl = `${cap.endpoints.artifacts.replace(/\/$/, '')}/manifest/`;
+    await postJson(manifestUrl, {
+      ...manifestUnsigned,
+      digest: canonicalDigest(manifestUnsigned),
+    });
+    cmdEntry.exitCode = 0;
+  } catch (error) {
+    console.error(`scale harness lifecycle failed for ${sandboxId}: ${error?.message || error}`);
+    cmdEntry.exitCode = 1;
+  }
+}
+
+function reply(res, status, body, extraHeaders = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -171,10 +538,26 @@ async function receiveUpload(box, body, contentType) {
 
 // Pack only the constant fixture members below, never uploaded bytes, filenames or commands.
 function tarGz(files) {
+  const names = Object.keys(files);
+  for (const name of names) {
+    if (
+      !name
+      || name.startsWith('/')
+      || name.startsWith('-')
+      || name.includes('\\')
+      || name.split('/').includes('..')
+    ) {
+      throw new Error(`unsafe tar member name: ${name}`);
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), 'benchmark-output-'));
   try {
-    for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
-    return execFileSync('tar', ['-czf', '-', '-C', dir, ...Object.keys(files)]);
+    for (const [name, bytes] of Object.entries(files)) {
+      const target = join(dir, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    }
+    return execFileSync('tar', ['-czf', '-', '-C', dir, '--', ...names]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -321,8 +704,13 @@ function lookupFile(sandboxId, path) {
 }
 
 function unquoteShellWord(word) {
-  if (!word.startsWith("'")) return word;
-  return word.slice(1, -1).replace(/'"'"'/g, "'");
+  if (word.startsWith("'") && word.endsWith("'")) {
+    return word.slice(1, -1).replace(/'"'"'/g, "'");
+  }
+  if (word.startsWith('"') && word.endsWith('"')) {
+    return word.slice(1, -1).replace(/\\(.)/g, '$1');
+  }
+  return word;
 }
 
 function cappedFileHeadResponse(sandboxId, command) {
@@ -330,7 +718,10 @@ function cappedFileHeadResponse(sandboxId, command) {
   const match = command.match(/head -c (\d+) ('(?:[^']|'"'"')*'|[^\s>]+) >"\$t"/);
   if (!match) return null;
   const cutLimit = Number(match[1]);
-  const path = unquoteShellWord(match[2]);
+  const rawPath = match[2];
+  const path = SCALE_MODE
+    ? unquoteShellWord(rawPath)
+    : (rawPath.startsWith("'") && rawPath.endsWith("'") ? rawPath.slice(1, -1).replace(/'"'"'/g, "'") : rawPath);
   const content = lookupFile(sandboxId, path);
   if (content === undefined) return { exitCode: 1, result: 'futureagi-path-absent\n' };
   const cut = content.subarray(0, cutLimit);
@@ -358,8 +749,12 @@ function multipart(sandboxId, paths) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
-  calls.push(`${req.method} ${path}`);
-  if (path === '/health') return reply(res, 200, { ok: true });
+  appendBounded(calls, `${req.method} ${path}`);
+  if (path === '/health') return reply(res, 200, SCALE_MODE ? { ok: true, scale_mode: true } : { ok: true });
+  if (SCALE_MODE && path === '/_debug/sandboxes' && req.method === 'GET') {
+    const ids = [...sandboxes.keys()];
+    return reply(res, 200, { count: ids.length, sandboxes: ids });
+  }
   // Published only on loopback by docker-compose.e2e.yml.
   if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
@@ -393,8 +788,19 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/sandbox' && req.method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
     const id = `e2e-${randomUUID()}`;
-    sandboxes.set(id, { labels: body.labels || {}, files: new Map() });
+    sandboxes.set(id, { labels: body.labels || {}, files: new Map(), ors: { environment: '', roster: {}, sessionId: '', token: '', moveCount: 0 } });
     return reply(res, 200, sandbox(id, body.labels));
+  }
+  const signedPreview = path.match(/^\/api\/sandbox\/([^/]+)\/ports\/(\d+)\/signed-preview-url$/);
+  if (SCALE_MODE && signedPreview && req.method === 'GET') {
+    const [, id, rawPort] = signedPreview;
+    if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
+    return reply(res, 200, {
+      sandboxId: id,
+      port: Number(rawPort),
+      token: `scale-preview-${id}`,
+      url: `${PREVIEW_ORIGIN}/preview/${id}`,
+    });
   }
   const control = path.match(/^\/api\/sandbox\/([^/]+)(\/toolbox-proxy-url)?$/);
   if (control) {
@@ -402,6 +808,24 @@ const server = http.createServer(async (req, res) => {
     if (proxy) return reply(res, 200, { url: TOOLBOX });
     if (req.method === 'DELETE') {
       sandboxes.delete(id);
+      if (SCALE_MODE) {
+        const timers = scaleTimers.get(id);
+        if (timers) {
+          for (const cancel of [...timers]) cancel();
+          scaleTimers.delete(id);
+        }
+        scaleJobs.delete(id);
+        scaleCapabilities.delete(id);
+        bundleSandboxes.delete(id);
+        modelGrants.delete(id);
+        const prefix = `${id}:`;
+        for (const k of [...sessions.keys()]) {
+          if (k.startsWith(prefix)) sessions.delete(k);
+        }
+        for (const k of [...uploads.keys()]) {
+          if (k.startsWith(prefix)) uploads.delete(k);
+        }
+      }
       return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
     if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
@@ -412,18 +836,19 @@ const server = http.createServer(async (req, res) => {
   if (toolbox) {
     const [, sandboxId, route] = toolbox;
     const box = sandboxes.get(sandboxId);
-    const record = (body) => journal.push({
+    const record = (body) => appendBounded(journal, {
       sandboxId, jobId: box?.labels['futureagi.job'] ?? null,
-      command: body.command, sequence: journal.length,
+      command: redactCommandForJournal(body.command), sequence: journalSeq++,
     });
     if (route === '/process/session' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString() || '{}');
       const isReading = body.sessionId === READING_SESSION;
-      if (!isReading && !bundleSandboxes.has(sandboxId) && !box?.action) {
+      const allowScaleSession = SCALE_MODE && (body.sessionId === RL_SERVE_SESSION || body.sessionId === SESSION || bundleSandboxes.has(sandboxId));
+      if (!allowScaleSession && !isReading && !bundleSandboxes.has(sandboxId) && !box?.action) {
         return reply(res, 404, { message: 'process sessions are not mocked' });
       }
       // The pinned benchmark job gets only its entrypoint session.
-      if (!isReading && !bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
+      if (!allowScaleSession && !isReading && !bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
         return reply(res, 404, { message: 'process sessions are not mocked' });
       }
       sessions.set(`${sandboxId}:${body.sessionId}`, []);
@@ -444,22 +869,31 @@ const server = http.createServer(async (req, res) => {
         const grant = isReading && PLATFORM_URL ? modelGrants.get(sandboxId) : undefined;
         if (grant && !grant.called) {
           grant.called = true;
-          modelCalls.push({
+          appendBounded(modelCalls, {
             sandboxId, labels: box?.labels ?? {},
             keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
             ...(await callModel(grant)),
           });
         }
         const held = isReading && isReadingHeld(box?.labels['futureagi.agent_version']);
-        sessions.get(key).push(
-          isReading && !held
-            ? { id: cmdId, command: body.command, exitCode: 0 }
-            : { id: cmdId, command: body.command }
-        );
+        const cmdEntry = isReading && !held
+          ? { id: cmdId, command: redactCommandForJournal(body.command), exitCode: 0 }
+          : { id: cmdId, command: redactCommandForJournal(body.command) };
+        const sessionCmds = sessions.get(key);
+        if (!sessionCmds) return reply(res, 404, { message: 'session not found' });
+        sessionCmds.push(cmdEntry);
+        if (SCALE_MODE && box && sessionId === RL_SERVE_SESSION && typeof body.command === 'string') {
+          const tokenMatch = body.command.match(RL_TOKEN_RE);
+          if (tokenMatch) box.ors.token = unquoteShellWord(tokenMatch[1]);
+        }
         // No guest runs in this mock: leave non-reading commands pending, never invent certification success.
-        // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below).
+        // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below),
+        // or in opt-in scale mode where a synthetic J1 callback lifecycle runs in the background.
         if (box?.action && sessionId === SESSION
             && body.command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) box.cmdId = cmdId;
+        else if (SCALE_MODE && box && sessionId === SESSION && (scaleCapabilities.has(sandboxId) || bundleSandboxes.has(sandboxId))) {
+          void runScaleHarnessLifecycle(sandboxId, cmdEntry);
+        }
         return reply(res, 200, { cmdId, output: '', stdout: '', stderr: '' });
       }
       if (req.method === 'GET') {
@@ -491,7 +925,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === '/files/upload' && req.method === 'POST') {
       const body = await readBody(req);
-      if (box && url.searchParams.get('path') === SOURCE_REQUEST_FILE) {
+      const uploadPath = url.searchParams.get('path');
+      const allowedPaths = SCALE_MODE
+        ? [SOURCE_REQUEST_FILE, '/work/job.json', CAPABILITIES_FILE]
+        : [SOURCE_REQUEST_FILE];
+      if (box && allowedPaths.includes(uploadPath)) {
         let payloadBuf = body;
         const contentType = req.headers['content-type'] || '';
         if (contentType.startsWith('multipart/form-data')) {
@@ -505,7 +943,16 @@ const server = http.createServer(async (req, res) => {
             }
           } catch { /* keep raw body */ }
         }
-        box.files.set(SOURCE_REQUEST_FILE, payloadBuf);
+        if (uploadPath === SOURCE_REQUEST_FILE) box.files.set(SOURCE_REQUEST_FILE, payloadBuf);
+        else if (SCALE_MODE && uploadPath === '/work/job.json') {
+          try {
+            const parsedJob = JSON.parse(payloadBuf.toString('utf8'));
+            if (parsedJob?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+            scaleJobs.set(sandboxId, parsedJob);
+          } catch { /* not a job document */ }
+        } else if (SCALE_MODE && uploadPath === CAPABILITIES_FILE) {
+          try { scaleCapabilities.set(sandboxId, JSON.parse(payloadBuf.toString('utf8'))); } catch { /* ignore */ }
+        }
       }
       return reply(res, 200, {});
     }
@@ -531,8 +978,15 @@ const server = http.createServer(async (req, res) => {
           }
           if (index !== undefined && value === '/work/job.json') {
             try {
-              if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+              const parsedJob = JSON.parse(await form.get(`files[${index}].file`).text());
+              if (parsedJob?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+              if (SCALE_MODE) scaleJobs.set(sandboxId, parsedJob);
             } catch { /* not a job document */ }
+          }
+          if (SCALE_MODE && index !== undefined && value === CAPABILITIES_FILE) {
+            try {
+              scaleCapabilities.set(sandboxId, JSON.parse(await form.get(`files[${index}].file`).text()));
+            } catch { /* not a capability document */ }
           }
           if (box && index !== undefined && value === SOURCE_REQUEST_FILE) {
             box.files.set(SOURCE_REQUEST_FILE, Buffer.from(await form.get(`files[${index}].file`).arrayBuffer()));
@@ -562,6 +1016,15 @@ const server = http.createServer(async (req, res) => {
       }
       return reply(res, 200, { exitCode: 0, result: '' });
     }
+    if (SCALE_MODE && route === '/files/download' && req.method === 'GET') {
+      const dlPath = url.searchParams.get('path') || '';
+      const content = lookupFile(sandboxId, dlPath);
+      if (content === undefined) {
+        return reply(res, 404, { message: `no such file: ${dlPath}`, statusCode: 404, code: 'FILE_NOT_FOUND' });
+      }
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return res.end(content);
+    }
     if (route === '/files/bulk-download' && req.method === 'POST') {
       const { paths = [] } = JSON.parse((await readBody(req)).toString() || '{}');
       const { boundary, body } = multipart(sandboxId, paths);
@@ -573,3 +1036,119 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0');
+
+async function handleOrsPreviewRequest(req, res) {
+  const parsedUrl = new URL(req.url, `https://localhost:${TLS_PORT}`);
+  const match = parsedUrl.pathname.match(/^\/preview\/([^/]+)(\/.*)?$/);
+  if (!match) return reply(res, 404, { detail: 'preview route not found' });
+  const [, sandboxId, rawSubPath = '/'] = match;
+  const subPath = rawSubPath.replace(/\/+$/, '') || '/';
+  const box = sandboxes.get(sandboxId);
+  if (!box) return reply(res, 404, { detail: 'sandbox not found' });
+  const ors = box.ors;
+
+  if (subPath === '/health' && req.method === 'GET') {
+    return reply(res, 200, { status: 'ok', isolation: 'per_user' });
+  }
+  if (!ors.token || req.headers.authorization !== `Bearer ${ors.token}`) {
+    return reply(res, 401, { detail: 'unauthorized' });
+  }
+  const rawBody = req.method === 'POST' ? (await readBody(req)).toString('utf8') : '';
+  let body = {};
+  if (rawBody) {
+    try { body = JSON.parse(rawBody); } catch { body = {}; }
+  }
+
+  if (subPath === '/rl/serve' && req.method === 'POST') {
+    ors.environment = String(body.environment || 'scale-env');
+    ors.roster = body.roster && typeof body.roster === 'object' ? body.roster : {};
+    return reply(res, 200, {
+      environment: ors.environment,
+      status: 'serving',
+      unserved: {},
+      speech_tool: 'say',
+    });
+  }
+  if (subPath === '/create_session' && req.method === 'POST') {
+    ors.sessionId = `ors-${randomUUID()}`;
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    return res.end(`event: task_id\ndata: ${ors.sessionId}\n\nevent: end\ndata: \n\n`);
+  }
+  if (subPath === '/ping' && req.method === 'POST') {
+    return reply(res, 200, { status: 'ok' });
+  }
+  if (subPath === '/episode_log' && req.method === 'GET') {
+    return reply(res, 200, { rows: [{ level: 'info', message: 'synthetic scale episode log' }] });
+  }
+  if ((subPath === '/tasks' || subPath.endsWith('/tasks')) && ['GET', 'POST'].includes(req.method)) {
+    const keys = Object.keys(ors.roster);
+    return reply(res, 200, {
+      tasks: keys.length ? keys : ['scale-task-1'],
+      env_name: ors.environment || 'scale-env',
+    });
+  }
+  if ((subPath.endsWith('/tools') || subPath.endsWith('/task_tools')) && req.method === 'GET') {
+    return reply(res, 200, {
+      tools: [{
+        name: 'say',
+        description: 'Send a response message in the synthetic scale environment.',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      }],
+    });
+  }
+  if (subPath === '/create' && req.method === 'POST') {
+    ors.moveCount = 0;
+    ors.activeTask = body.task_spec || 'scale-task-1';
+    return reply(res, 200, { sid: req.headers['x-session-id'] || ors.sessionId || sandboxId, status: 'created' });
+  }
+  if ((subPath === '/prompt' || subPath.endsWith('/prompt')) && ['GET', 'POST'].includes(req.method)) {
+    const delayMs = nextDelayMs(ORS_MIN_MS, ORS_MAX_MS);
+    if (delayMs > 0) await sleep(delayMs);
+    return reply(
+      res,
+      200,
+      { blocks: [{ type: 'text', text: 'Hello, I need help with my scale test order.' }] },
+      { 'X-Mock-Delay-Ms': String(delayMs) },
+    );
+  }
+  if ((subPath === '/call' || subPath.endsWith('/call')) && req.method === 'POST') {
+    const delayMs = nextDelayMs(ORS_MIN_MS, ORS_MAX_MS);
+    if (delayMs > 0) await sleep(delayMs);
+    ors.moveCount += 1;
+    const finished = Boolean(body.finish) || ors.moveCount >= 5;
+    const answer = {
+      ok: true,
+      output: {
+        blocks: [{ type: 'text', text: `Synthetic tool response (step ${ors.moveCount})` }],
+        finished,
+        ...(finished ? { reward: 1.0, metadata: { futureagi_grading: { graded: true, score: 1.0 } } } : { metadata: {} }),
+      },
+    };
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      'X-Mock-Delay-Ms': String(delayMs),
+    });
+    return res.end(`event: end\ndata: ${JSON.stringify(answer)}\n\n`);
+  }
+  if (subPath === '/delete' && req.method === 'POST') {
+    ors.activeTask = null;
+    ors.moveCount = 0;
+    return reply(res, 200, { status: 'deleted' });
+  }
+  return reply(res, 404, { detail: `mock-daytona preview has no route ${req.method} ${subPath}` });
+}
+
+if (SCALE_MODE && TLS_CERT && TLS_KEY) {
+  const tlsServer = https.createServer(
+    { cert: readFileSync(TLS_CERT), key: readFileSync(TLS_KEY) },
+    (req, res) => {
+      handleOrsPreviewRequest(req, res).catch((err) => {
+        console.error(`mock-daytona preview error: ${err?.message || err}`);
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+        if (!res.writableEnded) res.end(JSON.stringify({ detail: 'internal preview error' }));
+      });
+    },
+  );
+  tlsServer.listen(TLS_PORT, '0.0.0.0');
+}
