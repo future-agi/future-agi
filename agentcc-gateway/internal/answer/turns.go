@@ -12,6 +12,7 @@ import (
 const SmallText = 64 << 10
 
 type turnsKey struct{}
+type checkTurnsKey struct{}
 type providerDoneKey struct{}
 
 type providerDoneStamp struct {
@@ -123,20 +124,43 @@ func WithTurnsOf(ctx, from context.Context) context.Context {
 // request of ctx. A size that is not known is 0: then the largest answer of the
 // request counts. work never waits for a client or a service, nor for another turn.
 func InTurn(ctx context.Context, size int, work func()) {
+	defer turnOf(ctx, size)()
+	work()
+}
+
+// WithCheckTurns returns ctx for the checks of an answer that waits for them, however long
+// they take: each large step of them has a turn (CheckTurn). A check of any other answer
+// starts at once, so that no wait takes from the time of its request.
+func WithCheckTurns(ctx context.Context) context.Context {
+	return context.WithValue(ctx, checkTurnsKey{}, true)
+}
+
+// ChecksTakeTurns says whether ctx is one of WithCheckTurns.
+func ChecksTakeTurns(ctx context.Context) bool { return ctx.Value(checkTurnsKey{}) != nil }
+
+// CheckTurn waits for the turn of one step of the checks on the answer of ctx, with size
+// as for InTurn. leave ends it, on any goroutine and also when it is called twice. Without
+// WithCheckTurns there is no wait.
+func CheckTurn(ctx context.Context, size int) (leave func()) {
+	if !ChecksTakeTurns(ctx) {
+		return func() {}
+	}
+	return turnOf(ctx, size)
+}
+
+// turnOf waits for a turn of the request of ctx, see InTurn.
+func turnOf(ctx context.Context, size int) (leave func()) {
 	t, _ := ctx.Value(turnsKey{}).(*turns)
 	if t == nil {
-		work()
-		return
+		return func() {}
 	}
 	for seen := t.size.Load(); int64(size) > seen && !t.size.CompareAndSwap(seen, int64(size)); seen = t.size.Load() {
 	}
 	size = int(t.size.Load())
 	if size <= SmallText {
-		work()
-		return
+		return func() {}
 	}
-	defer t.take(size)()
-	work()
+	return t.take(size)
 }
 
 // Unmarshal is json.Unmarshal of an answer, in its turn.

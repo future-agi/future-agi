@@ -4,12 +4,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
-func TestP0_2_BudgetTracker100ConcurrentBurstRespectsHardCap(t *testing.T) {
+func TestHardBudgetBurstNeverOvershoots(t *testing.T) {
 	tr := NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "daily",
@@ -24,6 +23,8 @@ func TestP0_2_BudgetTracker100ConcurrentBurstRespectsHardCap(t *testing.T) {
 	var admitted atomic.Int64
 	var blocked atomic.Int64
 	var wg sync.WaitGroup
+	var answered sync.WaitGroup
+	answered.Add(burst)
 
 	for i := 0; i < burst; i++ {
 		wg.Add(1)
@@ -31,12 +32,13 @@ func TestP0_2_BudgetTracker100ConcurrentBurstRespectsHardCap(t *testing.T) {
 			defer wg.Done()
 			<-start
 			res, hold := tr.ReserveBudget("", "alice", "", "gpt-4o", nil, 0.25)
+			answered.Done()
 			if !res.Allowed {
 				blocked.Add(1)
 				return
 			}
 			admitted.Add(1)
-			time.Sleep(10 * time.Millisecond)
+			answered.Wait()
 			tr.RecordSpend("", "alice", "", "gpt-4o", nil, 0.25)
 			hold.Release()
 		}()
@@ -46,7 +48,7 @@ func TestP0_2_BudgetTracker100ConcurrentBurstRespectsHardCap(t *testing.T) {
 	wg.Wait()
 
 	if admitted.Load() != 4 {
-		t.Fatalf("P0-2 hard budget burst bypass: expected exactly 4 admitted ($1.00 / $0.25), got %d (blocked=%d)",
+		t.Fatalf("hard budget burst admission mismatch: expected exactly 4 admitted ($1.00 / $0.25), got %d (blocked=%d)",
 			admitted.Load(), blocked.Load())
 	}
 	if blocked.Load() != burst-4 {

@@ -66,8 +66,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/oauth/client-config/{provider}/":
     GATEWAY_USAGE_LIMITS,
-  "/agentcc/account-pools/{account_id}/usage/refresh/": GATEWAY_USAGE_LIMITS,
-  "/agentcc/api-keys/{id}/limits/": GATEWAY_USAGE_LIMITS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":

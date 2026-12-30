@@ -27,7 +27,7 @@ from tfc.temporal.agent_playground.client import (
 
 @pytest.mark.unit
 def test_start_graph_execution_marks_failed_when_temporal_start_raises(
-    active_graph_version,
+    active_graph_version, node_in_active_version
 ):
     with patch(
         "tfc.temporal.agent_playground.client.start_workflow_sync",
@@ -95,7 +95,7 @@ def test_start_dispatches_a_version_whose_links_may_be_used(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("in_flight", [False, True])
 def test_deleted_execution_does_not_leave_a_running_workflow(
-    active_graph_version, graph, monkeypatch, in_flight
+    active_graph_version, node_in_active_version, graph, monkeypatch, in_flight
 ):
     running = set()
     started = []
@@ -206,6 +206,7 @@ def test_live_child_start_reaches_input_injection(child_execution, child_topolog
 @pytest.mark.django_db(transaction=True)
 def test_start_graph_execution_async_marks_failed_when_temporal_start_raises(
     active_graph_version,
+    node_in_active_version,
 ):
     with patch(
         "tfc.temporal.agent_playground.client.start_workflow_async",
@@ -247,7 +248,7 @@ def test_start_graph_execution_rejects_non_positive_concurrency(
 
 @pytest.mark.django_db(transaction=True)
 def test_post_dispatch_db_error_does_not_mark_running_workflow_failed(
-    active_graph_version, monkeypatch
+    active_graph_version, node_in_active_version, monkeypatch
 ):
     """A transient DB read error after Temporal accepts the workflow must not mark it FAILED."""
     checks = 0
@@ -277,7 +278,7 @@ def test_post_dispatch_db_error_does_not_mark_running_workflow_failed(
 
 @pytest.mark.django_db(transaction=True)
 def test_post_dispatch_db_error_async_does_not_mark_running_workflow_failed(
-    active_graph_version, monkeypatch
+    active_graph_version, node_in_active_version, monkeypatch
 ):
     """Async dispatch also keeps a running workflow intact if post-dispatch DB verification fails."""
     checks = 0

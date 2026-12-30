@@ -232,6 +232,17 @@ LIST_OWNER = Case(
 )
 
 
+def environment_agent_id(environment_id: Any) -> uuid.UUID | None:
+    """The agent ``LIST_OWNER`` names for one environment, deleted or not; when its test is
+    deleted, the agent that test was for."""
+    return (
+        with_metadata_agent(HostedHarnessJob._base_manager.filter(pk=environment_id))
+        .annotate(_owner=Coalesce(LIST_OWNER, F("run_test__agent_definition_id")))
+        .values_list("_owner", flat=True)
+        .first()
+    )
+
+
 def in_scope(workspace: Any) -> Q:
     """The tenant scope a request sees: exactly its workspace, or no workspace when it has none."""
     if workspace is None and withholds_workspace_rows():

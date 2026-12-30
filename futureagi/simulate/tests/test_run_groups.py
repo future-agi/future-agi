@@ -2441,3 +2441,16 @@ def test_run_group_enforces_workspace_max_run_credits_policy_and_refuses_paused_
     assert paused_member["status"] == "failed"
     assert paused_member["error"]["code"] == "telephony_paused"
     mock_dispatch.assert_not_called()
+
+
+def test_classify_receipt_evidence_unmeasured_is_done_not_scored() -> None:
+    from simulate.services.run_groups import _classify_receipt
+
+    for domain in ("artifact", "simulator"):
+        assert _classify_receipt(
+            "errored",
+            {
+                "call": {"duration_seconds": 15},
+                "failure": {"domain": domain, "code": "evidence_unmeasured"},
+            },
+        ) == ("done", "not_scored")

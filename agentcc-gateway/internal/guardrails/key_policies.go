@@ -320,7 +320,7 @@ func keyPolicyCacheKey(name, policyID string, check *tenant.GuardrailCheck) stri
 // stops early, and a failed check is admitted (recorded, never a 503).
 func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgCheck, input *CheckInput, timeout time.Duration, sequential bool) []*CheckResult {
 	outcomes := make([]*CheckResult, len(checks))
-	owned, err := cloneCheckInput(input)
+	owned, err := cloneInTurn(ctx, input)
 	if err != nil {
 		for i := range checks {
 			outcomes[i] = &CheckResult{Err: err, FailureAdmitted: true, Message: "guardrail_unavailable: could not snapshot guardrail input"}

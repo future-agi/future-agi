@@ -20,11 +20,18 @@ from agent_playground.models import (
     Port,
     PromptTemplateNode,
 )
+from agent_playground.models.choices import GraphExecutionStatus
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from tfc.routers import force_primary
 from tfc.temporal.agent_playground.client import cancel_graph_execution
 
 logger = structlog.get_logger(__name__)
+
+_FINISHED_STATUSES = (
+    GraphExecutionStatus.SUCCESS,
+    GraphExecutionStatus.FAILED,
+    GraphExecutionStatus.CANCELLED,
+)
 
 
 def cascade_soft_delete_graph(graph: Graph) -> None:
@@ -74,7 +81,9 @@ def _cancel_executions(execution_ids: list[UUID]) -> None:
             )
 
 
-def cascade_soft_delete_version_content(version: GraphVersion) -> None:
+def cascade_soft_delete_version_content(
+    version: GraphVersion, *, keep_finished_runs: bool = False
+) -> None:
     """
     Soft-delete a graph version and all its content
     (executions, node executions, execution data, nodes, ports, edges).
@@ -83,12 +92,18 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
 
     Args:
         version: The GraphVersion instance to soft-delete.
+        keep_finished_runs: Leave the finished executions of the version, with
+            their node executions and data, in the execution history of the
+            graph, which outlives the version. Their detail reads the content
+            deleted here (see ``prefetch_run_version_detail``).
     """
     now = timezone.now()
 
     executions = GraphExecution.no_workspace_objects.using("default").filter(
         graph_version=version
     )
+    if keep_finished_runs:
+        executions = executions.exclude(status__in=_FINISHED_STATUSES)
     execution_ids = list(executions.values_list("pk", flat=True))
 
     # Module runs of referenced graphs are children of these executions.
@@ -137,6 +152,12 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     # The soft-delete calls save(), which validates versions, ports and edges.
     with force_primary():
         version.delete()
+    # The content and the version share one deletion time, so a kept run can
+    # find the content that was live until then.
+    GraphVersion.all_objects.using("default").filter(pk=version.pk).update(
+        deleted_at=now
+    )
+    version.deleted_at = now
 
     if execution_ids:
         transaction.on_commit(
