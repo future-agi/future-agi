@@ -21,6 +21,7 @@ from sockets.org_scope import (
     environment_updates_group,
     epoch_updates_environment_group,
     epoch_updates_group,
+    refuse_org_2fa_socket,
     resolve_socket_organization,
 )
 from sockets.saml_guard import SamlSocketGuard
@@ -98,6 +99,8 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if await refuse_marked_socket(self):
             return
         self.organization_id = str(org_id)
+        if await refuse_org_2fa_socket(self, self.organization_id):
+            return
 
         # Parse query string using parse_qs for proper URL-decoding
         params = parse_qs(self.scope.get("query_string", b"").decode())
