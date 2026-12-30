@@ -999,7 +999,7 @@ const ObserveHeader = ({
             </CustomTooltip>
 
             {/* Share */}
-            {canEditProject && (
+            {canEdit && (
               <CustomTooltip show title="Share" arrow size="small" type="black">
                 <ObserveIconButton
                   size="small"

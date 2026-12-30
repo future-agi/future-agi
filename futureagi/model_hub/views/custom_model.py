@@ -479,6 +479,9 @@ class CustomAIModelCreateView(APIView):
             config_copy = config_json.copy()
             # Check both what is validated now and what later runs read back.
             for credentials in (api_key_params, config_copy):
+                # Before the address check, which may refuse the same address.
+                if openai_base_url_is_misspelled(model_provider, credentials):
+                    return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                 credential_error = custom_model_credential_error(
                     model_provider, credentials
                 )
@@ -486,8 +489,6 @@ class CustomAIModelCreateView(APIView):
                     return self._gm.bad_request(credential_error)
                 if api_key_is_json_text(credentials):
                     return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
-                if openai_base_url_is_misspelled(model_provider, credentials):
-                    return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                 if disallowed_credential_fields(credentials):
                     return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
 
@@ -914,6 +915,9 @@ class EditCustomModel(APIView):
                     # The key validated now must be the key saved and run.
                     return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
                 for credentials in to_check:
+                    # Before the address check, which may refuse the same address.
+                    if openai_base_url_is_misspelled(model.provider, credentials):
+                        return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                     credential_error = custom_model_credential_error(
                         model.provider, credentials
                     )
@@ -921,8 +925,6 @@ class EditCustomModel(APIView):
                         return self._gm.bad_request(credential_error)
                     if api_key_is_json_text(credentials):
                         return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
-                    if openai_base_url_is_misspelled(model.provider, credentials):
-                        return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                     if disallowed_credential_fields(credentials):
                         return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:

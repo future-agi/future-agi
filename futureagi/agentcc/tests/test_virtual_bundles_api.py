@@ -13,6 +13,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from agentcc import mcp_features
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import validate_org_config
 from agentcc.services.gateway_client import GatewayClientError
@@ -263,6 +264,11 @@ class TestVirtualBundlesAPI:
         self._seed_connected_org(user.organization)
         monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
         monkeypatch.delenv("AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", raising=False)
+        # On by default only when self-hosted: set them, so the answer does not
+        # depend on the environment the tests run in.
+        monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+        monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
+        monkeypatch.setenv(mcp_features.K2_APPS, "true")
         gateway_request.side_effect = lambda method, path, *args, **kwargs: (
             {
                 "deployment_profile": "self-hosted",

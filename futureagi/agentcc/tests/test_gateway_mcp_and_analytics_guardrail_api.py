@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from agentcc import mcp_features
 from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
@@ -59,8 +60,14 @@ class TestGatewayMCPStatus:
     @pytest.mark.parametrize("enabled", [True, False])
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_mcp_status_only_reports_this_orgs_configuration(
-        self, mock_client, auth_client, gateway_id, user, enabled
+        self, mock_client, auth_client, gateway_id, user, monkeypatch, enabled
     ):
+        # On by default only when self-hosted: set them, so the answer does not
+        # depend on the environment the tests run in.
+        monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
+        monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+        monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
+        monkeypatch.setenv(mcp_features.K2_APPS, "true")
         AgentccOrgConfig.no_workspace_objects.create(
             organization=Organization.objects.create(name="Peer organization"),
             version=1,

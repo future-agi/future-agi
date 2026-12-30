@@ -499,10 +499,11 @@ def openai_base_url_is_misspelled(provider, config):
 
     Only Azure credentials accept that spelling. An OpenAI call reads
     ``api_base``, so a private server's key would go to OpenAI's own address.
-    Checked when a config is saved, never at run time.
+    Checked when a config is saved, before its address is, never at run time.
     """
     return bool(
-        _provider_family(provider) == "openai"
+        isinstance(config, Mapping)
+        and _provider_family(provider) == "openai"
         and config.get("apiBase")
         and not config.get("api_base")
     )

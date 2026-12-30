@@ -1781,31 +1781,43 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_an_openai_address_named_apibase_is_refused(self, mock_validate):
         """An OpenAI call reads ``api_base``; ``apiBase`` would be dropped and
-        the private server's key sent to OpenAI's own address."""
+        the private server's key sent to OpenAI's own address. The answer is the
+        same whether or not the deployment allows private addresses."""
         model = self.create_custom_model(user_model_id="keeps-its-address")
         original_key_config = model.key_config.copy()
         config = {"key": "synthetic", "apiBase": "http://private-host/v1"}
 
-        created = self.client.post(
-            f"{BASE_URL}/custom_models/create/",
-            {
-                "model_provider": "openai",
-                "model_name": "misspelled-address",
-                "input_token_cost": 0,
-                "output_token_cost": 0,
-                "config_json": config,
-            },
-            format="json",
-        )
-        edited = self.client.patch(
-            f"{BASE_URL}/custom_models/edit/",
-            {"id": str(model.id), "config_json": config},
-            format="json",
-        )
+        for private_allowed in (True, False):
+            with (
+                self.subTest(private_allowed=private_allowed),
+                patch(
+                    "model_hub.utils.custom_model_credentials"
+                    ".private_model_endpoints_allowed",
+                    return_value=private_allowed,
+                ),
+            ):
+                created = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": "openai",
+                        "model_name": "misspelled-address",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": config,
+                    },
+                    format="json",
+                )
+                edited = self.client.patch(
+                    f"{BASE_URL}/custom_models/edit/",
+                    {"id": str(model.id), "config_json": config},
+                    format="json",
+                )
 
-        for response in (created, edited):
-            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-            self.assertEqual(response.data["message"], OPENAI_BASE_URL_MISSPELLED)
+                for response in (created, edited):
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                    self.assertEqual(
+                        response.data["message"], OPENAI_BASE_URL_MISSPELLED
+                    )
         mock_validate.assert_not_called()
         self.assertFalse(
             CustomAIModel.objects.filter(user_model_id="misspelled-address").exists()

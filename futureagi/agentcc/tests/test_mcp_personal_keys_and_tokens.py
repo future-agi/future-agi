@@ -63,6 +63,8 @@ PERSONAL_KEY_URL = "/agentcc/mcp/keys/{}/personal/"
 def _settings(settings, monkeypatch):
     settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
     settings.AGENTCC_MCP_CONNECT_CONSOLE_URL = CONSOLE
+    # On by default only when self-hosted; while off, these servers answer 404.
+    monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
     monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
     monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
 

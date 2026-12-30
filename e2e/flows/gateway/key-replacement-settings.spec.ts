@@ -31,8 +31,8 @@ test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a pol
     ],
     backendChecks: [
       'Rotate answers 201 with the same key ID and a new secret, the key stays active and no second key is made',
-      'the guardrail policy still names the rotated key',
-      'the gateway accepts the new secret and answers 401 to the old one',
+      'the guardrail policy still names the rotated key, and the gateway holds the new secret to it',
+      'the gateway knows the new secret and answers 401 to the old one',
       'the rotated key has the model list, the owner label, the request rate and the current allowed IP addresses',
       'the gateway applies the allowed IP addresses to the new secret',
     ],
@@ -77,8 +77,17 @@ test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a pol
   };
 
   const gateway = await request.newContext({ baseURL: E2E.gatewayUrl, timeout: 30_000 });
-  const keyStatus = async (secret: string) =>
-    (await gateway.get('/v1/key', { headers: { Authorization: `Bearer ${secret}` } })).status();
+  /** The status and the error code that the gateway answers to a secret. */
+  const keyAnswer = async (secret: string) => {
+    const res = await gateway.get('/v1/key', { headers: { Authorization: `Bearer ${secret}` } });
+    const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
+    return { status: res.status(), code: body?.error?.code };
+  };
+  // An enforced key policy refuses every operation whose content it cannot check, and /v1/key is
+  // one (key_policy_completeness.go). So the gateway knows this secret and holds it to the policy.
+  const HELD_TO_POLICY = { status: 403, code: 'input_guardrail_unsupported' };
+  // The runner's address is not on the key's list (ipacl.go CheckKeyIP).
+  const HELD_TO_ADDRESSES = { status: 403, code: 'permission_denied' };
   /** The key as the API has it, and the IDs of every key of its name. */
   const stored = async (key: Created) => {
     const detail = (await actor.api.get<{ result: Key }>(`${KEYS}${key.id}/`)).result;
@@ -101,9 +110,8 @@ test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a pol
   };
   try {
     // Both secrets reach the gateway first, so a 401 below means that the rotation ended them.
-    await expect.poll(() => keyStatus(guarded.key), POLL.ASYNC_JOB).toBe(200);
-    // The runner's address is not on the list, so the gateway refuses the key.
-    await expect.poll(() => keyStatus(old.key), POLL.ASYNC_JOB).toBe(403);
+    await expect.poll(() => keyAnswer(guarded.key), POLL.ASYNC_JOB).toEqual(HELD_TO_POLICY);
+    await expect.poll(() => keyAnswer(old.key), POLL.ASYNC_JOB).toEqual(HELD_TO_ADDRESSES);
 
     await page.goto(KEYS_ROUTE);
     const renewed = await expectRotatedInPlace(await rotate(guarded.name), guarded);
@@ -112,8 +120,9 @@ test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a pol
     expect(kept.ids).toEqual([guarded.id]);
     expect((await actor.api.get<{ result: { applied_keys: string[] } }>(`${POLICIES}${policy.id}/`)).result.applied_keys)
       .toEqual([guarded.id]);
-    await expect.poll(() => keyStatus(renewed.key), POLL.ASYNC_JOB).toBe(200);
-    await expect.poll(() => keyStatus(guarded.key), POLL.ASYNC_JOB).toBe(401);
+    // The new secret is known and still held to the policy; the old one is not known any more.
+    await expect.poll(() => keyAnswer(renewed.key), POLL.ASYNC_JOB).toEqual(HELD_TO_POLICY);
+    await expect.poll(async () => (await keyAnswer(guarded.key)).status, POLL.ASYNC_JOB).toBe(401);
 
     await page.reload();
     const fresh = await expectRotatedInPlace(await rotate(name), old);
@@ -126,8 +135,8 @@ test('GW-E2E-081: A rotated gateway key keeps its settings, and a key that a pol
     expect(detail.owner).toBe('e2e-owner');
     expect(detail.metadata.rate_limit_rpm).toBe('7');
     // The new secret is known and still held to the address list; the old one is not known any more.
-    await expect.poll(() => keyStatus(fresh.key), POLL.ASYNC_JOB).toBe(403);
-    await expect.poll(() => keyStatus(old.key), POLL.ASYNC_JOB).toBe(401);
+    await expect.poll(() => keyAnswer(fresh.key), POLL.ASYNC_JOB).toEqual(HELD_TO_ADDRESSES);
+    await expect.poll(async () => (await keyAnswer(old.key)).status, POLL.ASYNC_JOB).toBe(401);
 
     await actor.api.post(`${KEYS}${fresh.id}/revoke/`, {});
   } finally {
