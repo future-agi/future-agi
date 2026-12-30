@@ -72,9 +72,11 @@ import {
 } from "src/api/develop/dataset-versions";
 import { useSearchParams } from "react-router-dom";
 import {
+  currentTableView,
   tableRequestFor,
   useAsOfView,
 } from "../DataTab/Versions/versionedSource";
+import { isPendingRowId } from "../DataTab/Versions/pendingRows";
 import { restorableRows } from "../DataTab/Versions/versionText";
 import {
   duplicateOps,
@@ -123,6 +125,15 @@ const StyledButton = styled(Button)(({ theme }) => ({
 }));
 
 const getOriginType = (item) => item?.originType ?? item?.origin_type;
+
+/**
+ * True when the grid shows part of the dataset: a filter, a search, or a
+ * version view such as "Rows added after vN".
+ */
+const isGridNarrowed = (dataset) =>
+  getDataGridFilters(dataset).length > 0 ||
+  Boolean(getDataGridSearch()) ||
+  currentTableView(dataset) != null;
 
 const LatestSelectionBar = () => {
   const { dataset } = useParams();
@@ -563,8 +574,9 @@ const LatestSelectionBar = () => {
       return toggledNodes.length;
     }
   }, [toggledNodes, selectAll, context?.totalRowCount]);
-  const filtered =
-    getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
+  // Re-render the count label when the version view changes.
+  useAsOfView(dataset);
+  const filtered = isGridNarrowed(dataset);
   const countLabel = selectionLabel({
     selectAll,
     count: selectedCount,
@@ -669,25 +681,35 @@ const LatestSelectionBar = () => {
     </StyledButton>
   );
   const openEvidence = () => {
-    const isFiltered =
-      getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
-    if (selectAll && isFiltered) {
-      withRows((rows) => {
-        const ids = rows.map((r) => r.row_id);
-        if (!ids.length) {
-          showSnackbar("None of the selected rows is in the saved version.", {
-            variant: "info",
-          });
-          return;
-        }
-        setEvidenceTarget({ ids, selectedAllRows: false });
-      });
+    // Rows no version has saved yet do not exist on the server.
+    const savedOnly = (ids) => ids.filter((id) => !isPendingRowId(id));
+    const openWith = (ids) => {
+      if (!ids.length) {
+        showSnackbar("None of the selected rows is in the saved version.", {
+          variant: "info",
+        });
+        return;
+      }
+      setEvidenceTarget({ ids, selectedAllRows: false });
+    };
+    if (!selectAll) {
+      openWith(savedOnly(toggledNodes));
       return;
     }
-    const ids = selectAll
-      ? toggledNodes
-      : toggledNodes.filter((id) => !String(id).startsWith("new-"));
-    setEvidenceTarget({ ids, selectedAllRows: selectAll });
+    if (isGridNarrowed(dataset)) {
+      withRows((rows) => openWith(savedOnly(rows.map((r) => r.row_id))));
+      return;
+    }
+    // Every row, minus these. The grid's `filteredRowCount` counts saved rows
+    // only, so an exclusion list that long leaves just unsaved rows.
+    const leftOut = savedOnly(toggledNodes);
+    const savedTotal =
+      gridApi.current?.getGridOption("context")?.filteredRowCount;
+    if (savedTotal != null && leftOut.length >= savedTotal) {
+      openWith([]);
+      return;
+    }
+    setEvidenceTarget({ ids: leftOut, selectedAllRows: true });
   };
 
   const environmentTestButton = (

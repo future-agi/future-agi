@@ -8,15 +8,22 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  BrowserRouter,
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { AllEnterpriseModule } from "ag-grid-enterprise";
 
 const { net, state, Null, Pass } = vi.hoisted(() => ({
-  net: { get: vi.fn() },
-  state: { api: null },
+  // `versions`: the version routes, for the tests that read versions.
+  net: { get: vi.fn(), versions: undefined },
+  state: { api: null, versionUrl: null },
   Null: () => null,
   Pass: ({ children }) => children,
 }));
@@ -27,6 +34,9 @@ vi.mock("src/utils/axios", () => ({
     develop: {
       getDatasetDetail: (id) => `/datasets/${id}/detail/`,
       updateDataset: (id) => `/datasets/${id}/`,
+      get versions() {
+        return net.versions;
+      },
     },
   },
 }));
@@ -117,6 +127,8 @@ import {
   getDataGridView,
   useDataGridViewStore,
 } from "../DataGrid/useDataGridView";
+import useVersionUrl from "../Versions/useVersionUrl";
+import { useAsOfViewStore } from "../Versions/versionedSource";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
@@ -604,5 +616,174 @@ describe("Select-All invalidation on dataset filter changes", () => {
       selectAll: true,
       toggledNodes: [],
     });
+  });
+});
+
+describe("Select-All invalidation on version view changes", () => {
+  const DATASET_ID = "dataset-version-selection";
+  const V1_TABLE = `/datasets/${DATASET_ID}/versions/id-1/table/`;
+  let client;
+
+  // The page's own version switch (the banner's Back to latest).
+  function VersionUrlProbe() {
+    state.versionUrl = useVersionUrl();
+    return null;
+  }
+
+  // The grid reads `?version=` from window.location, so use the real URL.
+  const mountGrid = async (query = "") => {
+    window.history.replaceState(
+      {},
+      "",
+      `/develop/${DATASET_ID}?tab=data${query}`,
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <HelmetProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route
+                path="/develop/:dataset"
+                element={
+                  <>
+                    <VersionUrlProbe />
+                    <DevelopDataV2 />
+                  </>
+                }
+              />
+            </Routes>
+          </BrowserRouter>
+        </HelmetProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(
+      () => {
+        const ids = [];
+        state.api?.forEachNode((node) => {
+          if (node.data?.row_id) ids.push(node.data.row_id);
+        });
+        expect(ids).toEqual(["row-1", "row-2"]);
+      },
+      { timeout: 5000 },
+    );
+  };
+
+  const expectSelectAll = (selectAll) =>
+    waitFor(() => {
+      expect(state.api.getServerSideSelectionState()).toEqual({
+        selectAll,
+        toggledNodes: [],
+      });
+      expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+        selectAll,
+        toggledNodes: [],
+      });
+    });
+  const selectAllRows = async () => {
+    act(() => {
+      state.api.setServerSideSelectionState({
+        selectAll: true,
+        toggledNodes: [],
+      });
+    });
+    await expectSelectAll(true);
+  };
+  const setView = (patch, datasetId = DATASET_ID) =>
+    act(() => {
+      useAsOfViewStore.getState().setView(datasetId, patch);
+    });
+
+  beforeEach(() => {
+    state.api = null;
+    state.versionUrl = null;
+    net.versions = {
+      list: (id) => `/datasets/${id}/versions/`,
+      table: (id, version) => `/datasets/${id}/versions/${version}/table/`,
+    };
+    clearDataGridFilters(DATASET_ID);
+    useAsOfViewStore.setState({ views: {} });
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    net.get.mockReset();
+    net.get.mockImplementation(async (url) =>
+      url === `/datasets/${DATASET_ID}/versions/`
+        ? {
+            data: {
+              result: {
+                versions: [
+                  { id: "id-2", number: 2, is_latest: true },
+                  { id: "id-1", number: 1 },
+                ],
+                offset: 0,
+                limit: 100,
+                has_more: false,
+              },
+            },
+          }
+        : {
+            data: {
+              result: {
+                column_config: [
+                  { id: "col-a", name: "question", status: "Completed" },
+                ],
+                table: ["row-1", "row-2"].map((row_id) => ({
+                  row_id,
+                  "col-a": { cell_value: row_id },
+                })),
+                metadata: { total_rows: 2 },
+              },
+            },
+          },
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    client.clear();
+    net.versions = undefined;
+    clearDataGridFilters(DATASET_ID);
+    useAsOfViewStore.setState({ views: {} });
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("clears Select-All when going from v1 back to latest", async () => {
+    await mountGrid("&version=1");
+    expect(net.get.mock.calls.map(([url]) => url)).toContain(V1_TABLE);
+    await selectAllRows();
+
+    act(() => state.versionUrl.viewVersion(null));
+
+    expect(window.location.search).not.toContain("version=");
+    await expectSelectAll(false);
+  });
+
+  it("clears Select-All when Rows added after v1 is set or cleared", async () => {
+    await mountGrid();
+    await selectAllRows();
+    setView({ addedSince: 1 });
+    await expectSelectAll(false);
+
+    await selectAllRows();
+    setView({ addedSince: null });
+    await expectSelectAll(false);
+  });
+
+  it("clears Select-All when a version's change or compare chip changes", async () => {
+    await mountGrid("&version=1");
+    await selectAllRows();
+    setView({ change: "modified" });
+    await expectSelectAll(false);
+
+    await selectAllRows();
+    setView({ compare: "in" });
+    await expectSelectAll(false);
+  });
+
+  it("keeps Select-All when another dataset's version view changes", async () => {
+    await mountGrid();
+    await selectAllRows();
+    setView({ addedSince: 1 }, "another-dataset");
+    await expectSelectAll(true);
   });
 });

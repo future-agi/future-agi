@@ -5,11 +5,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
 import { useDevelopFilterStore, useDevelopSearchStore } from "../states";
 import { useDataGridViewStore } from "../DataTab/DataGrid/useDataGridView";
+import { useAsOfViewStore } from "../DataTab/Versions/versionedSource";
 
 const selection = vi.hoisted(() => ({ selectAll: false, toggledNodes: [] }));
 const dialog = vi.hoisted(() => ({ props: null }));
 const auth = vi.hoisted(() => ({ role: "Owner" }));
 const axiosGet = vi.hoisted(() => vi.fn());
+const snack = vi.hoisted(() => vi.fn());
+const grid = vi.hoisted(() => ({ context: null }));
+// The version routes, for the tests that read versions.
+const routes = vi.hoisted(() => ({ versions: undefined }));
 
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -21,13 +26,20 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     develop: {
       getDatasetDetail: (id) => `/model-hub/develops/${id}/table/`,
+      get versions() {
+        return routes.versions;
+      },
     },
   },
+}));
+vi.mock("src/components/snackbar", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => snack(...args),
 }));
 vi.mock("../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({
     refreshGrid: vi.fn(),
-    gridApi: { current: { getGridOption: () => ({ totalRowCount: 40 }) } },
+    gridApi: { current: { getGridOption: () => grid.context } },
   }),
 }));
 vi.mock("../states", async (importOriginal) => ({
@@ -71,12 +83,17 @@ beforeEach(() => {
   dialog.props = null;
   auth.role = "Owner";
   axiosGet.mockReset();
+  snack.mockReset();
+  grid.context = { totalRowCount: 40 };
+  routes.versions = undefined;
+  useAsOfViewStore.setState({ views: {} });
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSearchStore.setState({ search: "" });
   useDataGridViewStore.setState({ views: {} });
 });
 
 afterEach(() => {
+  useAsOfViewStore.setState({ views: {} });
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSearchStore.setState({ search: "" });
   useDataGridViewStore.setState({ views: {} });
@@ -190,5 +207,101 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
       ids: ["m1", "m2"],
       selectedAllRows: false,
     });
+  });
+
+  it("resolves only the added rows when Select all is active under Rows added after v1", async () => {
+    selection.selectAll = true;
+    selection.toggledNodes = ["a2"];
+    routes.versions = {
+      list: (id) => `/model-hub/datasets/${id}/versions/`,
+      table: (id, version) =>
+        `/model-hub/datasets/${id}/versions/${version}/table/`,
+    };
+    useAsOfViewStore.getState().setView("d1", { addedSince: 1 });
+    axiosGet.mockImplementation(async (url) =>
+      url === "/model-hub/datasets/d1/versions/"
+        ? {
+            data: {
+              result: {
+                versions: [
+                  { id: "id-2", number: 2, is_latest: true },
+                  { id: "id-1", number: 1 },
+                ],
+                offset: 0,
+                limit: 100,
+                has_more: false,
+              },
+            },
+          }
+        : {
+            data: {
+              result: {
+                table: [{ row_id: "a1" }, { row_id: "a2" }, { row_id: "a3" }],
+                metadata: { has_more: false },
+              },
+            },
+          },
+    );
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(
+      await screen.findByTestId("create-environment-test"),
+    ).toBeInTheDocument();
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/model-hub/datasets/d1/versions/id-1/table/",
+      expect.objectContaining({
+        params: expect.objectContaining({ compare: "since", change: "added" }),
+      }),
+    );
+    expect(axiosGet).not.toHaveBeenCalledWith(
+      "/model-hub/develops/d1/table/",
+      expect.anything(),
+    );
+    expect(dialog.props).toMatchObject({
+      ids: ["a1", "a3"],
+      selectedAllRows: false,
+    });
+  });
+
+  it("leaves unsaved rows out of a picked selection", async () => {
+    selection.toggledNodes = ["r1", "new-1", "imp-2"];
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(dialog.props).toMatchObject({ ids: ["r1"], selectedAllRows: false });
+  });
+
+  it("leaves unsaved rows out of the Select all exclusions", async () => {
+    selection.selectAll = true;
+    selection.toggledNodes = ["r7", "new-1"];
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(dialog.props).toMatchObject({ ids: ["r7"], selectedAllRows: true });
+  });
+
+  it.each([
+    ["only unsaved rows are picked", false, ["new-1", "imp-2"]],
+    ["Select all leaves out every saved row", true, ["r1", "r2"]],
+  ])("says so instead of opening when %s", async (_label, all, toggled) => {
+    selection.selectAll = all;
+    selection.toggledNodes = toggled;
+    // Two saved rows and two unsaved ones.
+    grid.context = { totalRowCount: 4, filteredRowCount: 2 };
+    renderBar();
+
+    await userEvent.click(action());
+
+    expect(snack).toHaveBeenCalledWith(
+      "None of the selected rows is in the saved version.",
+      { variant: "info" },
+    );
+    expect(
+      screen.queryByTestId("create-environment-test"),
+    ).not.toBeInTheDocument();
   });
 });

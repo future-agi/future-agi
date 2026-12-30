@@ -111,10 +111,14 @@ export const versionParamNow = () =>
 
 /**
  * What the grid should read right now, or null for plain latest:
- * `{versionNumber, compare, change}`.
+ * `{versionNumber, compare, change}`. Components pass the version and view
+ * they subscribe to; imperative callers read both at call time.
  */
-export function currentTableView(datasetId, versionNumber = versionParamNow()) {
-  const view = getAsOfView(datasetId);
+export function currentTableView(
+  datasetId,
+  versionNumber = versionParamNow(),
+  view = getAsOfView(datasetId),
+) {
   if (versionNumber != null)
     return { versionNumber, compare: view.compare, change: view.change };
   if (view.addedSince != null)
@@ -124,6 +128,33 @@ export function currentTableView(datasetId, versionNumber = versionParamNow()) {
       change: "added",
     };
   return null;
+}
+
+/**
+ * The table request of a `currentTableView` result: the live table for plain
+ * latest (or a version that is the latest), else N3 with the view's
+ * narrowing. `versions` is the N1 list. A version missing from it throws:
+ * live rows must never stand in for it. The grid and "select all" both read
+ * through here, so they cannot disagree on the rows.
+ */
+export function viewTableRequest({ datasetId, view, versions, params }) {
+  if (!view) return tableRequestFor({ datasetId, params });
+  const version = versionByNumber(versions, view.versionNumber);
+  if (!version?.id) {
+    throw new Error(
+      `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
+    );
+  }
+  const onLatest =
+    version.number === latestOf(versions)?.number && !view.change;
+  return tableRequestFor({
+    datasetId,
+    versionNumber: onLatest ? null : view.versionNumber,
+    versionId: onLatest ? null : version.id,
+    compare: view.compare,
+    change: view.change,
+    params,
+  });
 }
 
 /**
@@ -180,21 +211,10 @@ export function versionedQueryOptions(
       const res = await queryClient.fetchQuery(
         datasetVersionsQueryOptions(datasetId),
       );
-      const versions = res?.data?.result?.versions ?? [];
-      const latest = latestOf(versions);
-      const version = versionByNumber(versions, view.versionNumber);
-      if (!version?.id) {
-        throw new Error(
-          `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
-        );
-      }
-      const onLatest = version.number === latest?.number && !view.change;
-      const req = tableRequestFor({
+      const req = viewTableRequest({
         datasetId,
-        versionNumber: onLatest ? null : view.versionNumber,
-        versionId: onLatest ? null : version.id,
-        compare: view.compare,
-        change: view.change,
+        view,
+        versions: res?.data?.result?.versions ?? [],
         params,
       });
       return axios.get(req.url, { params: req.params });

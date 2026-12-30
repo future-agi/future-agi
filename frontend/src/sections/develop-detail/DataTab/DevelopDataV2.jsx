@@ -164,7 +164,10 @@ import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-
 // Versions seam (L3, PRODUCT-SPEC §3.5): as-of reads, read-only columns,
 // change markers and pending cell edits.
 import useAsOfGrid from "./Versions/useAsOfGrid";
-import { useAsOfVersion } from "src/api/develop/dataset-versions";
+import {
+  parseVersionParam,
+  useAsOfVersion,
+} from "src/api/develop/dataset-versions";
 import { suppressGridTyping } from "src/sections/common/ux/gridKeys"; // R4-F frozen line
 import { suppressTabAtGridEnd } from "src/sections/common/ux/gridTabEnd";
 import { pinnedEdgeSx } from "./DataGrid/pinnedEdge";
@@ -177,6 +180,8 @@ import {
 } from "./DoubleClickEditCell/mediaEditorRoute";
 import { whenIdle } from "./whenIdle";
 import {
+  currentTableView,
+  useAsOfView,
   versionCellClassRules,
   versionCellTooltip,
   versionRowClassRules,
@@ -2015,12 +2020,15 @@ const DevelopDataV2 = ({
     });
   }, [versioned, dataset]);
 
-  // Clear row selection whenever the effective dataset filter or search query
+  // Clear row selection whenever the effective dataset filter, search query or
+  // version view (version, compare, change chip, "Rows added after vN")
   // changes so a filtered Select-All can never silently expand to unfiltered
   // rows. Unchanged filters (initial mount, pagination, density, sort) keep
   // the current selection.
   const developFilters = useDevelopFilterStore((s) => s.filters);
   const developSearch = useDevelopSearchStore((s) => s.search);
+  const asOfView = useAsOfView(dataset);
+  const versionNumber = parseVersionParam(searchParams.get("version"));
   const effectiveFilterSignature = useMemo(() => {
     const validColumnFilters = (developFilters ?? [])
       .filter(validateFilter)
@@ -2034,8 +2042,21 @@ const DevelopDataV2 = ({
       dataset,
       filters: effectiveFilters,
       search: developSearch ?? "",
+      // `versionNumber` tells v1's "added" chip from "Rows added after v1".
+      version: versioned ? versionNumber : null,
+      view: versioned
+        ? currentTableView(dataset, versionNumber, asOfView)
+        : null,
     });
-  }, [dataset, versioned, developFilters, gridView, developSearch]);
+  }, [
+    dataset,
+    versioned,
+    developFilters,
+    gridView,
+    developSearch,
+    versionNumber,
+    asOfView,
+  ]);
   const prevFilterSignatureRef = useRef(effectiveFilterSignature);
   useEffect(() => {
     if (prevFilterSignatureRef.current === effectiveFilterSignature) return;

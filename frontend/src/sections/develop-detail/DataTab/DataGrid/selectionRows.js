@@ -1,10 +1,14 @@
-import axios, { endpoints } from "src/utils/axios";
+import axios from "src/utils/axios";
+import { datasetVersionsQueryOptions } from "src/api/develop/dataset-versions";
+import { currentTableView, viewTableRequest } from "../Versions/versionedSource";
 import { getDataGridFilters, getDataGridSearch } from "./useDataGridView";
 
 // Rows behind the grid's selection. Explicit selections read the loaded row
 // nodes; "select all" re-reads the filtered table so actions get real ids
 // and their saved splits, page by page (HO D6: every matching row, past
-// 500; the table answers at most BULK_ROW_CAP rows a page).
+// 500; the table answers at most BULK_ROW_CAP rows a page). It reads the
+// table the grid shows: under "Rows added after vN" or a version's changes
+// that is only those rows, never the whole dataset.
 
 export const BULK_ROW_CAP = 500;
 
@@ -28,6 +32,9 @@ export async function resolveSelectedRows({
       .map(pick)
       .filter((r) => r.row_id);
   }
+  // Read the scope before the first await: a view changed meanwhile must not
+  // widen this selection.
+  const view = currentTableView(datasetId);
   const search = getDataGridSearch();
   const params = {
     page_size: BULK_ROW_CAP,
@@ -37,13 +44,20 @@ export async function resolveSelectedRows({
       search: JSON.stringify({ key: search, type: ["text", "image", "audio"] }),
     }),
   };
+  const versions = view
+    ? (await datasetVersionsQueryOptions(datasetId).queryFn())?.data?.result
+        ?.versions
+    : null;
   const table = [];
   const seen = new Set();
   for (let page = 0; page !== null; ) {
-    const { data } = await axios.get(
-      endpoints.develop.getDatasetDetail(datasetId),
-      { params: { ...params, current_page_index: page } },
-    );
+    const req = viewTableRequest({
+      datasetId,
+      view,
+      versions,
+      params: { ...params, current_page_index: page },
+    });
+    const { data } = await axios.get(req.url, { params: req.params });
     const rows = data?.result?.table ?? [];
     rows.forEach((r) => {
       if (seen.has(r.row_id)) return;

@@ -37,6 +37,11 @@ vi.mock("../../../states", () => ({
   useDevelopFilterStore: {
     getState: () => ({ resetFilters: vi.fn(), setFilters: vi.fn() }),
   },
+  // A view that changes the filters clears the row selection.
+  useDevelopSelectedRowsStore: {
+    setState: vi.fn(),
+    getState: () => ({ resetSelectedRows: vi.fn() }),
+  },
 }));
 
 const sort = [{ colId: "saved-column", sort: "desc" }];
