@@ -7749,9 +7749,7 @@ def _has_eval_changed(
         old_pin = getattr(metric, "pinned_version", None)
         effective_pin = old_pin if pin is PIN_UNSET else pin
         old_model = binding_model(metric.model, old_template, old_pin)
-        new_model = binding_model(
-            entry.get("model"), effective_template, effective_pin
-        )
+        new_model = binding_model(entry.get("model"), effective_template, effective_pin)
     else:
         old_model = metric.model or ""
         new_model = entry.get("model") or ""
