@@ -50,6 +50,7 @@ import type {
   AccountPoolTestRequestApi,
   AccountPoolTestResponseApi,
   AccountPoolUpdateRequestApi,
+  AccountPoolUsageSnapshotApi,
   AccountPoolsAnalyticsResponseApi,
   AccountPoolsHealthResponseApi,
   AccountPoolsListResponseApi,
@@ -206,6 +207,7 @@ import type {
   AgentccAPIKeyApi,
   AgentccAPIKeyDetailResponseApi,
   AgentccAPIKeyEndGracePeriodResponseApi,
+  AgentccAPIKeyLimitsResponseApi,
   AgentccAPIKeyListResponseApi,
   AgentccAPIKeyRotateSecretApi,
   AgentccAPIKeyRotateSecretResponseApi,
@@ -191315,6 +191317,134 @@ export const workspaceConfigStateList = async (
 ): Promise<workspaceConfigStateListResponse> => {
   return apiMutator<workspaceConfigStateListResponse>(
     getWorkspaceConfigStateListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsUsageListResponse200 = {
+  data: AccountPoolUsageSnapshotApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsUsageListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsUsageListResponseSuccess =
+  agentccAccountPoolsUsageListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsUsageListResponseError =
+  agentccAccountPoolsUsageListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsUsageListResponse =
+  | agentccAccountPoolsUsageListResponseSuccess
+  | agentccAccountPoolsUsageListResponseError;
+
+export const getAgentccAccountPoolsUsageListUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/usage/`;
+};
+
+/**
+ * Proxy one pooled account usage snapshot to the gateway.
+ */
+export const agentccAccountPoolsUsageList = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsUsageListResponse> => {
+  return apiMutator<agentccAccountPoolsUsageListResponse>(
+    getAgentccAccountPoolsUsageListUrl(accountId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponse200 = {
+  data: AccountPoolUsageSnapshotApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsUsageRefreshCreateResponseSuccess =
+  agentccAccountPoolsUsageRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsUsageRefreshCreateResponseError =
+  agentccAccountPoolsUsageRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsUsageRefreshCreateResponse =
+  | agentccAccountPoolsUsageRefreshCreateResponseSuccess
+  | agentccAccountPoolsUsageRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsUsageRefreshCreateUrl = (
+  accountId: string,
+) => {
+  return `/agentcc/account-pools/${accountId}/usage/refresh/`;
+};
+
+/**
+ * Proxy one pooled account usage refresh to the gateway.
+ */
+export const agentccAccountPoolsUsageRefreshCreate = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsUsageRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsUsageRefreshCreateResponse>(
+    getAgentccAccountPoolsUsageRefreshCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export type agentccApiKeysLimitsResponse200 = {
+  data: AgentccAPIKeyLimitsResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysLimitsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysLimitsResponseSuccess =
+  agentccApiKeysLimitsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysLimitsResponseError =
+  agentccApiKeysLimitsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysLimitsResponse =
+  | agentccApiKeysLimitsResponseSuccess
+  | agentccApiKeysLimitsResponseError;
+
+export const getAgentccApiKeysLimitsUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/limits/`;
+};
+
+export const agentccApiKeysLimits = async (
+  id: string,
+  options?: RequestInit,
+): Promise<agentccApiKeysLimitsResponse> => {
+  return apiMutator<agentccApiKeysLimitsResponse>(
+    getAgentccApiKeysLimitsUrl(id),
     {
       ...options,
       method: "GET",

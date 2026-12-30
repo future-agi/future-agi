@@ -98710,6 +98710,47 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
+export type AccountPoolUsageSnapshotApiQuota = { [key: string]: string };
+
+export type AccountPoolUsageSnapshotApiUsage = { [key: string]: string };
+
+export interface AccountPoolUsageSnapshotApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  status?: string;
+  paused?: boolean;
+  quota?: AccountPoolUsageSnapshotApiQuota;
+  usage?: AccountPoolUsageSnapshotApiUsage;
+  updated_at?: string;
+  last_updated_at?: string;
+}
+
+export type AgentccAPIKeyLimitsResultApiRateLimits = { [key: string]: string };
+
+export type AgentccAPIKeyLimitsResultApiBudgetsItem = { [key: string]: string };
+
+export type AgentccAPIKeyLimitsResultApiCredits = { [key: string]: string };
+
+export type AgentccAPIKeyLimitsResultApiAccountPoolsItem = {
+  [key: string]: string;
+};
+
+export interface AgentccAPIKeyLimitsResultApi {
+  object?: string;
+  key_id?: string;
+  rate_limits?: AgentccAPIKeyLimitsResultApiRateLimits;
+  budgets?: AgentccAPIKeyLimitsResultApiBudgetsItem[];
+  credits?: AgentccAPIKeyLimitsResultApiCredits;
+  account_pools?: AgentccAPIKeyLimitsResultApiAccountPoolsItem[];
+  resets_at?: string;
+}
+
+export interface AgentccAPIKeyLimitsResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyLimitsResultApi;
+}
+
 export type AttachmentCompletedRecordingImportApiMimeType =
   (typeof AttachmentCompletedRecordingImportApiMimeType)[keyof typeof AttachmentCompletedRecordingImportApiMimeType];
 

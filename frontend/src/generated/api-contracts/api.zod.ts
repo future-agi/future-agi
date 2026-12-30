@@ -221848,3 +221848,58 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
+
+/**
+ * Proxy one pooled account usage snapshot to the gateway.
+ */
+export const AgentccAccountPoolsUsageListParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageListResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod.record(zod.string(), zod.string()).optional(),
+  usage: zod.record(zod.string(), zod.string()).optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
+});
+
+/**
+ * Proxy one pooled account usage refresh to the gateway.
+ */
+export const AgentccAccountPoolsUsageRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageRefreshCreateResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod.record(zod.string(), zod.string()).optional(),
+  usage: zod.record(zod.string(), zod.string()).optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
+});
+
+export const AgentccApiKeysLimitsParams = zod.object({
+  id: zod.guid().describe("A UUID string identifying this agentcc api key."),
+});
+
+export const AgentccApiKeysLimitsResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().optional(),
+    key_id: zod.string().optional(),
+    rate_limits: zod.record(zod.string(), zod.string()).optional(),
+    budgets: zod.array(zod.record(zod.string(), zod.string())).optional(),
+    credits: zod.record(zod.string(), zod.string()).optional(),
+    account_pools: zod.array(zod.record(zod.string(), zod.string())).optional(),
+    resets_at: zod.string().optional(),
+  }),
+});
