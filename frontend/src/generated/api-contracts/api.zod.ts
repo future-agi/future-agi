@@ -87441,6 +87441,29 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
     .enum(["options"])
     .optional()
     .describe("options: only each agent's id and agent_name, for a picker."),
+  ordering: zod
+    .enum([
+      "agent_name",
+      "-agent_name",
+      "agent_type",
+      "-agent_type",
+      "source",
+      "-source",
+      "latest_version",
+      "-latest_version",
+      "observe_project",
+      "-observe_project",
+      "environment_count",
+      "-environment_count",
+      "updated_at",
+      "-updated_at",
+      "created_at",
+      "-created_at",
+    ])
+    .optional()
+    .describe(
+      "Agents with no value come last either way. Without it, the last updated first.",
+    ),
   page: zod
     .number()
     .min(1)
@@ -90166,6 +90189,15 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
         transitions: zod.array(zod.string().min(1)),
       }),
     ),
+    flow_entry: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "Id of the agent the conversation starts at; null when the code does not say.",
+        ),
+      zod.null(),
+    ]),
     tools: zod.array(
       zod.object({
         name: zod.string().min(1),

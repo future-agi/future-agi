@@ -584,6 +584,7 @@ export default function AgentDefinitionTab() {
               key={versionId}
               behaviour={flowRow.flow.behaviour}
               gaps={flowRow.flow.gaps}
+              flowEntry={flowRow.flow.flowEntry}
               toolFlags={toolsRow?.flags}
             />
           )}

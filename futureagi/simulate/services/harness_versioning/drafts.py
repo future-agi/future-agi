@@ -40,6 +40,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.harness_versioning import DiscardReason, HashKind, VersionStatus
+from simulate.selectors.harness_named_suites import scenario_content_digest
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
 from simulate.services.harness_versioning.candidate_sets import (
@@ -2202,19 +2203,6 @@ def list_drafts(environment: HostedHarnessJob) -> dict[str, Any]:
     return body
 
 
-def _behavioural_member_content(content: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Scenario content excluding non-behavioural metadata (rename, sources, must_pass)."""
-    from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
-
-    if not isinstance(content, Mapping):
-        return {}
-    return {
-        field: value
-        for field, value in content.items()
-        if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
-    }
-
-
 def draft_rows(environment: HostedHarnessJob):
     """The suite draft's scenarios as list rows, numbered as Save will number them;
     ``None`` without a fresh suite draft or once drafts no longer apply."""
@@ -2288,8 +2276,8 @@ def draft_rows(environment: HostedHarnessJob):
         elif change == "changed":
             saved = saved_contents.get(str(pair.get("row_id") or ""))
             one.draft_behavioural_change = saved is None or (
-                _behavioural_member_content(saved)
-                != _behavioural_member_content(_member_content(document))
+                scenario_content_digest(saved)
+                != scenario_content_digest(_member_content(document))
             )
             saved_sources = (
                 list(saved.get("sources") or []) if isinstance(saved, Mapping) else []

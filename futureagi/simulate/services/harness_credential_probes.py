@@ -11,7 +11,6 @@ from __future__ import annotations
 import concurrent.futures
 import ipaddress
 import json
-import os
 import re
 import time
 import uuid
@@ -24,6 +23,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import idna
 import requests
 import structlog
+from django.conf import settings
 from google.protobuf import json_format
 
 from agentcc.services.url_safety import (
@@ -100,43 +100,22 @@ _GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS: tuple[re.Pattern[str], ...] = (
 AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
 AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
 AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
-AGENTCC_DEPLOYMENT_BASE_URL_ENVS: Mapping[str, str] = {
+AGENTCC_REGION_BASE_URL_SETTINGS: Mapping[str, str] = {
     "US": "AGENTCC_DEFAULT_BASE_URL_US",
     "EU": "AGENTCC_DEFAULT_BASE_URL_EU",
     "DEV": "AGENTCC_DEFAULT_BASE_URL_DEV",
 }
-_AGENTCC_REGION_TOKEN = re.compile(r"^[A-Z0-9_]{1,32}$")
+AGENTCC_SHARED_BASE_URL_SETTINGS = (
+    "AGENTCC_DEFAULT_BASE_URL",
+    "ALK_HOSTED_AGENTCC_BASE_URL",
+    "AGENTCC_GATEWAY_PUBLIC_URL",
+    "AGENTCC_BASE_URL",
+    "FUTUREAGI_CLOUD_GATEWAY_URL",
+)
 
 
-def _django_setting(name: str) -> tuple[bool, Any]:
-    """Return ``(configured, value)`` from Django settings when configured."""
-    try:
-        from django.conf import settings
-    except ImportError:
-        return False, None
-    if settings.configured:
-        return True, getattr(settings, name, None)
-    return False, None
-
-
-def _deployment_setting_or_env(name: str) -> str:
-    """Read deployment/region selectors from Django settings when configured,
-    falling back to process environment when Django is not configured."""
-    configured, value = _django_setting(name)
-    if configured:
-        return str(value or "").strip()
-    return str(os.environ.get(name) or "").strip()
-
-
-def _url_env_or_setting(name: str) -> str:
-    """Read a URL configuration value from process env first, then Django settings."""
-    env_val = str(os.environ.get(name) or "").strip()
-    if env_val:
-        return env_val
-    configured, value = _django_setting(name)
-    if configured and isinstance(value, str):
-        return value.strip()
-    return ""
+def _text_setting(name: str) -> str:
+    return str(getattr(settings, name, "") or "").strip()
 
 
 def _normalize_agentcc_default_base_url(raw: str) -> str | None:
@@ -174,56 +153,22 @@ def _active_agentcc_region() -> str:
     ``CLOUD_DEPLOYMENT`` takes precedence over ``REGION`` so DEV deployments that
     retain ``REGION=us`` still resolve the DEV gateway configuration.
     """
-    deployment = _deployment_setting_or_env("CLOUD_DEPLOYMENT").upper()
-    if deployment:
-        return deployment
-    return _deployment_setting_or_env("REGION").upper()
-
-
-def _regional_agentcc_base_url(region: str) -> str:
-    """Return the configured per-region AgentCC default gateway URL for ``region``."""
-    if not region or not _AGENTCC_REGION_TOKEN.fullmatch(region):
-        return ""
-    env_name = AGENTCC_DEPLOYMENT_BASE_URL_ENVS.get(
-        region, f"AGENTCC_DEFAULT_BASE_URL_{region}"
-    )
-    direct = _url_env_or_setting(env_name)
-    if direct:
-        return direct
-    configured, mapping = _django_setting("AGENTCC_DEFAULT_BASE_URLS")
-    if configured and isinstance(mapping, Mapping):
-        for key, value in mapping.items():
-            if str(key or "").strip().upper() == region and isinstance(value, str):
-                candidate = value.strip()
-                if candidate:
-                    return candidate
-    return ""
+    return (_text_setting("CLOUD_DEPLOYMENT") or _text_setting("REGION")).upper()
 
 
 def default_agentcc_base_url() -> str:
     """Resolve the default AgentCC gateway base URL for the active deployment/region.
 
-    Precedence (first valid http(s) URL or hostname wins):
-    1. Region/deployment-specific override (``AGENTCC_DEFAULT_BASE_URL_US``,
-       ``AGENTCC_DEFAULT_BASE_URL_EU``, ``AGENTCC_DEFAULT_BASE_URL_DEV``, or
-       ``settings.AGENTCC_DEFAULT_BASE_URLS``).
-    2. Generic explicit override (``AGENTCC_DEFAULT_BASE_URL``).
-    3. Deployment gateway settings (``ALK_HOSTED_AGENTCC_BASE_URL``,
-       ``AGENTCC_GATEWAY_PUBLIC_URL``, ``AGENTCC_BASE_URL``).
-    4. Cloud gateway setting (``FUTUREAGI_CLOUD_GATEWAY_URL``).
-    5. Fallback constant (``AGENTCC_DEFAULT_BASE_URL``).
+    The region's own setting wins, then ``AGENTCC_SHARED_BASE_URL_SETTINGS`` in order,
+    then the fallback constant. A value that is not an http(s) URL or hostname is skipped.
     """
-    region = _active_agentcc_region()
-    candidates = (
-        _regional_agentcc_base_url(region),
-        _url_env_or_setting("AGENTCC_DEFAULT_BASE_URL"),
-        _url_env_or_setting("ALK_HOSTED_AGENTCC_BASE_URL"),
-        _url_env_or_setting("AGENTCC_GATEWAY_PUBLIC_URL"),
-        _url_env_or_setting("AGENTCC_BASE_URL"),
-        _url_env_or_setting("FUTUREAGI_CLOUD_GATEWAY_URL"),
+    region_setting = AGENTCC_REGION_BASE_URL_SETTINGS.get(_active_agentcc_region())
+    names = (
+        *((region_setting,) if region_setting else ()),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
     )
-    for raw in candidates:
-        normalized = _normalize_agentcc_default_base_url(raw)
+    for name in names:
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
         if normalized:
             return normalized
     return AGENTCC_DEFAULT_BASE_URL
@@ -237,32 +182,15 @@ def default_agentcc_host() -> str:
 
 def agentcc_gateway_hosts() -> frozenset[str]:
     """All configured regional/deployment AgentCC gateway hosts plus the fallback host."""
-    hosts = {AGENTCC_DEFAULT_HOST, default_agentcc_host()}
-    raw_urls: list[str] = [
-        _url_env_or_setting(env_name)
-        for env_name in AGENTCC_DEPLOYMENT_BASE_URL_ENVS.values()
-    ]
-    configured, mapping = _django_setting("AGENTCC_DEFAULT_BASE_URLS")
-    if configured and isinstance(mapping, Mapping):
-        raw_urls.extend(
-            str(value) for value in mapping.values() if isinstance(value, str)
-        )
-    for env_name in (
-        "AGENTCC_DEFAULT_BASE_URL",
-        "ALK_HOSTED_AGENTCC_BASE_URL",
-        "AGENTCC_GATEWAY_PUBLIC_URL",
-        "AGENTCC_BASE_URL",
-        "FUTUREAGI_CLOUD_GATEWAY_URL",
+    hosts = {AGENTCC_DEFAULT_HOST}
+    for name in (
+        *AGENTCC_REGION_BASE_URL_SETTINGS.values(),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
     ):
-        raw_urls.append(_url_env_or_setting(env_name))
-    for raw in raw_urls:
-        normalized = _normalize_agentcc_default_base_url(raw)
-        if not normalized:
-            continue
-        host = (urlparse(normalized).hostname or "").strip().lower().rstrip(".")
-        if host:
-            hosts.add(host)
-    return frozenset(hosts)
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
+        if normalized:
+            hosts.add((urlparse(normalized).hostname or "").strip().lower().rstrip("."))
+    return frozenset(filter(None, hosts))
 
 
 def _probe_host_label(url: str) -> str:

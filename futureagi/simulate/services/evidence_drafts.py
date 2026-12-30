@@ -15,7 +15,7 @@ import json
 import uuid
 from datetime import timedelta
 from pathlib import PurePosixPath
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 import structlog
 from django.db import transaction
@@ -822,21 +822,36 @@ def start_drafting(
     )
 
 
-def _schedule_import_update(
-    evidence_import: EvidenceImport, *, state: str | None = None
+def schedule_import_update(
+    evidence_import_id: Any,
+    *,
+    evidence_import: EvidenceImport | None = None,
+    state: str | None = None,
 ) -> None:
-    """Publish a post-commit EVIDENCE_IMPORT update for bulk case state transitions."""
+    """Publish one EVIDENCE_IMPORT update when the transaction commits, however many
+    of the import's cases it changes. The import is read only when not given."""
     from simulate.utils.websocket_notifications import (
         EnvironmentUpdateResource,
+        import_update_scheduled,
         schedule_environment_update,
     )
 
+    if import_update_scheduled(evidence_import_id):
+        return
+    if evidence_import is None:
+        evidence_import = (
+            EvidenceImport._base_manager.filter(id=evidence_import_id)
+            .only("organization_id", "workspace_id", "environment_id")
+            .first()
+        )
+        if evidence_import is None:
+            return
     schedule_environment_update(
         organization_id=evidence_import.organization_id,
         workspace_id=evidence_import.workspace_id,
         resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
         environment_id=evidence_import.environment_id,
-        import_id=evidence_import.id,
+        import_id=evidence_import_id,
         state=state,
     )
 
@@ -863,7 +878,11 @@ def stop_batches(evidence_import: EvidenceImport) -> None:
             )
         )
         if already_stopped and updated:
-            _schedule_import_update(locked, state=EvidenceImportCase.Status.PENDING)
+            schedule_import_update(
+                locked.id,
+                evidence_import=locked,
+                state=EvidenceImportCase.Status.PENDING,
+            )
 
 
 def _stop(locked: EvidenceImport, reason: str) -> None:
@@ -886,7 +905,11 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
             status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now()
         )
         if already_stopped and updated:
-            _schedule_import_update(locked, state=EvidenceImportCase.Status.PENDING)
+            schedule_import_update(
+                locked.id,
+                evidence_import=locked,
+                state=EvidenceImportCase.Status.PENDING,
+            )
     logger.info(
         "evidence_drafting_production_disabled",
         evidence_import=str(evidence_import_id),
@@ -1039,7 +1062,7 @@ def start_next_batch(
             batches_attempted += 1
             if not ready:
                 if read_batch_transitioned:
-                    _schedule_import_update(locked)
+                    schedule_import_update(locked.id, evidence_import=locked)
                 if max_batches is not None and batches_attempted >= max_batches:
                     if locked.cases.filter(
                         status=EvidenceImportCase.Status.QUEUED

@@ -102617,6 +102617,31 @@
                         ]
                     },
                     {
+                        "name": "ordering",
+                        "in": "query",
+                        "description": "Agents with no value come last either way. Without it, the last updated first.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "agent_name",
+                            "-agent_name",
+                            "agent_type",
+                            "-agent_type",
+                            "source",
+                            "-source",
+                            "latest_version",
+                            "-latest_version",
+                            "observe_project",
+                            "-observe_project",
+                            "environment_count",
+                            "-environment_count",
+                            "updated_at",
+                            "-updated_at",
+                            "created_at",
+                            "-created_at"
+                        ]
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -300121,6 +300146,7 @@
                 "name",
                 "provider_ref",
                 "behaviour",
+                "flow_entry",
                 "tools",
                 "model",
                 "voice",
@@ -300162,6 +300188,13 @@
                     "items": {
                         "$ref": "#/definitions/StoredBehaviourUnit"
                     }
+                },
+                "flow_entry": {
+                    "title": "Flow entry",
+                    "description": "Id of the agent the conversation starts at; null when the code does not say.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "tools": {
                     "type": "array",

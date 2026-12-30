@@ -606,69 +606,83 @@ describe("ConnectedAgentsView", () => {
     expect(screen.queryByText("1 selected")).toBeNull();
   });
 
-  it("sorts rows ascending, descending, and back to default when clicking column headers", async () => {
-    const sample = CONNECTED_AGENTS_FIXTURE.slice(0, 5);
-    axios.get.mockImplementation(() =>
-      Promise.resolve({ data: pageOf(sample, { page: 1, limit: 25 }) }),
-    );
+  const lastParams = () => axios.get.mock.calls.at(-1)[1].params;
+
+  it("asks the server to sort, from page 1, and shows the rows in its order", async () => {
     renderView();
     await screen.findByText("Clinic receptionist");
+    expect(lastParams()).not.toHaveProperty("ordering");
+    fireEvent.click(nextPageButton());
+    await waitFor(() => expect(lastParams()).toMatchObject({ page: 2 }));
 
-    const renderedNames = () =>
+    const answer = ["Uber Voice Agent", "Billing agent", "Clinic receptionist"];
+    axios.get.mockImplementation(() =>
+      Promise.resolve({
+        data: pageOf(
+          answer.map((name) =>
+            CONNECTED_AGENTS_FIXTURE.find((a) => a.agent_name === name),
+          ),
+          { page: 1, limit: 25 },
+        ),
+      }),
+    );
+    const nameHeader = () =>
+      screen.getByRole("columnheader", { name: "Agent name" });
+
+    fireEvent.click(nameHeader());
+    await waitFor(() =>
+      expect(lastParams()).toEqual({
+        page: 1,
+        limit: 25,
+        ordering: "agent_name",
+      }),
+    );
+    await screen.findByText("Uber Voice Agent");
+    expect(nameHeader()).toHaveAttribute("aria-sort", "ascending");
+    expect(
       screen
         .getAllByRole("row")
         .slice(1)
         .map((row) =>
           row.querySelector('[data-field="name"]')?.textContent?.trim(),
-        );
+        ),
+    ).toEqual(answer);
 
-    const initialOrder = renderedNames();
-    expect(initialOrder).toEqual([
-      "Customer support line",
-      "Uber Voice Agent",
-      "Clinic receptionist",
-      "Page Turner Books",
-      "Billing agent",
-    ]);
+    fireEvent.click(nameHeader());
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ ordering: "-agent_name" }),
+    );
+    expect(nameHeader()).toHaveAttribute("aria-sort", "descending");
 
-    const nameHeader = screen.getByRole("columnheader", { name: "Agent name" });
-    expect(nameHeader).toHaveAttribute("aria-sort", "none");
+    fireEvent.click(nameHeader());
+    expect(nameHeader()).toHaveAttribute("aria-sort", "none");
+  });
 
-    // 1st click: ascending
-    fireEvent.click(nameHeader);
-    expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
-    expect(renderedNames()).toEqual([
-      "Billing agent",
-      "Clinic receptionist",
-      "Customer support line",
-      "Page Turner Books",
-      "Uber Voice Agent",
-    ]);
+  it.each([
+    ["Modality", "agent_type"],
+    ["Source", "source"],
+    ["Versions", "latest_version"],
+    ["Tracing project", "observe_project"],
+    ["Used in", "environment_count"],
+    ["Last updated", "updated_at"],
+    ["Connected on", "created_at"],
+  ])("sorts %s by %s", async (header, ordering) => {
+    renderView();
+    await screen.findByText("Clinic receptionist");
 
-    // 2nd click: descending
-    fireEvent.click(nameHeader);
-    expect(nameHeader).toHaveAttribute("aria-sort", "descending");
-    expect(renderedNames()).toEqual([
-      "Uber Voice Agent",
-      "Page Turner Books",
-      "Customer support line",
-      "Clinic receptionist",
-      "Billing agent",
-    ]);
+    fireEvent.click(screen.getByRole("columnheader", { name: header }));
 
-    // 3rd click: unsorted (original API order)
-    fireEvent.click(nameHeader);
-    expect(nameHeader).toHaveAttribute("aria-sort", "none");
-    expect(renderedNames()).toEqual(initialOrder);
+    await waitFor(() => expect(lastParams()).toMatchObject({ ordering }));
+  });
 
-    // Numeric Used in column sorts by environment count
-    const usedInHeader = screen.getByRole("columnheader", { name: "Used in" });
-    fireEvent.click(usedInHeader);
-    expect(usedInHeader).toHaveAttribute("aria-sort", "ascending");
-    expect(renderedNames().at(-1)).toBe("Page Turner Books");
+  it("clears the picked agents when the sort changes", async () => {
+    renderView();
+    await screen.findByText("Clinic receptionist");
+    tickRow("Clinic receptionist");
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
 
-    fireEvent.click(usedInHeader);
-    expect(usedInHeader).toHaveAttribute("aria-sort", "descending");
-    expect(renderedNames()[0]).toBe("Page Turner Books");
+    fireEvent.click(screen.getByRole("columnheader", { name: "Agent name" }));
+
+    await waitFor(() => expect(screen.queryByText("1 selected")).toBeNull());
   });
 });

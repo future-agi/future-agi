@@ -25,6 +25,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
+from simulate.selectors.harness_named_suites import scenario_content_digest
 from simulate.serializers.harness_environment import (
     HarnessEnvironmentSerializer,
     HarnessRunSummarySerializer,
@@ -51,8 +52,7 @@ from simulate.services.harness_scenario_lifecycle import (
 )
 from simulate.services.harness_scenarios import ScenarioRows
 from simulate.services.harness_versioning import drafts
-from simulate.services.harness_versioning.drafts import _behavioural_member_content
-from simulate.services.run_results_v3_expressions import _safe_json_float
+from simulate.services.run_results_v3_expressions import safe_json_float
 from simulate.signals import _evidence_import_case_ws_notify
 from simulate.utils.websocket_notifications import EnvironmentUpdateResource
 
@@ -217,7 +217,7 @@ def test_token_totals_query_compiles_as_grouped_aggregate_over_non_deleted_calls
         .values("test_execution_id")
         .annotate(
             total_tokens=Sum(
-                _safe_json_float("conversation_metrics_data", "total_tokens")
+                safe_json_float("conversation_metrics_data", "total_tokens")
             )
         )
     )
@@ -782,7 +782,9 @@ def test_evidence_import_case_signal_filters_noise_and_emits_on_state_transition
         status=EvidenceImportCase.Status.PENDING,
     )
 
-    with patch("simulate.signals.schedule_environment_update") as schedule:
+    with patch(
+        "simulate.utils.websocket_notifications.schedule_environment_update"
+    ) as schedule:
         # 1. raw=True -> skipped
         _evidence_import_case_ws_notify(
             EvidenceImportCase, case, created=False, raw=True
@@ -837,7 +839,7 @@ def test_evidence_import_case_signal_filters_noise_and_emits_on_state_transition
             "resource": EnvironmentUpdateResource.EVIDENCE_IMPORT,
             "environment_id": env_id,
             "import_id": imp_id,
-            "state": EvidenceImportCase.Status.DRAFTED,
+            "state": None,
         }
 
 
@@ -856,16 +858,19 @@ def test_evidence_import_case_signal_fetches_import_metadata_when_uncached():
     assert "evidence_import" not in case._state.fields_cache
 
     mock_qs = MagicMock()
-    mock_qs.values.return_value.first.return_value = {
-        "organization_id": org_id,
-        "workspace_id": ws_id,
-        "environment_id": env_id,
-    }
+    mock_qs.only.return_value.first.return_value = EvidenceImport(
+        id=imp_id,
+        organization_id=org_id,
+        workspace_id=ws_id,
+        environment_id=env_id,
+    )
     with (
         patch.object(
             EvidenceImport._base_manager, "filter", return_value=mock_qs
         ) as filter_mock,
-        patch("simulate.signals.schedule_environment_update") as schedule,
+        patch(
+            "simulate.utils.websocket_notifications.schedule_environment_update"
+        ) as schedule,
     ):
         _evidence_import_case_ws_notify(
             EvidenceImportCase,
@@ -881,7 +886,7 @@ def test_evidence_import_case_signal_fetches_import_metadata_when_uncached():
         resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
         environment_id=env_id,
         import_id=imp_id,
-        state=EvidenceImportCase.Status.BLOCKED,
+        state=None,
     )
 
 
@@ -895,8 +900,8 @@ def test_evidence_drafts_schedule_import_update_emits_evidence_import_event():
     with patch(
         "simulate.utils.websocket_notifications.schedule_environment_update"
     ) as schedule:
-        evidence_drafts._schedule_import_update(
-            imp, state=EvidenceImportCase.Status.PENDING
+        evidence_drafts.schedule_import_update(
+            imp.id, evidence_import=imp, state=EvidenceImportCase.Status.PENDING
         )
 
     schedule.assert_called_once_with(
@@ -952,7 +957,7 @@ def _unproved_view(must_pass: bool = False) -> LifecycleView:
     }
 
 
-def test_behavioural_member_content_ignores_only_non_behavioural_fields():
+def test_scenario_content_digest_ignores_only_non_behavioural_fields():
     base = {
         "name": "Refund order",
         "instruction": "Ask for a refund",
@@ -963,7 +968,7 @@ def test_behavioural_member_content_ignores_only_non_behavioural_fields():
     }
     # Toggling must_pass, renaming, or changing sources does not alter behavioural content.
     toggled = {**base, "must_pass": True, "name": "Renamed", "sources": []}
-    assert _behavioural_member_content(base) == _behavioural_member_content(toggled)
+    assert scenario_content_digest(base) == scenario_content_digest(toggled)
 
     # Behavioural / re-proof fields DO alter behavioural content.
     for field, value in (
@@ -974,7 +979,7 @@ def test_behavioural_member_content_ignores_only_non_behavioural_fields():
         ("faults", [{"tool": "refund", "mode": "error"}]),
     ):
         edited = {**base, field: value}
-        assert _behavioural_member_content(base) != _behavioural_member_content(edited)
+        assert scenario_content_digest(base) != scenario_content_digest(edited)
 
 
 def test_draft_rows_distinguishes_non_behavioural_and_behavioural_draft_changes():

@@ -841,12 +841,7 @@ def test_provider_egress_includes_vapi_and_retell_call_hosts():
     }
 
 
-def test_agentcc_probe_and_egress_use_default_cloud_gateway(monkeypatch):
-    from simulate.services.harness_credential_probes import (
-        AGENTCC_DEFAULT_HOST,
-        PROVIDER_PROBES,
-    )
-
+def _clear_agentcc_gateway_settings(settings):
     for name in (
         "AGENTCC_DEFAULT_BASE_URL",
         "AGENTCC_DEFAULT_BASE_URL_US",
@@ -857,7 +852,16 @@ def test_agentcc_probe_and_egress_use_default_cloud_gateway(monkeypatch):
         "AGENTCC_BASE_URL",
         "FUTUREAGI_CLOUD_GATEWAY_URL",
     ):
-        monkeypatch.delenv(name, raising=False)
+        setattr(settings, name, "")
+
+
+def test_agentcc_probe_and_egress_use_default_cloud_gateway(settings):
+    from simulate.services.harness_credential_probes import (
+        AGENTCC_DEFAULT_HOST,
+        PROVIDER_PROBES,
+    )
+
+    _clear_agentcc_gateway_settings(settings)
 
     request = PROVIDER_PROBES["agentcc"].build({"AGENTCC_API_KEY": " sk-agentcc-123 "})
     assert request.method == "GET"
@@ -923,30 +927,14 @@ def test_agentcc_egress_fails_closed_for_private_base(base, resolved_ip):
     ],
 )
 def test_agentcc_egress_and_model_host_use_regional_deployment_config(
-    monkeypatch, settings, cloud_deployment, expected_host
+    settings, cloud_deployment, expected_host
 ):
     from simulate.services.hosted_harness_gateway import _is_model_api_host
 
-    for name in (
-        "AGENTCC_DEFAULT_BASE_URL",
-        "AGENTCC_DEFAULT_BASE_URL_US",
-        "AGENTCC_DEFAULT_BASE_URL_EU",
-        "AGENTCC_DEFAULT_BASE_URL_DEV",
-        "ALK_HOSTED_AGENTCC_BASE_URL",
-        "AGENTCC_GATEWAY_PUBLIC_URL",
-        "AGENTCC_BASE_URL",
-        "FUTUREAGI_CLOUD_GATEWAY_URL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv(
-        "AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com"
-    )
-    monkeypatch.setenv(
-        "AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com"
-    )
-    monkeypatch.setenv(
-        "AGENTCC_DEFAULT_BASE_URL_DEV", "https://gateway.dev.futureagi.com"
-    )
+    _clear_agentcc_gateway_settings(settings)
+    settings.AGENTCC_DEFAULT_BASE_URL_US = "https://gateway.us.futureagi.com"
+    settings.AGENTCC_DEFAULT_BASE_URL_EU = "https://gateway.eu.futureagi.com"
+    settings.AGENTCC_DEFAULT_BASE_URL_DEV = "https://gateway.dev.futureagi.com"
     settings.CLOUD_DEPLOYMENT = cloud_deployment
     settings.REGION = "us"
 
@@ -959,24 +947,12 @@ def test_agentcc_egress_and_model_host_use_regional_deployment_config(
     assert _is_model_api_host("crm.example.com") is False
 
 
-def test_agentcc_egress_and_model_host_honor_hosted_gateway_env(monkeypatch, settings):
+def test_agentcc_egress_and_model_host_honor_hosted_gateway_env(settings):
     from simulate.services.hosted_harness_gateway import _is_model_api_host
 
-    for name in (
-        "AGENTCC_DEFAULT_BASE_URL",
-        "AGENTCC_DEFAULT_BASE_URL_US",
-        "AGENTCC_DEFAULT_BASE_URL_EU",
-        "AGENTCC_DEFAULT_BASE_URL_DEV",
-        "ALK_HOSTED_AGENTCC_BASE_URL",
-        "AGENTCC_GATEWAY_PUBLIC_URL",
-        "AGENTCC_BASE_URL",
-        "FUTUREAGI_CLOUD_GATEWAY_URL",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    _clear_agentcc_gateway_settings(settings)
     settings.CLOUD_DEPLOYMENT = "DEV"
-    monkeypatch.setenv(
-        "ALK_HOSTED_AGENTCC_BASE_URL", "https://gateway.dev.futureagi.com/v1"
-    )
+    settings.ALK_HOSTED_AGENTCC_BASE_URL = "https://gateway.dev.futureagi.com/v1"
 
     assert _provider_egress_domains({"AGENTCC_API_KEY": "sk-agentcc-123"}) == {
         "gateway.dev.futureagi.com",
@@ -993,21 +969,11 @@ def test_agentcc_egress_and_model_host_honor_hosted_gateway_env(monkeypatch, set
     ],
 )
 def test_agentcc_egress_fails_closed_for_private_deployment_default(
-    monkeypatch, settings, internal_default
+    settings, internal_default
 ):
-    for name in (
-        "AGENTCC_DEFAULT_BASE_URL",
-        "AGENTCC_DEFAULT_BASE_URL_US",
-        "AGENTCC_DEFAULT_BASE_URL_EU",
-        "AGENTCC_DEFAULT_BASE_URL_DEV",
-        "ALK_HOSTED_AGENTCC_BASE_URL",
-        "AGENTCC_GATEWAY_PUBLIC_URL",
-        "AGENTCC_BASE_URL",
-        "FUTUREAGI_CLOUD_GATEWAY_URL",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    _clear_agentcc_gateway_settings(settings)
     settings.CLOUD_DEPLOYMENT = ""
-    monkeypatch.setenv("AGENTCC_BASE_URL", internal_default)
+    settings.AGENTCC_BASE_URL = internal_default
 
     assert _provider_egress_domains({"AGENTCC_API_KEY": "sk-agentcc-123"}) == set()
 

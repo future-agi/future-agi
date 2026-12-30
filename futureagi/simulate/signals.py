@@ -327,29 +327,11 @@ def _evidence_import_case_ws_notify(
         return
     if not _should_notify(created, update_fields, _EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS):
         return
-    evidence_import = instance._state.fields_cache.get("evidence_import")
-    if evidence_import is not None:
-        organization_id = evidence_import.organization_id
-        workspace_id = evidence_import.workspace_id
-        environment_id = evidence_import.environment_id
-    else:
-        meta = (
-            EvidenceImport._base_manager.filter(id=instance.evidence_import_id)
-            .values("organization_id", "workspace_id", "environment_id")
-            .first()
-        )
-        if meta is None:
-            return
-        organization_id = meta["organization_id"]
-        workspace_id = meta["workspace_id"]
-        environment_id = meta["environment_id"]
-    schedule_environment_update(
-        organization_id=organization_id,
-        workspace_id=workspace_id,
-        resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
-        environment_id=environment_id,
-        import_id=instance.evidence_import_id,
-        state=instance.status,
+    from simulate.services.evidence_drafts import schedule_import_update
+
+    schedule_import_update(
+        instance.evidence_import_id,
+        evidence_import=instance._state.fields_cache.get("evidence_import"),
     )
 
 

@@ -7,7 +7,8 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from django.db import transaction
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from simulate.models import (
@@ -99,7 +100,8 @@ def test_case_status_transition_publishes_evidence_import_ws_after_commit(
 
     assert _group_calls(layer) == []
 
-    # Committed transitions (DRAFTED, BLOCKED, reproduction update) publish to org/workspace group.
+    # Committed transitions (DRAFTED, BLOCKED, reproduction update) publish to the
+    # org/workspace group once for the import, not once per case.
     with (
         patch(
             "simulate.utils.websocket_notifications.get_channel_layer",
@@ -120,18 +122,79 @@ def test_case_status_transition_publishes_evidence_import_ws_after_commit(
         case.save(update_fields=["reproduction", "updated_at"])
 
     calls = _group_calls(layer)
-    expected_group = environment_updates_group(organization.id, workspace.id)
-    assert len(calls) == 3
-    assert all(group == expected_group for group, _ in calls)
-    for _, payload in calls:
-        assert payload["type"] == "environment_update"
-        assert payload["data"]["resource"] == EnvironmentUpdateResource.EVIDENCE_IMPORT
-        assert payload["data"]["environment_id"] == str(env_job.id)
-        assert payload["data"]["import_id"] == str(evidence_import.id)
-    assert [payload["data"]["state"] for _, payload in calls] == [
-        EvidenceImportCase.Status.DRAFTED,
-        EvidenceImportCase.Status.BLOCKED,
-        EvidenceImportCase.Status.DRAFTED,
+    assert [group for group, _ in calls] == [
+        environment_updates_group(organization.id, workspace.id)
+    ]
+    payload = calls[0][1]
+    assert payload["type"] == "environment_update"
+    assert payload["data"]["resource"] == EnvironmentUpdateResource.EVIDENCE_IMPORT
+    assert payload["data"]["environment_id"] == str(env_job.id)
+    assert payload["data"]["import_id"] == str(evidence_import.id)
+
+
+def test_a_batch_of_cases_publishes_one_update_per_import(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    env_job, first_import, _cases = _make_import_and_cases(
+        organization, workspace, count=12
+    )
+    _env_job, second_import, _cases = _make_import_and_cases(
+        organization, workspace, count=3, env_job=env_job
+    )
+    uncached = list(
+        EvidenceImportCase.no_workspace_objects.filter(evidence_import=first_import)
+    ) + list(
+        EvidenceImportCase.no_workspace_objects.filter(evidence_import=second_import)
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        for case in uncached:
+            case.status = EvidenceImportCase.Status.DRAFTED
+            case.save(update_fields=["status", "updated_at"])
+
+    assert [payload["data"]["import_id"] for _, payload in _group_calls(layer)] == [
+        str(first_import.id),
+        str(second_import.id),
+    ]
+    import_reads = [
+        query["sql"]
+        for query in queries.captured_queries
+        if f'FROM "{EvidenceImport._meta.db_table}"' in query["sql"]
+    ]
+    assert len(import_reads) == 2
+
+
+def test_an_update_rolled_back_with_its_savepoint_is_published_again(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    _env_job, evidence_import, cases = _make_import_and_cases(organization, workspace)
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with pytest.raises(_ForcedRollbackError):
+            with transaction.atomic():
+                cases[0].status = EvidenceImportCase.Status.DRAFTED
+                cases[0].save(update_fields=["status", "updated_at"])
+                raise _ForcedRollbackError("rollback")
+        cases[1].status = EvidenceImportCase.Status.BLOCKED
+        cases[1].save(update_fields=["status", "updated_at"])
+
+    assert [payload["data"]["import_id"] for _, payload in _group_calls(layer)] == [
+        str(evidence_import.id)
     ]
 
 
@@ -187,7 +250,6 @@ def test_case_signal_resolves_metadata_when_evidence_import_not_cached(
     assert calls[0][0] == environment_updates_group(organization.id, workspace.id)
     assert calls[0][1]["data"]["environment_id"] == str(env_job.id)
     assert calls[0][1]["data"]["import_id"] == str(evidence_import.id)
-    assert calls[0][1]["data"]["state"] == EvidenceImportCase.Status.DRAFTED
 
 
 def test_stop_batches_already_stopped_bulk_reset_emits_ws_update(

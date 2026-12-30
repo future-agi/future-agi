@@ -16,6 +16,7 @@ from rest_framework import status
 from simulate.models import (
     AgentDefinition,
     CallExecution,
+    CallExecutionSnapshot,
     HostedHarnessJob,
     RunTest,
     Scenarios,
@@ -233,6 +234,61 @@ def test_runs_list_returns_billing_off_cost_and_preserves_tokens(
     assert row["total_tokens"] == 1069
     assert row["cost"]["credits"] is None
     assert row["cost"]["reason"] == "billing_off"
+
+
+def test_runs_list_and_run_detail_report_the_same_total_tokens(
+    auth_client, organization, workspace
+):
+    agent, scenario, run_test, env_job = _make_run_test_fixture(organization, workspace)
+    execution, _ = _make_hosted_run(
+        organization=organization,
+        workspace=workspace,
+        agent=agent,
+        scenario=scenario,
+        run_test=run_test,
+        env_job=env_job,
+        call_tokens=[400, 669, None],
+    )
+
+    def _call(status_, tokens):
+        return CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=status_,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            conversation_metrics_data={"total_tokens": tokens},
+        )
+
+    retried = _call(CallExecution.CallStatus.COMPLETED, 200)
+    CallExecutionSnapshot.objects.create(
+        call_execution=retried,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        status=CallExecution.CallStatus.FAILED,
+        conversation_metrics_data={"total_tokens": 5000},
+    )
+    _call(CallExecution.CallStatus.ONGOING, 30)
+    _call(CallExecution.CallStatus.FAILED, 7)
+    _call(CallExecution.CallStatus.COMPLETED, "not a number")
+    removed = _call(CallExecution.CallStatus.COMPLETED, 9999)
+    CallExecution.all_objects.filter(id=removed.id).update(deleted=True)
+
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    listed = auth_client.get(
+        f"/simulate/run-tests/{run_test.id}/executions/", **headers
+    )
+    detail = auth_client.get(
+        f"/simulate/v3/test-executions/{execution.id}/calls/", **headers
+    )
+
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    (row,) = listed.json()["results"]
+    assert row["id"] == str(execution.id)
+    assert (
+        row["total_tokens"]
+        == detail.json()["summary"]["tokens"]["total_value"]
+        == 400 + 669 + 200 + 30 + 7
+    )
 
 
 def test_runs_list_tokens_and_cost_do_not_introduce_n_plus_one_queries(

@@ -96,7 +96,7 @@ from simulate.selectors.run_cost import run_cost_summaries
 from simulate.selectors.run_resume import status_reasons, unfinished_and_status_reasons
 from simulate.selectors.runs import (
     planned_scenario_count,
-    run_agent_version,
+    run_agent_versions,
     user_executions,
 )
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
@@ -265,7 +265,7 @@ from simulate.services.run_reliability_v3 import (
     run_verdict_summaries,
 )
 from simulate.services.run_results_v3 import call_scenario_names
-from simulate.services.run_results_v3_expressions import _safe_json_float
+from simulate.services.run_results_v3_expressions import safe_json_float
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -7041,9 +7041,7 @@ class RunTestExecutionsView(APIView):
                     .values("test_execution_id")
                     .annotate(
                         total_tokens=Sum(
-                            _safe_json_float(
-                                "conversation_metrics_data", "total_tokens"
-                            )
+                            safe_json_float("conversation_metrics_data", "total_tokens")
                         )
                     )
                 )
@@ -7058,7 +7056,6 @@ class RunTestExecutionsView(APIView):
                     job.test_execution_id: job
                     for job in HostedHarnessJob.no_workspace_objects.filter(
                         test_execution_id__in=execution_ids,
-                        deleted=False,
                     ).defer(
                         "stage_outputs",
                         "failure",
@@ -7099,6 +7096,7 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             stops = stop_summaries(test_execution.id for test_execution in page_list)
             unfinished, reasons = unfinished_and_status_reasons(page_list)
+            named_versions = run_agent_versions(page_list)
             capacity_queues: dict[str, dict] = {}
             waiting_job_map = {
                 te.id: job.id
@@ -7220,7 +7218,7 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        named = run_agent_version(test_execution)
+                        named = named_versions[test_execution.id]
                         agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type

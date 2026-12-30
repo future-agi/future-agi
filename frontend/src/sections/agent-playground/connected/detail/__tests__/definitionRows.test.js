@@ -407,7 +407,7 @@ describe("storedAgentRows", () => {
     const rows = byLabel(
       storedAgentRows({
         ...details,
-        agent: { ...details.agent, behaviour },
+        agent: { ...details.agent, behaviour, flow_entry: "main" },
       }),
     );
     expect(rows.Prompt).toBeUndefined();
@@ -415,6 +415,7 @@ describe("storedAgentRows", () => {
     expect(rows["Agents · 2"].flow).toEqual({
       behaviour,
       gaps: ["flow_not_described"],
+      flowEntry: "main",
     });
     expect(rows.Gaps.value).toBe("None");
   });
@@ -699,7 +700,9 @@ describe("storedAgentRows", () => {
     );
     expect(allBound["Tools · 2"].flags).toBeUndefined();
     expect(nullBinding["Tools · 2"].flags).toBeUndefined();
-    expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
+    expect(
+      byLabel(storedAgentRows(details))["Tools · 2"].flags,
+    ).toBeUndefined();
   });
 });
 
@@ -895,30 +898,5 @@ describe("storedAgentRows env model setting and Observe tracing hint", () => {
       }),
     );
     expect(unlinked["Tracing library"].value).toBe("None");
-  });
-
-  it("cleans raw Python string concatenation expressions in a single-agent source prompt", () => {
-    const rows = byLabel(
-      storedAgentRows({
-        agent: {
-          kind: "source",
-          type: "chat",
-          behaviour: [
-            {
-              id: "main",
-              instructions:
-                '"You are a senior Billing & Revenue Operations specialist.\\n" + _load_skill("refund-policy") + "\\nAlways check account status and 90-day credit limits before issuing credits."',
-            },
-          ],
-          tools: [],
-          telephony: [],
-          gaps: [],
-          instrumentation: "none",
-        },
-      }),
-    );
-    expect(rows.Prompt.value).toBe(
-      "You are a senior Billing & Revenue Operations specialist.\n[Skill: refund-policy]\nAlways check account status and 90-day credit limits before issuing credits.",
-    );
   });
 });

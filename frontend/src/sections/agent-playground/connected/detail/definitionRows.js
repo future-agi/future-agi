@@ -7,7 +7,6 @@ import {
   sourceLabel,
 } from "src/sections/common/agents/connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
-import { cleanExtractedPrompt } from "./promptText";
 
 export { TOOL_SHAPES_DOCS_HREF };
 
@@ -329,14 +328,15 @@ export const storedAgentRows = (
     behaviour.length > 1
       ? {
           label: `Agents · ${behaviour.length}`,
-          flow: { behaviour, gaps: agent.gaps ?? [] },
+          flow: {
+            behaviour,
+            gaps: agent.gaps ?? [],
+            flowEntry: agent.flow_entry,
+          },
         }
       : {
           label: "Prompt",
-          value:
-            agent.kind === "source"
-              ? cleanExtractedPrompt(behaviour[0]?.instructions)
-              : behaviour[0]?.instructions || null,
+          value: behaviour[0]?.instructions || null,
           multiline: true,
         },
     toolsRowOf(agent),

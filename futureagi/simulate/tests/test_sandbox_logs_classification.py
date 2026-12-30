@@ -3,10 +3,9 @@
 Covers:
 - Readiness check statuses ``pass`` and ``warn`` / ``warning`` from
   ``finding_to_preflight_check`` do not falsely fail with ``error_count: 1``.
-- PostgreSQL ``LOG:`` (including routine shutdown ``logical
-  replication launcher ... exited with exit code 1``) classifies as ``info``
-  without weakening PostgreSQL ``ERROR:``/``FATAL:``/``PANIC:`` or real
-  non-LOG non-zero exit code error classification.
+- The routine shutdown of PostgreSQL's logical replication launcher classifies
+  as ``info``; every other ``LOG:``/``DETAIL:``/``HINT:``/``NOTICE:`` line is
+  still read for failures.
 """
 
 from __future__ import annotations
@@ -282,7 +281,7 @@ class TestPostgresLogClassification:
             'LOG:  background worker "logical replication launcher" (PID 16161) exited with exit code 1',
             "2026-12-29 10:15:32.123 UTC [16155] postgres@world LOG:  checkpoint complete",
             "2026-12-29 10:15:32.123 UTC [16155] NOTICE:  table already exists, skipping",
-            "2026-12-29 10:15:32.123 UTC [16155] DETAIL:  Key (id)=(1) exited with exit code 1",
+            "2026-12-29 10:15:32.123 UTC [16155] DETAIL:  Key (id)=(1) already exists.",
             "2026-12-29 10:15:32.123 UTC [16155] HINT:  See server log for details.",
         ],
     )
@@ -290,6 +289,39 @@ class TestPostgresLogClassification:
         parsed = _parse_log_line(line, index=1, origin=None)
         assert parsed["level"] == "info"
         assert _normalize_level(None, line) == "info"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "UTC [1] LOG:  server process (PID 81) exited with exit code 1",
+            "2026-12-29 10:15:32.123 UTC [1] LOG:  server process (PID 81) exited with exit code 1",
+            "LOG: unhandled exception in worker, exited with exit code 2",
+            "DETAIL: Traceback (most recent call last): ValueError",
+            "HINT: payment call returned 500 Internal Server Error",
+            "NOTICE: unhandled exception in trigger",
+            'LOG:  background worker "logical replication launcher" (PID 16161) exited with exit code 2',
+            'LOG:  background worker "parallel worker" (PID 16161) exited with exit code 1',
+            'LOG:  background worker "logical replication launcher" (PID 16161) exited with exit code 1 after an unhandled exception',
+        ],
+    )
+    def test_postgres_failures_under_neutral_tokens_stay_errors(self, line):
+        parsed = _parse_log_line(line, index=1, origin=None)
+        assert parsed["level"] == "error"
+        assert _normalize_level(None, line) == "error"
+
+    def test_managed_world_db_crash_counts_as_an_error(self):
+        process_logs = "\n".join(
+            [
+                "===== build: /work/authoring/managed-world-db-w1.log =====",
+                "2026-12-29 10:15:30.000 UTC [1] LOG:  database system is ready to accept connections",
+                "2026-12-29 10:15:31.000 UTC [1] LOG:  server process (PID 81) exited with exit code 1",
+            ]
+        )
+
+        steps = _parse_process_log_sections(process_logs, origin=None)
+        finalized = finalize_steps(steps, started_at=None, finished_at=None)
+
+        assert finalized["error_count"] == 1
 
     @pytest.mark.parametrize(
         ("line", "expected_level"),

@@ -116,10 +116,15 @@ function flowNoteOf(flow) {
   return null;
 }
 
-export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
+export default function AgentFlowSection({
+  behaviour,
+  gaps,
+  flowEntry,
+  toolFlags,
+}) {
   const flow = useMemo(
-    () => buildAgentFlow(behaviour, gaps),
-    [behaviour, gaps],
+    () => buildAgentFlow(behaviour, gaps, flowEntry),
+    [behaviour, gaps, flowEntry],
   );
   const nameByKey = useMemo(
     () => new Map(flow.units.map((unit) => [unit.key, unit.name])),
@@ -127,9 +132,13 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   );
   const [selectedKey, setSelectedKey] = useState(
     () =>
-      flow.units.find((unit) => unit.isEntry)?.key ?? flow.units[0]?.key ?? null,
+      flow.units.find((unit) => unit.isEntry)?.key ??
+      flow.units[0]?.key ??
+      null,
   );
-  const [direction, setDirection] = useState(() => (flow.isChain ? "LR" : "TB"));
+  const [direction, setDirection] = useState(() =>
+    flow.isChain ? "LR" : "TB",
+  );
   const [fullscreen, setFullscreen] = useState(false);
 
   const selectedIndex = Math.max(
@@ -193,11 +202,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   );
 
   return (
-    <Box
-      component="section"
-      aria-label="Agents"
-      data-testid="agent-flow"
-    >
+    <Box component="section" aria-label="Agents" data-testid="agent-flow">
       <Card
         title={headerTitle}
         action={
@@ -302,5 +307,6 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
 AgentFlowSection.propTypes = {
   behaviour: PropTypes.array.isRequired,
   gaps: PropTypes.array,
+  flowEntry: PropTypes.string,
   toolFlags: PropTypes.object,
 };

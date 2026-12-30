@@ -45076,6 +45076,7 @@ export interface StoredAgentApi {
   name: string;
   provider_ref: StoredProviderRefApi;
   behaviour: StoredBehaviourUnitApi[];
+  flow_entry: string | null;
   tools: StoredToolApi[];
   model: StoredModelApi;
   voice: StoredVoiceApi;
@@ -105716,6 +105717,10 @@ export type SimulateAgentDefinitionsListParams = {
    */
   view?: SimulateAgentDefinitionsListView;
   /**
+   * Agents with no value come last either way. Without it, the last updated first.
+   */
+  ordering?: SimulateAgentDefinitionsListOrdering;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -105769,6 +105774,28 @@ export type SimulateAgentDefinitionsListView =
 
 export const SimulateAgentDefinitionsListView = {
   options: "options",
+} as const;
+
+export type SimulateAgentDefinitionsListOrdering =
+  (typeof SimulateAgentDefinitionsListOrdering)[keyof typeof SimulateAgentDefinitionsListOrdering];
+
+export const SimulateAgentDefinitionsListOrdering = {
+  agent_name: "agent_name",
+  "-agent_name": "-agent_name",
+  agent_type: "agent_type",
+  "-agent_type": "-agent_type",
+  source: "source",
+  "-source": "-source",
+  latest_version: "latest_version",
+  "-latest_version": "-latest_version",
+  observe_project: "observe_project",
+  "-observe_project": "-observe_project",
+  environment_count: "environment_count",
+  "-environment_count": "-environment_count",
+  updated_at: "updated_at",
+  "-updated_at": "-updated_at",
+  created_at: "created_at",
+  "-created_at": "-created_at",
 } as const;
 
 export type SimulateAgentDefinitionsBuildPreflightListParams = {

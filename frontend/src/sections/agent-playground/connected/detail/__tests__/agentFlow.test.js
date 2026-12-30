@@ -42,7 +42,11 @@ describe("unitName", () => {
 
 describe("buildAgentFlow", () => {
   it("names a coordinator with workers and makes one edge per transition", () => {
-    const flow = buildAgentFlow(MULTI_AGENT_STORED_AGENT.agent.behaviour, []);
+    const flow = buildAgentFlow(
+      MULTI_AGENT_STORED_AGENT.agent.behaviour,
+      [],
+      "main",
+    );
     expect(flow.units.map((u) => u.name)).toEqual([
       "Main",
       "Researcher",
@@ -109,7 +113,7 @@ describe("buildAgentFlow", () => {
       [unit("main", ["b"]), unit("b", ["main"])],
       [],
     );
-    const unlinked = buildAgentFlow([unit("main"), unit("b")], []);
+    const unlinked = buildAgentFlow([unit("main"), unit("b")], [], "main");
     [skips, loops, unlinked].forEach((flow) =>
       expect(flow.isChain).toBe(false),
     );
@@ -127,6 +131,7 @@ describe("buildAgentFlow", () => {
         {},
       ],
       null,
+      "main",
     );
     expect(flow.units).toHaveLength(3);
     expect(flow.units[0]).toMatchObject({
@@ -161,135 +166,52 @@ describe("buildAgentFlow", () => {
     ).toBe(false);
   });
 
-  it("does not stamp the first peer worker as entry or Coordinator when supervisor is omitted", () => {
+  it("names the entry it is given even when it is not first", () => {
     const flow = buildAgentFlow(
       [
         unit("billing"),
+        unit("supervisor", ["billing", "technical"], { instructions: null }),
         unit("technical"),
-        unit("account"),
-      ],
-      ["flow_not_described"],
-    );
-    expect(flow.hasEntry).toBe(false);
-    expect(flow.isChain).toBe(false);
-    expect(flow.handoffsMissing).toBe(true);
-    expect(flow.units.map((u) => u.isEntry)).toEqual([false, false, false]);
-    expect(flow.units.map((u) => u.role)).toEqual(["Agent", "Agent", "Agent"]);
-  });
-
-  it("does not promote a partial-edge specialist or symmetric worker mesh to Coordinator", () => {
-    const partial = buildAgentFlow(
-      [
-        unit("billing", ["escalations"]),
-        unit("escalations"),
-        unit("technical"),
-        unit("account"),
       ],
       [],
-    );
-    expect(partial.hasEntry).toBe(false);
-    expect(partial.units.every((u) => !u.isEntry && u.role === "Agent")).toBe(
-      true,
-    );
-
-    const mesh = buildAgentFlow(
-      [unit("billing", ["technical"]), unit("technical", ["billing"])],
-      [],
-    );
-    expect(mesh.hasEntry).toBe(false);
-    expect(mesh.units.every((u) => !u.isEntry && u.role === "Agent")).toBe(
-      true,
-    );
-  });
-
-  it("identifies an explicit supervisor/coordinator node even when it is not at index 0", () => {
-    const flow = buildAgentFlow(
-      [
-        unit("billing"),
-        unit("supervisor", ["billing", "technical", "account"], {
-          instructions: null,
-        }),
-        unit("technical"),
-        unit("account"),
-      ],
-      [],
+      "supervisor",
     );
     expect(flow.hasEntry).toBe(true);
     expect(flow.units.map((u) => [u.id, u.isEntry, u.role])).toEqual([
       ["billing", false, "Agent"],
       ["supervisor", true, "Coordinator · starts the conversation"],
       ["technical", false, "Agent"],
-      ["account", false, "Agent"],
     ]);
   });
 
-  it("identifies a custom-named hub or sole spanning source as Coordinator", () => {
-    const hub = buildAgentFlow(
-      [
-        unit("concierge", ["billing", "technical"]),
-        unit("billing", ["concierge"]),
-        unit("technical", ["concierge"]),
-      ],
-      [],
-    );
-    expect(hub.hasEntry).toBe(true);
-    expect(hub.units.map((u) => [u.id, u.isEntry, u.role])).toEqual([
-      ["concierge", true, "Coordinator · starts the conversation"],
-      ["billing", false, "Agent"],
-      ["technical", false, "Agent"],
-    ]);
+  it.each([null, undefined, "gone"])(
+    "picks no entry of its own when it is given %s",
+    (flowEntry) => {
+      const flow = buildAgentFlow(
+        [
+          unit("main", ["billing", "technical"]),
+          unit("billing"),
+          unit("technical"),
+        ],
+        [],
+        flowEntry,
+      );
+      expect(flow.hasEntry).toBe(false);
+      expect(flow.units.map((u) => u.role)).toEqual([
+        "Agent",
+        "Agent",
+        "Agent",
+      ]);
+    },
+  );
 
-    const source = buildAgentFlow(
-      [
-        unit("billing"),
-        unit("intake", ["billing", "technical"]),
-        unit("technical"),
-      ],
-      [],
-    );
-    expect(source.hasEntry).toBe(true);
-    expect(source.units.find((u) => u.id === "intake")).toMatchObject({
-      isEntry: true,
-      role: "Coordinator · starts the conversation",
-    });
-    expect(source.units.find((u) => u.id === "billing")).toMatchObject({
-      isEntry: false,
-      role: "Agent",
-    });
-  });
-
-  it("keeps a single unit as an Agent rather than Coordinator", () => {
-    const single = buildAgentFlow([unit("billing")], []);
-    expect(single.hasEntry).toBe(true);
-    expect(single.units[0]).toMatchObject({
-      isEntry: true,
-      role: "Agent",
-    });
-  });
-
-  it("cleans raw Python string concatenation literals in extracted worker prompts", () => {
+  it("shows a prompt exactly as it is given", () => {
+    const instructions = '"Help.\\n" + _load_skill("refund-policy")';
     const flow = buildAgentFlow(
-      [
-        {
-          id: "billing",
-          instructions:
-            '"You are a senior Billing & Revenue Operations specialist.\\n" + _load_skill("refund-policy") + "\\nAlways check account status and 90-day credit limits before issuing credits."',
-          tools: [],
-          transitions: [],
-        },
-        {
-          id: "technical",
-          instructions: "Help users debug integrations.",
-          tools: [],
-          transitions: [],
-        },
-      ],
+      [unit("billing", [], { instructions }), unit("technical")],
       [],
     );
-    expect(flow.units[0].instructions).toBe(
-      "You are a senior Billing & Revenue Operations specialist.\n[Skill: refund-policy]\nAlways check account status and 90-day credit limits before issuing credits.",
-    );
-    expect(flow.units[1].instructions).toBe("Help users debug integrations.");
+    expect(flow.units[0].instructions).toBe(instructions);
   });
 });
 
@@ -303,6 +225,7 @@ describe("layoutAgentFlow", () => {
         unit("loose"),
       ],
       [],
+      "main",
     );
     const at = layoutAgentFlow(flow.units, flow.edges);
     expect(Object.keys(at)).toEqual(["main", "a", "b", "loose"]);

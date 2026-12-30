@@ -173,6 +173,13 @@ _PG_LEVEL_PREFIX_RE = re.compile(
     r"^(?:(?:(?:[A-Z]{2,5}|[+-]\d{2}:?\d{2})\s+)?\[\d+\]\s+(?:[^\s:]+\s+)?)?"
     r"(?P<level>DEBUG[1-5]?|INFO|LOG|NOTICE|DETAIL|HINT|WARNING|ERROR|FATAL|PANIC):\s+(?P<rest>.*)$"
 )
+# These tokens say nothing about how serious the line is: PostgreSQL reports a
+# crashed server process under ``LOG:``, so the message text decides the level.
+_PG_NEUTRAL_LEVELS = frozenset({"log", "notice", "detail", "hint"})
+_PG_LAUNCHER_SHUTDOWN_RE = re.compile(
+    r'background worker "logical replication launcher" \(PID \d+\)'
+    r" exited with exit code 1"
+)
 _SOURCE_PREFIX_RE = re.compile(
     r"^\[(?P<source>agent|system|world)\]\s+(?P<rest>.*)$", re.IGNORECASE
 )
@@ -891,19 +898,29 @@ def _format_ts(
     return "", None
 
 
+def _split_pg_level(line: str) -> tuple[str | None, str]:
+    """The severity a PostgreSQL line states, if it states one, and its message."""
+    match = _PG_LEVEL_PREFIX_RE.match(line)
+    if match is None:
+        return None, line
+    level = match.group("level").lower()
+    return None if level in _PG_NEUTRAL_LEVELS else level, match.group("rest")
+
+
 def _normalize_level(raw: str | None, message: str = "") -> str:
     token = str(raw or "").strip().lower()
     if not token and message:
-        candidate = message.strip()
-        iso_match = _ISO_TS_PREFIX_RE.match(candidate)
+        text = message.strip()
+        iso_match = _ISO_TS_PREFIX_RE.match(text)
         if iso_match:
-            candidate = iso_match.group("rest")
-        pg_match = _PG_LEVEL_PREFIX_RE.match(candidate)
-        if pg_match:
-            token = pg_match.group("level").lower()
+            text = iso_match.group("rest")
+        pg_level, text = _split_pg_level(text)
+        if _PG_LAUNCHER_SHUTDOWN_RE.fullmatch(text.strip()):
+            return "info"
+        token = pg_level or ""
     if token in {"debug", "debug1", "debug2", "debug3", "debug4", "debug5", "trace"}:
         return "debug"
-    if token in {"info", "log", "notice", "detail", "hint"}:
+    if token in {"info", "notice"}:
         return "info"
     if token in {"warn", "warning"}:
         return "warn"
@@ -1006,10 +1023,7 @@ def _parse_log_line(
         explicit_level = level_match.group("level")
         rest = level_match.group("rest")
     else:
-        pg_level_match = _PG_LEVEL_PREFIX_RE.match(rest)
-        if pg_level_match:
-            explicit_level = pg_level_match.group("level")
-            rest = pg_level_match.group("rest")
+        explicit_level, rest = _split_pg_level(rest)
 
     source = default_source
     source_match = _SOURCE_PREFIX_RE.match(rest)
@@ -3129,9 +3143,10 @@ def _readiness_check_line(
 
     Stored checks carry ``id``/``label``/``status`` (``passed``/``pass``,
     ``warn``/``warning``, ``failed``/``block``, or ``skipped``) and closed-set
-    reason codes, never free-text details. A failed check gets the same
-    secret-safe reason the version check shows, so the row says what failed
-    and what to do; passed, skipped, and warning checks are not errors.
+    reason codes. A warning may also carry a ``detail`` sentence, which is
+    printed. A failed check gets the same secret-safe reason the version check
+    shows, so the row says what failed and what to do; passed, skipped, and
+    warning checks are not errors.
     """
     from simulate.services.agent_version_steps import preflight_failure_message
 

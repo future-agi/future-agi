@@ -39,13 +39,26 @@ import ListToolbar from "src/components/list-toolbar/ListToolbar";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import useCanEditAgent from "../hooks/useCanEditAgent";
-import { sortConnectedAgents } from "./connectedAgentSort";
 
 const DELETE_DENIED = "You don't have permission to delete agents.";
 
 const PAGE_SIZE_DEFAULT = 25;
 const AGENT_LIST_STALE_MS = 30 * 1000;
 const MONO = "ui-monospace, Menlo, monospace";
+
+const ORDERING_FIELDS = {
+  name: "agent_name",
+  modality: "agent_type",
+  source: "source",
+  versions: "latest_version",
+  tracingProject: "observe_project",
+  usedIn: "environment_count",
+  updatedAt: "updated_at",
+  createdAt: "created_at",
+};
+
+const orderingOf = ([sort]) =>
+  sort ? `${sort.desc ? "-" : ""}${ORDERING_FIELDS[sort.id]}` : undefined;
 
 // Table values are 12/18 (body-sm), one size under the row title's weight.
 const CellText = ({ children, color = "text.secondary" }) => (
@@ -226,15 +239,12 @@ export default function ConnectedAgentsView({ onConnect }) {
         pageSize,
         search,
         filters,
+        ordering: orderingOf(sorting),
       },
       { staleTime: AGENT_LIST_STALE_MS, refetchOnMount: "always" },
     );
   const { canDelete } = useCanEditAgent();
   const items = useMemo(() => data?.items ?? [], [data]);
-  const sortedItems = useMemo(
-    () => sortConnectedAgents(items, sorting),
-    [items, sorting],
-  );
   const total = data?.total ?? 0;
   // One-line rows: the name only.
   const rowHeight = ROW_HEIGHT.default;
@@ -277,6 +287,11 @@ export default function ConnectedAgentsView({ onConnect }) {
   const changeFilters = (next) => {
     setPicked([]);
     setFilters(next);
+    setPage(0);
+  };
+  const changeSorting = (next) => {
+    setPicked([]);
+    setSorting(next);
     setPage(0);
   };
   const clearSearchAndFilters = () => {
@@ -425,19 +440,17 @@ export default function ConnectedAgentsView({ onConnect }) {
       ) : (
         <DataTable
           columns={columns}
-          data={sortedItems}
+          data={items}
           isLoading={isLoading || refreshing}
           rowCount={total}
           sorting={sorting}
-          onSortingChange={setSorting}
+          onSortingChange={changeSorting}
           getRowId={(r) => r.id}
           rowHeight={rowHeight}
           enableSelection
           rowSelection={rowSelection}
           onRowSelectionChange={(selection) =>
-            setPicked(
-              sortedItems.filter((agent) => Boolean(selection[agent.id])),
-            )
+            setPicked(items.filter((agent) => Boolean(selection[agent.id])))
           }
           onRowClick={(r) => navigate(`${CONNECTED_AGENTS_PATH}/${r.id}`)}
           emptyMessage="No agents match your search or filters"
