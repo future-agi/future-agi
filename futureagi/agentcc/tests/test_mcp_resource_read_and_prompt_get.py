@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from accounts.permissions import RefusesSupportSession
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.services.gateway_client import GatewayClient, GatewayClientError
@@ -164,3 +166,55 @@ def test_mcp_resource_read_and_prompt_get_enforce_admin_and_refuse_support_and_w
             assert r_read.status_code == 403, f"{label} read_mcp_resource"
             assert r_prompt.status_code == 403, f"{label} get_mcp_prompt"
             mock_get_client.assert_not_called()
+
+
+def _listed(kind, mcp, answer):
+    view = AgentccGatewayViewSet()
+    asked = MagicMock(side_effect=[answer])
+    gateway = SimpleNamespace(**{f"mcp_{kind}": asked})
+    config = SimpleNamespace(mcp=mcp) if mcp is not None else None
+    with (
+        patch.object(view, "_current_org", return_value=SimpleNamespace(id="org-1")),
+        patch(
+            "agentcc.views.gateway.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=SimpleNamespace(first=lambda: config),
+        ),
+        patch("agentcc.views.gateway.get_gateway_client", return_value=gateway),
+    ):
+        return getattr(view, f"mcp_{kind}")(SimpleNamespace(), pk="default"), asked
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+def test_resources_and_prompts_are_the_gateways_for_this_organization(kind):
+    mine, theirs = (
+        {"name": "one", "server_id": "docs"},
+        {"name": "two", "server_id": "of-the-operator"},
+    )
+    mcp = {"enabled": True, "servers": {"docs": {}}}
+    response, asked = _listed(kind, mcp, {kind: [mine, theirs]})
+    assert response.status_code == 200
+    assert response.data["result"] == [mine]
+    asked.assert_called_once_with("org-1")
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+@pytest.mark.parametrize(
+    "mcp",
+    [
+        None,
+        {"enabled": False, "servers": {"docs": {}}},
+        {"enabled": True, "servers": {}},
+    ],
+    ids=["not configured", "off", "no server"],
+)
+def test_without_mcp_there_is_an_empty_list_and_no_request(kind, mcp):
+    response, asked = _listed(kind, mcp, {kind: []})
+    assert (response.status_code, response.data["result"]) == (200, [])
+    asked.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+def test_a_gateway_that_fails_is_not_an_empty_list(kind):
+    mcp = {"enabled": True, "servers": {"docs": {}}}
+    response, _ = _listed(kind, mcp, GatewayClientError("down", status_code=500))
+    assert response.status_code == 503
