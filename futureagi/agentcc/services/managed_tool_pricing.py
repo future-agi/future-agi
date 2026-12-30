@@ -738,6 +738,6 @@ def get_all_managed_pricing_summaries(
                 "last_verified_at": row.last_verified_at.isoformat(),
                 "vendor_pricing_url": row.vendor_pricing_url,
             }
-    except Exception:  # noqa: BLE001 - degrade gracefully when DB is unavailable in unit tests
-        pass
+    except Exception as exc:  # noqa: BLE001 - degrade gracefully when DB is unavailable in unit tests
+        logger.debug("managed_tool_pricing_bulk_db_lookup_failed", error=str(exc))
     return summaries
