@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The options of a picture or speech request take less memory
+
+- A picture or speech request can carry options that the gateway has no field of its own for.
+  The gateway now reads them in place.
+- The names in such an option now go out in the order in which the caller sent them. Before,
+  it was the alphabetical order. When an object has a name twice, the last value stays, as
+  before.
+
+**Who notices:** people who run the gateway, and a provider's log that shows the order of the
+names. **What to do:** nothing.
+
+Proof: `TestAnOptionHasOneValueForEachName`, `TestAnOptionIsReadInPlace`,
+`TestWhatIsLeftOutIsNamed`.
+
 ### The thinking of a MiniMax model goes back with its own answer
 
 - A chat call can carry the thinking of earlier answers, in `thinking_blocks` or
