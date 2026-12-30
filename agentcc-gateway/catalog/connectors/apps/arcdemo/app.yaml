@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: arcdemo
+version: 1.0.0
+name: ArcDemo
+description: Read ArcDemo demos, analytics and leads; draft, preview, apply, revert and publish demo edits.
+vendor:
+  name: ArcDemo
+  domains:
+  - arcdemo.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://docs.arcdemo.io/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.arcdemo.io/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

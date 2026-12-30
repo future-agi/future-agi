@@ -5,7 +5,7 @@
 // lands on Console Chat. Everyone else lands where Future AGI always sent
 // them. The decision needs the signed-in workspace's capabilities, which are
 // not known on the sign-in page, so sign-in goes to one landing route
-// (OMEGA_LANDING_PATH, registered only when the switch is on) that waits for
+// (OMEGA_LANDING_PATH, registered unless the switch is off) that waits for
 // the answer and then moves on. It fails closed: loading waits; paused, hidden
 // or an unreadable answer go to the default page, never to the Console.
 

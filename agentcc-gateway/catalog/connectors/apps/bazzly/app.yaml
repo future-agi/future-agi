@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bazzly
+version: 1.0.0
+name: Bazzly
+description: Find Reddit threads asking for a product like yours, draft replies in your voice and track leads
+vendor:
+  name: Bazzly
+  domains:
+  - bazzly.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.bazzly.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.bazzly.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -272,7 +272,7 @@ function v2Reply({
             free_by_plan: { developer: 100000, team: 1000000, business: 10000000 },
             free_pool: null,
             plan_usd: {},
-            tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+            tiers: [{ up_to: null, price_per_unit: 0.00000025 }],
           },
           memory_dreaming_tokens: {
             display_name: "Memory Dreaming Tokens",
@@ -290,7 +290,7 @@ function v2Reply({
             free_by_plan: {},
             free_pool: null,
             plan_usd: {},
-            tiers: [{ up_to: null, price_per_unit: 0.0000015 }],
+            tiers: [{ up_to: null, price_per_unit: 0.0000008 }],
           },
         },
       },
@@ -584,8 +584,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
       },
     });
 
-    // Legacy copy and actions are untouched.
-    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    // The older tier's button names the plan that it buys.
+    expect(screen.getByRole("button", { name: "Upgrade to Team" })).toBeEnabled();
+    expect(screen.queryByText("Upgrade to PAYG")).toBeNull();
     expect(screen.queryByTestId("v2-plan-card-team")).not.toBeInTheDocument();
     // The switch states the catalog's saving for the plan an upgrade lands on.
     expect(
@@ -608,7 +609,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
         .map((c) => c.textContent),
     ).toEqual(["1", "3", "10", "Unlimited"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade to PAYG" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
         plan: "payg",
@@ -705,7 +706,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     const notice = await screen.findByTestId("addon-remove-timing-notice");
     expect(notice).toHaveTextContent(
-      "Removing Security Pack turns off SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export immediately. Unused time is prorated on your next invoice.",
+      "Removing Security Pack turns off SAML SSO, HIPAA BAA, audit-log export, PII masking and custom roles immediately. Unused time is prorated on your next invoice.",
     );
     expect(notice.textContent).not.toMatch(/SCIM/i);
     expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
@@ -788,12 +789,12 @@ describe("PricingPage with the Pricing V2 reply", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "ZDR attestation",
-      "SIEM/data-lake export",
     ]) {
       expect(notice).toHaveTextContent(label);
     }
-    expect(notice.textContent).not.toMatch(/IP allow-listing/);
+    expect(notice.textContent).not.toMatch(
+      /allow-list|ZDR|SIEM|siem|zdr/,
+    );
   });
 
   it("shows what each V2 add-on contains on its card and in the add dialog", async () => {
@@ -801,8 +802,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     const securityCard = screen.getByTestId("addon-card-security_pack");
     expect(securityCard).toHaveTextContent("HIPAA BAA");
-    expect(securityCard).toHaveTextContent("ZDR attestation");
-    expect(securityCard).not.toHaveTextContent(/scim/i);
+    expect(securityCard).not.toHaveTextContent(/scim|ZDR|SIEM|allow-list/i);
     expect(screen.getByTestId("addon-card-sandbox_burst")).toHaveTextContent(
       "Reserves 50 always-warm microVMs per pack",
     );
@@ -810,7 +810,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     fireEvent.click(within(securityCard).getByRole("button", { name: "Add Security Pack" }));
     const contents = await screen.findByTestId("security-pack-contents");
     expect(contents).toHaveTextContent(
-      "Turns on SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export.",
+      "Turns on SAML SSO, HIPAA BAA, audit-log export, PII masking and custom roles.",
     );
     expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
   });
@@ -917,9 +917,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawer = await screen.findByTestId("usage-rates-drawer-body");
-    expect(drawer).toHaveTextContent("$0.0000004 / request ($0.40 per 1M)");
+    expect(drawer).toHaveTextContent("$0.00000025 / request ($0.25 per 1M)");
     expect(drawer).toHaveTextContent("$0.0000005 / token ($0.50 per 1M)");
-    expect(drawer).toHaveTextContent("$0.0000015 / command ($1.50 per 1M)");
+    expect(drawer).toHaveTextContent("$0.0000008 / command ($0.80 per 1M)");
     expect(drawer).not.toHaveTextContent("$0.00 / request");
     expect(drawer).not.toHaveTextContent("$0.000002 /");
   });

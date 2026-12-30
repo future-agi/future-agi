@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: attn
+version: 1.0.0
+name: attn
+description: 'Social calendar MCP: draft, schedule, publish, and measure posts on connected networks.'
+vendor:
+  name: attn
+  domains:
+  - attnx.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://docs.attnx.io/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.attnx.io/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

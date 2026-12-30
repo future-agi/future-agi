@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ermy
+version: 1.0.0
+name: Ermy
+description: 'The language coach in your AI chats: it notes your mistakes and links you to Ermy to practice them.'
+vendor:
+  name: Ermy
+  domains:
+  - ermy.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://ermy.io/ermy-in-your-chats/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ermy.io/ermy-in-your-chats/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

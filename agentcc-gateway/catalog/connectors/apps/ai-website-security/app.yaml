@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ai-website-security
+version: 1.0.0
+name: AI Website Security
+description: 'Security basics of a website: HTTPS certificate, redirection, headers, mixed content, DNS filtering.'
+vendor:
+  name: AI Website Security
+  domains:
+  - aiwebsitesecurity.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://aiwebsitesecurity.com/en/assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aiwebsitesecurity.com/en/assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -42,6 +42,7 @@ def _changes(workspace):
         ("post", "/accounts/organization/invite/"),
         ("post", "/accounts/organization/invite/resend/"),
         ("delete", "/accounts/organization/invite/cancel/"),
+        ("post", "/accounts/organization/invite/accept/"),
         ("post", "/accounts/organization/members/role/"),
         ("delete", "/accounts/organization/members/remove/"),
         ("post", "/accounts/organization/members/reactivate/"),

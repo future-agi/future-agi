@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clipboard
+version: 1.0.0
+name: ctrl-cv
+description: A personal clipboard for your AI apps. Copy text in one and paste it in another.
+vendor:
+  name: ctrl-cv
+  domains:
+  - ctrl-cv.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ctrl-cv.io/docs/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ctrl-cv.io/docs/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

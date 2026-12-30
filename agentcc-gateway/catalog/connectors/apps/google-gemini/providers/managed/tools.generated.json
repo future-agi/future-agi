@@ -1,0 +1,74 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta",
+    "sha256": "05062776fc00f2966087fd84f2817dd16827e9e435331a6f2377edc43bf6be1a"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Gemini models",
+      "description": "List available Gemini models and their supported generation methods.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1beta/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://generativelanguage.googleapis.com",
+        "additionalProperties": false,
+        "properties": {
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum models to return."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model",
+      "title": "Get Gemini model",
+      "description": "Retrieve capabilities and token limits for a specific Gemini model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1beta/models/{model}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://generativelanguage.googleapis.com",
+        "additionalProperties": false,
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model identifier such as gemini-2.5-flash."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

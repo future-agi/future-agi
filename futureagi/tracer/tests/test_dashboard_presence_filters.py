@@ -107,16 +107,43 @@ def test_has_annotation_boolean_filter_is_registry_bound_and_compiled(required):
     assert "tuple(toString(spans.project_id), toString(spans.trace_id))" in sql
 
 
-def test_has_annotation_empty_authoritative_label_set_is_vacuously_complete():
-    config = _validated_query([_presence_filter("has_annotation", True)])
+@pytest.mark.parametrize("required", [True, False])
+def test_has_annotation_empty_authoritative_label_set_matches_unannotated_only(
+    required,
+):
+    config = _validated_query([_presence_filter("has_annotation", required)])
     project_id = str(config["project_ids"][0])
     config["annotation_label_ids_by_project"] = {project_id: []}
 
     sql, params, _metric = DashboardQueryBuilderV2(config).build_all_queries()[0]
 
-    assert "annotation_empty_label_traces" in sql
+    membership = " IN " if required else " NOT IN "
+    assert f"{membership}(SELECT tuple('', '') WHERE 0)" in sql
+    assert "annotation_empty_label_traces" not in sql
     assert "FROM model_hub_score AS annotation_presence FINAL" not in sql
-    assert params["annotation_presence_empty_projects"] == (project_id,)
+    assert "annotation_presence_empty_projects" not in params
+    assert "annotation_presence_organization" not in params
+
+
+def test_has_annotation_mixed_project_label_sets_exclude_empty_project_from_annotated():
+    config = _validated_query([_presence_filter("has_annotation", False)])
+    labelled_project = str(config["project_ids"][0])
+    empty_project = str(uuid4())
+    label_id = str(uuid4())
+    config["project_ids"] = [labelled_project, empty_project]
+    config["annotation_label_ids_by_project"] = {
+        labelled_project: [label_id],
+        empty_project: [],
+    }
+
+    sql, params, _metric = DashboardQueryBuilderV2(config).build_all_queries()[0]
+
+    assert " NOT IN (" in sql
+    assert "FROM model_hub_score AS annotation_presence FINAL" in sql
+    assert "annotation_empty_label_traces" not in sql
+    assert params["annotation_presence_project_0"] == labelled_project
+    assert "annotation_presence_project_1" not in params
+    assert "annotation_presence_empty_projects" not in params
 
 
 def test_has_annotation_refuses_missing_authoritative_label_metadata():

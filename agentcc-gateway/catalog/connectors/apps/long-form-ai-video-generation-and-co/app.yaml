@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: long-form-ai-video-generation-and-co
+version: 1.0.0
+name: MakeVideo | Long-form AI video generation & code-to-video
+description: Plan up to 10 minutes of AI video, mix footage with code-to-video graphics, edit and export MP4.
+vendor:
+  name: MakeVideo | Long-form AI video generation & code-to-video
+  domains:
+  - makevideo.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://makevideo.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://makevideo.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

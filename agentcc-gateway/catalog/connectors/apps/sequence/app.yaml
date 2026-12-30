@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sequence
+version: 1.0.0
+name: Pulsix Sequence
+description: Find building equipment history, energy use and cited records. Draft work proposals for review.
+vendor:
+  name: Pulsix Sequence
+  domains:
+  - pulsixsequence.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pulsixsequence.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pulsixsequence.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

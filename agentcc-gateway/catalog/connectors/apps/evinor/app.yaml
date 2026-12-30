@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: evinor
+version: 1.0.0
+name: Evinor
+description: Search real-world incidents, watch beats for new events, and file structured event reports.
+vendor:
+  name: Evinor
+  domains:
+  - evinor.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://docs.evinor.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.evinor.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

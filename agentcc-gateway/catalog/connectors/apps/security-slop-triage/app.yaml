@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: security-slop-triage
+version: 1.0.0
+name: PoCGate — Anti-AI-Slop Security@ & Vulnerability Triage.
+description: Block AI bug-bounty slop & prompt-injected fake CVEs in security@ with OpenAPI + PoC verification.
+vendor:
+  name: PoCGate — Anti-AI-Slop Security@ & Vulnerability Triage.
+  domains:
+  - pocgate.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://pocgate.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pocgate.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

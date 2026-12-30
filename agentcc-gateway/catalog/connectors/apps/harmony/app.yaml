@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: harmony
+version: 1.0.0
+name: Harmony
+description: Manage Harmony voice AI agents, search contacts and calls, read transcripts, and view analytics.
+vendor:
+  name: Harmony
+  domains:
+  - harmony.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://harmony.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://harmony.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

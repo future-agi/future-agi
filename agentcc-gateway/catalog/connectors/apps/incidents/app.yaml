@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: incidents
+version: 1.0.0
+name: Aftercase AI incidents
+description: 'Real, sourced AI incidents: search cases, statuses, documented costs and EU AI Act examples.'
+vendor:
+  name: Aftercase AI incidents
+  domains:
+  - aftercase.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://aftercase.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aftercase.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

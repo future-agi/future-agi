@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: harbor
+version: 1.0.0
+name: Harbor
+description: 'Project management where AI agents hand in work for you to approve: tasks, risks, check-ins.'
+vendor:
+  name: Harbor
+  domains:
+  - harborppm.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://harborppm.com/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://harborppm.com/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

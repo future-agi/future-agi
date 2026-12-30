@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: appforshare
+version: 1.0.0
+name: AppForShare
+description: 'Share iOS and Android test builds: upload, install links, testers, store readiness and releases.'
+vendor:
+  name: AppForShare
+  domains:
+  - appforshare.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://appforshare.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://appforshare.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

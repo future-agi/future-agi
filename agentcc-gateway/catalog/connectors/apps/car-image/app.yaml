@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: car-image
+version: 1.0.0
+name: Car Image API
+description: Studio-quality images and 3D models of any real car, 1990-2027, by make, model, year or VIN.
+vendor:
+  name: Car Image API
+  domains:
+  - carimage.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://carimage.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://carimage.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

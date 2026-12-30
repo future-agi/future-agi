@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: heycube
+version: 1.0.0
+name: HeyCube
+description: HeyCube tells your AI agents what's new, and shows you what they bring back.
+vendor:
+  name: HeyCube
+  domains:
+  - heycube.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://heycube.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://heycube.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

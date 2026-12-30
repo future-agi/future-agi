@@ -144,6 +144,8 @@ export function useReauthPrompt({ stepUp: stepUpOverride } = {}) {
 export default function ReauthDialog({
   title,
   phase,
+  note,
+  password: takesPassword = true,
   passkey,
   onPassword,
   onPasskey,
@@ -168,22 +170,29 @@ export default function ReauthDialog({
             </Typography>
           ) : (
             <>
-              <TextField
-                size="small"
-                label="Password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                disabled={working}
-                onChange={(event) => setPassword(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && password && !working) {
-                    onPassword(password);
-                  }
-                }}
-                fullWidth
-                autoFocus
-              />
+              {note && (
+                <Typography variant="body2" color="error" role="alert">
+                  {note}
+                </Typography>
+              )}
+              {takesPassword && (
+                <TextField
+                  size="small"
+                  label="Password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  disabled={working}
+                  onChange={(event) => setPassword(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && password && !working) {
+                      onPassword(password);
+                    }
+                  }}
+                  fullWidth
+                  autoFocus
+                />
+              )}
               {passkey && (
                 <Button
                   size="small"
@@ -208,7 +217,7 @@ export default function ReauthDialog({
         >
           {failed ? "Close" : "Cancel"}
         </Button>
-        {!failed && (
+        {!failed && takesPassword && (
           <Button
             size="small"
             variant="contained"
@@ -227,6 +236,10 @@ export default function ReauthDialog({
 ReauthDialog.propTypes = {
   title: PropTypes.string.isRequired,
   phase: PropTypes.oneOf(["choose", "working", "failed"]).isRequired,
+  /** Why the last try did not work, above the fields for the next one. */
+  note: PropTypes.string,
+  /** Offer the password field; off for an account that has none. */
+  password: PropTypes.bool,
   passkey: PropTypes.bool,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,

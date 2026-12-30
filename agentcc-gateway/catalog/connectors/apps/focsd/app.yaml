@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: focsd
+version: 1.0.0
+name: Focsd
+description: 'Reference for Focsd''s free, accessible web components: attributes, events, tokens and setup.'
+vendor:
+  name: Focsd
+  domains:
+  - focsd.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://focsd.dev/getting-started/ai-assistants/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://focsd.dev/getting-started/ai-assistants/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

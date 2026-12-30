@@ -583,6 +583,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 // can complete its projection; usage-only or partial text never does so.
 func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletionResponse, bool) {
 	var text string
+	var messages []string // models.Choice.MessageTexts
 	switch dialect {
 	case "anthropic":
 		obj, ok := inspectionObject(body, "id type role model content stop_reason stop_sequence usage")
@@ -698,10 +699,17 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			texts = append(texts, part)
 		}
 		text = strings.Join(texts, "\n")
+		if len(texts) > 1 {
+			answer, err := openai.ResponsesAnswer(body)
+			if err != nil {
+				return nil, false
+			}
+			messages = answer.Choices[0].MessageTexts
+		}
 	default:
 		return nil, false
 	}
-	return &models.ChatCompletionResponse{Choices: []models.Choice{{Message: textMessage("assistant", text)}}}, true
+	return &models.ChatCompletionResponse{Choices: []models.Choice{{Message: textMessage("assistant", text), MessageTexts: messages}}}, true
 }
 
 func setNativeOutputProjection(rc *models.RequestContext, dialect string, body []byte) {

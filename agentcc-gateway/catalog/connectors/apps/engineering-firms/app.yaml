@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: engineering-firms
+version: 1.0.0
+name: AI Engineering Firm Shortlist
+description: Shortlist agencies and teams that build with AI, by specialty such as agents, LLMs or ML.
+vendor:
+  name: AI Engineering Firm Shortlist
+  domains:
+  - hireaiengineers.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://hireaiengineers.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hireaiengineers.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

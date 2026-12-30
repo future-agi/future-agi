@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hapti
+version: 1.0.0
+name: Hapti
+description: 'Do tasks on websites that have no API: a browser agent that works by sight, paid only on success.'
+vendor:
+  name: Hapti
+  domains:
+  - hapti.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://hapti.dev/docs/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hapti.dev/docs/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

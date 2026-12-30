@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: receptionist
+version: 1.0.0
+name: Simpyl Receptionist
+description: Answers a small business's phone, takes messages and callback requests, from your AI assistant.
+vendor:
+  name: Simpyl Receptionist
+  domains:
+  - simpyl.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://simpyl.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://simpyl.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

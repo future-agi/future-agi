@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from accounts.models.workspace import Workspace
 from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.node import Node
@@ -43,7 +44,11 @@ from agent_playground.tests.prompt_locks import (
     assert_prompt_locks_before_write,
     capture_queries_with_params,
 )
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.models.run_prompt import (
+    PromptTemplate,
+    PromptVersion,
+    UserResponseSchema,
+)
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
@@ -1511,6 +1516,75 @@ class TestUpdateNode:
         )
         old_port.refresh_from_db()
         assert old_port.deleted is True
+
+    @pytest.mark.parametrize("port_name", ["response_1", "response_2", "response"])
+    def test_update_prompt_format_sets_output_port_schema(
+        self,
+        node,
+        draft_prompt_version,
+        prompt_template_node,
+        user,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+        port_name,
+    ):
+        """The output port follows each format, whatever its display name is."""
+        # The version stays a draft, so every PATCH below edits it in place.
+        prompt_template_node.prompt_version = draft_prompt_version
+        prompt_template_node.save()
+        port = Port.no_workspace_objects.create(
+            node=node,
+            key="response",
+            display_name=port_name,
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        city_schema = {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        }
+        custom = {"id": str(uuid.uuid4()), "name": "City", "schema": city_schema}
+        steps = [
+            ("json", None, {"type": "object"}),
+            # The builder sends the selected schema in both fields.
+            (custom, custom, city_schema),
+            # Saving the node again keeps the custom schema.
+            (custom, custom, city_schema),
+            ("json_schema", city_schema, city_schema),
+            # A response_schema left from another format has no effect.
+            ("text", custom, {"type": "string"}),
+        ]
+
+        previous_format = None
+        for response_format, response_schema, expected in steps:
+            data = _base_prompt_data(
+                prompt_template_id=draft_prompt_version.original_template_id,
+                prompt_version_id=draft_prompt_version.id,
+                response_format=response_format,
+                response_schema=response_schema,
+            )
+            with django_capture_on_commit_callbacks() as callbacks:
+                update_node(
+                    node, {"prompt_template": data}, user, organization, workspace
+                )
+            port.refresh_from_db()
+            assert port.data_schema == expected
+
+            # A changed format also queues the version sync, which must agree.
+            if response_format != previous_format:
+                assert callbacks
+            for callback in callbacks:
+                callback()
+            port.refresh_from_db()
+            assert port.data_schema == expected
+            previous_format = response_format
+
+        assert port.deleted is False
+        assert port.display_name == port_name
+        prompt_template_node.refresh_from_db()
+        assert prompt_template_node.prompt_version_id == draft_prompt_version.id
 
     def test_save_prompt_version_true_commits_draft(
         self,
@@ -3639,6 +3713,117 @@ class TestOutputDataSchema:
 
     def test_unknown_format_falls_back_to_string(self):
         assert _output_data_schema("xml") == {"type": "string"}
+
+    def test_custom_schema_object(self):
+        schema = {"type": "array", "items": {"type": "integer"}}
+        custom = {"id": str(uuid.uuid4()), "name": "Numbers", "schema": schema}
+        assert _output_data_schema(custom) == schema
+        assert _output_data_schema(custom, custom) == schema
+
+    @pytest.mark.parametrize(
+        "response_format",
+        [
+            None,
+            "string",
+            "json_object",
+            {"type": "text"},
+            {"type": "json_object"},
+            {"name": "Empty", "schema": {}},
+        ],
+    )
+    def test_formats_that_run_as_text(self, response_format):
+        """The prompt runner returns text for these, so the port takes a string."""
+        assert _output_data_schema(response_format) == {"type": "string"}
+
+    def test_saved_schema_reference(self, node, organization, workspace):
+        """A saved schema is found by its id, alone or in a reference object."""
+        schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
+        saved = UserResponseSchema.no_workspace_objects.create(
+            name="Saved", schema=schema, organization=organization, workspace=workspace
+        )
+        saved_id = str(saved.id)
+        reference = {"id": saved_id, "name": "Saved"}
+        assert _output_data_schema(saved_id, node=node) == schema
+        assert _output_data_schema(reference, node=node) == schema
+        assert _output_data_schema({**reference, "schema": {}}, node=node) == schema
+
+        # A schema in the object comes first, then an explicit type.
+        inline = {**reference, "schema": {"type": "array"}}
+        assert _output_data_schema(inline, node=node) == {"type": "array"}
+        as_text = {**reference, "type": "text"}
+        assert _output_data_schema(as_text, node=node) == {"type": "string"}
+
+    def test_saved_schema_is_read_from_the_agent_organization(
+        self, node, other_org_active_graph_version
+    ):
+        other_graph = other_org_active_graph_version.graph
+        saved = UserResponseSchema.no_workspace_objects.create(
+            name="Saved",
+            schema={"type": "object"},
+            organization=other_graph.organization,
+            workspace=other_graph.workspace,
+        )
+        saved_id = str(saved.id)
+        reference = {"id": saved_id, "name": "Saved"}
+        assert _output_data_schema(saved_id, node=node) == {"type": "string"}
+        assert _output_data_schema(reference, node=node) == {"type": "string"}
+
+        # An agent of the organization that saved the schema can use it.
+        other_node = Node(graph_version=other_org_active_graph_version)
+        assert _output_data_schema(saved_id, node=other_node) == {"type": "object"}
+        assert _output_data_schema(reference, node=other_node) == {"type": "object"}
+
+    def test_saved_schema_is_read_from_the_agent_workspace(
+        self, node, organization, user
+    ):
+        second_workspace = Workspace.objects.create(
+            name="Second Workspace", organization=organization, created_by=user
+        )
+        saved = UserResponseSchema.no_workspace_objects.create(
+            name="Saved",
+            schema={"type": "object"},
+            organization=organization,
+            workspace=second_workspace,
+        )
+        saved_id = str(saved.id)
+        reference = {"id": saved_id, "name": "Saved"}
+        assert _output_data_schema(saved_id, node=node) == {"type": "string"}
+        assert _output_data_schema(reference, node=node) == {"type": "string"}
+
+    def test_agent_without_workspace_reads_only_organization_schemas(
+        self, node_a_no_ws, organization, workspace
+    ):
+        schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
+        org_level = UserResponseSchema.no_workspace_objects.create(
+            name="Organization", schema=schema, organization=organization
+        )
+        in_workspace = UserResponseSchema.no_workspace_objects.create(
+            name="Workspace",
+            schema=schema,
+            organization=organization,
+            workspace=workspace,
+        )
+        # Saving can fill in a workspace, so check the rows before the lookups.
+        org_level.refresh_from_db()
+        in_workspace.refresh_from_db()
+        assert node_a_no_ws.graph_version.graph.workspace_id is None
+        assert org_level.workspace_id is None
+        assert in_workspace.workspace_id == workspace.id
+
+        for saved, expected in (
+            (org_level, schema),
+            (in_workspace, {"type": "string"}),
+        ):
+            saved_id = str(saved.id)
+            reference = {"id": saved_id, "name": saved.name}
+            assert _output_data_schema(saved_id, node=node_a_no_ws) == expected
+            assert _output_data_schema(reference, node=node_a_no_ws) == expected
+
+    @pytest.mark.parametrize("schema_id", [str(uuid.UUID(int=1)), "not-an-id"])
+    def test_missing_saved_schema_falls_back_to_string(self, node, schema_id):
+        reference = {"id": schema_id, "name": "Missing"}
+        assert _output_data_schema(schema_id, node=node) == {"type": "string"}
+        assert _output_data_schema(reference, node=node) == {"type": "string"}
 
 
 # ── _create_input_ports_from_prompt edge cases ─────────────────────────

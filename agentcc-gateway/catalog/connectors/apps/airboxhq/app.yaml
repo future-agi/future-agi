@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: airboxhq
+version: 1.0.0
+name: Airbox
+description: Send and read messages on the Airbox simulator, set up client workspaces, and search the docs.
+vendor:
+  name: Airbox
+  domains:
+  - airboxhq.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://airboxhq.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://airboxhq.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

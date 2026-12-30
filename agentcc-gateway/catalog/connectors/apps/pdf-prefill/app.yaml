@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-prefill
+version: 1.0.0
+name: PDF Prefill
+description: Fill PDF forms (IRS 1099, W-9, W-2, I-9, any fillable PDF) from values or spreadsheets, one per row.
+vendor:
+  name: PDF Prefill
+  domains:
+  - pdfprefill.com
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://pdfprefill.com/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdfprefill.com/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

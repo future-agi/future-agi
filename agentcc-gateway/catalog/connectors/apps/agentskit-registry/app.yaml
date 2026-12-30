@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentskit-registry
+version: 1.0.0
+name: AgentsKit Registry
+description: Discover open-source AI agents and get source-owned installation instructions through MCP.
+vendor:
+  name: AgentsKit Registry
+  domains:
+  - agentskit.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://registry.agentskit.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://registry.agentskit.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

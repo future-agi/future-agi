@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: glideapps
+version: 1.0.0
+name: Glide
+description: Glide's official MCP server — build, manage, and operate GlideOS apps, data, and workflows.
+vendor:
+  name: Glide
+  domains:
+  - glideapps.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.glideapps.com/docs/os/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.glideapps.com/docs/os/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

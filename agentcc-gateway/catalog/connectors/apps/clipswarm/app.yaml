@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clipswarm
+version: 1.0.0
+name: ClipSwarm (clipswarm.ai)
+description: 'Official ClipSwarm (clipswarm.ai): streams to captioned shorts, AI clip editor, post scheduling.'
+vendor:
+  name: ClipSwarm (clipswarm.ai)
+  domains:
+  - clipswarm.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://clipswarm.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clipswarm.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

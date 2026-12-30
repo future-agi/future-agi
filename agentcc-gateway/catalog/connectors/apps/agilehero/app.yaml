@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agilehero
+version: 1.0.0
+name: AgileHero
+description: 'Agile project management over MCP: boards, epics, roadmap, retros, whiteboards, wiki, metrics'
+vendor:
+  name: AgileHero
+  domains:
+  - agilehero.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://agilehero.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agilehero.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

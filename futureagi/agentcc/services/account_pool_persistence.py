@@ -391,7 +391,7 @@ def rehydrate_org_policy_to_gateway(client, org_id, headers, gateway_policy=None
         return {**current, **persisted}
     try:
         gw_status, _ = client.account_pools_request(
-            "PUT",
+            "POST",
             "/-/account-pools/policy",
             headers=headers,
             json_body=persisted,

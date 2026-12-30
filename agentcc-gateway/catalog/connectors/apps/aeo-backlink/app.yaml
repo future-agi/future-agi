@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aeo-backlink
+version: 1.0.0
+name: AEO Research (moved)
+description: 'Moved to dev.advancelabs/aeo-research: AEO audits, AI citation checks, backlinks. No sign-in.'
+vendor:
+  name: AEO Research (moved)
+  domains:
+  - advancelabs.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://aeo.advancelabs.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aeo.advancelabs.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

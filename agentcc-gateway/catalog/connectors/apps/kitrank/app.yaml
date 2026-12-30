@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kitrank
+version: 1.0.0
+name: KitRank use cases
+description: Read-only catalog of 1,900+ real, sourced AI agent use cases with tools, cost and setup prompts.
+vendor:
+  name: KitRank use cases
+  domains:
+  - kitrank.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://kitrank.dev/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kitrank.dev/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

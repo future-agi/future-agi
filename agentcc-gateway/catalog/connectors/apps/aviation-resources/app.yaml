@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aviation-resources
+version: 1.0.0
+name: Aviation Resources
+description: Search FAA handbooks and Airman Certification Standards; read and cite pages with figures.
+vendor:
+  name: Aviation Resources
+  domains:
+  - aviationresources.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://aviationresources.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aviationresources.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

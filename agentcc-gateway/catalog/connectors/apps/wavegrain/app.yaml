@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: wavegrain
+version: 1.0.0
+name: Wavegrain
+description: Curated TikTok slideshows and Instagram carousels for your brand on autopilot
+vendor:
+  name: Wavegrain
+  domains:
+  - wavegrain.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://wavegrain.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://wavegrain.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

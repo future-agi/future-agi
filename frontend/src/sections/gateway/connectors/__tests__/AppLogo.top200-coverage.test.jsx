@@ -9,6 +9,7 @@ import {
   auditSvgContent,
   buildCoverageReport,
   loadSourcesManifest,
+  selectTop200ActiveApps,
 } from "../../../../../scripts/generate-connector-logo-coverage.mjs";
 import { APP_LOGOS } from "../app-logos.generated";
 import { resolveAppLogo } from "../app-logo-resolver";
@@ -42,7 +43,7 @@ describe("connector top-200 real vendor brand logo coverage and anti-placeholder
   it("resolves a valid, non-placeholder, product-specific logo in light and dark mode for every top-200 active app", () => {
     const active = loadActiveCatalog();
     expect(active.length).toBeGreaterThanOrEqual(200);
-    const top200 = active.slice(0, 200);
+    const top200 = selectTop200ActiveApps(active);
 
     const failures = [];
     for (const app of top200) {
@@ -220,7 +221,7 @@ describe("connector top-200 real vendor brand logo coverage and anti-placeholder
 
   it("enforces complete source and license manifest entries for all top-200 apps and rejects placeholder templates in auditSvgContent", () => {
     const active = loadActiveCatalog();
-    const top200 = active.slice(0, 200);
+    const top200 = selectTop200ActiveApps(active);
     const manifest = loadSourcesManifest();
     expect(manifest.schema).toBe("connector-logo-sources-manifest/v1");
 

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: immopix
+version: 1.0.0
+name: Immopix
+description: AI photo enhancement for real estate listings.
+vendor:
+  name: Immopix
+  domains:
+  - immopix.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://immopix.ai/en/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://immopix.ai/en/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

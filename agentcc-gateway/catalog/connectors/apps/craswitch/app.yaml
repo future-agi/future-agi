@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: craswitch
+version: 1.0.0
+name: CRA-Switch EU CRA Article 14 & OpenVEX MCP Server
+description: EU CRA Article 14 CVE triage, ENISA SRP 24h worksheets, CSIRT mapping & Ed25519 OpenVEX MCP.
+vendor:
+  name: CRA-Switch EU CRA Article 14 & OpenVEX MCP Server
+  domains:
+  - craswitch.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://craswitch.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://craswitch.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

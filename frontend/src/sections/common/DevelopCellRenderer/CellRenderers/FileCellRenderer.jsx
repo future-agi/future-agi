@@ -11,6 +11,7 @@ import { commonPropTypes, tooltipSlotProp } from "./cellRendererHelper";
 import DeleteMediaDialog from "src/sections/develop-detail/DataTab/DoubleClickEditCell/ConfirmDelete";
 import { useParams } from "react-router";
 import logger from "src/utils/logger";
+import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
 import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
 import {
@@ -78,7 +79,12 @@ const FileCellRenderer = ({
   const { dataset } = useParams();
   const { experimentId } = useParams();
   const [openMediaUpload, setOpenMediaUpload] = useState(false);
-  const fileSize = useFileSize(typeof value === "string" ? value : null);
+  // The size of a data: file is read from its text; any other is requested.
+  const fileSize = useFileSize(
+    typeof value === "string" && value.startsWith("data:")
+      ? value
+      : safeDocumentUrl(value),
+  );
   useEffect(() => {
     if (value) {
       if (typeof value === "string" && value.startsWith("data:")) {
@@ -193,7 +199,10 @@ const FileCellRenderer = ({
       type: fileType,
       // The dataset and experiment APIs return snake_case document metadata.
       // Keep the older camelCase shape readable, with the cell URL as fallback.
-      url: valueInfos?.document_url || valueInfos?.documentUrl || value,
+      url:
+        safeDocumentUrl(valueInfos?.document_url) ||
+        safeDocumentUrl(valueInfos?.documentUrl) ||
+        safeDocumentUrl(value),
     });
   };
 

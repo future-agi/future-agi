@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kanonik
+version: 1.0.0
+name: Kanonik
+description: 'Governance runtime for compliance: verified, human-approved writes to a tamper-evident record.'
+vendor:
+  name: Kanonik
+  domains:
+  - kanonik.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://kanonik.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kanonik.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

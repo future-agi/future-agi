@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: futureinfra
+version: 1.0.0
+name: FutureInfra
+description: Korean cloud for AI agents — create servers, deploy Docker apps, manage domains, call 300+ AI models
+vendor:
+  name: FutureInfra
+  domains:
+  - futureinfra.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://futureinfra.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://futureinfra.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

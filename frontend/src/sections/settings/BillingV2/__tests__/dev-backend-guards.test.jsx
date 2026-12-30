@@ -129,9 +129,7 @@ describe("dev backend capability guards for Billing V2", () => {
     expect(await screen.findByText("Payment methods")).toBeInTheDocument();
     expect(await screen.findByText("Billing details")).toBeInTheDocument();
     expect(screen.queryByTestId("edit-spend-limit-btn")).toBeNull();
-    expect(
-      screen.queryByText(/AI Gateway credits couldn't be loaded/),
-    ).toBeNull();
+    expect(screen.queryByText(/credit balance couldn't be loaded/)).toBeNull();
     expect(state.post).not.toHaveBeenCalled();
   });
 

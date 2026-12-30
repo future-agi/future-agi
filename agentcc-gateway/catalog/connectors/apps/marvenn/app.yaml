@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marvenn
+version: 1.0.0
+name: Marvenn
+description: 'AI outbound sales: run cold email campaigns and warm intros, work replies and approve outreach.'
+vendor:
+  name: Marvenn
+  domains:
+  - marvenn.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://marvenn.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://marvenn.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

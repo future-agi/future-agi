@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: filetopdf-mcp
+version: 1.0.0
+name: FileToPDF
+description: Convert files, HTML, and Markdown to PDF via the FileToPDF API. Bring your own API key.
+vendor:
+  name: FileToPDF
+  domains:
+  - filetopdf.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://filetopdf.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://filetopdf.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: layrcake
+version: 1.0.0
+name: Layrcake
+description: 'Go-to-market infrastructure for AI agents: find leads, verify emails, read signals, run campaigns.'
+vendor:
+  name: Layrcake
+  domains:
+  - layrcake.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://layrcake.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://layrcake.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

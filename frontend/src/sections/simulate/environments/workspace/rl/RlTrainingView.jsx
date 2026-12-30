@@ -21,6 +21,7 @@ import {
 } from "src/api/rl-training/trainingRuns";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
+import loadErrorDetail from "../../helpers/loadErrorDetail";
 import RlRunsTable from "./RlRunsTable";
 import RlRunsTableSkeleton from "./RlRunsTableSkeleton";
 import { TextLink } from "./RlTrainingGuide";
@@ -170,6 +171,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
       >
         <ErrorState
           title={RL_RUNS_COPY.loadError}
+          detail={loadErrorDetail(failed[0].error)}
           action={
             <Button
               variant="outlined"

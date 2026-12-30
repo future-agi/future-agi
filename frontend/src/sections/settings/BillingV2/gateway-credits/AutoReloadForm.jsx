@@ -198,6 +198,11 @@ export default function AutoReloadForm({ summary, canBuy }) {
         setError(USD_NOT_A_NUMBER_ERROR);
         return;
       }
+      const minThreshold = Number(reload?.min_threshold_usd ?? 0);
+      if (Number(threshold) < minThreshold) {
+        setError(`The threshold is at least ${formatAmount(minThreshold)}.`);
+        return;
+      }
       if (Number(amount) < minTopup) {
         setError(`The reload amount is at least ${formatAmount(minTopup)}.`);
         return;
@@ -353,14 +358,17 @@ export default function AutoReloadForm({ summary, canBuy }) {
               <TextField
                 size="small"
                 type="number"
-                label="Reload when balance falls below (USD)"
+                label="Reload when balance is at or below (USD)"
                 value={threshold}
                 disabled={!canBuy || save.isPending}
                 onChange={(event) => {
                   setThreshold(event.target.value);
                   setAckKey(null);
                 }}
-                inputProps={{ min: 0, step: "0.01" }}
+                inputProps={{
+                  min: Number(reload?.min_threshold_usd ?? 0),
+                  step: "0.01",
+                }}
                 fullWidth
               />
               <TextField

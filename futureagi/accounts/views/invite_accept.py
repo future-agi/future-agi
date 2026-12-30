@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from accounts.authentication import is_support_session
 from accounts.invite_tokens import parse_existing_user_invite_token
 from accounts.models.organization_invite import OrganizationInvite
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -67,7 +68,7 @@ class ExistingUserInviteAcceptAPIView(APIView):
         activate the user's organization and workspace memberships.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     workspace_write_exempt = True
 
     def _resolve_invite(self, request, token):

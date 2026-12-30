@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: simplo
+version: 1.0.0
+name: Simplo
+description: 'Social media for small businesses: write, illustrate, schedule and publish posts from your AI.'
+vendor:
+  name: Simplo
+  domains:
+  - getsimplo.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://getsimplo.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getsimplo.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

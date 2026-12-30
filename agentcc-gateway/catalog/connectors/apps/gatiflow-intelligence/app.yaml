@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gatiflow-intelligence
+version: 1.0.0
+name: GatiFlow Intelligence
+description: Read-only market, developer and hiring signals collected from public sources.
+vendor:
+  name: GatiFlow Intelligence
+  domains:
+  - gatiflow.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://gatiflow.io/api-docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gatiflow.io/api-docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

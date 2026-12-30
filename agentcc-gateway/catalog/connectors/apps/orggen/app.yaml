@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: orggen
+version: 1.0.0
+name: OrgGen AI
+description: 'Human-agent interface for projects: you prioritize and decide, your AI agents execute. Over MCP.'
+vendor:
+  name: OrgGen AI
+  domains:
+  - orggen.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.orggen.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.orggen.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: llms-txt-validator
+version: 1.0.0
+name: Llms Txt Validator
+description: 'Validate a site''s llms.txt against the spec: fetches every linked URL, scores it 0-100.'
+vendor:
+  name: Llms Txt Validator
+  domains:
+  - llms-txt-validator.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://llms-txt-validator.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://llms-txt-validator.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

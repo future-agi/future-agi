@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: astreus
+version: 1.0.0
+name: Astreus Financial Data
+description: 'Sourced financial data: company statements, filings, earnings calls, ownership, assets and macro'
+vendor:
+  name: Astreus Financial Data
+  domains:
+  - astreus.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://astreus.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://astreus.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -47,9 +47,10 @@ func (c *ownToolClient) CallTool(context.Context, string, json.RawMessage, mcp.C
 // calls use no credits. Without a quota URL no pause is read.
 func TestReachedSpendLimitStopsToolsOnOwnMCPServers(t *testing.T) {
 	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
+	month := time.Now().UTC().Format("2006-01") // a pause heard before holds in its own month
 	pauses := map[string]string{
-		"pause:org-limit:total_spend":     "2026-12",
-		"pause:org-credits:managed_spend": "2026-12",
+		"pause:org-limit:total_spend":     month,
+		"pause:org-credits:managed_spend": month,
 	}
 	address := startTestRedis(t, map[int]map[string]string{0: pauses, 4: pauses})
 	shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
@@ -112,6 +113,13 @@ func TestReachedSpendLimitStopsToolsOnOwnMCPServers(t *testing.T) {
 			}
 			if err := d.startServerWiring(); err != nil {
 				t.Fatal(err)
+			}
+			if tc.code != "" {
+				// A call waits only spendPauseWait for the answer, and the first question also
+				// opens the connection. Once the pause is heard, it holds for a slow answer too.
+				waitFor(t, "the pause to be heard", 5*spendPauseLimit, func() bool {
+					return srv.MCP().Deps().SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: tc.org}}) != nil
+				})
 			}
 
 			answer, err := srv.MCP().AdminTestTool(httptest.NewRequest(http.MethodPost, "/-/mcp/test", nil), tc.org, "", "shop__search", json.RawMessage(`{}`))
