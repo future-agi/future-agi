@@ -7,14 +7,20 @@ import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
 import EvaluationStepExperimentCreation from "../StepperComponentExperiment/EvaluationStepExperimentCreation";
 import { remapReference } from "../readsOnSampleModel";
 import { evaluationIssues } from "../stepIssues";
 
-const h = vi.hoisted(() => ({ picked: null, columns: [] }));
+const h = vi.hoisted(() => ({ picked: null, columns: [], template: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 /* eslint-disable react/prop-types -- test stub */
 vi.mock("src/sections/common/EvalPicker", () => ({
@@ -35,6 +41,11 @@ vi.mock("src/sections/common/DecisionJudges/DecisionCallPanel", () => ({
 }));
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
   useEvalDetail: () => ({ data: null }),
+  evalDetailQuery: (id) => ({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- test stub
+    queryKey: ["evals", "detail", id],
+    queryFn: async () => h.template,
+  }),
 }));
 vi.mock("src/sections/common/Datasets/datasetKind", () => ({
   useDatasetKind: () => ({ dataset: null }),
@@ -265,6 +276,54 @@ describe("a Run prompt column as the baseline", () => {
     expect(next.map((e) => e.config.mapping.expected)).toEqual([
       "answer-id",
       "question-id",
+    ]);
+  });
+});
+
+describe("Add on a person's own code evaluation, which the list names no inputs for", () => {
+  const row = {
+    id: "tpl-code",
+    templateId: "tpl-code",
+    name: "exact_match",
+    evalType: "code",
+    requiredKeys: [],
+    config: {},
+  };
+  beforeEach(() => {
+    const code =
+      "def evaluate(output=None, expected=None, **kwargs):\n    return 1";
+    h.template = {
+      id: "tpl-code",
+      eval_type: "code",
+      owner: "user",
+      code,
+      code_language: "python",
+      required_keys: [],
+      config: { code, language: "python", required_keys: [] },
+    };
+  });
+
+  it("maps the expected column its code reads", async () => {
+    h.columns = [QUESTION, own("expected-id", "expected")];
+    open();
+    add(row);
+    await waitFor(() =>
+      expect(mappingNow()).toEqual({
+        output: "output",
+        expected: "expected-id",
+      }),
+    );
+    expect(evaluationIssues(form.getValues())).toEqual([]);
+  });
+
+  it("asks for a column when the dataset has none for it", async () => {
+    open();
+    add(row);
+    await waitFor(() =>
+      expect(mappingNow()).toEqual({ output: "output", expected: null }),
+    );
+    expect(evaluationIssues(form.getValues())).toEqual([
+      expect.stringMatching(/: choose a column for expected$/),
     ]);
   });
 });
