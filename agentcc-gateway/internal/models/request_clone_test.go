@@ -155,7 +155,7 @@ func fill(t *testing.T, v reflect.Value) {
 		v.SetMapIndex(reflect.ValueOf("7"), value)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if v.Field(i).CanSet() { // no JSON has the others
+			if v.Field(i).CanSet() { // reflection cannot set the others
 				fill(t, v.Field(i))
 			}
 		}

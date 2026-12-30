@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/testutil/allocated"
@@ -140,6 +141,11 @@ func TestCloneOfAnAnswerCopiesEveryField(t *testing.T) {
 		fill(t, reflect.ValueOf(&c.Message).Elem().Field(i))
 		answers["message."+reflect.TypeFor[Message]().Field(i).Name] = &ChatCompletionResponse{Choices: []Choice{text, c, text}}
 	}
+	var decoded ChatCompletionResponse // with a field of the usage that reflection cannot set
+	if err := json.Unmarshal([]byte(`{"usage":{"prompt_tokens":1,"cache_creation":{"new":1}},"choices":[{"message":{"content":"text"}}]}`), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	answers["a decoded answer"] = &decoded
 	for name, resp := range answers {
 		got, err := resp.Clone()
 		if err != nil {
@@ -163,6 +169,28 @@ func TestCloneOfAnAnswerCopiesEveryField(t *testing.T) {
 	}
 }
 
+// Checks that run at the same time copy one answer: a copy writes nothing into it.
+func TestCopiesOfAnAnswerAreMadeAtTheSameTime(t *testing.T) {
+	resp := answerOfText(1000)
+	resp.Choices[0].MessageTexts = []string{"te", "xt"}
+	want, err := answerViaJSON(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 200 {
+				if got, err := resp.Clone(); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("another answer, error %v", err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func answerOfText(size int) *ChatCompletionResponse {
 	content, _ := json.Marshal(strings.Repeat("Words of an answer, \"quoted\".\n", size/31))
 	return &ChatCompletionResponse{Choices: []Choice{{Message: Message{Role: "assistant", Content: content}, FinishReason: "stop"}}}
@@ -177,8 +205,8 @@ func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
 		}
 	})
 	t.Logf("%.1f bytes for each byte of the text", got)
-	if got > 5 {
-		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 5 at most", got)
+	if got > 4 {
+		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 4 at most", got)
 	}
 }
 
