@@ -1504,6 +1504,117 @@ def test_pending_client_approval_mcp_oauth_ignores_stray_clients_and_approved_dc
         ), app_id
 
 
+_REFUSED_DCR_MCP_OAUTH = (
+    "cartesia",
+    "docsend",
+    "highlevel",
+    "omnisend",
+    "tavus",
+    "mongodb-atlas",
+)
+_REFUSED_DCR_OAUTH2 = (
+    "gamma",
+    "gitguardian",
+    "rudderstack",
+    "shippo",
+    "whatsapp-business",
+    "zoominfo",
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dcr_one_click", [True, False], ids=["dcr_on", "dcr_off"])
+def test_served_cards_ignore_stray_platform_clients_on_refused_dcr_apps(
+    tmp_path, monkeypatch, dcr_one_click
+):
+    """The real ConnectorCatalogAppView over the shipped catalog, with a platform
+    client installed for every app under test.
+
+    The view annotates ``credential.kind = "oauth"`` before the card is classified,
+    so the pending-approval guards must read the declared ``auth.kind``. Classifying
+    the raw catalog record alone does not exercise that.
+    """
+    from agentcc.services import connector_catalog as cc
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv(mcp_features.DCR_ONE_CLICK, "true" if dcr_one_click else "false")
+    monkeypatch.setattr(cc, "_cache", None)
+
+    refused = (*_REFUSED_DCR_MCP_OAUTH, *_REFUSED_DCR_OAUTH2)
+    unchanged = ("square", "figma", "slack", "linear")
+    clients_file = tmp_path / "clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                group: {"client_id": f"{group}-id", "client_secret": f"{group}-sec"}
+                for group in (*refused, *unchanged)
+            }
+        ),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    def served(app_id):
+        response = catalog_views.ConnectorCatalogAppView.as_view()(
+            _make_catalog_request(f"/agentcc/connectors/catalog/{app_id}/"),
+            app_id=app_id,
+        )
+        assert response.status_code == 200, app_id
+        card = response.data["result"]
+        return card, next(p for p in card["providers"] if p["id"] == "mcp")
+
+    with (
+        patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+        patch.object(
+            catalog_views.managed_tool_pricing,
+            "get_managed_pricing_summary",
+            return_value=None,
+        ),
+    ):
+        served_modes = {
+            app_id: served(app_id)[0]["one_click_mode"] for app_id in refused
+        }
+        assert served_modes == dict.fromkeys(refused)
+
+        for app_id in refused:
+            card, mcp = served(app_id)
+            # The conditions of the bug hold: annotated kind, declared kind,
+            # and an installed client that would serve this provider.
+            assert mcp["credential"]["kind"] == "oauth", app_id
+            assert mcp["auth"]["kind"] == (
+                "mcp_oauth" if app_id in _REFUSED_DCR_MCP_OAUTH else "oauth2"
+            ), app_id
+            assert oauth_readiness.provider_platform_client_installed(
+                mcp, app_id=app_id
+            ), app_id
+
+            assert card["one_click"] is False, app_id
+            assert card["instant"] is False, app_id
+            assert card.get("supports_one_click_oauth") is not True, app_id
+            for provider in card["providers"]:
+                assert provider.get("one_click_ready") is not True, app_id
+                connect = provider.get("connect") or {}
+                assert connect.get("one_click_ready") is not True, app_id
+            # The card asks the organization for its own OAuth app instead.
+            assert mcp["connect"]["configure_oauth"] is True, app_id
+
+        # Apps that accept a preregistered client, or whose DCR is not refused,
+        # keep their 1-click sign-in.
+        for app_id in unchanged:
+            card, mcp = served(app_id)
+            assert mcp["credential"]["kind"] == "oauth", app_id
+            assert card["one_click"] is True, app_id
+            assert card["one_click_mode"] == "oauth_platform", app_id
+            assert card["supports_one_click_oauth"] is True, app_id
+            assert mcp["one_click_ready"] is True, app_id
+            assert mcp["connect"]["state"] == "ready", app_id
+            assert mcp["connect"]["one_click_ready"] is True, app_id
+
+
 @pytest.mark.django_db
 def test_overlay_managed_pricing_reflects_live_db_override_without_stale_cache(
     monkeypatch,
