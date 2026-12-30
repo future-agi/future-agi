@@ -47,6 +47,7 @@ import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
+import WorkspaceCostSection from "./WorkspaceCostSection";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import { hasReloadForm } from "./gateway-credits/reloadForm";
 import InvoiceDetails from "./InvoiceDetails";
@@ -926,6 +927,7 @@ export default function BillingPageV2() {
         <>
           <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
           <CurrentPeriodSummary data={billingData} />
+          {billingData.plan !== "free" && <WorkspaceCostSection />}
         </>
       ) : (
         <LoadFailedState

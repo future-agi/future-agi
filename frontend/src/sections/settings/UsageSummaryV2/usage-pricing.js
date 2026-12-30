@@ -236,27 +236,46 @@ export function buildSpendSeries(dimensions = [], seriesByKey = {}) {
 
 /**
  * Spend per workspace across dimensions: each dimension's estimated cost is
- * split by that dimension's per-workspace usage share.
+ * split by that dimension's per-workspace usage share. The cost of usage
+ * without a workspace id, and a cost that no usage explains, stay visible as
+ * one last row of their own, so the rows always add up to the cost of the
+ * dimensions.
  */
 export function buildWorkspaceAttribution(
   dimensions = [],
   workspacesByKey = {},
 ) {
   const totals = new Map();
+  let unattributed = 0;
   dimensions.forEach((dim) => {
-    const rows = workspacesByKey[dim.key];
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    const usageSum = rows.reduce((s, r) => s + Number(r.usage || 0), 0);
-    if (usageSum <= 0) return;
     const cost = Number(dim.estimated_cost || 0);
+    const rows = workspacesByKey[dim.key] || [];
+    const usageSum = rows.reduce((s, r) => s + Number(r.usage || 0), 0);
+    if (usageSum <= 0) {
+      unattributed += cost;
+      return;
+    }
     rows.forEach((r) => {
-      const id = r.workspace_id || r.workspace_name;
+      const id = r.workspace_id;
+      const spend = (Number(r.usage || 0) / usageSum) * cost;
+      // Usage without a workspace has no id, but the server names it "Default".
+      if (!id) {
+        unattributed += spend;
+        return;
+      }
       const prev = totals.get(id) || { id, name: r.workspace_name, spend: 0 };
-      prev.spend += (Number(r.usage || 0) / usageSum) * cost;
+      prev.spend += spend;
       totals.set(id, prev);
     });
   });
   const list = [...totals.values()].sort((a, b) => b.spend - a.spend);
+  if (unattributed > 0) {
+    list.push({
+      id: "unattributed",
+      name: "Not linked to a workspace",
+      spend: unattributed,
+    });
+  }
   const sum = list.reduce((s, r) => s + r.spend, 0);
   return list.map((r) => ({
     ...r,
