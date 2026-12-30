@@ -18,6 +18,8 @@ const REASONS = {
   slack_unavailable: "Slack did not answer. Try again in a moment.",
   session_required:
     "Only a person who is signed in can change this. Sign in again and try once more.",
+  omega_reauthentication_required:
+    "Future AGI needs a recent check that it's you. Confirm it's you, then try again.",
   role_forbidden: ADMINS_ONLY,
   product_not_admitted:
     "Slack cannot be connected in this workspace: the connection belongs to the Omega Console, which this workspace does not have. Ask the person who runs Future AGI for your team.",

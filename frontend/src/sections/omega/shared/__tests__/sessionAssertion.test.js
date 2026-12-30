@@ -5,6 +5,7 @@ import {
   SESSION_EXCHANGE_PATH,
 } from "../sessionAssertion";
 import { OMEGA_STATE } from "../omegaStates";
+import { current, subscribe } from "../reauthSignal";
 import { errorCopy as sandboxErrorCopy } from "../../sandboxes/components/SandboxErrorState";
 import { errorCopy as deploymentErrorCopy } from "../../deployments/components/DeploymentErrorState";
 
@@ -117,6 +118,71 @@ describe("createAssertionMinter", () => {
         }),
       });
       await expect(mint()).rejects.toMatchObject({ name: "OmegaError", state });
+    }
+  });
+
+  it("knows a session that has to confirm from one that ended, by the exact answer", async () => {
+    const REAUTH = "omega_reauthentication_required";
+    const run = (error) =>
+      createAssertionMinter({
+        post: vi.fn(async () => {
+          throw error;
+        }),
+      })().catch((caught) => caught);
+    const asked = await run(
+      hostError(401, envelope(REAUTH, "Sign in again to use Omega.")),
+    );
+    expect(asked).toMatchObject({
+      state: OMEGA_STATE.REAUTH,
+      status: 401,
+      code: REAUTH,
+      message:
+        "Future AGI needs a recent check that it's you before it can go on.",
+    });
+    for (const body of [envelope("not_authenticated", "No"), {}]) {
+      expect(await run(hostError(401, body))).toMatchObject({
+        state: OMEGA_STATE.SIGNED_OUT,
+        status: 401,
+      });
+    }
+    // The code counts only together with its status.
+    expect(await run(hostError(403, envelope(REAUTH, "No")))).toMatchObject({
+      state: OMEGA_STATE.REFUSED,
+      code: "session_exchange_refused",
+    });
+  });
+
+  it("reports to the page what the exchange said, and whether a person pressed for it", async () => {
+    const leave = subscribe(vi.fn());
+    try {
+      const refuse = createAssertionMinter({
+        post: vi.fn(async () => {
+          throw hostError(401, { code: "omega_reauthentication_required" });
+        }),
+      });
+      await refuse().catch(() => {});
+      expect(current()).toEqual({ needed: true, refusedWrites: 0 });
+      await refuse({ changes: true }).catch(() => {});
+      expect(current()).toEqual({ needed: true, refusedWrites: 1 });
+      // Another failure says nothing about it either way.
+      await createAssertionMinter({
+        post: vi.fn(async () => {
+          throw hostError(503, {});
+        }),
+      })().catch(() => {});
+      expect(current().needed).toBe(true);
+      await createAssertionMinter({
+        post: vi.fn(async () => ({
+          data: {
+            accessToken: "omega_delegate_h.p.s",
+            tokenType: "Bearer",
+            expiresIn: 45,
+          },
+        })),
+      })();
+      expect(current().needed).toBe(false);
+    } finally {
+      leave();
     }
   });
 

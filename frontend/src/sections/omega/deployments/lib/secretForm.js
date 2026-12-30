@@ -6,7 +6,10 @@
 // (vaultNames.js), must not be one the deployment sets itself, and must be
 // unique (project-deployments/secrets.ts refuses an ambiguous reference).
 
-import { OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
+import {
+  OMEGA_STATE,
+  isReauthNeeded,
+} from "src/sections/omega/shared/omegaStates";
 
 import { RESERVED_ENV_NAMES } from "./envNames";
 import { SECRET_NAME_PATTERN, reservedNameReason } from "./vaultNames";
@@ -91,8 +94,12 @@ export const kindLabel = (kind) =>
  * What a failed write left behind, said plainly. A refusal (4xx) changed
  * nothing. When Omega did not answer, the write may or may not have landed;
  * saving the same entries again is safe because they carry the same
- * Idempotency-Key (secrets/useSecrets.js).
+ * Idempotency-Key (secrets/useSecrets.js). `resent`: an earlier send got no
+ * answer. That this one had to wait for a confirmation says nothing about it.
  */
-export function afterFailure(error, { refused, unknown }) {
-  return error?.state === OMEGA_STATE.UNAVAILABLE ? unknown : refused;
+export function afterFailure(error, { refused, unknown, resent = false }) {
+  return error?.state === OMEGA_STATE.UNAVAILABLE ||
+    (resent && isReauthNeeded(error))
+    ? unknown
+    : refused;
 }

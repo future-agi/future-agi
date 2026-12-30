@@ -8,6 +8,8 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
+import { errorToShow } from "src/sections/omega/shared/omegaStates";
+import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 
 import { readFile, useFileContent, useSaveFile } from "../api/queries";
 import { LoadingRows } from "../components/SessionGate";
@@ -169,6 +171,7 @@ export default function FileViewer({
       },
     },
   );
+  const note = useReauthNote(save.error, "Press Save to save it.");
   const submit = () => {
     if (save.isPending) return;
     setSaved(null);
@@ -216,6 +219,7 @@ export default function FileViewer({
   };
 
   const data = file.data;
+  const readError = errorToShow(file);
   // `bytes` is what was read; of a large file that is only its beginning.
   const wholeSize =
     data?.truncated && typeof size === "number" && size > data.bytes
@@ -255,12 +259,12 @@ export default function FileViewer({
   } else if (image)
     body = <FilePreview sandboxId={sandboxId} path={path} bytes={size} />;
   else if (!isNew && file.isLoading) body = <LoadingRows rows={3} />;
-  else if (!isNew && file.error)
+  else if (!isNew && readError)
     body = (
       <SandboxErrorState
         compact
-        error={file.error}
-        notFoundTitle={file.error.pathGone ? "File not found" : undefined}
+        error={readError}
+        notFoundTitle={readError.pathGone ? "File not found" : undefined}
         onRetry={() => file.refetch()}
       />
     );
@@ -353,7 +357,7 @@ export default function FileViewer({
             Download
           </LoadingButton>
         )}
-        {canEdit && !editing && (text !== null || isNew) && !file.error && (
+        {canEdit && !editing && (text !== null || isNew) && !readError && (
           <>
             {data?.truncated && (
               <Typography
@@ -406,8 +410,12 @@ export default function FileViewer({
         )}
       </Box>
       {save.error && editing && (
-        <Alert severity="error" data-testid="file-save-error">
-          {save.error.message} Your text is still here.
+        <Alert
+          severity="error"
+          data-testid="file-save-error"
+          action={note?.action}
+        >
+          {note?.text ?? save.error.message} Your text is still here.
         </Alert>
       )}
       {changed && follow === null && (
