@@ -12,6 +12,15 @@ from django.db.models import Q
 from tfc.utils.base_viewset import workspace_read_allowed
 from tracer.models.project import Project
 
+__all__ = [
+    "ErrorFeedLicenseRequired",
+    "RefusesSupportSession",
+    "get_accessible_project_ids",
+    "resolve_requested_project_ids",
+    "is_authorized_empty_feed_scope",
+]
+
+
 
 class ErrorFeedLicenseRequired:
     """Mixin denying error-feed APIs without the error_feed entitlement.
