@@ -11,7 +11,6 @@ import json
 import re
 import zlib
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import numpy as np
 import pytest

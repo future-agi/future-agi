@@ -19,7 +19,6 @@ budget stops being enforced:
 import threading
 from unittest.mock import MagicMock, patch
 
-import pytest
 from structlog.testing import capture_logs
 
 from ee.agenthub.cluster_rca.agent import (

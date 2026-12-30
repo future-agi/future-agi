@@ -6,7 +6,6 @@ commits fixture rows so the activity's own connection can see them.
 
 import asyncio
 import uuid
-
 from types import SimpleNamespace
 
 import pytest

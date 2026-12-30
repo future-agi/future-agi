@@ -153,18 +153,6 @@ export const PROVIDER_BRANDS = {
     initials: "GH",
     accentToken: "text.primary",
   },
-  devin: {
-    id: "devin",
-    label: "Devin / Cognition",
-    initials: "DV",
-    accentToken: "status.info.fg",
-  },
-  cognition: {
-    id: "devin",
-    label: "Devin / Cognition",
-    initials: "DV",
-    accentToken: "status.info.fg",
-  },
   qwen: {
     id: "qwen",
     label: "Qwen / Alibaba DashScope",

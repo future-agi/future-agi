@@ -10,7 +10,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
-from agentcc.services import auth_bridge, config_push, org_config_writer
+from agentcc.services import config_push, org_config_writer
 from agentcc.services.budget_validation import (
     budget_hard_limit_error,
     budget_keys_validation_error,

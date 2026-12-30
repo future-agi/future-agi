@@ -56,7 +56,6 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     ENTITY_TRACE,
 )
-from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.

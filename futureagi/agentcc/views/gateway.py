@@ -4116,6 +4116,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 del servers[server_id]
                 allow_server_removal(server_id)
                 revoke_server_credentials(org, server_id)
+                # prepared_mcp also drops the tool pins of the removed server, so
+                # one added later under the same ID is not held to them.
                 cfg.mcp = prepared_mcp({**mcp_cfg, "servers": servers}, mcp_cfg)
 
             try:

@@ -94,6 +94,9 @@ func classifyAPIError(e *models.APIError, status int) (class models.ErrorClass, 
 	if status == http.StatusForbidden && IsModelPolicyForbidden(e) {
 		return models.ErrClassPolicy, models.OriginUpstream
 	}
+	if status == http.StatusForbidden && IsBillingForbidden(e) {
+		return models.ErrClassInsufficientCredits, models.OriginUpstream
+	}
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
 		if isContentFilter(e) {
 			return models.ErrClassContentFilter, models.OriginUpstream
@@ -346,8 +349,9 @@ var modelPolicyForbiddenCodes = map[string]bool{
 }
 
 // modelPolicyForbiddenPhrases are upstream 403 message substrings that indicate
-// a specific model or policy restriction while the provider API key itself may
-// be valid for other models (e.g. OpenRouter "Model ... is banned").
+// a specific model, plan or policy restriction while the provider API key itself may
+// be valid for other models (e.g. OpenRouter "Model ... is banned", Vercel "Free tier
+// users do not have access to this model").
 var modelPolicyForbiddenPhrases = []string{
 	"is banned",
 	"model banned",
@@ -373,6 +377,51 @@ var modelPolicyForbiddenPhrases = []string{
 	"data policy",
 	"zero data retention",
 	"moderation",
+	"access to this model",
+	"access to the model",
+	"access to the requested model",
+	"access this model",
+	"free tier",
+	"free-tier",
+	"free plan",
+	"paid plan",
+	"paid tier",
+	"higher tier",
+	"usage tier",
+	"your plan",
+	"current plan",
+	"subscription plan",
+	"your subscription does not",
+	"not entitled",
+	"entitlement",
+}
+
+// billingForbiddenCodes and billingForbiddenPhrases are how a provider words a 403
+// about the money of the account, beside quotaPhrases. The key itself is good.
+var billingForbiddenCodes = map[string]bool{
+	"billing_error":              true,
+	"billing_not_active":         true,
+	"billing_hard_limit_reached": true,
+	"insufficient_credits":       true,
+	"insufficient_funds":         true,
+	"insufficient_balance":       true,
+	"payment_required":           true,
+}
+
+var billingForbiddenPhrases = []string{
+	"billing",
+	"credit balance",
+	"credit card",
+	"insufficient credit",
+	"insufficient balance",
+	"insufficient funds",
+	"insufficient quota",
+	"not enough credits",
+	"no credits",
+	"payment method",
+	"payment required",
+	"spending limit",
+	"key limit exceeded",
 }
 
 // authCredentialPhrases identify credential/key rejections that must remain
@@ -390,6 +439,31 @@ var authCredentialPhrases = []string{
 	"api key has been revoked",
 	"api key expired",
 	"api key is expired",
+	"invalid subscription key",
+}
+
+// saysBadCredential reports whether e names the credential itself as the fault.
+func saysBadCredential(e *models.APIError) bool {
+	switch strings.ToLower(strings.TrimSpace(e.Code)) {
+	case "invalid_api_key", "incorrect_api_key", "api_key_invalid":
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	return slices.ContainsFunc(authCredentialPhrases, func(p string) bool { return strings.Contains(msg, p) })
+}
+
+// IsBillingForbidden reports whether an upstream HTTP 403 error is about the account's
+// credits or billing, as a 402 is, rather than a rejected provider API key.
+func IsBillingForbidden(e *models.APIError) bool {
+	if e == nil || saysBadCredential(e) {
+		return false
+	}
+	if billingForbiddenCodes[strings.ToLower(strings.TrimSpace(e.Code))] ||
+		billingForbiddenCodes[strings.ToLower(strings.TrimSpace(e.Type))] || isQuotaExhausted(e) {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	return slices.ContainsFunc(billingForbiddenPhrases, func(p string) bool { return strings.Contains(msg, p) })
 }
 
 // IsModelOrPolicyRefusal reports whether err is a model-level or content/policy
@@ -421,20 +495,15 @@ func IsModelOrPolicyRefusal(err error) bool {
 }
 
 // IsModelPolicyForbidden reports whether an upstream HTTP 403 error describes
-// a model-level ban, account model-access restriction, or policy/region block
+// a model-level ban, account plan or model-access restriction, or policy/region block
 // rather than an invalid or rejected provider API key.
 func IsModelPolicyForbidden(e *models.APIError) bool {
-	if e == nil {
+	if e == nil || saysBadCredential(e) {
 		return false
 	}
 	code := strings.ToLower(strings.TrimSpace(e.Code))
 	errType := strings.ToLower(strings.TrimSpace(e.Type))
 	msg := strings.ToLower(e.Message)
-	for _, p := range authCredentialPhrases {
-		if strings.Contains(msg, p) {
-			return false
-		}
-	}
 	if modelPolicyForbiddenCodes[code] || modelPolicyForbiddenCodes[errType] {
 		return true
 	}

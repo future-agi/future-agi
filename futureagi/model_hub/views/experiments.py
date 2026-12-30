@@ -8877,7 +8877,9 @@ def start_classic_eval_rerun(experiment, metric_ids, data, *, rerun_id=None):
         return gm.internal_server_error_response(EVAL_RERUN_NOT_STARTED)
 
     logger.info(
-        f"Started eval-only rerun workflow {workflow_id} for experiment {experiment.id}"
+        "Started eval-only rerun workflow %s for experiment %s",
+        workflow_id,
+        experiment.id,
     )
 
     return gm.success_response(

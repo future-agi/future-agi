@@ -69,9 +69,10 @@ type credPart struct {
 // credential is one request's credential, ready to place on the vendor
 // request. It never prints its values.
 type credential struct {
-	header  http.Header
-	query   url.Values
-	secrets []string // every value, for scrubbing vendor text
+	header          http.Header
+	query           url.Values
+	secrets         []string // every value, for scrubbing vendor text
+	managedFallback bool     // true when request authenticated via managedBearerFallback
 	// host is the connection's vendor host when the provider declares a host
 	// selector; its origin is where every call of the connection goes. It is
 	// display and routing data only: nothing about a credential is decided
@@ -298,6 +299,7 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
 				v = p.prefix + token
 				c.addSecret(token)
+				c.managedFallback = true
 			}
 		}
 		if strings.TrimSpace(v) == "" {
@@ -354,6 +356,7 @@ func (b *basicSpec) assemble(app string, r *http.Request, c *credential, managed
 		if strings.TrimSpace(v) == "" && allowBearer {
 			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
 				v = token
+				c.managedFallback = true
 			}
 		}
 		if strings.TrimSpace(v) == "" {

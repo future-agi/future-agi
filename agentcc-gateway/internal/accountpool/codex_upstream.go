@@ -10,6 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +24,31 @@ import (
 
 const (
 	codexOriginatorHeader = "codex_cli_rs"
-	codexUserAgentHeader  = "codex_cli_rs/0.104.0"
-	codexModelsURL        = "https://chatgpt.com/backend-api/codex/models?client_version=0.104.0"
+	codexBackendBase      = "https://chatgpt.com"
+
+	// defaultCodexClientVersion is the Codex client version sent upstream. The model
+	// list leaves out every model whose minimal_client_version is above it, so one that
+	// is too old finds no usable model.
+	defaultCodexClientVersion = "0.180.0"
 )
+
+var codexVersionPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){1,3}(-[0-9A-Za-z.]{1,32})?$`)
+
+// codexClientVersion is AGENTCC_CODEX_CLIENT_VERSION when that is a version number, else
+// the default.
+func codexClientVersion() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_CODEX_CLIENT_VERSION")); codexVersionPattern.MatchString(v) {
+		return v
+	}
+	return defaultCodexClientVersion
+}
+
+func codexUserAgent() string { return codexOriginatorHeader + "/" + codexClientVersion() }
+
+// codexModelsURL is the model list of the Codex backend at base.
+func codexModelsURL(base string) string {
+	return base + "/backend-api/codex/models?client_version=" + url.QueryEscape(codexClientVersion())
+}
 
 // IsCodexOAuthAccount reports whether acct/creds represent an OpenAI Codex OAuth
 // subscription account that should route through the ChatGPT Codex Responses backend.

@@ -195,26 +195,27 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
 	if info.RateLimits.RPM > 0 || info.RateLimits.TPM > 0 {
-		reset := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
-		info.RateLimits.ResetAt = &reset
-		info.RateLimits.ResetsAt = &reset
-	}
-	if s.rateLimiter != nil && id.OrgID != "" {
-		if snap, err := s.rateLimiter.UsageSnapshot(r.Context(), id.OrgID); err == nil {
-			for _, identifier := range []string{key.ID, key.Name, key.KeyPrefix} {
-				if bucket, found := snap.Keys[identifier]; found {
-					info.RateLimits.UsedRPM = bucket.Usage.RPM
-					info.RateLimits.UsedTPM = bucket.Usage.TPM
-					if info.RateLimits.RPM > 0 {
-						info.RateLimits.RemainingRPM = maxInt64(int64(info.RateLimits.RPM)-bucket.Usage.RPM, 0)
-					}
-					if info.RateLimits.TPM > 0 {
-						info.RateLimits.RemainingTPM = maxInt64(int64(info.RateLimits.TPM)-bucket.Usage.TPM, 0)
-					}
-					break
+		var reset time.Time
+		if s.rateLimiter != nil {
+			if snap, err := s.rateLimiter.UsageSnapshot(r.Context(), id.OrgID, key); err == nil {
+				usage := snap.Keys[key.ID].Usage
+				info.RateLimits.UsedRPM = usage.RPM
+				info.RateLimits.UsedTPM = usage.TPM
+				if info.RateLimits.RPM > 0 {
+					info.RateLimits.RemainingRPM = maxInt64(int64(info.RateLimits.RPM)-usage.RPM, 0)
+				}
+				if info.RateLimits.TPM > 0 {
+					info.RateLimits.RemainingTPM = maxInt64(int64(info.RateLimits.TPM)-usage.TPM, 0)
+				}
+				// One time for both limits: when the later of their windows ends.
+				reset = usage.RPMResetAt
+				if usage.TPMResetAt.After(reset) {
+					reset = usage.TPMResetAt
 				}
 			}
 		}
+		info.RateLimits.ResetAt = windowReset(reset, time.Minute)
+		info.RateLimits.ResetsAt = info.RateLimits.ResetAt
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -293,29 +294,34 @@ type canonicalLimitsResponse struct {
 	AccountPools []any               `json:"account_pools"`
 }
 
-func canonicalDimension(limit int, used int64, resetAfter time.Duration, inFlight int64) canonicalLimitDimension {
+// windowReset is when a limit's window ends: at, the end enforcement has for the open
+// one, else the next boundary of a window of length.
+func windowReset(at time.Time, length time.Duration) *time.Time {
+	at = at.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC().Truncate(length).Add(length)
+	}
+	return &at
+}
+
+func canonicalDimension(limit int, used int64, resetAt time.Time, window time.Duration, inFlight int64) canonicalLimitDimension {
 	remaining := int64(limit) - used
 	if remaining < 0 {
 		remaining = 0
 	}
 	var resetsAt *time.Time
-	if limit > 0 && resetAfter > 0 {
-		now := time.Now().UTC()
-		// Rate limits use fixed windows. Report the next aligned boundary so
-		// clients can count down to the actual reset instead of a rolling
-		// minute from every response.
-		window := now.Truncate(resetAfter).Add(resetAfter)
-		resetsAt = &window
+	if limit > 0 && window > 0 {
+		resetsAt = windowReset(resetAt, window)
 	}
 	return canonicalLimitDimension{Limit: limit, Used: used, Remaining: remaining, ResetsAt: resetsAt, InFlight: inFlight}
 }
 
 func canonicalBucketLimits(bucket tenant.RateLimitBucket, usage ratelimitplugin.DimensionUsage) canonicalRateLimits {
 	return canonicalRateLimits{
-		RPM:         canonicalDimension(bucket.RPM, usage.RPM, time.Minute, 0),
-		TPM:         canonicalDimension(bucket.TPM, usage.TPM, time.Minute, 0),
-		RPS:         canonicalDimension(bucket.RPS, usage.RPS, time.Second, 0),
-		Concurrency: canonicalDimension(bucket.MaxConcurrent, usage.ActiveConcurrent, 0, usage.ActiveConcurrent),
+		RPM:         canonicalDimension(bucket.RPM, usage.RPM, usage.RPMResetAt, time.Minute, 0),
+		TPM:         canonicalDimension(bucket.TPM, usage.TPM, usage.TPMResetAt, time.Minute, 0),
+		RPS:         canonicalDimension(bucket.RPS, usage.RPS, usage.RPSResetAt, time.Second, 0),
+		Concurrency: canonicalDimension(bucket.MaxConcurrent, usage.ActiveConcurrent, time.Time{}, 0, usage.ActiveConcurrent),
 	}
 }
 
@@ -448,18 +454,11 @@ func (s *Server) canonicalLimits(ctx context.Context, orgID string, key *auth.AP
 		keyRPM, keyTPM := ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgRL, key)
 		keyBucket.RPM, keyBucket.TPM = keyRPM, keyTPM
 	}
-	if s.rateLimiter != nil && orgID != "" {
-		if snap, err := s.rateLimiter.UsageSnapshot(ctx, orgID); err == nil {
+	if s.rateLimiter != nil {
+		if snap, err := s.rateLimiter.UsageSnapshot(ctx, orgID, key); err == nil {
 			orgUsage = snap.Org.Usage
 			if key != nil {
-				for _, candidate := range []string{key.ID, key.Name, key.KeyPrefix} {
-					if candidate != "" {
-						if bucket, found := snap.Keys[candidate]; found {
-							keyUsage = bucket.Usage
-							break
-						}
-					}
-				}
+				keyUsage = snap.Keys[key.ID].Usage
 			}
 		}
 	}

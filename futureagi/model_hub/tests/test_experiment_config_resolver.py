@@ -41,7 +41,6 @@ from model_hub.views.experiment_runner import _render_native_messages
 from model_hub.views.run_prompt import (
     _MUSTACHE_NOT_FOUND,
     TemplateRenderError,
-    UnresolvedPromptPlaceholdersError,
     _mustache_lookup,
     populate_placeholders,
     render_template,

@@ -1231,8 +1231,8 @@ def _row_matches(
     names = [shown["environment_name"], *([entry["name"]] if entry else [])]
     if search and not any(search in name.casefold() for name in names):
         return False
-    for field in ("environment_id", "suite_release_id"):
-        if field in filters and shown[field] != str(filters[field]):
+    for key in ("environment_id", "suite_release_id"):
+        if key in filters and shown[key] != str(filters[key]):
             return False
     if entry is None:
         return filters.keys() <= _ENVIRONMENT_FILTERS

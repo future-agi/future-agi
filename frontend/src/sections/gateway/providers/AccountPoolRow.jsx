@@ -143,6 +143,12 @@ function QuotaAndCacheCell({ account }) {
 
   // Only the saved copy of an account comes without a status and a quota.
   if (!account.status && !account.quota) {
+    const dailyCap = Number(account.daily_token_cap) || 0;
+    const monthlyCap = Number(account.monthly_usd_cap) || 0;
+    const capParts = [];
+    if (dailyCap > 0) capParts.push(`${dailyCap.toLocaleString()} tokens/day`);
+    if (monthlyCap > 0) capParts.push(`$${monthlyCap.toLocaleString()}/month`);
+    const capsSummary = capParts.join(" · ");
     return (
       <Stack sx={{ minWidth: 168 }}>
         <Typography variant="s3" color="text.secondary">

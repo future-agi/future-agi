@@ -41,6 +41,13 @@ vi.mock("./hooks/useApiKeys", () => {
       data: state.keys.find((key) => key.id === id),
       isLoading: false,
     }),
+    useApiKeyLimits: () => ({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    }),
     useSyncApiKeys: idle,
     useRevokeApiKey: idle,
     useRotateApiKey: idle,

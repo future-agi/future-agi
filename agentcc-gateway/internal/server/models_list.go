@@ -9,6 +9,7 @@ import (
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -264,18 +265,8 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			// require their pushed Models list; we do not assume arbitrary
 			// unlisted IDs are routable.
 			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() &&
-				strings.EqualFold(providerID, "vercel") && h.catalog != nil {
-				if cat := h.catalog.Load(); cat != nil {
-					for _, snap := range cat.Snapshots() {
-						if !strings.EqualFold(snap.ProviderID, providerID) {
-							continue
-						}
-						for _, model := range snap.Sorted() {
-							providerModels = append(providerModels, model.ID)
-						}
-						break
-					}
-				}
+				config.IsVercel(providerID) && h.catalog != nil {
+				providerModels = vercelCatalogModels(h.catalog.Load(), providerID)
 			}
 			for _, m := range providerModels {
 				if m == "" {
@@ -359,6 +350,32 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 		}
 	}
 	return out
+}
+
+// vercelCatalogModels are the IDs in Vercel's catalog: the one kept for providerID, else
+// the one kept under another name.
+func vercelCatalogModels(cat *catalog.Catalog, providerID string) []string {
+	if cat == nil {
+		return nil
+	}
+	var found *catalog.Snapshot
+	for _, snap := range cat.Snapshots() {
+		if strings.EqualFold(snap.ProviderID, providerID) {
+			found = snap
+			break
+		}
+		if found == nil && (config.IsVercel(snap.ProviderID) || snap.CatalogSource == catalog.SourceVercel) {
+			found = snap
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	var ids []string
+	for _, model := range found.Sorted() {
+		ids = append(ids, model.ID)
+	}
+	return ids
 }
 
 // applyOrgLimitsAndSwitches puts ov's token limits and capability switches on

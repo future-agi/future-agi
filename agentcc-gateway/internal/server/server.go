@@ -1525,6 +1525,9 @@ func (s *Server) Start() (err error) {
 	if s.videoWorker != nil {
 		s.videoWorker.Start()
 	}
+	if s.accountPoolMgr != nil {
+		s.accountPoolMgr.EnableUsageProbes()
+	}
 	s.ready.Store(true)
 	s.keyScopes.start()
 	defer s.ready.Store(false)

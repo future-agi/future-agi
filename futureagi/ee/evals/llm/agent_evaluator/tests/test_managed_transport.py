@@ -158,9 +158,6 @@ _OPERATOR_ENV = {
     "AWS_ACCESS_KEY_ID": "AKIAOPERATORENVKEY",
     "AWS_SECRET_ACCESS_KEY": "operator-env-aws-secret",
     "AWS_BEDROCK_REGION": "us-east-1",
-    # The names alone, as the settings template ships them.
-    "FALCON_AI_PROVIDER": "bedrock",
-    "FALCON_AI_MODEL": "your-model-id",
 }
 
 _FAKE_VERTEX_SA = {

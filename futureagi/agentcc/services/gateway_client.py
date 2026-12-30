@@ -79,6 +79,7 @@ _GATEWAY_PUBLIC_MESSAGES = {
         "This gateway version doesn't list decision models. "
         "Update the gateway to use them."
     ),
+    "gateway_key_id_missing": "This API key is not registered with the gateway.",
 }
 
 
@@ -117,6 +118,20 @@ class GatewayClientError(Exception):
         return _GATEWAY_PUBLIC_MESSAGES.get(
             self.error_code, "The gateway service is temporarily unavailable."
         )
+
+
+def _required_key_id(key_id) -> str:
+    """The ID the gateway knows a key by (``AgentccAPIKey.gateway_key_id``, never
+    the row's own ID). A blank one is refused as not found before anything is
+    sent: a path with no ID in it is not the path of a key."""
+    text = str(key_id or "")
+    if not text.strip():
+        raise GatewayClientError(
+            "The key has no gateway key ID",
+            status_code=404,
+            error_code="gateway_key_id_missing",
+        )
+    return text
 
 
 class GatewaySilentError(GatewayClientError):
@@ -283,7 +298,7 @@ class GatewayClient:
         return self._request("POST", "/-/keys", json_body=body, repeatable=False)
 
     def get_key(self, key_id):
-        return self._request("GET", f"/-/keys/{key_id}")
+        return self._request("GET", f"/-/keys/{_required_key_id(key_id)}")
 
     def revoke_key(self, key_id, sync_version=None, timeout=None):
         """Disable a key. ``sync_version`` is the key's version as disabled
@@ -291,7 +306,7 @@ class GatewayClient:
         when not given."""
         return self._request(
             "DELETE",
-            f"/-/keys/{key_id}",
+            f"/-/keys/{_required_key_id(key_id)}",
             **_key_notice_options(sync_version, timeout),
         )
 
@@ -321,6 +336,7 @@ class GatewayClient:
         _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
         not given. ``expires_at`` in ``kwargs`` is the key's expiry, None for
         none; it travels as a query parameter, as ``sync_version`` does."""
+        key_id = _required_key_id(key_id)
         body = {}
         for field in (
             "name",
@@ -551,7 +567,9 @@ class GatewayClient:
     # --- MCP ---
 
     def key_limits(self, key_id, org_id=None):
-        params = {"key_id": str(key_id)}
+        """The limits and usage of the key the gateway knows as ``key_id``."""
+        key_id = _required_key_id(key_id)
+        params = {"key_id": key_id}
         if org_id is not None:
             params["org_id"] = str(org_id)
             try:
@@ -564,15 +582,13 @@ class GatewayClient:
                 if exc.status_code not in (404, 405):
                     raise
                 payload = self._request(
-                    "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
+                    "GET", f"/-/keys/{quote(key_id, safe='')}/limits"
                 )
         else:
-            payload = self._request(
-                "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
-            )
+            payload = self._request("GET", f"/-/keys/{quote(key_id, safe='')}/limits")
         if not isinstance(payload, dict):
             payload = {}
-        result = {**payload, "object": "gateway.limits", "key_id": str(key_id)}
+        result = {**payload, "object": "gateway.limits", "key_id": key_id}
         result.setdefault("rate_limits", {})
         result.setdefault("budgets", [])
         result.setdefault("credits", {})

@@ -280,9 +280,9 @@ def test_a_late_record_is_kept_while_nothing_is_deleted(
 
 
 def test_the_page_of_cloud_says_what_the_customer_sees(
-    billing,
+    billing,  # noqa: F811
     cloud,
-    settings,  # noqa: F811
+    settings,
 ):
     """Cloud does not claim logs are hidden until the deletion switch is on."""
     settings.RETENTION_DELETES_DATA = None

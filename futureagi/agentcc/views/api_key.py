@@ -147,7 +147,7 @@ class AgentccAPIKeyViewSet(
         try:
             key = self.get_object()
             payload = get_gateway_client().key_limits(
-                str(key.id), org_id=str(key.organization_id)
+                key.gateway_key_id, org_id=str(key.organization_id)
             )
             if not isinstance(payload, dict):
                 payload = {}

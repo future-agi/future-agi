@@ -480,6 +480,7 @@ describe("ConnectedAccountsPage", () => {
           provider: "anthropic",
           auth_type: "oauth",
           scope: "personal",
+          status: "active",
           daily_token_cap: 5000,
           monthly_usd_cap: 20,
         },
