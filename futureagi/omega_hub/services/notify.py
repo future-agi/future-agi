@@ -12,7 +12,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import connection, transaction
 from django.template import Context
 from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
@@ -218,6 +218,18 @@ def _alert_body(alert: dict) -> str:
     return f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
 
 
+def _one_check_at_a_time(subject: str) -> None:
+    """Hold one alert's rows until the transaction ends, before anybody looks for them.
+
+    A row that does not exist yet cannot be locked, so two checks at the same moment
+    would both find none and each write one."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            [f"omega-hub-ops-alert:{subject}"],
+        )
+
+
 def _unrouted_alert(alert_id: str) -> EmailOutbox | None:
     return (
         EmailOutbox.objects.select_for_update()
@@ -263,6 +275,7 @@ def ops_alert(alert: dict) -> bool:
     subject = alert_subject(alert_id)
     body = _alert_body(alert)
     with transaction.atomic():
+        _one_check_at_a_time(subject)
         reusable = EmailOutbox.objects.select_for_update().filter(
             template=UNROUTED_ALERT_TEMPLATE,
             subject=subject,
@@ -325,6 +338,7 @@ def _retain_unrouted_alert(alert: dict) -> None:
     subject = alert_subject(alert_id)
     body = _alert_body(alert)
     with transaction.atomic():
+        _one_check_at_a_time(subject)
         retained = _unrouted_alert(alert_id)
         now = timezone.now()
         if retained is None:
