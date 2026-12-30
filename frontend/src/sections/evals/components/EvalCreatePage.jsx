@@ -49,6 +49,7 @@ import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { choiceError as choicesErrorOf } from "../utils/choiceLabels";
 import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -202,6 +203,15 @@ const JEV_CHECKED_FIELDS = [
   "few_shot_examples",
   "jev_mapping",
 ];
+
+// What the server refuses while a Choices output has fewer than two choices
+// (switching to Choices starts with one).
+const CHOICE_FIELDS = ["output_type", "choice_scores", "multi_choice"];
+
+const withoutChoiceFields = (payload) =>
+  Object.fromEntries(
+    Object.entries(payload).filter(([key]) => !CHOICE_FIELDS.includes(key)),
+  );
 
 const withoutJevFields = (payload) => {
   // Messages beyond the system prompt need the confirmation that sits in the
@@ -642,6 +652,17 @@ function EvalCreateForm() {
   useBeforeUnload(Boolean(jevNotSavedReason));
   const [confirmLeave, setConfirmLeave] = useState(false);
 
+  // Until the choices can be saved, autosave holds the output type back too
+  // and saves the rest.
+  const choicesIncomplete = Boolean(choicesErrorOf(outputType, choiceScores));
+  const savablePart = useCallback(
+    (payload) => {
+      const part = jevUnrunnable ? withoutJevFields(payload) : payload;
+      return choicesIncomplete ? withoutChoiceFields(part) : part;
+    },
+    [jevUnrunnable, choicesIncomplete],
+  );
+
   const buildUpdatePayload = useCallback(() => {
     const dataInjection = buildDataInjection(contextOptions);
 
@@ -728,9 +749,7 @@ function EvalCreateForm() {
     const payload = buildUpdatePayload();
     const pending = (async () => {
       try {
-        const draftPayload = omitBlankModel(
-          jevUnrunnable ? withoutJevFields(payload) : payload,
-        );
+        const draftPayload = omitBlankModel(savablePart(payload));
         const { data } = await axios.post(
           endpoints.develop.eval.createEvalTemplateV2,
           {
@@ -754,7 +773,7 @@ function EvalCreateForm() {
     })();
     draftPromiseRef.current = pending;
     return pending;
-  }, [buildUpdatePayload, jevUnrunnable, navigate]);
+  }, [buildUpdatePayload, savablePart, navigate]);
 
   // Capture the clean form baseline only AFTER capabilities finish loading AND
   // capability-driven defaults (evalType fallback for locked agentic evals and
@@ -806,7 +825,7 @@ function EvalCreateForm() {
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(() => {
       const payload = omitBlankNonCodeModel(buildUpdatePayload());
-      updateDraft.mutate(jevUnrunnable ? withoutJevFields(payload) : payload, {
+      updateDraft.mutate(savablePart(payload), {
         // A refused autosave used to leave later edits silently unsaved.
         // Say why, once per reason.
         onError: (error) => {
@@ -826,7 +845,7 @@ function EvalCreateForm() {
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     };
-  }, [draftId, buildUpdatePayload, jevUnrunnable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftId, buildUpdatePayload, savablePart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Draft cleanup: drafts with visible_ui=False are hidden from the list.
   // No auto-delete — stale drafts can be cleaned up by a backend cron.
@@ -1789,11 +1808,14 @@ function EvalCreateForm() {
                     isTesting ||
                     !hasTestInput ||
                     !playgroundReady ||
-                    (mode !== "composite" && !!jevBlockedReason);
+                    (mode !== "composite" &&
+                      (!!jevBlockedReason || !!choiceError));
 
                   let testDisabledReason = "";
                   if (mode !== "composite" && jevBlockedReason) {
                     testDisabledReason = jevBlockedReason;
+                  } else if (mode !== "composite" && choiceError) {
+                    testDisabledReason = choiceError;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
                   } else if (!playgroundReady) {
