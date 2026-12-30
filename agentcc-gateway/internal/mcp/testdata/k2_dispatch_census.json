@@ -767,6 +767,10 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/providers/openai/openai.go|*Provider.StreamTextCompletion|AuthorizationSet": {
+    "count": 1,
+    "reason": "OpenAI provider credential attachment for legacy /v1/completions streaming on the same provider instance; carries no MCP personal-grant credential; exact function/count only."
+  },
   "internal/providers/openai/openai.go|*Provider.TextCompletion|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
