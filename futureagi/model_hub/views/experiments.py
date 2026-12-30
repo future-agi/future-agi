@@ -118,6 +118,13 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_projection,
     bounded_dataset_read,
 )
+from model_hub.services.composite_weights import (
+    WEIGHTS_UNSET,
+    edited_weight_overrides,
+    entry_weight_overrides,
+    metric_weight_overrides,
+    with_weight_overrides,
+)
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -4329,6 +4336,8 @@ class AddExperimentEvalView(APIView):
                     definition.config, raw_config
                 )
                 _validate_eval_metric_mapping(definition, normalized_config)
+                weights = entry_weight_overrides(validated_data, selected_template)
+                normalized_config = with_weight_overrides(normalized_config, weights)
             except ValueError as e:
                 return self._gm.bad_request(str(e))
 
@@ -4431,8 +4440,9 @@ class AddExperimentEvalView(APIView):
                     model=binding_model(
                         validated_data.get("model"), selected_template, pin
                     ),
-                    composite_weight_overrides=validated_data.get(
-                        "composite_weight_overrides"
+                    error_localizer=validated_data.get("error_localizer", False),
+                    composite_weight_overrides=(
+                        None if weights is WEIGHTS_UNSET else weights
                     ),
                 )
 
@@ -6890,6 +6900,7 @@ def _check_eval_entries_before_write(
     for entry in eval_entries:
         template = templates[str(entry["template_id"])]
         _validate_eval_metric_mapping(template, entry.get("config"))
+        entry_weight_overrides(entry, template)
         stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
         if _stored_eval_params_unchanged(stored, entry):
             continue
@@ -7687,12 +7698,18 @@ def _diff_and_update_configs(
 
 
 def _has_eval_changed(
-    metric, entry, translated_mapping, normalized_config=None, pin=PIN_UNSET
+    metric,
+    entry,
+    translated_mapping,
+    normalized_config=None,
+    pin=PIN_UNSET,
+    weights=WEIGHTS_UNSET,
 ):
     """Check if any field on an eval metric has changed.
 
     ``pin`` is the entry's resolved version pin (``PIN_UNSET`` when the
-    entry states none, which keeps the stored pin).
+    entry states none, which keeps the stored pin). ``weights`` is the
+    entry's composite child weights, with the same rule.
     """
     if pin is not PIN_UNSET and str(getattr(pin, "id", "") or "") != str(
         metric.pinned_version_id or ""
@@ -7728,6 +7745,8 @@ def _has_eval_changed(
     if (metric.model or "") != (entry.get("model") or ""):
         return True
     if bool(metric.error_localizer) != bool(entry.get("error_localizer", False)):
+        return True
+    if weights is not WEIGHTS_UNSET and weights != metric_weight_overrides(metric):
         return True
     if str(metric.kb_id or "") != str(entry.get("kb_id") or ""):
         return True
@@ -7898,12 +7917,16 @@ def _diff_and_update_evals(
                     else None
                 )
 
+            weights = edited_weight_overrides(entry, template, metric)
+            normalized_config = with_weight_overrides(normalized_config, weights)
+
             if _has_eval_changed(
                 metric,
                 entry,
                 incoming_mapping,
                 normalized_config=normalized_config,
                 pin=pin,
+                weights=weights,
             ):
                 # A new name alone changes no score.
                 scores_change = _has_eval_changed(
@@ -7912,6 +7935,7 @@ def _diff_and_update_evals(
                     incoming_mapping,
                     normalized_config=normalized_config,
                     pin=pin,
+                    weights=weights,
                 )
                 # Update in-place — same metric ID → same column source_ids → no duplicates
                 new_config = pinned_config(normalized_config, pin)
@@ -7924,6 +7948,9 @@ def _diff_and_update_evals(
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
                 metric.pinned_version = pin
+                metric.composite_weight_overrides = (
+                    None if weights is WEIGHTS_UNSET else weights
+                )
                 metric.save()
                 rerun_ids.append(entry_id)
                 # The reference column is not scored again on an edit: its

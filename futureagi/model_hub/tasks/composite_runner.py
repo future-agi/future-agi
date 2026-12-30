@@ -89,6 +89,9 @@ class CompositeEvaluationRunner:
         self.source = source
         self.source_id = str(source_id) if source_id else None
         self.source_configs = source_configs or {}
+        # Set by the experiment's base evaluation, as on EvaluationRunner.
+        self.base_column: Column | None = None
+        self.run_prompter: Any = None
 
         self.user_eval_metric: UserEvalMetric | None = None
         self.template: EvalTemplate | None = None
@@ -281,7 +284,8 @@ class CompositeEvaluationRunner:
             replace_column_id=replace_column_id,
             column_id=active_column_id,
             run_prompt_column=False,
-            runner=None,
+            # "output" and "prompt_chain" resolve on this run's own column.
+            runner=self,
             eval_template_name=self.template.name,
         )
 
@@ -596,7 +600,16 @@ class CompositeEvaluationRunner:
             except Exception:
                 logger.exception("bulk_update_or_create_cells failed — continuing")
 
-            weight_overrides = self.user_eval_metric.composite_weight_overrides or None
+            if self.experiment_dataset is not None or self.source == "experiment":
+                from model_hub.services.composite_weights import (
+                    metric_weight_overrides,
+                )
+
+                weight_overrides = metric_weight_overrides(self.user_eval_metric)
+            else:
+                weight_overrides = (
+                    self.user_eval_metric.composite_weight_overrides or None
+                )
 
             from model_hub.services.jury_dataset_reports import begin_run
 

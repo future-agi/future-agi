@@ -1882,7 +1882,9 @@ def _run_base_evaluation_sync(
             }
 
         dataset = experiment.snapshot_dataset
-        user_eval_metric = UserEvalMetric.objects.get(id=uuid.UUID(eval_template_id))
+        user_eval_metric = UserEvalMetric.objects.select_related("template").get(
+            id=uuid.UUID(eval_template_id)
+        )
 
         # The tags column of an evaluation can share its source_id, so the score
         # column is looked up by source too.
@@ -1946,13 +1948,20 @@ def _run_base_evaluation_sync(
                 "status": "COMPLETED",
             }
 
-        runner = EvaluationRunner(
-            user_eval_metric_id=user_eval_metric.id,
-            is_only_eval=True,
-            source="experiment",
-            source_configs={"experiment_id": experiment_id},
+        source_configs = {"experiment_id": experiment_id}
+        composite_runner = _composite_eval_runner(
+            user_eval_metric, source_configs=source_configs
         )
-        runner.load_user_eval_metric()
+        if composite_runner is not None:
+            runner = composite_runner
+        else:
+            runner = EvaluationRunner(
+                user_eval_metric_id=user_eval_metric.id,
+                is_only_eval=True,
+                source="experiment",
+                source_configs=source_configs,
+            )
+            runner.load_user_eval_metric()
         # A base evaluation call already sent when the experiment is stopped
         # finishes, and its result is kept: it has been paid for.
         runner.keep_results_after_stop = True  # type: ignore[attr-defined]
@@ -2010,12 +2019,14 @@ def _run_base_evaluation_sync(
             else:
                 # Fallback: column might be directly on snapshot
                 runner.base_column = experiment.column
-        column_config = runner._get_column_config(dataset)
-        runner._create_or_update_column(dataset, column_config, new_column=True)
+        # The composite runner creates its own result column when it runs.
+        if composite_runner is None:
+            column_config = runner._get_column_config(dataset)
+            runner._create_or_update_column(dataset, column_config, new_column=True)
 
-        if user_eval_metric.config.get("reason_column"):
-            reason_column_name = f"{user_eval_metric.name}-reason"
-            runner._create_reason_column(dataset, reason_column_name)
+            if user_eval_metric.config.get("reason_column"):
+                reason_column_name = f"{user_eval_metric.name}-reason"
+                runner._create_reason_column(dataset, reason_column_name)
 
         total_rows = len(all_row_ids)
         assert dataset is not None
@@ -2896,6 +2907,23 @@ async def get_eval_templates_activity(
 # =============================================================================
 
 
+def _composite_eval_runner(user_eval_metric, **kwargs):
+    """The composite runner of an experiment's evaluation, or None for others.
+
+    A composite template has no evaluator class: EvaluationRunner refuses it.
+    """
+    if user_eval_metric.template.template_type != "composite":
+        return None
+    from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+    return CompositeEvaluationRunner(
+        user_eval_metric_id=user_eval_metric.id,
+        source="experiment",
+        source_id=str(user_eval_metric.template_id),
+        **kwargs,
+    )
+
+
 def _process_batch_template_eval_sync(
     row_ids: list,
     column_id: str,
@@ -3023,7 +3051,18 @@ def _process_batch_template_eval_sync(
         if http_context is not None:
             config["http_context"] = http_context
 
-        runner = EvaluationRunner(
+        # HTTP sources write through an admission fence only EvaluationRunner has.
+        composite_runner = (
+            _composite_eval_runner(
+                eval_template,
+                experiment_dataset=experiment_dataset,
+                column=column,
+                source_configs=config,
+            )
+            if http_context is None
+            else None
+        )
+        runner = composite_runner or EvaluationRunner(
             user_eval_metric_id=eval_template.id,
             experiment_dataset=experiment_dataset,
             is_only_eval=False,
