@@ -201,7 +201,9 @@ def test_each_provider_says_which_credential_it_takes(owner, live):
     assert tavily["api-key"]["account_modes"] == ["agent"]
     assert tavily["api-key"]["url_variables"] == []
 
-    context7 = _card(owner, "context7")["providers"][0]["credential"]
+    context7 = {p["id"]: p for p in _card(owner, "context7")["providers"]}["api-key"][
+        "credential"
+    ]
     assert (context7["mode"], context7["kind"], context7["in"]) == (
         "shared",
         "bearer",

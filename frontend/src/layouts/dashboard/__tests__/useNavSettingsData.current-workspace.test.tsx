@@ -88,7 +88,9 @@ describe("useNavSettingsData — active workspace indicator", () => {
       (section) => section.subheader === "Your Workspaces",
     );
     expect(
-      workspacesSection.items.every((item) => item.info === undefined),
+      workspacesSection.items.every(
+        (item: { info?: unknown }) => item.info === undefined,
+      ),
     ).toBe(true);
   });
 });
@@ -97,7 +99,7 @@ describe("useNavSettingsData — Operator", () => {
   const titles = () => {
     const { result } = renderHook(() => useNavSettingsData());
     return result.current.flatMap((section) =>
-      section.items.map((item) => item.title),
+      section.items.map((item: { title: string }) => item.title),
     );
   };
 
