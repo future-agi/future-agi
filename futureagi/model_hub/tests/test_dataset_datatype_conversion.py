@@ -10,8 +10,7 @@ Tests cover:
 """
 
 import json
-import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from rest_framework.test import APITestCase
@@ -26,7 +25,6 @@ from model_hub.models.choices import (
     DataTypeChoices,
     ModelTypes,
     SourceChoices,
-    StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.types import ConversionResult
@@ -105,55 +103,57 @@ class TestDatatypeConverter(APITestCase):
     # ============= BOOLEAN CONVERSION TESTS =============
 
     def test_convert_to_boolean(self):
-        """Boolean conversion — matrix over all input variants."""
+        """Boolean conversion — valid explicit values succeed, invalid/blank fail."""
         converter = DatatypeConverter(DataTypeChoices.BOOLEAN.value)
-        cases = (
-            [
-                (v, BooleanChoices.TRUE.value, False)
-                for v in (
-                    "true",
-                    "True",
-                    "TRUE",
-                    "1",
-                    "yes",
-                    "Yes",
-                    "YES",
-                    "passed",
-                    "Passed",
-                )
-            ]
-            + [
-                (v, BooleanChoices.FALSE.value, False)
-                for v in (
-                    "false",
-                    "False",
-                    "FALSE",
-                    "0",
-                    "no",
-                    "No",
-                    "NO",
-                    "failed",
-                    "Failed",
-                )
-            ]
-            + [
-                (
-                    "random value",
-                    BooleanChoices.FALSE.value,
-                    True,
-                ),  # defaults, asserts note
-                ("", BooleanChoices.FALSE.value, False),  # empty
-            ]
-        )
-        for value, expected, check_default_note in cases:
+        valid_cases = [
+            (v, BooleanChoices.TRUE.value)
+            for v in (
+                "true",
+                "True",
+                "TRUE",
+                "1",
+                "yes",
+                "Yes",
+                "YES",
+                "passed",
+                "Passed",
+            )
+        ] + [
+            (v, BooleanChoices.FALSE.value)
+            for v in (
+                "false",
+                "False",
+                "FALSE",
+                "0",
+                "no",
+                "No",
+                "NO",
+                "failed",
+                "Failed",
+            )
+        ]
+        for value, expected in valid_cases:
             with self.subTest(value=value):
                 cell = self._create_cell(value)
                 result = converter._convert_single_cell(cell)
                 assert result.success is True, f"Failed for value: {value}"
                 assert result.new_value == expected
                 assert result.status == CellStatus.PASS.value
-                if check_default_note:
-                    assert "Defaulted to false" in result.value_infos.get("note", "")
+
+        invalid_cases = [
+            ("maybe", "Cannot convert"),
+            ("random value", "Cannot convert"),
+            ("", "Empty value"),
+            ("   ", "Empty value"),
+            (None, "Empty value"),
+        ]
+        for value, expected_error in invalid_cases:
+            with self.subTest(value=value):
+                cell = self._create_cell(value)
+                result = converter._convert_single_cell(cell)
+                assert result.success is False, f"Should fail for value: {value!r}"
+                assert result.status == CellStatus.ERROR.value
+                assert expected_error in result.error_message
 
     # ============= INTEGER CONVERSION TESTS =============
 
@@ -258,6 +258,29 @@ class TestDatatypeConverter(APITestCase):
         assert result.success is True
         assert result.new_value is not None
 
+    def test_convert_to_datetime_iso8601_utc_and_offsets(self):
+        """ISO-8601 UTC and offset timestamps convert to canonical UTC format."""
+        converter = DatatypeConverter(DataTypeChoices.DATETIME.value)
+        valid_cases = [
+            ("2024-03-01T10:30:00Z", "2024-03-01 10:30:00"),
+            ("2024-03-01T10:30:00.250Z", "2024-03-01 10:30:00"),
+            ("2024-03-01T10:30:00+00:00", "2024-03-01 10:30:00"),
+            ("2024-03-01T12:30:00+02:00", "2024-03-01 10:30:00"),
+            ("2024-03-01T10:30:00", "2024-03-01 10:30:00"),
+        ]
+        for value, expected in valid_cases:
+            with self.subTest(value=value):
+                cell = self._create_cell(value)
+                result = converter._convert_single_cell(cell)
+                assert result.success is True, f"Failed for ISO value: {value}"
+                assert result.new_value == expected
+                assert result.status == CellStatus.PASS.value
+
+        impossible = self._create_cell("2024-02-31T10:30:00Z")
+        result = converter._convert_single_cell(impossible)
+        assert result.success is False
+        assert "Cannot parse datetime" in result.error_message
+
     def test_convert_to_datetime_invalid_format(self):
         """Test datetime conversion fails for invalid format"""
         converter = DatatypeConverter(DataTypeChoices.DATETIME.value)
@@ -277,9 +300,11 @@ class TestDatatypeConverter(APITestCase):
         # extra_check: "json_equals" → json.loads(new_value) == expected
         cases = [
             ("[1, 2, 3]", True, [1, 2, 3], "json_equals"),
+            ("[]", True, [], "json_equals"),
             ('{"key": "value"}', False, "does not look like an array", None),
             ("[1, 2, invalid]", False, "Invalid array format", None),
-            ("", True, "[]", "eq"),
+            ("", False, "Empty value", None),
+            (None, False, "Empty value", None),
             ("not an array", False, "does not look like an array", None),
         ]
         for value, expected_success, expected, mode in cases:
@@ -294,44 +319,42 @@ class TestDatatypeConverter(APITestCase):
                         assert result.new_value == expected
                         assert result.status == CellStatus.PASS.value
                 else:
+                    assert result.status == CellStatus.ERROR.value
                     assert expected in result.error_message
 
     # ============= JSON CONVERSION TESTS =============
 
     def test_convert_to_json(self):
-        """JSON conversion — valid object/array/python-dict, empty, non-JSON."""
+        """JSON conversion — valid object/array/python-dict succeed; invalid/empty fail."""
         converter = DatatypeConverter(DataTypeChoices.JSON.value)
-        # (input, expected_success, expected_value, mode)
-        cases = [
-            ('{"key": "value"}', True, {"key": "value"}, "json_equals"),
-            ("[1, 2, 3]", True, [1, 2, 3], "json_equals"),
-            ("{'key': 'value'}", True, {"key": "value"}, "json_equals"),
-            ("", True, "{}", "eq"),
+        valid_cases = [
+            ('{"key": "value"}', {"key": "value"}),
+            ("[1, 2, 3]", [1, 2, 3]),
+            ("{'key': 'value'}", {"key": "value"}),
+            ("{}", {}),
+            ("[]", []),
         ]
-        for value, expected_success, expected, mode in cases:
+        for value, expected in valid_cases:
             with self.subTest(value=value):
                 cell = self._create_cell(value)
                 result = converter._convert_single_cell(cell)
-                assert result.success is expected_success, f"Wrong success for: {value}"
-                if mode == "json_equals":
-                    assert json.loads(result.new_value) == expected
-                else:
-                    assert result.new_value == expected
-                # All successful JSON conversions must land in PASS state — the
-                # original per-value tests asserted this for the array case, and
-                # the invariant applies to every successful path.
+                assert result.success is True, f"Failed for value: {value}"
+                assert json.loads(result.new_value) == expected
                 assert result.status == CellStatus.PASS.value
 
-        # Non-JSON text: json_repair is intentionally lenient. If it
-        # succeeds, the result must still be valid JSON; if it fails, the
-        # error message must be the standard one.
-        with self.subTest(value="not json at all"):
-            cell = self._create_cell("not json at all")
-            result = converter._convert_single_cell(cell)
-            if result.success:
-                json.loads(result.new_value)  # must parse
-            else:
-                assert "Cannot parse as valid JSON" in result.error_message
+        invalid_cases = [
+            ("{bad-json", "Cannot parse as valid JSON"),
+            ("not json at all", "Cannot parse as valid JSON"),
+            ("", "Empty value"),
+            (None, "Empty value"),
+        ]
+        for value, expected_error in invalid_cases:
+            with self.subTest(value=value):
+                cell = self._create_cell(value)
+                result = converter._convert_single_cell(cell)
+                assert result.success is False, f"Should fail for value: {value!r}"
+                assert result.status == CellStatus.ERROR.value
+                assert expected_error in result.error_message
 
     # ============= IMAGE/AUDIO/DOCUMENT CONVERSION TESTS =============
 
@@ -535,8 +558,6 @@ class TestDatatypeConverter(APITestCase):
             self._create_cell("2"),
             self._create_cell("3"),
         ]
-
-        cells_queryset = Cell.objects.filter(id__in=[cell.id for cell in cells])
 
         with patch(
             "model_hub.views.develop_dataset.Cell.objects.bulk_update"

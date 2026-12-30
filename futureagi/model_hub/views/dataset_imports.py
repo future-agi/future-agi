@@ -25,6 +25,7 @@ from model_hub.serializers.dataset_imports import (
     SourcePatchSerializer,
 )
 from model_hub.services import dataset_imports as imports
+from model_hub.services.row_generation import GenerationOutputError
 from tfc.utils.api_contracts import validated_request
 
 
@@ -54,7 +55,10 @@ class DatasetImportsView(APIView):
         if not data["estimate_only"]:
             # Counted before any model call or stored row; estimates store nothing.
             imports.limit_previews(request.user)
-        return success(imports.prepare_preview(request, data))
+        try:
+            return success(imports.prepare_preview(request, data))
+        except GenerationOutputError as exc:
+            raise ValidationError(str(exc)) from None
 
 
 class DatasetImportJobView(APIView):
@@ -186,12 +190,15 @@ class DatasetImportSourceRefreshView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, dataset_id, source_id):
-        return success(
-            imports.refresh_source(
-                request,
-                dataset_id,
-                source_id,
-                request.validated_data["idempotency_key"],
-            ),
-            202,
-        )
+        try:
+            return success(
+                imports.refresh_source(
+                    request,
+                    dataset_id,
+                    source_id,
+                    request.validated_data["idempotency_key"],
+                ),
+                202,
+            )
+        except GenerationOutputError as exc:
+            raise ValidationError(str(exc)) from None
