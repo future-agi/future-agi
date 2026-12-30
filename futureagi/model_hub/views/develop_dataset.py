@@ -10442,6 +10442,13 @@ class AddUserEvalView(CreateAPIView):
             )
             if target_experiment is not None:
                 target_experiment.user_eval_template_ids.add(user_eval_metric)
+                # Runs that already finished list this evaluation before it scores.
+                from model_hub.services.experiment_additional_eval_catalog import (
+                    append_metric_to_recorded_runs,
+                )
+
+                with transaction.atomic():
+                    append_metric_to_recorded_runs(target_experiment, user_eval_metric)
                 if run:
                     from model_hub.views.experiment_runner import ExperimentRunner
                     from model_hub.views.experiments import (

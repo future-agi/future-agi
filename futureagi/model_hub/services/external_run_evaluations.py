@@ -36,6 +36,7 @@ from model_hub.services.experiment_run_writes import (
     claim_run_item,
     finalize_run,
     record_run_item_result,
+    sealed_result,
     transition_run,
 )
 from model_hub.views.eval_runner import EvaluationRunner
@@ -92,20 +93,7 @@ def _value(item, reference):
 
 def _item_pin(item):
     receipt = _envelope(item.metadata)[_RUN_KEY].get("result_receipt")
-    payload = {
-        name: getattr(item, name)
-        for name in (
-            "status",
-            "output",
-            "error",
-            "trace_id",
-            "root_span_id",
-            "latency_ms",
-            "token_usage",
-            "cost",
-            "score_refs",
-        )
-    }
+    payload = sealed_result(item)
     if (
         item.deleted
         or item.status != "completed"

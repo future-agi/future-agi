@@ -534,6 +534,8 @@ _RESULT_FIELDS = (
     "cost",
     "score_refs",
 )
+# Item envelope key: the metrics whose scores were added after the receipt.
+LATER_SCORES_KEY = "later_score_metrics"
 
 
 def checked_prompt_evidence(run, evidence):
@@ -583,14 +585,37 @@ def _terminal_payload(values, prompt_evidence=None, graph_evidence=None):
     return payload
 
 
+def later_score_metrics(item) -> set[str]:
+    """Metrics scored on this item after its receipt was sealed."""
+    metadata = item.metadata if isinstance(item.metadata, Mapping) else {}
+    envelope = metadata.get(_RUN_KEY)
+    later = envelope.get(LATER_SCORES_KEY) if isinstance(envelope, Mapping) else None
+    return {str(value) for value in later} if isinstance(later, list) else set()
+
+
+def sealed_result(item) -> dict[str, Any]:
+    """The item's result as its receipt sealed it.
+
+    An evaluation added after the run finished appends its score without
+    touching the receipt, so every receipt check reads the result from here.
+    """
+    values = {key: getattr(item, key) for key in _RESULT_FIELDS}
+    later = later_score_metrics(item)
+    if later and isinstance(values["score_refs"], list):
+        values["score_refs"] = [
+            ref
+            for ref in values["score_refs"]
+            if not isinstance(ref, Mapping) or str(ref.get("metric_id")) not in later
+        ]
+    return values
+
+
 def verified_prompt_evidence(item):
     receipt = (item.metadata or {}).get(_RUN_KEY, {}).get("result_receipt", {})
     if "prompt_evidence" not in receipt:
         return None
     evidence = checked_prompt_evidence(item.run, receipt["prompt_evidence"])
-    payload = _terminal_payload(
-        {key: getattr(item, key) for key in _RESULT_FIELDS}, evidence
-    )
+    payload = _terminal_payload(sealed_result(item), evidence)
     if _digest(payload) != receipt.get("payload_hash"):
         raise RunWriteError(_PROMPT_UNAVAILABLE)
     return evidence

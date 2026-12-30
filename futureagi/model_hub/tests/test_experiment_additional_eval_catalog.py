@@ -1,16 +1,40 @@
-"""Regression tests for post-run evaluator catalog updates."""
+"""Regression tests for evaluations added after an experiment's run finished."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+import pytest
+
+from model_hub.models.choices import CellStatus, SourceChoices
+from model_hub.models.develop_dataset import Cell, Column
+from model_hub.models.evals_metric import UserEvalMetric
+from model_hub.models.experiments import ExperimentRunItem
 from model_hub.services.experiment_additional_eval_catalog import (
     append_metric_to_recorded_runs,
+    backfill_metric_scores,
+)
+from model_hub.services.experiment_run_writes import (
+    RunWriteError,
+    _digest,
+    record_run_item_result,
+    sealed_result,
+)
+from model_hub.services.native_eval_score_sync import sync_native_eval_score_ref
+from model_hub.tasks.user_evaluation import process_evaluation_single_task
+from model_hub.tests.recorded_experiments import (
+    make_code_eval,
+    make_dataset,
+    make_experiment,
+    run_code_evals_locally,
 )
 
 
 def test_append_metric_to_recorded_run_updates_immutable_evaluator_census(
     monkeypatch,
 ):
+    module = "model_hub.services.experiment_additional_eval_catalog"
+    monkeypatch.setattr(f"{module}._without_key_clash", lambda run, added: added)
+    monkeypatch.setattr(f"{module}.backfill_metric_scores", MagicMock())
     metric = SimpleNamespace(id="metric-2")
     snapshot = SimpleNamespace(id="snapshot-1")
     run = SimpleNamespace(
@@ -40,3 +64,240 @@ def test_append_metric_to_recorded_run_updates_immutable_evaluator_census(
     assert updated == 1
     assert run.evaluator_versions[-1]["metric_id"] == "metric-2"
     run.save.assert_called_once_with(update_fields=["evaluator_versions", "updated_at"])
+
+
+@pytest.fixture
+def finished(organization, workspace, user, prompt_version, monkeypatch, settings):
+    """An experiment whose run finished before anything scored it."""
+    run_code_evals_locally(monkeypatch, settings)
+    dataset = make_dataset(organization, workspace, user)
+    world = make_experiment(dataset, user, prompt_version, name="finished")
+    run = world.record_run(["a1", "wrong"])
+    return world, run, make_code_eval(organization, workspace)
+
+
+def add_eval(client, world, template, **body):
+    response = client.post(
+        f"/model-hub/experiments/{world.experiment.id}/add-eval/",
+        {
+            "name": "added_later",
+            "template_id": str(template.id),
+            "config": {
+                "mapping": {
+                    "output": "output",
+                    "expected": world.dataset.column_order[1],
+                }
+            },
+            "run": True,
+            **body,
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    return UserEvalMetric.no_workspace_objects.get(
+        id=response.data["result"]["eval_id"]
+    )
+
+
+def score(metric):
+    process_evaluation_single_task._original_func(
+        {"type": "experiment", "eval_id": str(metric.id)}
+    )
+
+
+def item_scores(run):
+    return {
+        item.output: {ref["metric_id"]: ref.get("value") for ref in item.score_refs}
+        for item in ExperimentRunItem.no_workspace_objects.filter(run=run)
+    }
+
+
+def test_an_eval_added_after_the_run_is_scored_shown_and_ranked(auth_client, finished):
+    world, run, template = finished
+    with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
+        metric = add_eval(auth_client, world, template)
+    score(metric)
+
+    key = str(metric.id)
+    assert item_scores(run) == {"a1": {key: 0.9}, "wrong": {key: 0.2}}
+
+    grid = auth_client.get(
+        f"/model-hub/datasets/{world.dataset.id}/results/?runs={run.id}"
+    )
+    assert grid.status_code == 200, grid.data
+    cells = [
+        row["results"][str(run.id)]["scores"][key]
+        for row in grid.data["result"]["rows"]
+    ]
+    assert {cell["status"] for cell in cells} == {"assessed"}
+    assert sorted(cell["value"] for cell in cells) == [0.2, 0.9]
+
+    runs = auth_client.get(
+        f"/model-hub/datasets/{world.dataset.id}/runs/?include=metrics"
+    )
+    assert runs.data["result"]["results"][0]["metrics"][key] == {
+        "value": pytest.approx(0.55),
+        "n": 2,
+        "rule": "assessed_trial_mean",
+    }
+
+    board = auth_client.post(
+        "/model-hub/leaderboards/",
+        {
+            "name": "added_later",
+            "dataset_ids": [str(world.dataset.id)],
+            "columns": [{"key": key}],
+        },
+        format="json",
+    )
+    assert board.status_code == 200, board.data
+    board = board.data["result"]
+    assert [(row["run_id"], row["rank"]) for row in board["rows"]] == [(str(run.id), 1)]
+    assert board["rows"][0]["values"][key] == pytest.approx(0.55)
+    assert board["left_out"] == {"no_value": 0, "not_finished": 0}
+
+
+def test_add_user_eval_with_an_experiment_reaches_its_runs_too(auth_client, finished):
+    world, run, template = finished
+    with patch("tfc.temporal.experiments.start_experiment_v2_workflow"):
+        response = auth_client.post(
+            f"/model-hub/develops/{world.dataset.id}/add_user_eval/",
+            {
+                "name": "added_on_the_dataset_route",
+                "template_id": str(template.id),
+                "experiment_id": str(world.experiment.id),
+                "config": {
+                    "mapping": {
+                        "output": "output",
+                        "expected": str(world.columns["expected"].id),
+                    }
+                },
+                "run": True,
+            },
+            format="json",
+        )
+    assert response.status_code == 200, response.data
+    metric = UserEvalMetric.no_workspace_objects.get(name="added_on_the_dataset_route")
+    score(metric)
+
+    assert item_scores(run)["a1"] == {str(metric.id): 0.9}
+
+
+def write_score_cells(world, metric, values):
+    column = Column.no_workspace_objects.create(
+        dataset=world.snapshot,
+        name=f"{metric.name}-{world.output.name}",
+        data_type="float",
+        source=SourceChoices.EXPERIMENT_EVALUATION.value,
+        source_id=f"{world.variant.id}-{world.output.id}-sourceid-{metric.id}",
+    )
+    for cell in Cell.no_workspace_objects.filter(column=world.output):
+        Cell.no_workspace_objects.create(
+            dataset=world.snapshot,
+            column=column,
+            row_id=cell.row_id,
+            value=str(values[cell.value]),
+            value_infos='{"reason": "stored"}',
+            status=CellStatus.PASS.value,
+        )
+
+
+def test_an_already_scored_eval_is_copied_when_it_joins_the_run(finished):
+    world, run, template = finished
+    metric = world.attach_eval(template)
+    write_score_cells(world, metric, {"a1": 0.75, "wrong": 0.25})
+
+    assert append_metric_to_recorded_runs(world.experiment, metric) == 1
+
+    key = str(metric.id)
+    assert item_scores(run) == {"a1": {key: 0.75}, "wrong": {key: 0.25}}
+    # Again changes nothing: the scores are there.
+    assert append_metric_to_recorded_runs(world.experiment, metric) == 0
+    assert backfill_metric_scores(world.experiment, metric) == 0
+
+
+def test_a_later_score_keeps_the_receipt_and_the_sealed_scores(
+    organization, workspace, user, prompt_version
+):
+    dataset = make_dataset(organization, workspace, user)
+    world = make_experiment(dataset, user, prompt_version)
+    template = make_code_eval(organization, workspace)
+    sealed = world.attach_eval(template, name="Sealed")
+    run = world.record_run(["a1", "a2"], scores=[0.4, 0.6])
+    later = world.attach_eval(template, name="Later")
+    append_metric_to_recorded_runs(world.experiment, later)
+    item = ExperimentRunItem.no_workspace_objects.get(run=run, output="a1")
+    receipt = item.metadata["_futureagi_run_write"]["result_receipt"]
+    row_id = Cell.no_workspace_objects.get(column=world.output, value="a1").row_id
+
+    def sync(metric, value):
+        return sync_native_eval_score_ref(
+            source_configs={
+                "experiment_id": str(world.experiment.id),
+                "dataset_id": str(world.variant.id),
+                "input": str(world.output.id),
+            },
+            user_eval_metric_id=metric.id,
+            row_id=row_id,
+            value=value,
+            response={"reason": "judged"},
+            status=CellStatus.PASS.value,
+        )
+
+    assert sync(later, "0.9") is True
+    assert sync(later, "0.7") is True  # A re-run of the later eval replaces its own.
+    assert sync(sealed, "0.1") is False  # The run's own score never changes.
+
+    item.refresh_from_db()
+    assert {ref["metric_id"]: ref["value"] for ref in item.score_refs} == {
+        str(sealed.id): 0.4,
+        str(later.id): 0.7,
+    }
+    assert item.metadata["_futureagi_run_write"]["result_receipt"] == receipt
+    assert _digest(sealed_result(item)) == receipt["payload_hash"]
+    # The worker's own retry is still the same receipt, another result is not.
+    replay = {
+        "item_id": item.id,
+        "status": "completed",
+        "receipt_key": receipt["receipt_key"],
+        "organization_id": organization.id,
+        "output": "a1",
+        "score_refs": [item.score_refs[0]],
+    }
+    assert record_run_item_result(**replay).id == item.id
+    with pytest.raises(RunWriteError):
+        record_run_item_result(**{**replay, "output": "changed"})
+
+
+def test_only_the_run_that_produced_the_scored_output_gets_the_score(finished):
+    world, first, template = finished
+    second = world.record_run(["a1", "right"])
+    metric = world.attach_eval(template)
+    # The column now holds the second run's outputs; the scores are of those.
+    write_score_cells(world, metric, {"a1": 0.9, "right": 0.3})
+
+    assert append_metric_to_recorded_runs(world.experiment, metric) == 2
+
+    key = str(metric.id)
+    assert item_scores(second) == {"a1": {key: 0.9}, "right": {key: 0.3}}
+    assert item_scores(first) == {"a1": {key: 0.9}, "wrong": {}}
+
+
+def test_a_twin_of_a_pinned_eval_keeps_the_runs_readable(
+    auth_client, organization, workspace, user, prompt_version
+):
+    dataset = make_dataset(organization, workspace, user)
+    world = make_experiment(dataset, user, prompt_version)
+    template = make_code_eval(organization, workspace)
+    world.attach_eval(template)
+    run = world.record_run(["a1", "a2"], scores=[1, 1])
+    twin = world.attach_eval(template)
+
+    append_metric_to_recorded_runs(world.experiment, twin)
+
+    response = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/results/?runs={run.id}"
+    )
+    assert response.status_code == 200, response.data
+    run.refresh_from_db()
+    assert len({pin["comparison"]["metric_id"] for pin in run.evaluator_versions}) == 2

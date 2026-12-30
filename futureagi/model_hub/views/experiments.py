@@ -4160,6 +4160,14 @@ class RunAdditionalEvaluationsView(APIView):
             experiment.user_eval_template_ids.all().filter(
                 id__in=eval_template_ids
             ).update(status=StatusType.EXPERIMENT_EVALUATION.value)
+            # Runs that already finished list these evaluations before they score.
+            from model_hub.services.experiment_additional_eval_catalog import (
+                append_metric_to_recorded_runs,
+            )
+
+            with transaction.atomic():
+                for metric in metric_instances:
+                    append_metric_to_recorded_runs(experiment, metric)
 
             # Start V2 Temporal workflow to actually execute the evals. An
             # experiment from before snapshots has no such run: the evaluation
