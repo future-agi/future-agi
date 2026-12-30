@@ -88,7 +88,13 @@ function NextStep() {
 }
 
 /** The wizard's second step: its form, its own Next button and a full check. */
-function VoiceStep({ values }: { values: Partial<AgentFormValues> }) {
+function VoiceStep({
+  values,
+  onValid,
+}: {
+  values: Partial<AgentFormValues>;
+  onValid?: () => void;
+}) {
   const methods = useForm<AgentFormValues>({
     resolver: zodResolver(createAgentDefinitionSchema()),
     defaultValues: {
@@ -102,16 +108,21 @@ function VoiceStep({ values }: { values: Partial<AgentFormValues> }) {
     <FormProvider {...methods}>
       <AgentVoiceForm />
       <NextStep />
-      <button onClick={methods.handleSubmit(() => {})}>Submit</button>
+      <button onClick={methods.handleSubmit(onValid ?? (() => {}))}>
+        Submit
+      </button>
     </FormProvider>
   );
 }
 
-function openStep(values: Partial<AgentFormValues> = {}) {
+function openStep(
+  values: Partial<AgentFormValues> = {},
+  onValid?: () => void,
+) {
   server.use(
     http.get("*/api/capabilities/", () => HttpResponse.json(CAPABILITIES)),
   );
-  render(<VoiceStep values={values} />);
+  render(<VoiceStep values={values} onValid={onValid} />);
 }
 
 const field = (label: RegExp | string) =>
@@ -124,7 +135,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const messageUnder = (label: RegExp) =>
   field(label).closest(".MuiFormControl-root")?.textContent;
 
-async function pick(label: RegExp, option: string) {
+async function pick(label: RegExp, option: string | RegExp) {
   await userEvent.click(field(label));
   await userEvent.click(await screen.findByRole("menuitem", { name: option }));
 }
@@ -310,8 +321,30 @@ describe("required fields", () => {
     await userEvent.click(button("Next"));
     await waitFor(() =>
       expect(messageUnder(/Contact Number/)).toContain(
-        "Contact number must be at least 10 digits",
+        "Contact number must contain at least 7 digits including the country code",
       ),
+    );
+  });
+
+  it("accepts a 9-digit Australian mobile number with its country code", async () => {
+    const onValid = vi.fn();
+    openStep(
+      {
+        provider: "vapi",
+        description: "Support call",
+        commitMessage: "Validate phone",
+      },
+      onValid,
+    );
+    await userEvent.click(button("Phone"));
+    await pick(/Country Code/, /Australia.*\+61/);
+    await userEvent.type(field(/Contact Number/), "412345678");
+
+    await userEvent.click(button("Submit"));
+
+    await waitFor(() => expect(onValid).toHaveBeenCalledTimes(1));
+    expect(messageUnder(/Contact Number/)).not.toContain(
+      "Contact number must",
     );
   });
 
