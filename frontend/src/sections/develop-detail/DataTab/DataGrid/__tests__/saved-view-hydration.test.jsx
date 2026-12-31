@@ -95,14 +95,13 @@ describe("saved grid link hydration", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves explicit individual ticks while clearing Select-All on search and saved-view filter changes", () => {
+  it("preserves explicit ticks on non-search saved-view filter changes while clearing Select-All and search selections", () => {
     mocks.params.mockReturnValue([new URLSearchParams(), vi.fn()]);
     const { result } = renderHook(() => useDataToolbarView("dataset"));
 
-    // Explicit ticks survive both search changes and saved-view filter changes.
+    // Explicit ticks survive non-search saved-view filter changes.
     mocks.selection.selectAll = false;
     mocks.selection.toggledNodes = ["r1"];
-    result.current.setSearchExtended("beta");
     result.current.applyView({ failed: true });
     expect(mocks.setSelectionState).not.toHaveBeenCalled();
     expect(mocks.api.setServerSideSelectionState).not.toHaveBeenCalled();
@@ -112,6 +111,23 @@ describe("saved grid link hydration", () => {
     mocks.selection.selectAll = true;
     mocks.selection.toggledNodes = ["r2"];
     result.current.applyView({ failed: true });
+    expect(mocks.api.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    expect(mocks.api.deselectAll).toHaveBeenCalledTimes(1);
+    expect(mocks.setSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+
+    // Changing search clears explicit row ids too (W5-A-002).
+    mocks.setSelectionState.mockClear();
+    mocks.api.setServerSideSelectionState.mockClear();
+    mocks.api.deselectAll.mockClear();
+    mocks.selection.selectAll = false;
+    mocks.selection.toggledNodes = ["r1"];
+    result.current.setSearchExtended("beta");
     expect(mocks.api.setServerSideSelectionState).toHaveBeenCalledWith({
       selectAll: false,
       toggledNodes: [],

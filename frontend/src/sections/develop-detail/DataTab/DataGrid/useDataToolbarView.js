@@ -89,7 +89,7 @@ export default function useDataToolbarView(datasetId) {
     _.debounce(() => gridApi?.current?.onFilterChanged?.(), 300),
     [gridApi],
   );
-  const clearSelection = useCallback(() => {
+  const clearSelectAll = useCallback(() => {
     if (!useDevelopSelectedRowsStore?.getState?.()?.selectAll) return;
     const api = gridApi?.current;
     if (api && !api.isDestroyed?.()) {
@@ -105,14 +105,25 @@ export default function useDataToolbarView(datasetId) {
   const setSearchExtended = useCallback(
     (value) => {
       if (value !== search) {
-        // Select-all and its exclusions belong to the old query. Clear both
-        // before publishing the new search; the grid refresh is debounced.
-        clearSelection();
+        // W5-A-002: changing search narrows/changes the query, so clear both
+        // Select-All and explicit row ticks before publishing the new search.
+        const api = gridApi?.current;
+        if (api && !api.isDestroyed?.()) {
+          api.setServerSideSelectionState?.({
+            selectAll: false,
+            toggledNodes: [],
+          });
+          api.deselectAll?.();
+        }
+        useDevelopSelectedRowsStore?.setState?.({
+          selectAll: false,
+          toggledNodes: [],
+        });
       }
       setSearch(value);
       refilter();
     },
-    [search, clearSelection, setSearch, refilter],
+    [search, gridApi, setSearch, refilter],
   );
 
   const splits = searchParams.get("splits") ?? "";
@@ -169,7 +180,7 @@ export default function useDataToolbarView(datasetId) {
         tags: nextTags,
       });
     if (filtersChanged && (v?.q ?? "") === search) {
-      clearSelection();
+      clearSelectAll();
     }
     setSearchExtended(v?.q ?? "");
     gridView.setFailedOnly(failed);
