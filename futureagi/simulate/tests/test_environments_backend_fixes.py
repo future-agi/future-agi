@@ -41,6 +41,7 @@ from simulate.services.harness_image_worlds import (
     effective_inspection_status,
     list_inspections_for_scope,
     release_image_world_claim,
+    review_image_world,
 )
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.locked_versions import (
@@ -420,6 +421,174 @@ def test_image_world_expired_unbound_claim_can_be_taken_over(
 
     # Request B can release its own taken-over claim cleanly.
     release_image_world_claim(row, claim_updated_at=build_b.claim_updated_at)
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+
+
+def test_image_world_review_succeeds_after_unbound_claim_expires_without_build_first(
+    organization, workspace, user, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_validate_staged_inspection_schema",
+        lambda *_args, **_kwargs: "fp-review-after-ttl",
+    )
+    row = _make_reviewed_image_world(organization, workspace, user)
+
+    build = claim_image_world_build(row, name="world_a")
+    assert build.claim_updated_at is not None
+
+    # Active unbound claim still blocks review edits.
+    with pytest.raises(HostedHarnessError) as exc_info:
+        review_image_world(row, section="tables", approved=False)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "build_in_progress"
+
+    # Once UNBOUND_BUILD_CLAIM_TTL passes, a review tick heals and succeeds without Build first.
+    claim_ttl = getattr(
+        harness_image_worlds, "UNBOUND_BUILD_CLAIM_TTL", timedelta(minutes=10)
+    )
+    expired_ts = timezone.now() - claim_ttl - timedelta(seconds=5)
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        updated_at=expired_ts
+    )
+
+    updated = review_image_world(row, section="tables", approved=False)
+    row.refresh_from_db()
+    assert updated.status == HarnessImageWorldInspection.Status.INSPECTED
+    assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+    assert row.reviews["tables"] is False
+
+
+def test_image_world_rebuild_lost_claim_freed_only_after_ttl(
+    organization, workspace, user, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_validate_staged_inspection_schema",
+        lambda *_args, **_kwargs: "fp-rebuild-ttl",
+    )
+    row = _make_reviewed_image_world(organization, workspace, user)
+    claim_ttl = getattr(
+        harness_image_worlds, "UNBOUND_BUILD_CLAIM_TTL", timedelta(minutes=10)
+    )
+
+    failed_job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        terminal_at=timezone.now() - timedelta(hours=1),
+        scenario_count=1,
+        state=HostedHarnessJob.State.FAILED,
+        payload={"metadata": {"design": {"name": row.name}}},
+    )
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        design_job=failed_job
+    )
+    row.refresh_from_db()
+
+    # Rebuild claim leaves design_job pointing at the prior FAILED job with updated_at > terminal_at.
+    build_a = claim_image_world_build(row, name="rebuild_a")
+    assert build_a.claim_updated_at is not None
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+    assert row.design_job_id == failed_job.id
+    assert failed_job.terminal_at is not None
+    assert row.updated_at > failed_job.terminal_at
+
+    # Before UNBOUND_BUILD_CLAIM_TTL, the rebuild claim is NOT stale and stays locked.
+    active_ts = timezone.now() - timedelta(minutes=2)
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        updated_at=active_ts
+    )
+    row.refresh_from_db()
+    assert (
+        effective_inspection_status(row) == HarnessImageWorldInspection.Status.BUILDING
+    )
+    with pytest.raises(HostedHarnessError) as active_exc:
+        review_image_world(row, section="tables", approved=False)
+    assert active_exc.value.status_code == 409
+    assert active_exc.value.code == "build_in_progress"
+
+    build_join = claim_image_world_build(row, name="rebuild_join")
+    assert build_join.existing_job is None
+    assert build_join.claim_updated_at is None
+    row.refresh_from_db()
+    assert row.name == "rebuild_a"
+    assert row.updated_at == active_ts
+
+    # If the rebuild claim expires between Block 1 and Block 2 of claim_image_world_build,
+    # Block 2 heals and takes over cleanly without raising 409 inspection_changed.
+    fake_now = [active_ts + claim_ttl - timedelta(seconds=1)]
+
+    def _validate_crossing_ttl(*_args, **_kwargs) -> str:
+        fake_now[0] = active_ts + claim_ttl + timedelta(seconds=1)
+        return "fp-rebuild-mid-window"
+
+    with (
+        patch.object(
+            harness_image_worlds,
+            "_validate_staged_inspection_schema",
+            side_effect=_validate_crossing_ttl,
+        ),
+        patch.object(
+            harness_image_worlds.timezone,
+            "now",
+            side_effect=lambda: fake_now[0],
+        ),
+    ):
+        build_mid = claim_image_world_build(row, name="rebuild_mid")
+    assert build_mid.existing_job is None
+    assert build_mid.claim_updated_at is not None
+    assert build_mid.claim_updated_at > active_ts
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+    assert row.name == "rebuild_mid"
+
+    # After UNBOUND_BUILD_CLAIM_TTL, the lost rebuild claim is freed for both review and takeover.
+    expired_ts = timezone.now() - claim_ttl - timedelta(seconds=5)
+    assert expired_ts > failed_job.terminal_at
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        updated_at=expired_ts
+    )
+    row.refresh_from_db()
+    assert (
+        effective_inspection_status(row) == HarnessImageWorldInspection.Status.INSPECTED
+    )
+
+    reviewed = review_image_world(row, section="tables", approved=False)
+    assert reviewed.status == HarnessImageWorldInspection.Status.INSPECTED
+    assert reviewed.reviews["tables"] is False
+
+    review_image_world(row, section="tables", approved=True)
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        status=HarnessImageWorldInspection.Status.BUILDING,
+        design_job=failed_job,
+        updated_at=expired_ts,
+    )
+    row.refresh_from_db()
+
+    build_c = claim_image_world_build(row, name="rebuild_c")
+    assert build_c.existing_job is None
+    assert build_c.claim_updated_at is not None
+    assert build_c.claim_updated_at > expired_ts
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+    assert row.name == "rebuild_c"
+    assert row.updated_at == build_c.claim_updated_at
+
+    release_image_world_claim(row, claim_updated_at=expired_ts)
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+
+    release_image_world_claim(row, claim_updated_at=build_c.claim_updated_at)
     row.refresh_from_db()
     assert row.status == HarnessImageWorldInspection.Status.INSPECTED
 

@@ -2138,13 +2138,18 @@ def _ended_job_states() -> frozenset[str]:
     return _ENDED
 
 
+# Longest caller claim->bind window is certification_submit_case (start_to_close_timeout=5m)
+# and standalone nginx proxy_read_timeout (300s). Use 2x that limit so an active submission
+# is never stolen while a lost/crashed unbound BUILDING claim recovers automatically.
+UNBOUND_BUILD_CLAIM_TTL = timedelta(minutes=10)
+
+
 def _is_stale_build(row: HarnessImageWorldInspection) -> bool:
-    """True when a BUILDING row still points at an ended non-completed design job."""
-    if (
-        row.status != HarnessImageWorldInspection.Status.BUILDING
-        or row.design_job_id is None
-    ):
+    """True when a BUILDING row points at an ended non-completed job or an expired claim."""
+    if row.status != HarnessImageWorldInspection.Status.BUILDING:
         return False
+    if row.design_job_id is None:
+        return row.updated_at <= timezone.now() - UNBOUND_BUILD_CLAIM_TTL
     job = row.design_job
     if (
         job is None
@@ -2152,31 +2157,16 @@ def _is_stale_build(row: HarnessImageWorldInspection) -> bool:
         or job.state == HostedHarnessJob.State.COMPLETED
     ):
         return False
-    # During the brief claim->bind window of a rebuild, row.updated_at is newer than the old job's terminal_at.
+    # During the claim->bind window of a rebuild, row.updated_at is newer than the old job's
+    # terminal_at; once that window exceeds UNBOUND_BUILD_CLAIM_TTL, the claim is stale.
     if job.terminal_at is not None and row.updated_at > job.terminal_at:
-        return False
+        return row.updated_at <= timezone.now() - UNBOUND_BUILD_CLAIM_TTL
     return True
 
 
-# Longest caller claim->bind window is certification_submit_case (start_to_close_timeout=5m)
-# and standalone nginx proxy_read_timeout (300s). Use 2x that limit so an active submission
-# is never stolen while a lost/crashed unbound BUILDING claim recovers automatically.
-UNBOUND_BUILD_CLAIM_TTL = timedelta(minutes=10)
-
-
-def _is_unbound_claim_expired(row: HarnessImageWorldInspection) -> bool:
-    """True when a BUILDING claim with no bound design_job outlived the submission window."""
-    return (
-        row.status == HarnessImageWorldInspection.Status.BUILDING
-        and row.design_job_id is None
-        and row.updated_at <= timezone.now() - UNBOUND_BUILD_CLAIM_TTL
-    )
-
-
 def effective_inspection_status(row: HarnessImageWorldInspection) -> str:
-    """Read-only status accounting for a bound design job that ended without `complete_design`
-    or an unbound claim whose owner never bound a job within `UNBOUND_BUILD_CLAIM_TTL`."""
-    if _is_stale_build(row) or _is_unbound_claim_expired(row):
+    """Read-only status accounting for a stale build or expired claim."""
+    if _is_stale_build(row):
         return HarnessImageWorldInspection.Status.INSPECTED
     return str(row.status)
 
@@ -2191,7 +2181,7 @@ def _forget_failed_checks(locked: HarnessImageWorldInspection) -> list[str]:
 
 
 def _heal_stale_build(locked: HarnessImageWorldInspection) -> None:
-    """Lazy-heal a BUILDING inspection whose linked design job ended as failed or canceled."""
+    """Lazy-heal a stale BUILDING inspection back to INSPECTED."""
     if _is_stale_build(locked):
         locked.status = HarnessImageWorldInspection.Status.INSPECTED
         locked.save(update_fields=["status", "updated_at"])
@@ -2378,6 +2368,8 @@ def claim_image_world_build(
             .select_related("organization", "design_job")
             .get(pk=inspection.pk)
         )
+        pre_heal_fingerprint = _inspection_fingerprint(locked)
+        pre_heal_status = locked.status
         _heal_stale_build(locked)
         if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
             raise HostedHarnessError(
@@ -2426,9 +2418,9 @@ def claim_image_world_build(
             and locked.runtime == snapshot_runtime
         )
         if not concurrent_unbound_claim and (
-            _inspection_fingerprint(locked) != snapshot_fingerprint
+            pre_heal_fingerprint != snapshot_fingerprint
             or rechecked_sha != sha
-            or locked.status != snapshot_status
+            or pre_heal_status != snapshot_status
             or locked.design_job_id != snapshot_design_job_id
             or locked.probe_source != snapshot_probe_source
             or locked.image_ref != snapshot_image_ref
@@ -2448,10 +2440,7 @@ def claim_image_world_build(
         )
 
         claim_updated_at: datetime | None = None
-        joining_active_claim = (
-            concurrent_unbound_claim and not _is_unbound_claim_expired(locked)
-        )
-        if not joining_active_claim:
+        if not concurrent_unbound_claim:
             previous_updated_at = locked.updated_at
             update_fields = ["status", "updated_at", *_forget_failed_checks(locked)]
             locked.status = HarnessImageWorldInspection.Status.BUILDING
