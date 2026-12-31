@@ -316,3 +316,61 @@ def test_eval_orchestrator_build_multimodal_content_withholds_own_storage_media(
         if b.get("type") == "text" and b.get("text") == WITHHELD_REFERENCE_PLACEHOLDER
     ]
     assert len(withheld_blocks) == 4
+
+
+PDF = "JVBERi0xLjQKZGF0YTphcHBsaWNhdGlvbi9wZGY="
+
+
+def _judge_media_blocks():
+    """What the evaluators build for a row's own media, per kind."""
+    from agentic_eval.core.utils.llm_payloads import build_pdf_content
+    from ee.evals.llm.agent_evaluator.evaluator import _openai_media_block
+
+    return {
+        "agent judge, image": _openai_media_block("image", "image/png", PDF),
+        "agent judge, audio": _openai_media_block("audio", "audio/mpeg", PDF),
+        "agent judge, PDF": _openai_media_block("pdf", "application/pdf", PDF),
+        **{
+            f"PDF for {provider}": build_pdf_content(
+                provider=provider, pdf_input=b"%PDF-1.4"
+            )
+            for provider in ("openai", "anthropic", "aws_bedrock_anthropic")
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "agent judge, image",
+        "agent judge, audio",
+        "agent judge, PDF",
+        "PDF for openai",
+        "PDF for anthropic",
+        "PDF for aws_bedrock_anthropic",
+    ],
+)
+def test_the_media_of_a_row_reaches_the_judge_as_it_is(kind):
+    block = _judge_media_blocks()[kind]
+    messages = [{"role": "user", "content": [{"type": "text", "text": "Read"}, block]}]
+    assert sanitize_judge_messages(messages)[0]["content"][1] == block
+
+
+@pytest.mark.parametrize("ref", _all_disallowed_refs())
+def test_a_file_that_is_only_a_reference_stays_withheld(ref):
+    # A data URI is a reference only outside of `file_data`.
+    block = {"type": "file", "file": {"file_id": ref, "filename": f"from {ref}"}}
+    if not ref.startswith("data:"):
+        block["file"]["file_data"] = ref
+    (sent,) = sanitize_judge_messages([{"role": "user", "content": [block]}])[0][
+        "content"
+    ]
+    assert ref not in json.dumps(sent)
+    assert sent["file"]["file_id"] == WITHHELD_REFERENCE_PLACEHOLDER
+    assert block["file"]["file_id"] == ref
+
+
+def test_a_pdf_link_of_somebody_else_stays():
+    block = {"type": "file", "file": {"file_id": f"{EXTERNAL_HTTP_URL}.pdf"}}
+    messages = [{"role": "user", "content": [block]}]
+    assert sanitize_judge_messages(messages) == messages

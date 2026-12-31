@@ -223,6 +223,22 @@ def withhold_judge_text_references(
     return result
 
 
+def _sanitize_file(
+    file: dict[str, Any], predicate: Callable[[str], bool]
+) -> dict[str, Any]:
+    """A PDF reaches the judge as a data URI in ``file_data``. That is the document
+    itself, not a reference, so it stays. A ``file_id`` or a name can point into our
+    own storage and is treated like any other text."""
+    return {
+        key: val
+        if key == "file_data"
+        and isinstance(val, str)
+        and val.lstrip()[:5].lower() == "data:"
+        else _sanitize_content_value(val, predicate)
+        for key, val in file.items()
+    }
+
+
 def _sanitize_content_value(
     value: Any,
     predicate: Callable[[str], bool],
@@ -246,6 +262,8 @@ def _sanitize_content_value(
             }
         if block_type in ("image_url", "image", "input_audio", "video_url"):
             return dict(value)
+        if block_type == "file" and isinstance(value.get("file"), dict):
+            return {**value, "file": _sanitize_file(value["file"], predicate)}
         return {
             key: _sanitize_content_value(val, predicate) for key, val in value.items()
         }
