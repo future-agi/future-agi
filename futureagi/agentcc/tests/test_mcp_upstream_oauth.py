@@ -122,7 +122,11 @@ def test_quickbooks_realm_id_callback_metadata_is_stored(
     browser.cookies[name] = cookie.value
     code, state = vendor.authorize(url)
     response = _callback(
-        browser, code=code, state=state, iss=ISSUER, realmId="123456789"
+        browser,
+        code=code,
+        state=state,
+        iss="https://oauth.platform.intuit.com/oauth2",
+        realmId="123456789",
     )
     assert response.status_code == 200, response.content
     credential = _user_rows(config.organization, user).first()
