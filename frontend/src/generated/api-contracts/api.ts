@@ -96,6 +96,7 @@ import type {
   AddRowsFromFileRequestApi,
   AddRunPromptApi,
   AddRunPromptColumnResponseApi,
+  AddToExistingDatasetObserveApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
   AddonPreviewV2RequestApi,
@@ -227,7 +228,6 @@ import type {
   AgentccAnalyticsErrorBreakdownParams,
   AgentccAnalyticsGuardrailOverview200,
   AgentccAnalyticsGuardrailOverviewParams,
-  AgentccAnalyticsGuardrailRules200,
   AgentccAnalyticsGuardrailRulesParams,
   AgentccAnalyticsGuardrailTrends200,
   AgentccAnalyticsGuardrailTrendsParams,
@@ -664,6 +664,7 @@ import type {
   DatasetExternalMetricsListParams,
   DatasetImportJobResponseApi,
   DatasetImportPreviewResponseApi,
+  DatasetImportResponseApi,
   DatasetImportSourceDeleteResponseApi,
   DatasetImportSourceListResponseApi,
   DatasetImportSourceResponseApi,
@@ -676,6 +677,7 @@ import type {
   DatasetOptimizationApi,
   DatasetOptimizationCreateApi,
   DatasetOptimizationDetailApiResponseApi,
+  DatasetOptimizationStopApiResponseApi,
   DatasetPreviewPromoteProgressParams,
   DatasetPreviewPromoteRequestApi,
   DatasetPreviewPromoteResponseApi,
@@ -2458,6 +2460,7 @@ import type {
   SimulatePromptTemplatesSimulationsListParams,
   SimulateRunTestsEvalSummaryComparisonListParams,
   SimulateRunTestsEvalSummaryListParams,
+  SimulateRunTestsExecutionsListParams,
   SimulateRunTestsListParams,
   SimulateRunTestsPreviewExecutionsListParams,
   SimulateSandboxLogResponseApi,
@@ -3301,6 +3304,7 @@ import type {
   VerifyApiKeyRequestApi,
   VerifyAssistantIdRequestApi,
   VerifyResponseApi,
+  VersionDefaultApi,
   VersionEvaluationApi,
   VersionEvaluationCreateApi,
   VersionEvaluationCreatedApi,
@@ -16456,7 +16460,7 @@ export const agentccAnalyticsGuardrailOverview = async (
 };
 
 export type agentccAnalyticsGuardrailRulesResponse200 = {
-  data: AgentccAnalyticsGuardrailRules200;
+  data: AgentccRequestLogApi[];
   status: 200;
 };
 
@@ -16501,7 +16505,7 @@ export const getAgentccAnalyticsGuardrailRulesUrl = (
 };
 
 /**
- * Per-rule guardrail trigger breakdown.
+ * Rules that fired in the time range, with how often each one did.
  */
 export const agentccAnalyticsGuardrailRules = async (
   params?: AgentccAnalyticsGuardrailRulesParams,
@@ -47462,18 +47466,18 @@ export const modelHubDatasetOptimizationSteps = async (
   );
 };
 
-export type modelHubDatasetOptimizationStopResponse201 = {
-  data: DatasetOptimizationApi;
-  status: 201;
+export type modelHubDatasetOptimizationStopResponse200 = {
+  data: DatasetOptimizationStopApiResponseApi;
+  status: 200;
 };
 
 export type modelHubDatasetOptimizationStopResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type modelHubDatasetOptimizationStopResponseSuccess =
-  modelHubDatasetOptimizationStopResponse201 & {
+  modelHubDatasetOptimizationStopResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type modelHubDatasetOptimizationStopResponseError =
@@ -47494,7 +47498,7 @@ export const getModelHubDatasetOptimizationStopUrl = (id: string) => {
  */
 export const modelHubDatasetOptimizationStop = async (
   id: string,
-  datasetOptimizationApi: NonReadonly<DatasetOptimizationApi>,
+  emptyRequestApi: EmptyRequestApi,
   options?: RequestInit,
 ): Promise<modelHubDatasetOptimizationStopResponse> => {
   return apiMutator<modelHubDatasetOptimizationStopResponse>(
@@ -47503,7 +47507,7 @@ export const modelHubDatasetOptimizationStop = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(datasetOptimizationApi),
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -80978,18 +80982,18 @@ export const modelHubPromptTemplatesSavePromptFolder = async (
   );
 };
 
-export type modelHubPromptTemplatesSetDefaultResponse201 = {
-  data: PromptTemplateApi;
-  status: 201;
+export type modelHubPromptTemplatesSetDefaultResponse200 = {
+  data: PromptHistoryExecutionApi;
+  status: 200;
 };
 
 export type modelHubPromptTemplatesSetDefaultResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type modelHubPromptTemplatesSetDefaultResponseSuccess =
-  modelHubPromptTemplatesSetDefaultResponse201 & {
+  modelHubPromptTemplatesSetDefaultResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type modelHubPromptTemplatesSetDefaultResponseError =
@@ -81012,7 +81016,7 @@ answers 400.
  */
 export const modelHubPromptTemplatesSetDefault = async (
   id: string,
-  promptTemplateApi: NonReadonly<PromptTemplateApi>,
+  versionDefaultApi: VersionDefaultApi,
   options?: RequestInit,
 ): Promise<modelHubPromptTemplatesSetDefaultResponse> => {
   return apiMutator<modelHubPromptTemplatesSetDefaultResponse>(
@@ -81021,7 +81025,7 @@ export const modelHubPromptTemplatesSetDefault = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(promptTemplateApi),
+      body: JSON.stringify(versionDefaultApi),
     },
   );
 };
@@ -139797,8 +139801,27 @@ export type simulateRunTestsExecutionsListResponse =
   | simulateRunTestsExecutionsListResponseSuccess
   | simulateRunTestsExecutionsListResponseError;
 
-export const getSimulateRunTestsExecutionsListUrl = (runTestId: string) => {
-  return `/simulate/run-tests/${runTestId}/executions/`;
+export const getSimulateRunTestsExecutionsListUrl = (
+  runTestId: string,
+  params?: SimulateRunTestsExecutionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/run-tests/${runTestId}/executions/?${stringifiedParams}`
+    : `/simulate/run-tests/${runTestId}/executions/`;
 };
 
 /**
@@ -139815,10 +139838,11 @@ Query Parameters:
  */
 export const simulateRunTestsExecutionsList = async (
   runTestId: string,
+  params?: SimulateRunTestsExecutionsListParams,
   options?: RequestInit,
 ): Promise<simulateRunTestsExecutionsListResponse> => {
   return apiMutator<simulateRunTestsExecutionsListResponse>(
-    getSimulateRunTestsExecutionsListUrl(runTestId),
+    getSimulateRunTestsExecutionsListUrl(runTestId, params),
     {
       ...options,
       method: "GET",
@@ -148153,18 +148177,18 @@ export const tracerDatasetCreate = async (
   });
 };
 
-export type tracerDatasetAddToExistingDatasetResponse201 = {
-  data: ObserveDatasetApi;
-  status: 201;
+export type tracerDatasetAddToExistingDatasetResponse200 = {
+  data: DatasetImportResponseApi;
+  status: 200;
 };
 
 export type tracerDatasetAddToExistingDatasetResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type tracerDatasetAddToExistingDatasetResponseSuccess =
-  tracerDatasetAddToExistingDatasetResponse201 & {
+  tracerDatasetAddToExistingDatasetResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type tracerDatasetAddToExistingDatasetResponseError =
@@ -148181,7 +148205,7 @@ export const getTracerDatasetAddToExistingDatasetUrl = () => {
 };
 
 export const tracerDatasetAddToExistingDataset = async (
-  observeDatasetApi: NonReadonly<ObserveDatasetApi>,
+  addToExistingDatasetObserveApi: AddToExistingDatasetObserveApi,
   options?: RequestInit,
 ): Promise<tracerDatasetAddToExistingDatasetResponse> => {
   return apiMutator<tracerDatasetAddToExistingDatasetResponse>(
@@ -148190,7 +148214,7 @@ export const tracerDatasetAddToExistingDataset = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(observeDatasetApi),
+      body: JSON.stringify(addToExistingDatasetObserveApi),
     },
   );
 };

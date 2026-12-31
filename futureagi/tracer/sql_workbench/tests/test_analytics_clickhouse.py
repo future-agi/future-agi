@@ -1313,7 +1313,7 @@ def test_user_examples_count_child_spans_without_a_user_id():
 
 
 def test_first_seen_moves_with_later_batches_and_no_example_dates_users_by_it():
-    """The live writer sets first_seen to the time of each batch it stores."""
+    """A later batch can set first_seen to the time when it is stored."""
     from tracer.services.clickhouse.v2 import curated_writer as writer
 
     with provisioned(label="first_seen") as (live, admin):

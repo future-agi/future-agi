@@ -56,7 +56,6 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -2705,8 +2704,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if error_message and not still_streaming:
                     run_status = "failed"
                 else:
-                    # A plain-text value is one row, but an earlier run could save
-                    # an answer for each of its characters.
+                    # A run from before a plain value was one row saved an answer
+                    # for each of its characters. It is finished, too.
                     finished = not still_streaming and len(data["output"]) >= max_len
                     run_status = "completed" if finished else "running"
 
@@ -3700,12 +3699,34 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             # if missing_eval_configs:
             #     return self._gm.bad_request(f"Following evaluation configs do not exist: {', '.join(missing_eval_configs)}")
 
-            executions = PromptVersion.objects.filter(
-                original_template=template,
-                original_template__organization=org,
-                template_version__in=version_to_run,
-                deleted=False,
+            executions = list(
+                PromptVersion.objects.filter(
+                    original_template=template,
+                    original_template__organization=org,
+                    template_version__in=version_to_run,
+                    deleted=False,
+                )
             )
+            if run_index is not None:
+                # A row that a version does not have would stay "Running" for ever.
+                executions = [
+                    execution
+                    for execution in executions
+                    if run_index
+                    < max(
+                        (
+                            len(values)
+                            for values in normalize_prompt_variable_names(
+                                execution.variable_names
+                            ).values()
+                        ),
+                        default=1,
+                    )
+                ]
+                if not executions:
+                    return self._gm.bad_request(
+                        f"Row {run_index} does not exist: these versions have fewer rows."
+                    )
 
             for execution in executions:  # prompt template versions
                 # Initialize evaluation results atomically
@@ -4375,11 +4396,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_eval_config_ids,
         run_index,
     ):
-        variable_names = normalize_prompt_variable_names(variable_names)
         # As in run(): a variable with fewer values has none for this row.
         variable_combination = {
             key: values[i] if i < len(values) else None
-            for key, values in variable_names.items()
+            for key, values in normalize_prompt_variable_names(variable_names).items()
         }
         try:
             # Replace variables and get the response for this index
@@ -4614,9 +4634,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
 
-    @swagger_auto_schema(
-        request_body=VersionDefaultSerializer,
+    @validated_request(
+        request_serializer=VersionDefaultSerializer,
         responses={200: PromptHistoryExecutionSerializer},
+        validation_error_response=lambda errors: GeneralMethods().bad_request(
+            str(errors)
+        ),
     )
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
@@ -4626,12 +4649,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         answers 400.
         """
         template = self.get_object()
-        serializer = VersionDefaultSerializer(data=request.data)
-
-        if not serializer.is_valid():
-            return self._gm.bad_request(str(serializer.errors))
-
-        validated_data = serializer.validated_data
+        validated_data = request.validated_data
 
         try:
             with transaction.atomic():

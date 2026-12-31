@@ -38527,12 +38527,21 @@
             "post": {
                 "operationId": "model-hub_dataset-optimization_stop",
                 "description": "Stop a running dataset optimization.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/DatasetOptimization"
+                            "$ref": "#/definitions/DatasetOptimizationStopApiResponse"
                         }
                     },
                     "default": {
@@ -38544,7 +38553,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -71004,7 +71015,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -133652,7 +133665,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -229582,6 +229597,46 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "DatasetOptimizationStopResult": {
+            "required": [
+                "success",
+                "message",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "success": {
+                    "title": "Success",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "DatasetOptimizationStopApiResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetOptimizationStopResult"
                 }
             }
         },

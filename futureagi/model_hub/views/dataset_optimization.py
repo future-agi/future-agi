@@ -23,7 +23,7 @@ from model_hub.models.dataset_optimization_trial_item import (
 )
 from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.optimize_dataset import OptimizeDataset
-from drf_yasg.utils import no_body, swagger_auto_schema
+from drf_yasg.utils import swagger_auto_schema
 
 from model_hub.models.choices import SourceChoices
 from model_hub.models.develop_dataset import Column
@@ -33,6 +33,7 @@ from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationDetailSerializer,
     DatasetOptimizationListSerializer,
     DatasetOptimizationSerializer,
+    DatasetOptimizationStopApiResponseSerializer,
     DatasetOptimizationTrialSerializer,
 )
 from model_hub.utils.llm_providers import is_model_in_catalog
@@ -55,6 +56,7 @@ from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
@@ -416,7 +418,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
-    @swagger_auto_schema(request_body=no_body)
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: DatasetOptimizationStopApiResponseSerializer},
+    )
     @action(detail=True, methods=["post"])
     def stop(self, request, *args, **kwargs):
         """

@@ -1452,19 +1452,16 @@ def test_change_dataset_column_type_checks_first_and_then_converts(call, world, 
     ]
 
 
-def test_change_dataset_column_type_counts_an_empty_cell_as_a_misfit(
-    call, world, owner
-):
+def test_change_dataset_column_type_keeps_an_empty_cell(call, world, owner):
     Cell.no_workspace_objects.filter(column=world.score, value="n/a").update(value="")
     arguments = WRITES["change_dataset_column_type"](world)
-    with pytest.raises(APIExecutionError, match="1 invalid"):
-        call("change_dataset_column_type", {**arguments, "preview": True}, owner)
+    call("change_dataset_column_type", {**arguments, "preview": True}, owner)
 
     call("change_dataset_column_type", arguments, owner)
     cells = Cell.no_workspace_objects.filter(column=world.score).order_by("row__order")
     assert [(cell.value, cell.status) for cell in cells] == [
         ("1", "pass"),
-        ("", "error"),
+        ("", "pass"),
     ]
 
 

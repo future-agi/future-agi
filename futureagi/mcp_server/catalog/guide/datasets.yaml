@@ -339,8 +339,9 @@ change_dataset_column_type:
     Change the data type of a dataset column that holds plain values. With preview true,
     the default, nothing changes: the answer shows sample conversions and the values that
     do not fit, and values that do not fit make it an error. With preview false the values
-    are rewritten in place in the background, for example 1.7 becomes 1 as an integer; a
-    value that does not fit, also an empty one, stays as it is and is marked as an error.
+    are rewritten in place in the background, for example 1.7 becomes 1 as an integer; an
+    empty value stays empty, and a value that does not fit stays as it is and is marked as
+    an error.
     Prompt and evaluation columns are refused.
   keywords: [convert column, cast, text to number, column format, string to json]
   drop: [force_update]

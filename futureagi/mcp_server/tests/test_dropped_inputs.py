@@ -78,7 +78,7 @@ async def test_a_dropped_input_is_refused_by_name(
 
 
 def test_every_nested_drop_has_a_test_below():
-    assert NESTED == {"add_dataset_rows.rows.order"} | {
+    assert NESTED == {
         f"list_eval_templates.filters.{field}" for field in NESTED_FILTERS
     }
 
@@ -126,16 +126,3 @@ async def test_a_nested_filter_that_left_the_schema_still_filters(
             assert not answer.isError, answer.content
             rows = answer.structuredContent["items"]
             assert {row["name"] for row in rows} == found
-
-
-async def test_the_dropped_order_of_a_row_is_refused_by_name(protocol_client):  # noqa: F811
-    async with protocol_client() as session:
-        rows = [{"order": 7, "cells": [{"column_name": "q", "value": "Hi"}]}]
-        for refused in await _run(
-            session, "add_dataset_rows", {"dataset_id": UUID, "rows": rows}
-        ):
-            assert refused.isError
-            assert refused.structuredContent["error"]["message"] == (
-                "Invalid tool arguments: add_dataset_rows.rows.0 has no input order. "
-                "Leave it out. The inputs are: id, cells."
-            )

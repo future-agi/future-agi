@@ -308,9 +308,8 @@ def sanitize_operation_metadata(column):
     return sanitized
 
 
-# What an agent may read of a column that sends a request or runs code. The rest
-# (path and query, headers, params, body, conditional branches, the code) can hold a
-# key that was typed in as plain text.
+# What an agent may read of a column that sends a request or runs code: how it
+# works. The other settings are for the edit form in the web app.
 _AGENT_REQUEST_FIELDS = {
     SourceChoices.API_CALL.value: ("method", "output_type", "concurrency"),
     SourceChoices.VECTOR_DB.value: (

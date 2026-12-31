@@ -132,7 +132,7 @@ async def run_template_async(
     except Organization.DoesNotExist:
         organization = None
 
-    # A stored scalar is one row. Its characters are not: each row is a billed call.
+    # A stored plain value is one row, not one row for each of its characters.
     variable_names = normalize_prompt_variable_names(execution.variable_names)
     max_len = max((len(values) for values in variable_names.values()), default=1)
     total_iterations = 1 if run_index is not None else max_len
@@ -162,6 +162,9 @@ async def run_template_async(
 
         responses = _prepare_result_slots(execution.output, max_len)
         value_infos = _prepare_result_slots(execution.metadata, max_len)
+        if run_index is None and max_len:
+            # A run of all rows leaves no answer of an earlier, longer run behind.
+            del responses[max_len:], value_infos[max_len:]
 
         run_version = version_to_run or execution.template_version
         finished_rows: list[int] = []
@@ -327,11 +330,6 @@ async def run_template_async(
             rows = finished_rows
         elif run_index is not None:
             rows = [run_index]
-        elif is_run == "prompt" and max_len:
-            # Every row ran again. An answer beyond the last row belongs to values
-            # the version no longer has, or to a character once billed as a row.
-            del responses[max_len:]
-            del value_infos[max_len:]
         has_results = stopped_row is None or bool(finished_rows)
 
         if has_results:

@@ -17464,6 +17464,18 @@ export interface DatasetOptimizationApi {
   readonly created_at?: string;
 }
 
+export interface DatasetOptimizationStopResultApi {
+  success: boolean;
+  /** @minLength 1 */
+  message: string;
+  id: string;
+}
+
+export interface DatasetOptimizationStopApiResponseApi {
+  status: boolean;
+  result: DatasetOptimizationStopResultApi;
+}
+
 export interface DatasetColumnDetailItemApi {
   id: string;
   /** @minLength 1 */
@@ -31924,6 +31936,12 @@ export interface PromptRunRequestApi {
   is_sdk?: boolean;
   /** @minimum 0 */
   run_index?: number;
+}
+
+export interface VersionDefaultApi {
+  /** @minLength 1 */
+  version_name?: string;
+  version_id?: string;
 }
 
 export type PromptDerivedVariablesResultApiDerivedVariables = {
@@ -74726,6 +74744,66 @@ export interface ObserveDatasetApi {
   readonly user?: string;
 }
 
+export type AddToExistingDatasetObserveApiSourceKind =
+  (typeof AddToExistingDatasetObserveApiSourceKind)[keyof typeof AddToExistingDatasetObserveApiSourceKind];
+
+export const AddToExistingDatasetObserveApiSourceKind = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+} as const;
+
+export type AddToExistingDatasetObserveApiFiltersItem = {
+  [key: string]: string;
+};
+
+export type AddToExistingDatasetObserveApiMappingConfigItem = {
+  [key: string]: string;
+};
+
+export type AddToExistingDatasetObserveApiNewMappingConfigItem = {
+  [key: string]: string;
+};
+
+export interface AddToExistingDatasetObserveApi {
+  span_ids?: string[];
+  trace_ids?: string[];
+  session_ids?: string[];
+  select_all?: boolean;
+  bulk_sync?: boolean;
+  source_kind?: AddToExistingDatasetObserveApiSourceKind;
+  filters?: AddToExistingDatasetObserveApiFiltersItem[];
+  project?: string;
+  mapping_config?: AddToExistingDatasetObserveApiMappingConfigItem[];
+  new_mapping_config?: AddToExistingDatasetObserveApiNewMappingConfigItem[];
+  dataset_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  list_topic?: string;
+}
+
+export interface DatasetImportResultApi {
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name?: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  message?: string;
+  /** @minimum 0 */
+  rows_created?: number;
+  /** @minimum 0 */
+  added?: number;
+  /** @minimum 0 */
+  skipped?: number;
+}
+
+export interface DatasetImportResponseApi {
+  result: DatasetImportResultApi;
+}
+
 export type DatasetSourcePreviewApiSourceKind =
   (typeof DatasetSourcePreviewApiSourceKind)[keyof typeof DatasetSourcePreviewApiSourceKind];
 
@@ -100254,21 +100332,13 @@ export type AgentccAnalyticsGuardrailOverview200 = {
 };
 
 export type AgentccAnalyticsGuardrailRulesParams = {
+  start?: string;
+  end?: string;
   /**
-   * A page number within the paginated result set.
+   * Gateway key id (not the API key's UUID primary key).
+   * @maxLength 255
    */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type AgentccAnalyticsGuardrailRules200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccRequestLogApi[];
+  api_key_id?: string;
 };
 
 export type AgentccAnalyticsGuardrailTrendsParams = {
@@ -103291,6 +103361,10 @@ export type ModelHubExperimentsV2ListListParams = {
    * Number of results to return per page.
    */
   limit?: number;
+  /**
+   * One op(field, value) condition, or several in and(...), such as and(gte(created_at, "2026-12-01T00:00:00Z"), eq(status, "Completed")). Fields: name (eq, in, has_substring), status (eq, in), created_at (gt, gte, lt, lte), tag (eq, in), dataset_id (eq).
+   */
+  filter?: string;
 };
 
 export type ModelHubExperimentsV2ListList200 = {
@@ -104452,6 +104526,8 @@ export type ModelHubPromptTemplatesListParams = {
    */
   limit?: number;
   modality?: string[];
+  created_at_after?: string;
+  created_at_before?: string;
 };
 
 export type ModelHubPromptTemplatesList200 = {
@@ -108636,6 +108712,33 @@ export type SimulateRunTestsEvalSummaryListParams = {
    */
   execution_id?: string;
 };
+
+export type SimulateRunTestsExecutionsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  status?: SimulateRunTestsExecutionsListStatus;
+  search?: string;
+};
+
+export type SimulateRunTestsExecutionsListStatus =
+  (typeof SimulateRunTestsExecutionsListStatus)[keyof typeof SimulateRunTestsExecutionsListStatus];
+
+export const SimulateRunTestsExecutionsListStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  cancelling: "cancelling",
+  evaluating: "evaluating",
+} as const;
 
 export type SimulateRunTestsPreviewExecutionsListParams = {
   /**

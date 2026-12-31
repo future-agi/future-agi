@@ -618,5 +618,5 @@ def test_agent_reads_the_judge_instructions_once(
 def test_eval_group_name_is_the_callers_mistake(auth_client):
     response = auth_client.get("/model-hub/eval-groups/RAG/")
 
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert "ID" in str(response.json())

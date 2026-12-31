@@ -109,7 +109,6 @@ from simulate.serializers.requests.run_test import (
     CreateRunTestSerializer,
     ExecuteRunTestSerializer,
     RunTestComponentsUpdateSerializer,
-    RunTestExecutionsQuerySerializer,
     RunTestFilterSerializer,
     UpdateRunTestSerializer,
 )
@@ -6802,7 +6801,34 @@ class RunTestExecutionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
-        query_serializer=RunTestExecutionsQuerySerializer(),
+        # The view reads these itself and tolerates other values.
+        manual_parameters=[
+            openapi.Parameter(
+                "page",
+                openapi.IN_QUERY,
+                required=False,
+                type=openapi.TYPE_INTEGER,
+                minimum=1,
+            ),
+            openapi.Parameter(
+                "limit",
+                openapi.IN_QUERY,
+                required=False,
+                type=openapi.TYPE_INTEGER,
+                minimum=1,
+                maximum=100,
+            ),
+            openapi.Parameter(
+                "status",
+                openapi.IN_QUERY,
+                required=False,
+                type=openapi.TYPE_STRING,
+                enum=TestExecution.ExecutionStatus.values,
+            ),
+            openapi.Parameter(
+                "search", openapi.IN_QUERY, required=False, type=openapi.TYPE_STRING
+            ),
+        ],
         responses={
             200: RunTestExecutionsResponseSerializer(),
             404: RunTestErrorResponseSerializer,

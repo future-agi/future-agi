@@ -732,7 +732,7 @@ def test_the_run_page_and_epoch_agree_on_trials_that_did_and_did_not_capture_too
     }
 
     # An Epoch started before excused checks were frozen on its request reads the run the same way.
-    monkeypatch.setattr(agent_fix, "_transcripts", lambda ids: {})
+    monkeypatch.setattr(agent_fix, "_transcripts", lambda ids, clip=None: {})
     for trial in trials:
         trial.call_execution_id = trial.call_execution.id
     request = SimpleNamespace(

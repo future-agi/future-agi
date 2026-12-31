@@ -414,30 +414,28 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 f"Error creating the dataset observe {str(e)}"
             )
 
-    @swagger_auto_schema(
-        request_body=AddToExistingDatasetObserveSerializer,
+    @validated_request(
+        request_serializer=AddToExistingDatasetObserveSerializer,
         responses={200: DatasetImportResponseSerializer},
+        validation_error_response=lambda errors: GeneralMethods().bad_request(
+            f"Error adding to existing dataset {errors}"
+        ),
     )
     @action(detail=False, methods=["post"])
     def add_to_existing_dataset(self, request, *args, **kwargs):
         try:
-            serializer = AddToExistingDatasetObserveSerializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-
-            span_ids = serializer.validated_data.get("span_ids")
-            trace_ids = serializer.validated_data.get("trace_ids")
-            session_ids = serializer.validated_data.get("session_ids")
-            mapping_config = serializer.validated_data.get("mapping_config") or []
-            new_mapping_config = (
-                serializer.validated_data.get("new_mapping_config") or []
-            )
-            dataset_id = serializer.validated_data.get("dataset_id")
-            select_all = serializer.validated_data.get("select_all", False)
-            filters = serializer.validated_data.get("filters")
-            list_topic = serializer.validated_data.get("list_topic")
-            project = serializer.validated_data.get("project")
-            bulk_sync = serializer.validated_data.get("bulk_sync", False)
-            source_kind = serializer.validated_data.get("source_kind")
+            span_ids = request.validated_data.get("span_ids")
+            trace_ids = request.validated_data.get("trace_ids")
+            session_ids = request.validated_data.get("session_ids")
+            mapping_config = request.validated_data.get("mapping_config") or []
+            new_mapping_config = request.validated_data.get("new_mapping_config") or []
+            dataset_id = request.validated_data.get("dataset_id")
+            select_all = request.validated_data.get("select_all", False)
+            filters = request.validated_data.get("filters")
+            list_topic = request.validated_data.get("list_topic")
+            project = request.validated_data.get("project")
+            bulk_sync = request.validated_data.get("bulk_sync", False)
+            source_kind = request.validated_data.get("source_kind")
 
             if bulk_sync:
                 if not mapping_config and not new_mapping_config:

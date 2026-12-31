@@ -3284,8 +3284,9 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Dashboard query could not be completed")
 
     # This POST only reads chart data, so read-only roles may run it; every
-    # other dashboard write still requires workspace write access.
-    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
+    # other dashboard write still requires workspace write access. The write check
+    # reads this attribute.
+    query._read_query_post = True
 
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
@@ -8082,4 +8083,4 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Dashboard query could not be completed")
 
 
-DashboardViewSet.query._read_query_post = True  # type: ignore[attr-defined]
+DashboardViewSet.query._read_query_post = True

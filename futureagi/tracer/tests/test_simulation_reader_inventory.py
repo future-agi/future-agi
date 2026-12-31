@@ -3776,6 +3776,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="dashboard fast path over the rollup, for the dashboard's project ids",
         ),
     },
+    "tracer.views.observation_span": {
+        "ObservationSpanView._span_of_a_long_trace": filed(
+            HIDDEN_ON_PURPOSE,
+            why=(
+                "finds the reference of one span id for an agent, in the project ids "
+                "that retrieve authorized; with a run the caller may read, that is "
+                "the run's hidden project"
+            ),
+        ),
+    },
     "tracer.views.observe_comment": {
         "_trace_exists": filed(
             PROJECT_SET,
@@ -3949,6 +3959,11 @@ HIDDEN_READERS = {
         None,
         frozenset({"tracer/services/clickhouse/v2/physical_span_detail_reads.py"}),
     ),
+    # retrieve calls it for the project ids it authorized for the span read.
+    "tracer.views.observation_span:ObservationSpanView._span_of_a_long_trace": (
+        None,
+        frozenset({"tracer/views/observation_span.py"}),
+    ),
     "simulate.services.run_traces_v3:run_traces_sql": (
         None,
         frozenset({"simulate/services/run_traces_v3.py"}),
@@ -4004,6 +4019,8 @@ ENTRY_POINTS = {
                 "model_hub/services/run_paths.py",
                 "model_hub/services/task_trace_steps.py",
                 "tracer/services/clickhouse/v2/query_builders/trace_detail.py",
+                # An agent that says which trace its span is in.
+                "tracer/views/observation_span.py",
                 "tracer/views/trace.py",
             }
         ),

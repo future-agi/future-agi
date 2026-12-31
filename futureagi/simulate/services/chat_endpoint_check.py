@@ -449,7 +449,7 @@ def _capped_session_class():
         over_cap = False
 
         def __init__(self, stream: Any, **options: Any) -> None:
-            super().__init__(_DrainedStream(stream), **options)  # type: ignore[arg-type]
+            super().__init__(_DrainedStream(stream), **options)
 
         def _read_stream(self, max_bytes: int) -> bytes:
             data: bytes = super()._read_stream(max_bytes)

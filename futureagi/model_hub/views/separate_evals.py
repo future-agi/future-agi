@@ -10954,9 +10954,8 @@ class TestEvaluationTemplateAPIView(APIView):
                     config["config"] = {**function_config, "config": nested_config}
                 else:
                     # A built-in function, for its parameter rules. An evaluation
-                    # somebody saved is run only by its template_id. "system" is also
-                    # the default owner, so a built-in is told apart by having neither
-                    # organization nor workspace.
+                    # somebody saved is run only by its template_id. "system" is
+                    # also the default owner, so the scope is named as well.
                     function_template = (
                         EvalTemplate.no_workspace_objects.filter(
                             owner=OwnerChoices.SYSTEM.value,
