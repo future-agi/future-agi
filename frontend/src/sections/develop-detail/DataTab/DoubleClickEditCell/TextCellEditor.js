@@ -151,7 +151,13 @@ export default class TextCellEditor {
   }
 
   onKeyDown(e) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    if (e.key === "Enter") {
+      if (e.shiftKey || e.isComposing) {
+        // Keep the textarea's native newline / IME commit, but stop AG Grid's
+        // popup wrapper from treating Enter as save-and-close.
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       this.params.api.stopEditing();
