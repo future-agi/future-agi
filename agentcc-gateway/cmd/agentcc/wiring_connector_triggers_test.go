@@ -17,7 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/server"
 )
 
-type triggerWiringControl struct{}
+type triggerWiringControl struct{ server.ConnectorWebhookSetup }
 
 func (*triggerWiringControl) Resolve(context.Context, ct.Scope, string, string, string) (ct.Binding, error) {
 	return ct.Binding{}, errors.New("fixture unavailable")

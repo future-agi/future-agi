@@ -33,6 +33,9 @@ type VerifiedEvent struct {
 	Envelope     []byte
 	DigestReplay bool
 	StickyReplay bool
+	// Challenge is set instead of all others when the vendor only asks, signed,
+	// whether this address is ours. It wants the value back and is no event.
+	Challenge string
 }
 
 type Error struct {

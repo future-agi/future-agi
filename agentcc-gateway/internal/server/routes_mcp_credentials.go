@@ -20,6 +20,8 @@ import (
 // With revision (a shared static credential's grant revision, no user_id) it
 // instead revokes the org's pushed grants of that server at or below it, on
 // every replica, and leaves personal grants and newer pushed grants alone.
+// With disconnected it also ends the webhook secrets of that person's account;
+// without a user_id those of the org's connection that are no longer live end.
 // Answer: {"purged": n}.
 func (s *Server) registerMCPCredentialsRoutes(router *Router) {
 	router.Handle("POST", "/-/mcp/credentials/purge", func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +36,9 @@ func (s *Server) registerMCPCredentialsRoutes(router *Router) {
 			EndUserID string `json:"end_user_id"`
 			ServerID  string `json:"server_id"`
 			Revision  int64  `json:"revision"`
+			// Disconnected: the account named is gone, not only its cached
+			// token, so its webhooks end too.
+			Disconnected bool `json:"disconnected"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "invalid request body"))
@@ -108,6 +113,11 @@ func (s *Server) registerMCPCredentialsRoutes(router *Router) {
 				}
 				purged = n
 			}
+		}
+		if err := s.forgetWebhookSecrets(r, req.OrgID, req.ServerID, req.UserID, req.Disconnected); err != nil {
+			slog.Warn("connector webhook secrets not forgotten", "org", req.OrgID, "server", req.ServerID, "error", err)
+			models.WriteError(w, models.ErrServiceUnavailable("the webhook secrets could not be removed; retry"))
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
