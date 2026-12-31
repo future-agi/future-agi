@@ -9,7 +9,6 @@ harness offer them; the last tests check that without a database.
 """
 
 import re
-from pathlib import Path
 
 import pytest
 
@@ -18,6 +17,7 @@ from model_hub.management.commands.seed_system_evals import (
     load_yaml_evals,
 )
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_list import EVAL_CATEGORY_TAGS
 from simulate.services import harness_evals
 
 NEW_EVALS = {
@@ -33,14 +33,6 @@ NEW_EVALS = {
     218: "conversational_naturalness",
 }
 MUSTACHE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
-CONSTANT_JS = (
-    Path(__file__).resolve().parents[3]
-    / "frontend"
-    / "src"
-    / "sections"
-    / "evals"
-    / "constant.js"
-)
 
 
 @pytest.fixture(scope="module")
@@ -101,9 +93,9 @@ def test_tag_additions_are_kept(evals_by_name, name, tag):
 
 
 def test_every_new_eval_tag_has_a_filter_chip(evals_by_name):
-    chip_labels = set(re.findall(r'label: "([^"]+)"', CONSTANT_JS.read_text()))
+    covered = {tag for tags in EVAL_CATEGORY_TAGS.values() for tag in tags}
     for name in NEW_EVALS.values():
-        missing = set(evals_by_name[name]["eval_tags"]) - chip_labels
+        missing = set(evals_by_name[name]["eval_tags"]) - covered
         assert not missing, f"{name}: tags without a filter chip: {missing}"
 
 

@@ -6,7 +6,7 @@ criteria: Measures the fraction of spans within max_latency_ms.
 eval_tags:
 - Trace
 - Performance
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true

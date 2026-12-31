@@ -12,6 +12,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useApiKeysStatus } from "src/api/model/api-keys";
+import AddCustomModal from "src/pages/dashboard/settings/AddCustomModal";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import Iconify from "../iconify";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -435,6 +436,8 @@ const KeysDrawer = ({
   onKeySaved,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  // Only for a caller that does not open the form itself (onAddCustomModel).
+  const [addCustomModelOpen, setAddCustomModelOpen] = useState(false);
   const covered = useDrawerCovered(open);
   const rootRef = useRef(null);
 
@@ -444,6 +447,10 @@ const KeysDrawer = ({
   };
   const closeModalRef = useRef(closeModal);
   closeModalRef.current = closeModal;
+
+  useEffect(() => {
+    if (!open) setAddCustomModelOpen(false);
+  }, [open]);
 
   // The page behind stays usable, so the focus can be outside the drawer,
   // where the drawer itself never hears Escape.
@@ -468,44 +475,58 @@ const KeysDrawer = ({
   };
 
   return (
-    <Drawer
-      ref={rootRef}
-      anchor="right"
-      open={open}
-      onClose={handleDrawerClose}
-      variant="temporary"
-      PaperProps={{
-        sx: {
-          height: "100vh",
-          width: "640px",
-          position: "fixed",
-          // zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
-          pointerEvents: "auto", // allow interaction inside drawer
-        },
-      }}
-      ModalProps={{
-        BackdropProps: {
-          style: { backgroundColor: "transparent" },
-        },
-        hideBackdrop: true, // disables backdrop (which blocks clicks)
-        disableEscapeKeyDown: covered, // Escape belongs to the drawer on top
-        sx: {
-          pointerEvents: "none", // allow background interaction
-          ...(covered && COVERED_DRAWER_SX),
-        },
-      }}
-    >
-      <KeyConfigDrawerChild
-        onClose={closeModal}
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
-        selectedModel={selectedModel}
-        onAddCustomModel={onAddCustomModel}
-        onKeySaved={onKeySaved}
-      />
-    </Drawer>
+    <>
+      <Drawer
+        ref={rootRef}
+        anchor="right"
+        open={open}
+        onClose={handleDrawerClose}
+        variant="temporary"
+        PaperProps={{
+          sx: {
+            height: "100vh",
+            width: "640px",
+            position: "fixed",
+            // zIndex: 9999,
+            borderRadius: "8px",
+            backgroundColor: "background.paper",
+            pointerEvents: "auto", // allow interaction inside drawer
+          },
+        }}
+        ModalProps={{
+          BackdropProps: {
+            style: { backgroundColor: "transparent" },
+          },
+          hideBackdrop: true, // disables backdrop (which blocks clicks)
+          disableEscapeKeyDown: covered, // Escape belongs to the drawer on top
+          sx: {
+            pointerEvents: "none", // allow background interaction
+            ...(covered && COVERED_DRAWER_SX),
+          },
+        }}
+      >
+        <KeyConfigDrawerChild
+          onClose={closeModal}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          selectedModel={selectedModel}
+          onAddCustomModel={
+            onAddCustomModel ?? (() => setAddCustomModelOpen(true))
+          }
+          onKeySaved={onKeySaved}
+        />
+      </Drawer>
+      {/* Beside the drawer, not inside it: React would pass the form's Escape
+          on to the drawer. Unmounted with it, so no half-filled form stays. */}
+      {open && !onAddCustomModel && (
+        <AddCustomModal
+          open={addCustomModelOpen}
+          onClose={() => setAddCustomModelOpen(false)}
+          data={null}
+          edit={false}
+        />
+      )}
+    </>
   );
 };
 

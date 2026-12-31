@@ -7,7 +7,7 @@ eval_tags:
 - Voice
 - Latency
 - Call Metrics
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true
