@@ -32,6 +32,7 @@ from simulate.selectors.agent_environments import (
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.agent_fix_outside import (
     import_readable,
+    previewed_readable,
     read_then_mark,
     resolve_import_readable,
 )
@@ -294,6 +295,7 @@ from simulate.services.evidence_import import (
     create_dataset_import,
     create_error_feed_import,
     create_evidence_import,
+    cases_not_failing,
     create_failing_case_import,
     create_transcript_import,
     discard_evidence_import,
@@ -2621,6 +2623,13 @@ class HarnessEnvironmentViewSet(
             run = run_job.test_execution if run_job is not None else None
             if run is None:
                 raise NotFound("Run not found in this environment")
+            readable = previewed_readable(request, job)
+            if readable is not None:
+                # Answered as a key that names no failing case, so it says nothing more.
+                asked = dict.fromkeys(key.strip() for key in body["scenario_keys"])
+                unread = [key for key in asked if key and key not in readable]
+                if unread:
+                    raise cases_not_failing(unread)
             if preload_traces is not None:
                 preload_traces.preload()
             return create_failing_case_import(

@@ -345,6 +345,18 @@ def create_error_feed_import(
     return evidence_import, evidence
 
 
+def cases_not_failing(keys: list[str]) -> HostedHarnessError:
+    """The refusal of ``keys`` that name no failing or flaky case of the run."""
+    sample = ", ".join(keys[:5])
+    more = f" (+{len(keys) - 5} more)" if len(keys) > 5 else ""
+    return HostedHarnessError(
+        "evidence_cases_not_failing",
+        f"Only failing or flaky cases from that run can be imported: {sample}{more}.",
+        status_code=400,
+        details={"invalid_scenario_keys": keys},
+    )
+
+
 def create_failing_case_import(
     *,
     environment: HostedHarnessJob,
@@ -404,14 +416,7 @@ def create_failing_case_import(
         key for key in keys if failing_case_source_id(run.id, key) not in evidence
     ]
     if non_failing:
-        sample = ", ".join(non_failing[:5])
-        more = f" (+{len(non_failing) - 5} more)" if len(non_failing) > 5 else ""
-        raise HostedHarnessError(
-            "evidence_cases_not_failing",
-            f"Only failing or flaky cases from that run can be imported: {sample}{more}.",
-            status_code=400,
-            details={"invalid_scenario_keys": non_failing},
-        )
+        raise cases_not_failing(non_failing)
 
     fields = (settings or ImportSettings()).fields()
     fields["goal"] = EvidenceImport.Goal.VARIANTS

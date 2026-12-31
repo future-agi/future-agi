@@ -158,6 +158,34 @@ def _scenario(scenario: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _named_scores(
+    entry: Mapping[str, Any], names: Mapping[str, str]
+) -> dict[str, Any]:
+    """A group whose scores name their evaluation. The columns that map its ID to a name
+    are left out, and a check's results are in the calls."""
+    aggregates = entry.get("aggregates") or {}
+    scores = aggregates.get("evaluations") or {}
+    return {
+        **entry,
+        "aggregates": {
+            **aggregates,
+            "evaluations": [
+                {"name": names[column], **score}
+                for column, score in scores.items()
+                if column in names and score.get("scored")
+            ],
+        },
+    }
+
+
+def _evaluation_names(page: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        str(column["id"]): column["name"]
+        for column in page.get("evaluation_columns") or []
+        if column.get("kind") == "evaluation"
+    }
+
+
 def compact_run_calls(page: Mapping[str, Any]) -> dict[str, Any]:
     """A page of a run's calls: every call, but only the checks it did not pass.
 
@@ -166,6 +194,9 @@ def compact_run_calls(page: Mapping[str, Any]) -> dict[str, Any]:
     """
     answer = _without(page, _PAGE_LEFT_OUT)
     answer["execution"] = _without(page["execution"], _EXECUTION_LEFT_OUT)
+    if page.get("groups"):
+        names = _evaluation_names(page)
+        answer["groups"] = [_named_scores(one, names) for one in page["groups"]]
     if "scenarios" in page:
         answer.pop("results")
         answer["scenarios"] = [_scenario(one) for one in page["scenarios"]]
@@ -243,6 +274,18 @@ def compact_comparison(page: Mapping[str, Any]) -> dict[str, Any]:
         }
         for run in page["runs"]
     ]
+    if page.get("groups"):
+        names = _evaluation_names(page)
+        answer["groups"] = [
+            {
+                **group,
+                "runs": {
+                    run_id: _named_scores(one, names)
+                    for run_id, one in group["runs"].items()
+                },
+            }
+            for group in page["groups"]
+        ]
     rows = _filled([_compared_row(row) for row in page["rows"]])
     return {**_filled(answer), "rows": rows}
 

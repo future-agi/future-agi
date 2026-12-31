@@ -61,7 +61,8 @@ _SNAPSHOT_KEYS = frozenset({"api_key", "livekit_api_key", "livekit_api_secret"})
 
 # Earlier attempts with their transcripts and raw provider data (`earlier_attempts` keeps
 # the index of them), and the drawing of the scenario.
-# `evaluations` and `sub_goal_results` hold the same scores and checks as the last three.
+# `evaluations` and `sub_goal_results` hold the same scores and checks as the last three,
+# once _whole_reasons has taken over what only `eval_metrics` has.
 _CALL_LEFT_OUT = frozenset(
     {
         "rerun_snapshots",
@@ -72,6 +73,7 @@ _CALL_LEFT_OUT = frozenset(
         "sub_goals",
     }
 )
+_LOCALIZED = ("error_analysis", "error_localizer_status", "error_localizer_message")
 _TURN_LEFT_OUT = frozenset({"id", "confidence_score", "created_at"})
 
 
@@ -222,10 +224,36 @@ def compact_version(detail: Mapping[str, Any]) -> dict[str, Any]:
     return answer
 
 
+def _whole_reasons(detail: Mapping[str, Any]) -> dict[str, Any]:
+    """The evaluations and checks of a call with what only ``eval_metrics`` has: the whole
+    reason of a check, which its row holds shortened, and what the error localizer found."""
+    metrics = detail.get("eval_metrics") or {}
+    reasons: dict[tuple[Any, Any], str] = {}
+    evaluations = []
+    for row in detail.get("evaluations") or []:
+        metric = metrics.get(str(row.get("id"))) or {}
+        reason = metric.get("reason")
+        if not row.get("reason") and isinstance(reason, str):
+            reasons[(row.get("name"), row.get("worker_id"))] = reason
+        evaluations.append(
+            {**row, **{name: metric[name] for name in _LOCALIZED if metric.get(name)}}
+        )
+    checks = []
+    for check in detail.get("sub_goal_results") or []:
+        whole = reasons.get((check.get("name"), check.get("worker_id")), "")
+        longer = len(whole) > len(check.get("reason") or "")
+        checks.append({**check, "reason": whole} if longer else check)
+    return {
+        name: rows
+        for name, rows in (("evaluations", evaluations), ("sub_goal_results", checks))
+        if name in detail
+    }
+
+
 def compact_call(detail: Mapping[str, Any]) -> dict[str, Any]:
     """One call without its earlier attempts' full records, the scenario's graph and what
     the detail holds twice. A turn keeps its times in seconds of the recording."""
-    answer = _without(detail, _CALL_LEFT_OUT)
+    answer = {**_without(detail, _CALL_LEFT_OUT), **_whole_reasons(detail)}
     if isinstance(detail.get("transcript"), list):
         answer["transcript"] = [
             _without(

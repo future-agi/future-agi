@@ -11,6 +11,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -21,6 +22,7 @@ from accounts.models.workspace import Workspace
 from mcp_server import api_executor as executor_module
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry
+from model_hub.models.error_localizer_model import ErrorLocalizerTask
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
@@ -273,6 +275,43 @@ def test_scenarios_name_every_trial_without_the_calls_themselves(
     assert {one["result"] for one in answer["scenarios"]} == {"passed", "flaky"}
 
 
+def test_the_scores_of_a_group_name_their_evaluation(auth_client, user, workspace, run):
+    second = _execution(run.run_test, 20)
+    environment = run.run_test.hosted_harness_jobs.get(environment=None)
+    calls = auth_client.get(
+        f"/simulate/v3/test-executions/{run.id}/calls/", {"group_by": "status"}
+    ).json()
+    compared = auth_client.get(
+        f"/simulate/api/harness-environments/{environment.id}/compare-runs/",
+        {"runs": f"{second.id},{run.id}", "group_by": "status"},
+    ).json()
+
+    answer = _ask(
+        user,
+        workspace,
+        "list_run_calls",
+        test_execution_id=str(run.id),
+        group_by="status",
+    )
+
+    assert "_mcp" not in answer
+    for web, short in ((calls, answer), (compared, compact_comparison(compared))):
+        text = json.dumps(short["groups"], default=str)
+        assert web["groups"] and web["evaluation_columns"]
+        assert not [one for one in web["evaluation_columns"] if one["id"] in text]
+        for name in ("task_completion", "tone", "no_invented_facts"):
+            assert name in text
+    whole = {one["key"]: one["aggregates"]["evaluations"] for one in calls["groups"]}
+    ids = {one["name"]: one["id"] for one in calls["evaluation_columns"]}
+    for group in answer["groups"]:
+        for one in group["aggregates"]["evaluations"]:
+            same = whole[group["key"]][ids[one["name"]]]
+            assert (one["scored"], one["score_sum"]) == (
+                same["scored"],
+                same["score_sum"],
+            )
+
+
 def test_reliability_points_at_the_trials_that_did_not_pass(
     auth_client, user, workspace, run
 ):
@@ -490,6 +529,47 @@ def test_a_long_call_fits_with_its_transcript_and_its_tool_results(
     assert answer["sub_goal_results"] == web["sub_goal_results"]
     assert not {"eval_outputs", "eval_metrics", "sub_goals"} & set(answer)
     assert {"eval_outputs", "eval_metrics", "sub_goals"} <= set(web)
+
+
+def test_a_call_has_whole_reasons_and_what_the_error_localizer_found(
+    user, organization, workspace, run
+):
+    call = CallExecution.objects.filter(
+        test_execution=run, call_metadata__harness_outcome_status="failed"
+    ).first()
+    reason = "The agent never looked the order up. " * 40 + "END"
+    check = call.call_metadata["hosted_harness_receipt"]["sub_goals"][0]
+    check["reason"] = reason
+    evaluated = next(iter(call.eval_outputs))
+    call.eval_outputs[str(uuid4())] = {
+        "source": "harness",
+        "name": check["name"],
+        "status": "completed",
+        "output": 0,
+        "output_type": "score",
+        "reason": reason,
+    }
+    call.save(update_fields=["call_metadata", "eval_outputs"])
+    config = SimulateEvalConfig.objects.get(id=evaluated)
+    config.error_localizer = True
+    config.save(update_fields=["error_localizer"])
+    ErrorLocalizerTask.objects.create(
+        eval_template=config.eval_template,
+        source="simulate",
+        source_id=call.id,
+        status="completed",
+        error_analysis={"transcript": [{"reason": "turn 3 invents a date"}]},
+        metadata={"eval_config_id": evaluated, "call_execution_id": str(call.id)},
+        organization=organization,
+        workspace=workspace,
+    )
+
+    answer = _ask(user, workspace, "get_call_execution", call_execution_id=str(call.id))
+
+    shown = {one["name"]: one["reason"] for one in answer["sub_goal_results"]}
+    assert shown[check["name"]] == reason
+    [row] = [one for one in answer["evaluations"] if one["id"] == evaluated]
+    assert "turn 3 invents a date" in json.dumps(row["error_analysis"])
 
 
 def test_a_run_of_another_workspace_is_not_found(user, organization, run):

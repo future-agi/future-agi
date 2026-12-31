@@ -399,6 +399,54 @@ def test_a_stored_file_is_opened_whole(
     assert answer["content"] == code
 
 
+def test_a_file_that_holds_secrets_comes_without_its_content(
+    auth_client,
+    organization,
+    user,
+    workspace,
+    storage,  # noqa: F811
+    settings,
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    agent = _agent(organization, workspace, "Support")
+    paths = ["agents/support/.env", "agents/support/Server.PEM"]
+    code = "agents/support/agent.py"
+    _stored_code(agent, "a", {**dict.fromkeys(paths, "TOKEN=plain-1\n"), code: "1\n"})
+    _stored_code(
+        agent, "b", {**dict.fromkeys(paths, "TOKEN=plain-2\n"), code: "2\n"}
+    )
+    old = _code_version(agent, commit="a")
+    new = _code_version(agent, commit="b", parent=old)
+    context = MCPRequestContext(user, user.organization, workspace)
+    asked = {"agent_id": str(agent.id), "version_id": str(new.id)}
+
+    def ask(name, **arguments):
+        return executor.execute_sync(
+            registry.get(name), {**asked, **arguments}, context
+        )
+
+    for path in paths:
+        answer = ask("get_agent_version_code_file", path=path)
+        assert (answer["path"], answer["size"], answer["kind"]) == (path, 14, "text")
+        assert not answer.get("content")
+        web = auth_client.get(
+            f"{AGENTS}{agent.id}/versions/{new.id}/code/file/", {"path": path}
+        ).json()
+        assert web["content"] == "TOKEN=plain-2\n"
+    assert ask("get_agent_version_code_file", path=code)["content"] == "2\n"
+
+    patches = ask(
+        "get_agent_version_code_patches", against=str(old.id), path=[paths[0], code]
+    )
+    assert "plain-" not in str(patches)
+    assert [bool(one["hunks"]) for one in patches["files"]] == [False, True]
+    web = auth_client.get(
+        f"{AGENTS}{agent.id}/versions/{new.id}/code/compare/patches/",
+        {"against": str(old.id), "path": paths[:1]},
+    ).json()
+    assert "plain-1" in str(web) and "plain-2" in str(web)
+
+
 def test_a_livekit_agent_is_found_by_its_dispatch_name(
     auth_client, user, workspace, settings
 ):

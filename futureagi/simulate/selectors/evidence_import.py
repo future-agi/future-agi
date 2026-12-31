@@ -1247,14 +1247,20 @@ def unreadable_case_ids(
     traces: SessionTraces | None = None,
 ) -> frozenset[UUID]:
     """The environment's cases a coding agent may not read: each added to the suite
-    as a scenario outside ``readable``, and every case holding the same evidence as
-    one of those (tied_case_ids, with ``traces``)."""
+    as a scenario outside ``readable``, each made from a failing scenario outside it,
+    and every case holding the same evidence as one of those (tied_case_ids, with
+    ``traces``)."""
     return tied_case_ids(
         environment_id,
         EvidenceImportCase.no_workspace_objects.filter(
             evidence_import__environment_id=environment_id,
-            status=EvidenceImportCase.Status.ADDED,
-        ).exclude(scenario_key__in=readable),
+        ).filter(
+            (
+                Q(status=EvidenceImportCase.Status.ADDED)
+                & ~Q(scenario_key__in=readable)
+            )
+            | (~Q(source_scenario_key="") & ~Q(source_scenario_key__in=readable))
+        ),
         traces=traces,
     )
 

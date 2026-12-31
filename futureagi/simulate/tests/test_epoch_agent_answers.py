@@ -31,6 +31,7 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import CheckRecord
 from simulate.selectors.agent_fix import TRANSCRIPT_CHARS
+from simulate.selectors.failing_case_evidence import failing_case_source_id
 from simulate.tests.test_agent_fix_issue import (
     _import,
     _issue,
@@ -198,6 +199,52 @@ class TestAnImport:
         for shown in (made, page):
             assert EMAIL in shown["cases"][0]["transcript"]["turns"][0]["text"]
             assert EMAIL in {one["value"] for one in shown["redaction"]["findings"]}
+
+    def test_a_case_made_from_a_scenario_held_back_is_left_out(
+        self, mcp, environment, both_failing
+    ):
+        _key_holds_back(environment, [HELD])
+        run_id = both_failing.test_execution_id
+        made = EvidenceImport.objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            source_kind="failing_case",
+        )
+        case = EvidenceImportCase.objects.create(
+            evidence_import=made,
+            position=0,
+            status="drafted",
+            source_id=failing_case_source_id(run_id, HELD),
+            source_ref=HELD,
+            source_run_id=run_id,
+            source_scenario_key=HELD,
+        )
+        asked = {"id": str(environment.id), "import_id": str(made.id)}
+        one = {**asked, "case_id": str(case.id)}
+
+        read = mcp("get_evidence_import", scopes=EPOCH_ONLY, **asked)
+        assert HELD not in json.dumps(read, default=str)
+        with pytest.raises(APIExecutionError) as refused:
+            mcp(CASE_TOOL, scopes=EPOCH_ONLY, **one)
+        assert refused.value.status_code == 404
+
+        before = EvidenceImport.objects.count()
+        with pytest.raises(APIExecutionError) as refused:
+            mcp(
+                "create_evidence_import",
+                scopes=EPOCH_ONLY,
+                id=str(environment.id),
+                source_kind="failing_case",
+                run_id=str(run_id),
+                scenario_keys=[f" {HELD} "],
+            )
+        assert refused.value.status_code == 400
+        assert "Only failing or flaky cases" in str(refused.value)
+        assert EvidenceImport.objects.count() == before
+
+        assert HELD in json.dumps(mcp("get_evidence_import", **asked), default=str)
+        assert HELD in json.dumps(mcp(CASE_TOOL, **one), default=str)
 
     def test_the_answer_of_an_add_is_redacted_too(
         self, auth_client, mcp, environment, project

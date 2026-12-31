@@ -407,7 +407,8 @@ get_agent_version_code_patches:
   title: Read changed code lines
   description: >
     Return the changed lines of chosen files between two versions of a code agent. Take the paths from
-    compare_agent_version_code. A binary or very large file has no lines. Ask for a few files at a time, at most 25.
+    compare_agent_version_code. A binary or very large file has no lines, and files that hold secrets, such as .env, come
+    without them. Ask for a few files at a time, at most 25.
   keywords: [diff, hunks, patch, code changes, line by line]
   params:
     agent_id: *agent
@@ -428,9 +429,9 @@ get_agent_version_code_tree:
   title: List a version's stored files
   description: >
     List the files Future AGI stored for one version of a code agent, with size and kind (text, binary, too_large), at
-    most 5,000. Use it to see whether a file such as .env was stored. Open one with get_agent_version_code_file. For what
-    changed between versions use compare_agent_version_code.
-  keywords: [uploaded files, folder, source files, env file, what was uploaded]
+    most 5,000. Open one with get_agent_version_code_file. For what changed between versions use
+    compare_agent_version_code.
+  keywords: [uploaded files, folder, source files, what was uploaded]
   params:
     agent_id: *agent
     version_id: *version
@@ -439,8 +440,8 @@ get_agent_version_code_file:
   title: Open a version's stored file
   description: >
     Return the whole text of one file Future AGI stored for a version of a code agent, to see the code that really runs or
-    compare it with a local copy. It comes back as stored, so a stored .env file shows its values. A binary file or one
-    over 1 MB has a kind and no content. For the lines that changed between two versions use
+    compare it with a local copy. Files that hold secrets, such as .env or *.pem, come without content. A binary file or
+    one over 1 MB has a kind and no content. For the lines that changed between two versions use
     get_agent_version_code_patches.
   keywords: [read file, source code, show code, entrypoint, script, prompt file, same as local]
   whole_text: true
