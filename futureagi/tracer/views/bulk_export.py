@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
@@ -203,7 +204,7 @@ def _start_export(request, project, data, *, is_retry=False):
     return Response(_status(job), status=202)
 
 
-class BulkExportCreateView(APIView):
+class BulkExportCreateView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -272,7 +273,7 @@ class BulkExportDetailView(APIView):
         return Response(_status(job, include_download=True))
 
 
-class BulkExportRetryView(APIView):
+class BulkExportRetryView(RefusesSupportWritesMixin, APIView):
     """Start a failed or cancelled one-off export again as a new job."""
 
     permission_classes = [IsAuthenticated]

@@ -1,6 +1,7 @@
 """Thin native activities: authorize through services, heartbeat without payloads."""
 
 import asyncio
+import logging
 from contextlib import suppress
 from uuid import UUID
 
@@ -11,6 +12,8 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v11.jobs import finish_job, heartbeat_job, start_job
 from model_hub.services.skills_hub.v11.types import SkillScope
 
+logger = logging.getLogger(__name__)
+
 
 def _scope(request: dict) -> SkillScope:
     return SkillScope(UUID(request["organization_id"]), UUID(request["workspace_id"]))
@@ -19,9 +22,16 @@ def _scope(request: dict) -> SkillScope:
 async def _heartbeat(request: dict) -> None:
     while True:
         activity.heartbeat()
-        await sync_to_async(heartbeat_job, thread_sensitive=False)(
-            scope=_scope(request), job_id=UUID(request["job_id"])
-        )
+        try:
+            await sync_to_async(heartbeat_job, thread_sensitive=False)(
+                scope=_scope(request), job_id=UUID(request["job_id"])
+            )
+        except Exception as exc:  # noqa: BLE001 - heartbeat is best effort; retried next tick
+            logger.warning(
+                "skills_hub_heartbeat_failed job_id=%s error_type=%s",
+                request["job_id"],
+                type(exc).__name__,
+            )
         await asyncio.sleep(4)
 
 
