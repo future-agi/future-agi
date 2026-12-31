@@ -8,6 +8,7 @@ import {
   compareRuns,
   notRunBy,
   notRunText,
+  unscoredText,
 } from "../runNumbers";
 import {
   answerLines,
@@ -81,6 +82,48 @@ describe("two completed runs with no Pass/fail evaluation", () => {
     const line = pageShipLine(compare, { ...names, noun: "row" });
     expect(line.text).toBe("No row has a Pass/fail result in both runs.");
     expect(line.tone).toBe("tie");
+  });
+});
+
+describe("one run with no Pass/fail evaluation, the other not scored yet", () => {
+  describe.each([
+    ["baseline", [0, 1]],
+    ["candidate", [1, 0]],
+  ])("the %s has none", (_, evals) => {
+    const compare = pair(
+      matrixOf(Array(3).fill([cell(null), cell(null)]), evals),
+    );
+
+    it("has rows that wait for a score", () => {
+      expect(compare.noPassFail).toBe(true);
+      expect(unscoredText(compare)).toMatch(/^Not fully scored yet: 3 of 3/);
+    });
+
+    it("says what Success needs, not that waiting will help", () => {
+      const a = answer(compare);
+      expect(textOf(a)).toBe(SUCCESS_NEEDS_PASS_FAIL);
+      expect(a.tone).toBe("tie");
+      expect(a.confidence).toBeNull();
+    });
+
+    it("gets no ship advice", () => {
+      [shipLine, pageShipLine].forEach((lineOf) => {
+        const line = lineOf(compare, { ...names, noun: "row" });
+        expect(line.text).toBe("No row has a Pass/fail result in both runs.");
+        expect(line.tone).toBe("tie");
+      });
+    });
+  });
+
+  it("never says no row got worse when the other run played no row", () => {
+    const compare = pair(
+      matrixOf(
+        [[cell(null, "not_reached"), cell(null, "not_reached")]],
+        [0, 1],
+      ),
+    );
+    const line = shipLine(compare, { ...names, noun: "row", partial: true });
+    expect(line.text).toBe("No row has a Pass/fail result in both runs.");
   });
 });
 

@@ -652,11 +652,12 @@ export default function LeaderboardAnswer({
 
   // Without a success rate on both sides the answer line says why nothing is
   // compared; a ship line would only repeat it. Rows still to score keep
-  // their count.
+  // their count, unless a run has no Pass/fail evaluation: then no score
+  // still to come makes the two comparable.
   const nothingCompared =
     Boolean(compare) &&
     (compare.candidate.rate == null || compare.baseline.rate == null) &&
-    !unscoredText(compare);
+    (compare.noPassFail || !unscoredText(compare));
   // IT-R3 G2 P1 / S6: the ship line is part of the verdict.
   const ship = useMemo(
     () =>

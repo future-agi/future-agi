@@ -72,7 +72,8 @@ function scoredMetricSuccess(run, metricKey = null) {
         ? m.mean
         : null;
     if (isNum(rateVal) && rateVal >= 0 && rateVal <= 1) {
-      const denom = isNum(total) && total > 0 ? total : run?.success_rate?.total;
+      const denom =
+        isNum(total) && total > 0 ? total : run?.success_rate?.total;
       if (isNum(denom) && denom > 0) {
         return {
           passed: Math.round(rateVal * denom),
@@ -322,7 +323,9 @@ export function headlineRank(run, baseline, scored) {
  * `ship`: `No task got worse on the 24 it ran: run it on all 30 before you
  * ship.` Rows that ran and wait for a score are counted as that, and with no
  * worse row the line then gives no ship advice: `Not fully scored yet: 4 of
- * 4 rows for #3.` Null while either run is still going.
+ * 4 rows for #3.` Null while either run is still going. When a run of the pair
+ * has no Pass/fail evaluation (`noPassFail`), no score still to come makes a
+ * row comparable: the line says only that no row has a result in both runs.
  * @param {object} compare  runNumbers.compareRuns()
  * @param {{cand: string, base: string, rowLabel: (n: number) => string,
  *   noun?: string, partial?: boolean, total?: number|null}} o
@@ -343,6 +346,13 @@ export function shipLine(
   },
 ) {
   if (!compare || compare.partial) return null;
+  if (compare.noPassFail)
+    return {
+      text: `No ${noun} has a Pass/fail result in both runs.`,
+      tone: "tie",
+      rowId: null,
+      rowText: null,
+    };
   const worse = (compare.rows ?? []).filter((r) => r.change === "worse");
   const waiting = unscoredText(compare, {
     candidate: cand,
@@ -905,8 +915,10 @@ export function answerLines({
             text: ` can't be compared${compare.partial ? " yet" : ""}: no ${noun} has a Pass/fail result in both runs${notRun ? ` (${notRun})` : ""}.`,
           },
         ];
+  // Not when a run has no Pass/fail evaluation: waiting for the other run's
+  // scores never makes the two comparable, so the answer says what is needed.
   const nothingParts =
-    !both && unscoredText(compare)
+    !both && !compare.noPassFail && unscoredText(compare)
       ? [
           { t: "run", text: short(cand) },
           { t: "text", text: " and " },

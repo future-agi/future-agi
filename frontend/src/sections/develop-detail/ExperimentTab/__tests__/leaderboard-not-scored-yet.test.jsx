@@ -138,6 +138,31 @@ describe("a baseline with no scored row", () => {
   });
 });
 
+describe("one run with no Pass/fail evaluation, the other not scored yet", () => {
+  const none = Array(4).fill([null, null]);
+
+  it.each([
+    ["the baseline", PLAIN, POLITE],
+    ["the candidate", POLITE, PLAIN],
+  ])(
+    "says what Success needs and gives no ship line: %s has none",
+    (_, withoutId, waitingId) => {
+      const matrix = matrixOf({ [withoutId]: none, [waitingId]: none });
+      matrix.columns[withoutId].pass_fail_evals = 0;
+      expect(matrix.columns[waitingId].pass_fail_evals).toBe(2);
+      // An uploaded run's own rate counts its finished rows.
+      const text = answerOf(matrix, POLITE, {
+        extra: { success_rate: { passed: 4, total: 4 } },
+      });
+      expect(text).toContain(SUCCESS_NEEDS_PASS_FAIL);
+      expect(text).not.toMatch(
+        /can't be compared|got worse|Not fully scored yet|passes/,
+      );
+      expect(screen.queryByTestId("leaderboard-ship")).toBeNull();
+    },
+  );
+});
+
 describe("two finished runs with no Pass/fail evaluation", () => {
   it("say what Success needs, never a tie or rows that were not run", () => {
     const none = Array(4).fill([null, null]);
