@@ -24,6 +24,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
+from tfc.ee_gating import FeatureUnavailable
 
 logger = structlog.get_logger(__name__)
 
@@ -85,7 +86,6 @@ def accept_sign_in_invites(user):
     update is over, so after ``INVITE_VALIDITY_DAYS`` this finds nothing.
     """
     from accounts.models.organization_invite import OrganizationInvite
-    from tfc.ee_gating import FeatureUnavailable
 
     pending_invites = list(OrganizationInvite.pending_for(user))
     if not pending_invites:

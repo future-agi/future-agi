@@ -90,6 +90,20 @@ class _DummyAtomic:
         return False
 
 
+def _hide_v2_reader(monkeypatch):
+    """Make ``from ee.cloud.billing import entitlements_v2`` fail, as without
+    the Cloud package.
+
+    The import reads the package's attribute before ``sys.modules``, so once any
+    earlier test has loaded the real reader, the ``None`` entry alone hides
+    nothing and the real plan limit answers instead of the test's.
+    """
+    package = sys.modules.get("ee.cloud.billing")
+    if package is not None:
+        monkeypatch.delattr(package, "entitlements_v2", raising=False)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
+
+
 @pytest.fixture
 def org():
     return SimpleNamespace(id=uuid.uuid4(), pk=uuid.uuid4())
@@ -150,7 +164,7 @@ def env(monkeypatch):
         SimpleNamespace(filter=ws_members.filter),
         raising=False,
     )
-    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
+    _hide_v2_reader(monkeypatch)
     state["lock"] = lock
     state["members"] = members
     state["ws_members"] = ws_members
@@ -337,6 +351,17 @@ def test_v2_reader_wins_and_refusal_reports_limit(org, env, monkeypatch):
     assert exc.value.metadata["limit"] == 1
 
 
+def test_hiding_the_v2_reader_works_after_it_was_loaded(org, env, monkeypatch):
+    seen = _install_v2(monkeypatch, {"allowed": False, "limit": 1})
+    _hide_v2_reader(monkeypatch)
+    env["active"], env["limit"] = 1, 2
+
+    bpl.enforce_builders_plan_limit(org, increment=1)
+
+    assert seen == []
+    assert env["calls"] == [(str(org.id), "builders_limit", False)]
+
+
 def test_entitlement_service_error_fails_closed(org, env, monkeypatch):
     from ee.usage.services import entitlements
 
@@ -423,7 +448,7 @@ def _force_cloud_builder_limit(monkeypatch, limit):
     monkeypatch.setattr(
         deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True)
     )
-    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
+    _hide_v2_reader(monkeypatch)
     monkeypatch.setattr(
         entitlements.Entitlements,
         "get_entitlement",
@@ -701,6 +726,35 @@ def test_token_service_accept_pending_invites_skips_over_limit_builder_without_f
     assert OrganizationMembership.objects.filter(
         organization=org_viewer, user=invitee, is_active=True, level=Level.VIEWER
     ).exists()
+
+
+@pytest.mark.django_db
+def test_sign_in_succeeds_when_an_older_invite_is_over_the_limit(monkeypatch):
+    """An ordinary sign-in accepts invites whose email had no accept link."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, _, owner = _make_org_and_owner("owner-b")
+    _, _, invitee = _make_org_and_owner("sign-in-invitee")
+    invite = OrganizationInvite.objects.create(
+        organization=org,
+        target_email=invitee.email,
+        level=Level.MEMBER,
+        status=InviteStatus.PENDING,
+        invited_by=owner,
+        workspace_access=[],
+    )
+    monkeypatch.setattr(
+        token_service,
+        "_sign_in_invites_sent_before",
+        lambda: timezone.now() + timedelta(days=1),
+    )
+    monkeypatch.setattr(token_service, "accept_link_was_sent", lambda invite: False)
+
+    tokens = token_service.issue_tokens(invitee)
+
+    assert tokens["access"] and tokens["refresh"]
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert bpl.count_active_builders(org) == 1
 
 
 @pytest.mark.django_db
@@ -982,6 +1036,80 @@ def test_api_workspace_members_add_counts_only_new_seats(monkeypatch):
     other_mem.save(update_fields=["is_active"])
     resp = _add_members(owner, ws, (other.email, "workspace_member"))
     assert resp.status_code == 400, resp.content
+
+
+@pytest.mark.django_db
+def test_api_workspace_members_add_counts_a_person_waiting_on_their_invite(monkeypatch):
+    """They get the workspace seat before they accept, so it is counted now."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, ws, owner = _make_org_and_owner()
+    invitee = User.objects.create(
+        email=f"waiting-{uuid.uuid4().hex[:6]}@example.test",
+        name="Waiting",
+        organization=org,
+        organization_role="Viewer",
+        invited_by=owner,
+        is_active=False,
+    )
+    OrganizationMembership.all_objects.create(
+        user=invitee,
+        organization=org,
+        level=Level.VIEWER,
+        role="Viewer",
+        invited_by=owner,
+        is_active=False,
+    )
+    OrganizationInvite.objects.create(
+        organization=org,
+        target_email=invitee.email,
+        level=Level.VIEWER,
+        status=InviteStatus.PENDING,
+        invited_by=owner,
+        workspace_access=[],
+    )
+
+    resp = _add_members(owner, ws, (invitee.email, "workspace_member"))
+    assert resp.status_code == 402, resp.content
+    assert not WorkspaceMembership._base_manager.filter(user=invitee).exists()
+
+    # With a free seat the add goes through and takes it.
+    _force_cloud_builder_limit(monkeypatch, 2)
+    resp = _add_members(owner, ws, (invitee.email, "workspace_member"))
+    assert resp.status_code == 201, resp.content
+    assert bpl.count_active_builders(org) == 2
+
+
+@pytest.mark.django_db
+def test_api_contract_builders_limit_is_read_by_the_cloud_reader(monkeypatch):
+    """The Cloud package's own reader, not a stand-in, applies the contract."""
+    pytest.importorskip("ee.cloud.billing.entitlements_v2")
+    from ee.usage import deployment
+    from ee.usage.models.custom_billing import OrganizationBillingContract
+
+    monkeypatch.setattr(
+        deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True)
+    )
+    org, ws, owner = _make_org_and_owner()
+    first, _, _ = _make_viewer(org, ws, "first")
+    second, _, _ = _make_viewer(org, ws, "second")
+
+    # Without a contract, the Developer plan has one builder: the owner.
+    resp = _add_members(owner, ws, (first.email, "workspace_member"))
+    assert resp.status_code == 402, resp.content
+    assert "Your plan allows 1 builder " in resp.content.decode()
+
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key="enterprise",
+        plan_display_name="Two builders",
+        status="active",
+        extra_limits={"builders_limit": 2},
+    )
+    resp = _add_members(owner, ws, (first.email, "workspace_member"))
+    assert resp.status_code == 201, resp.content
+    resp = _add_members(owner, ws, (second.email, "workspace_member"))
+    assert resp.status_code == 402, resp.content
+    assert "Your plan allows 2 builders " in resp.content.decode()
 
 
 def _update_user(owner, target, **fields):

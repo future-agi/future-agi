@@ -1449,7 +1449,8 @@ class WorkspaceMembershipView(APIView):
         # The whole batch is checked before the first write, outside the
         # per-entry error handling below, so a refusal stays a 402.
         enforce_new_builder_seats(
-            organization, self._builder_seat_targets(users_data, locked_targets)
+            organization,
+            self._builder_seat_targets(organization, users_data, locked_targets),
         )
 
         # Define organization-level and workspace-level roles
@@ -1976,10 +1977,13 @@ class WorkspaceMembershipView(APIView):
                 )
         return None
 
-    def _builder_seat_targets(self, users_data, locked_targets) -> list[UUID | None]:
+    def _builder_seat_targets(
+        self, organization, users_data, locked_targets
+    ) -> list[UUID | None]:
         """Who the batch gives a builder role, once per address: the account id,
         or None for an address with no account in this organization. A removed
-        member is left out, because the add loop refuses that entry."""
+        member is left out, because the add loop refuses that entry; a person
+        still waiting on their invite gets the seat now, so they count."""
         targets: dict[str, UUID | None] = {}
         for user_data in users_data:
             email = (user_data.get("email") or "").strip().lower()
@@ -1991,7 +1995,10 @@ class WorkspaceMembershipView(APIView):
             account = locked_targets.org_users_by_email.get(email)
             membership = locked_targets.active_org_memberships_by_email.get(email)
             if account is not None:
-                if account.pk not in locked_targets.removed_org_member_ids:
+                if (
+                    account.pk not in locked_targets.removed_org_member_ids
+                    or _membership_waiting_on_invite(account, organization) is not None
+                ):
                     targets[email] = account.pk
             else:
                 targets[email] = membership.user_id if membership else None
