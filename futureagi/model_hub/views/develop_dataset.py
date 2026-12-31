@@ -15521,7 +15521,9 @@ class MergeDatasetView(APIView):
             if schema_refusal is not None:
                 return schema_refusal
 
-            source_row_ids = list(source_rows.values_list("id", flat=True))
+            source_row_ids = list(
+                source_rows.order_by("order", "id").values_list("id", flat=True)
+            )
             new_rows_count = len(source_row_ids)
             existing_rows_count = Row.objects.filter(
                 dataset=target_dataset, deleted=False

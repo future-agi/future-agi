@@ -272,6 +272,39 @@ def test_add_rows_from_existing_imports_first_num_rows_by_order(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("select_all", [True, False])
+def test_merge_keeps_the_row_order_of_the_source(
+    auth_client, dataset_factory, select_all
+):
+    source_dataset, source_input, _source_output = dataset_factory("Ordered source")
+    target_dataset, target_input, _target_output = dataset_factory("Ordered target")
+    rows = {
+        value: add_row(source_dataset, {source_input: value}, order=order)
+        for value, order in [("second", 1), ("first", 0), ("third", 2)]
+    }
+    add_row(target_dataset, {target_input: "existing"}, order=0)
+    selection = (
+        {"selected_all_rows": True}
+        if select_all
+        else {"row_ids": [str(rows[value].id) for value in ("third", "first")]}
+    )
+
+    response = auth_client.post(
+        f"/model-hub/datasets/{source_dataset.id}/merge/",
+        {"target_dataset_id": str(target_dataset.id), **selection},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    merged = ["first", "second", "third"] if select_all else ["first", "third"]
+    assert list(
+        Cell.objects.filter(column=target_input)
+        .order_by("row__order")
+        .values_list("value", flat=True)
+    ) == ["existing", *merged]
+
+
+@pytest.mark.django_db
 def test_merge_copies_only_the_rows_the_source_had_when_it_started(
     auth_client, dataset_factory, monkeypatch
 ):
