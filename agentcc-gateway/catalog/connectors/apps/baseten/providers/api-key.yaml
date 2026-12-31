@@ -3,7 +3,7 @@
 schema: "connector-manifest/v1#provider"
 app: baseten
 id: api-key
-version: 1.1.0
+version: 1.2.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -44,3 +44,31 @@ sources:
   - fact: auth.credentialParts
     url: https://docs.baseten.co/agent-setup
     fetchedAt: 2026-11-09
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-BASETEN-SIGNATURE: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "async_predict_completed"
+      description: "An asynchronous inference request completes and its result is delivered."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-BASETEN-SIGNATURE"
+        prefix: "v1="
+        format: raw
+      payload:
+        eventIdPointer: "/request_id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.baseten.co/inference/async", fetchedAt: 2026-12-31 }
