@@ -137,6 +137,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		}
 		if chunkShowsWork(chunk) || anyForm && seen && len(chunk.Choices) > 0 {
 			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
+			models.StreamActivity(ctx)
 		}
 		seen = true
 		if chunk.Usage != nil {

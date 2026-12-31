@@ -383,6 +383,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 		wantsStore := req.Store == nil || *req.Store
 		if req.Stream {
+			if outer := h.resolveOuterTimeoutFor(r, rc, orgCfg, routing.RetryOverrides{}, timeout, true); outer > models.StreamLimitTimeout(ctx) {
+				models.StreamSetTimeout(ctx, outer)
+			}
 			h.handleResponseStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)
 		} else {
 			h.handleResponseNonStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)

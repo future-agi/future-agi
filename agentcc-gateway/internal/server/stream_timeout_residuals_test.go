@@ -7,19 +7,23 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type stubRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -29,6 +33,21 @@ func (f stubRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { 
 type timedServerFrame struct {
 	delay time.Duration
 	raw   string
+}
+
+var warmStreamingUsherOnce sync.Once
+
+// warmStreamingUsher starts the process-wide streaming usher goroutine outside
+// any synctest bubble and lets it settle to idle before entering a bubble.
+func warmStreamingUsher() {
+	warmStreamingUsherOnce.Do(func() {
+		warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
+		warm.Sent(1)
+		warm.Sent(1)
+		warm.Rest()
+		warm.End()
+	})
+	time.Sleep(time.Millisecond)
 }
 
 func newSynctestAnthropicHandlers(
@@ -64,12 +83,7 @@ func newSynctestAnthropicHandlers(
 	t.Cleanup(func() { _ = registry.Close() })
 	registry.RegisterProvider("anthropic", p, []string{"claude-sonnet-5-5"})
 
-	// Start the process-wide streaming usher outside any synctest bubble.
-	warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
-	warm.Sent(1)
-	warm.Sent(1)
-	warm.Rest()
-	warm.End()
+	warmStreamingUsher()
 
 	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil))
 	return NewHandlers(registry, pipeline.NewEngine(), 1<<20, defaultTimeout, maxTimeout,
@@ -429,11 +443,7 @@ func newSynctestAnthropicFallbackHandlers(
 	registry.RegisterProvider("anthropic-primary", p1, []string{primaryModel})
 	registry.RegisterProvider("anthropic-fallback", p2, []string{fallbackModel})
 
-	warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
-	warm.Sent(1)
-	warm.Sent(1)
-	warm.Rest()
-	warm.End()
+	warmStreamingUsher()
 
 	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
 	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
@@ -841,4 +851,543 @@ func TestSingleProviderAnthropicMessagesStreamHonorsModelTimeout(t *testing.T) {
 	if got := time.Duration(sawExplicit.Load()); got != explicit {
 		t.Errorf("single-provider /v1/messages saw ExplicitTimeout=%v, want %v", got, explicit)
 	}
+}
+
+func newSynctestAnthropicMultiAttemptHandlers(
+	t *testing.T,
+	clientTimeout, defaultTimeout, maxTimeout time.Duration,
+	modelTimeouts map[string]time.Duration,
+	retryCfg *config.RetryConfig,
+	targetRTs []struct {
+		id string
+		rt http.RoundTripper
+	},
+) *Handlers {
+	t.Helper()
+	const model = "claude-sonnet-5-5"
+	cfg := routingFixtureConfig()
+	cfg.Server.DefaultRequestTimeout = defaultTimeout
+	cfg.Server.MaxRequestTimeout = maxTimeout
+	cfg.Routing.ModelTimeouts = modelTimeouts
+	cfg.Routing.DefaultStrategy = "least-latency"
+	targets := make([]config.RoutingTargetConfig, 0, len(targetRTs))
+	for i, tr := range targetRTs {
+		cfg.Providers[tr.id] = config.ProviderConfig{
+			BaseURL:        "https://" + tr.id + ".anthropic.test",
+			APIKey:         "test-key-" + tr.id,
+			APIFormat:      "anthropic",
+			Models:         []string{model},
+			DefaultTimeout: clientTimeout,
+			MaxConcurrent:  10,
+		}
+		targets = append(targets, config.RoutingTargetConfig{Provider: tr.id, Priority: i + 1})
+	}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{model: targets}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("providers.NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+
+	for _, tr := range targetRTs {
+		p, ok := registry.GetProvider(tr.id)
+		if !ok {
+			t.Fatalf("provider %s not found in registry", tr.id)
+		}
+		ap, ok := p.(*anthropic.Provider)
+		if !ok {
+			t.Fatalf("provider %s has type %T, want *anthropic.Provider", tr.id, p)
+		}
+		ap.Through(tr.rt, admission.New(tr.id, 10, time.Second))
+	}
+
+	warmStreamingUsher()
+
+	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
+	var retryer *routing.Retryer
+	if retryCfg != nil {
+		retryer = routing.NewRetryer(*retryCfg)
+	}
+	fo := routing.NewFailover(config.FailoverConfig{
+		Enabled:       true,
+		MaxAttempts:   len(targetRTs),
+		OnTimeout:     true,
+		OnStatusCodes: []int{502, 503, 504},
+	}, registry.Router(), retryer, cbReg)
+	return NewHandlers(registry, pipeline.NewEngine(), 1<<20, defaultTimeout, maxTimeout,
+		fo, nil, nil, hm, modelTimeouts, nil, nil, nil, config.StreamingGuardrailConfig{}, testModelDBPtr(), nil, nil, nil)
+}
+
+func TestAnthropicThinkingStallEqualLimitsFailsOver(t *testing.T) {
+	const (
+		limit       = time.Minute
+		clientLimit = 2 * time.Minute // Anthropic default client timeout > default_request_timeout
+		ceiling     = 5 * time.Minute
+		thinkStart  = 10 * time.Second
+		retryDelay  = 500 * time.Millisecond
+	)
+	stallFrames := []timedServerFrame{
+		{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+		{thinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+	}
+	answerFrames := func(model, text string) []timedServerFrame {
+		return []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ok\",\"model\":\"" + model + "\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n"},
+			{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"},
+			{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		}
+	}
+
+	t.Run("model fallback with defaultTimeout == modelLimit", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, clientLimit, clientLimit, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": limit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "fallback after equal-limit silence"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "fallback after equal-limit silence") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with fallback after equal-limit silence", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+
+	t.Run("provider failover only with equal limits", func(t *testing.T) {
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestAnthropicMultiAttemptHandlers(t, clientLimit, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": limit},
+			nil,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{
+					id: "anthropic-1",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						p1Calls.Add(1)
+						return anthropicPipeResponse(r, 0, stallFrames, true)
+					}),
+				},
+				{
+					id: "anthropic-2",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						p2Calls.Add(1)
+						return anthropicPipeResponse(r, 0, answerFrames("claude-sonnet-5-5", "provider failover after equal-limit silence"), false)
+					}),
+				},
+			},
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "provider failover after equal-limit silence") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with provider failover after equal-limit silence", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("same-provider retry with backoff delay and equal limits", func(t *testing.T) {
+		var calls atomic.Int32
+		const model = "claude-sonnet-5-5"
+		cfg := routingFixtureConfig()
+		cfg.Server.DefaultRequestTimeout = limit
+		cfg.Server.MaxRequestTimeout = ceiling
+		cfg.Routing.ModelTimeouts = map[string]time.Duration{model: limit}
+
+		p, err := anthropic.New("anthropic-retry", config.ProviderConfig{
+			BaseURL:        "https://retry.anthropic.test",
+			APIKey:         "test-key-retry",
+			APIFormat:      "anthropic",
+			Models:         []string{model},
+			DefaultTimeout: clientLimit,
+			MaxConcurrent:  10,
+		})
+		if err != nil {
+			t.Fatalf("anthropic.New: %v", err)
+		}
+		p.Through(stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if calls.Add(1) == 1 {
+				return anthropicPipeResponse(r, 0, stallFrames, true)
+			}
+			return anthropicPipeResponse(r, 0, answerFrames(model, "retry after equal-limit silence"), false)
+		}), admission.New("anthropic-retry", 10, time.Second))
+		t.Cleanup(func() { _ = p.Close() })
+
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatalf("providers.NewRegistry: %v", err)
+		}
+		t.Cleanup(func() { _ = registry.Close() })
+		registry.RegisterProvider("anthropic-retry", p, []string{model})
+
+		warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
+		warm.Sent(1)
+		warm.Sent(1)
+		warm.Rest()
+		warm.End()
+
+		tenantStore := tenant.NewStore()
+		tenantStore.Set("org-retry", &tenant.OrgConfig{
+			Routing: &tenant.RoutingConfig{
+				Retry: &tenant.RetryConfig{
+					Enabled:       true,
+					MaxRetries:    1,
+					InitialDelay:  retryDelay.String(),
+					MaxDelay:      retryDelay.String(),
+					Multiplier:    1,
+					OnTimeout:     true,
+					OnStatusCodes: []int{502, 503, 504},
+				},
+			},
+		})
+		keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
+		k, rawKey := keyStore.Create("key-retry", "owner", nil, nil, map[string]string{"org_id": "org-retry"}, "off")
+		k.KeyType = "internal"
+
+		cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+		hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
+		h := NewHandlers(registry, pipeline.NewEngine(authplugin.New(keyStore, true)), 1<<20, limit, ceiling,
+			nil, nil, nil, hm, map[string]time.Duration{model: limit}, nil, nil, nil,
+			config.StreamingGuardrailConfig{}, testModelDBPtr(), tenantStore, nil, keyStore)
+
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			req.Header.Set("Authorization", "Bearer "+rawKey)
+			req.Header.Set(routing.HeaderBackoff, string(routing.BackoffConstant))
+			req.Header.Set(routing.HeaderRetryDelayMs, "500")
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "retry after equal-limit silence") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with retry after equal-limit silence", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit + retryDelay; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if calls.Load() != 2 {
+				t.Errorf("calls=%d, want 2", calls.Load())
+			}
+		})
+	})
+}
+
+func TestAnthropicThinkingEqualLimitsEdgeGuards(t *testing.T) {
+	const (
+		limit       = time.Minute
+		clientLimit = 2 * time.Minute
+		ceiling     = 5 * time.Minute
+		thinkStart  = 10 * time.Second
+	)
+	stallFrames := []timedServerFrame{
+		{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+		{thinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+	}
+	answerFrames := func(model, text string) []timedServerFrame {
+		return []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ok\",\"model\":\"" + model + "\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n"},
+			{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"},
+			{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		}
+	}
+
+	t.Run("single-shot request without fallback failover or retry stays bounded at defaultTimeout", func(t *testing.T) {
+		var calls atomic.Int32
+		h := newSynctestAnthropicHandlers(t, clientLimit, limit, ceiling, nil,
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
+			}))
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusGatewayTimeout {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 504", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v (must not widen single-shot to max_request_timeout)", time.Since(began), want)
+			}
+			if calls.Load() != 1 {
+				t.Errorf("calls=%d, want 1", calls.Load())
+			}
+		})
+	})
+
+	t.Run("caller x-agentcc-timeout header strictly caps multi-attempt request", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, clientLimit, clientLimit, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": limit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "unexpected"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			req.Header.Set("x-agentcc-timeout", "45s")
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusGatewayTimeout {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 504 at caller header", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := 45 * time.Second; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 0 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 0", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+
+	t.Run("model_timeouts equal to max_request_timeout stays bounded at ceiling", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, ceiling, ceiling, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": ceiling},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "unexpected"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusGatewayTimeout {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 504 at ceiling", w.Code, time.Since(began), w.Body.String())
+			}
+			if time.Since(began) != ceiling {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), ceiling)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 0 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 0", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+
+	t.Run("provider failover without model_timeouts cuts silence at defaultTimeout and fails over", func(t *testing.T) {
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestAnthropicMultiAttemptHandlers(t, clientLimit, limit, ceiling,
+			nil, // no model_timeouts; defaultTimeout (1m) bounds attempt start/thinking-idle
+			nil,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{
+					id: "anthropic-1",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						p1Calls.Add(1)
+						return anthropicPipeResponse(r, 0, stallFrames, true)
+					}),
+				},
+				{
+					id: "anthropic-2",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						p2Calls.Add(1)
+						return anthropicPipeResponse(r, 0, answerFrames("claude-sonnet-5-5", "failover without model_timeouts"), false)
+					}),
+				},
+			},
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "failover without model_timeouts") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with failover without model_timeouts", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("committed multi-attempt stream restores mid-stream silence bound to serving timeout", func(t *testing.T) {
+		midStallFrames := []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mid\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"first chunk\"}}\n\n"},
+		}
+		h := newSynctestAnthropicMultiAttemptHandlers(t, clientLimit, limit, ceiling,
+			nil,
+			nil,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{
+					id: "anthropic-1",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						return anthropicPipeResponse(r, 0, midStallFrames, true)
+					}),
+				},
+				{
+					id: "anthropic-2",
+					rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+						return anthropicPipeResponse(r, 0, answerFrames("claude-sonnet-5-5", "unused"), false)
+					}),
+				},
+			},
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if !strings.Contains(w.Body.String(), "first chunk") || !strings.Contains(w.Body.String(), "timed out") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want first chunk followed by timeout", w.Code, time.Since(began), w.Body.String())
+			}
+			if time.Since(began) != limit {
+				t.Errorf("elapsed=%v, want %v (restored defaultTimeout, not max_request_timeout or clientLimit)", time.Since(began), limit)
+			}
+		})
+	})
+
+	t.Run("AnthropicMessages routed stream equal-limits failover", func(t *testing.T) {
+		const (
+			shortLimit      = 100 * time.Millisecond
+			shortClient     = 500 * time.Millisecond
+			shortCeiling    = 5 * time.Second
+			shortThinkStart = 30 * time.Millisecond
+		)
+		shortStall := []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{shortThinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+		}
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, shortClient, shortClient, shortLimit, shortCeiling,
+			map[string]time.Duration{"claude-sonnet-5-5": shortLimit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, shortStall, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "messages fallback ok"), false)
+			}),
+		)
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), shortCeiling)
+		defer cancel()
+		body := `{"model":"claude-sonnet-5-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"think"}]}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body)).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.AnthropicMessages(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "messages fallback ok") {
+			t.Fatalf("status=%d elapsed=%v body=%s; want 200 with messages fallback ok", w.Code, time.Since(began), w.Body.String())
+		}
+		if took := time.Since(began); took < shortThinkStart+shortLimit || took >= shortClient {
+			t.Errorf("elapsed=%v, want in [%v, %v)", took, shortThinkStart+shortLimit, shortClient)
+		}
+		if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+			t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+		}
+	})
+
+	t.Run("CreateResponse canonical stream equal-limits failover", func(t *testing.T) {
+		const (
+			shortLimit      = 100 * time.Millisecond
+			shortClient     = 500 * time.Millisecond
+			shortCeiling    = 5 * time.Second
+			shortThinkStart = 30 * time.Millisecond
+		)
+		shortStall := []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{shortThinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+		}
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, shortClient, shortClient, shortLimit, shortCeiling,
+			map[string]time.Duration{"claude-sonnet-5-5": shortLimit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, shortStall, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "responses fallback ok"), false)
+			}),
+		)
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), shortCeiling)
+		defer cancel()
+		body := `{"model":"claude-sonnet-5-5","stream":true,"input":"think"}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(body)).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.CreateResponse(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "responses fallback ok") {
+			t.Fatalf("status=%d elapsed=%v body=%s; want 200 with responses fallback ok", w.Code, time.Since(began), w.Body.String())
+		}
+		if took := time.Since(began); took < shortThinkStart+shortLimit || took >= shortClient {
+			t.Errorf("elapsed=%v, want in [%v, %v)", took, shortThinkStart+shortLimit, shortClient)
+		}
+		if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+			t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+		}
+	})
 }

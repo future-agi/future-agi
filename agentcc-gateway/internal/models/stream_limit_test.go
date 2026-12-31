@@ -504,3 +504,53 @@ func TestStreamLastActivity(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamLimitTimeoutAndSetTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if got := StreamLimitTimeout(context.Background()); got != 0 {
+			t.Fatalf("StreamLimitTimeout(background) = %v, want 0", got)
+		}
+		hard, cancelHard := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancelHard()
+		ctx, cancel := WithStreamLimit(hard, time.Minute)
+		defer cancel()
+
+		if got := StreamLimitTimeout(ctx); got != time.Minute {
+			t.Fatalf("initial StreamLimitTimeout = %v, want 1m", got)
+		}
+
+		// Widening keeps ctx alive past the original 1m limit.
+		StreamSetTimeout(ctx, 3*time.Minute)
+		if got := StreamLimitTimeout(ctx); got != 3*time.Minute {
+			t.Fatalf("widened StreamLimitTimeout = %v, want 3m", got)
+		}
+		time.Sleep(90 * time.Second)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatalf("ctx ended early after widening: %v", ctx.Err())
+		}
+
+		// Tightening restores a shorter silence bound from now.
+		StreamStarted(ctx)
+		StreamWait(ctx)
+		StreamSetTimeout(ctx, 30*time.Second)
+		if got := StreamLimitTimeout(ctx); got != 30*time.Second {
+			t.Fatalf("tightened StreamLimitTimeout = %v, want 30s", got)
+		}
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatalf("ctx ended before tightened 30s limit: %v", ctx.Err())
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if ctx.Err() != context.DeadlineExceeded {
+			t.Fatalf("ctx.Err() = %v, want DeadlineExceeded at tightened 30s limit", ctx.Err())
+		}
+		// StreamSetTimeout after end is a safe no-op.
+		StreamSetTimeout(ctx, 2*time.Minute)
+		if got := StreamLimitTimeout(ctx); got != 30*time.Second {
+			t.Fatalf("StreamLimitTimeout after end mutated to %v, want 30s", got)
+		}
+	})
+}

@@ -1839,12 +1839,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
-	outerTimeout := timeout
-	if h.hasOuterFallbackPlan(rc) {
-		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
-			outerTimeout = ot
-		}
-	}
+	outerTimeout := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, req.Stream)
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
 	defer cancel()
 
@@ -1888,6 +1883,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
+		if postOuter := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, true); postOuter > models.StreamLimitTimeout(ctx) {
+			models.StreamSetTimeout(ctx, postOuter)
+		}
 		h.handleStream(ctx, w, rc, provider, orgCfg)
 	} else {
 		h.handleNonStream(ctx, w, rc, provider, orgCfg)

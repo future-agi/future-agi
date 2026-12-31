@@ -299,6 +299,45 @@ func StreamLastActivity(ctx context.Context) (time.Time, bool) {
 	return l.lastActivity, true
 }
 
+// StreamLimitTimeout returns the silence timeout of ctx's innermost
+// WithStreamLimit, or 0 if ctx has none.
+func StreamLimitTimeout(ctx context.Context) time.Duration {
+	if ctx == nil {
+		return 0
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.timeout
+}
+
+// StreamSetTimeout updates the silence timeout of ctx's innermost
+// WithStreamLimit when it has not ended, resetting its deadline to now+d.
+// Parent hard deadlines (such as server.max_request_timeout or caller
+// x-agentcc-timeout) are unaffected.
+func StreamSetTimeout(ctx context.Context, d time.Duration) {
+	if ctx == nil || d <= 0 {
+		return
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.err != nil {
+		return
+	}
+	l.timeout = d
+	l.until = time.Now().Add(d)
+	if !l.resting && l.paused == 0 {
+		l.timer.Reset(d)
+	}
+}
+
 // StreamOpened says that ctx's call was answered with a stream that has not begun
 // yet: its limit gives the whole timeout again for that, once.
 func StreamOpened(ctx context.Context) {
@@ -446,12 +485,13 @@ func StreamCutWhileArriving(ctx context.Context) bool {
 	if l == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return false
 	}
-	patience := l.timeout
-	if own := GatewayTimeout(ctx); own > 0 {
-		patience = min(patience, own)
-	}
+	own := GatewayTimeout(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	patience := l.timeout
+	if own > 0 {
+		patience = min(patience, own)
+	}
 	silence := l.waited
 	if l.waits > 0 {
 		silence = time.Since(l.since)

@@ -176,12 +176,18 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	nativePassThrough := native && !managed && !routed || passedChain
 	if routed || passedChain || !nativePassThrough {
 		// As on chat, a short timeout of the first model ends its attempt only
-		// (withModelAttemptTimeout), and the request keeps time for the models
-		// after it. A single pass-through call keeps the short one.
-		if outer, _ := h.resolveOuterRequestTimeout(rc, r); outer > timeout && h.hasOuterFallbackPlan(rc) {
-			var cancelOuter context.CancelFunc
-			ctx, cancelOuter = withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outer, isStream)
-			defer cancelOuter()
+		// (withModelAttemptTimeout), and the request keeps time for retries,
+		// provider failover, and fallback models. A single pass-through call
+		// keeps the short one.
+		if outer := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, isStream); outer > timeout {
+			if isStream {
+				models.StreamSetTimeout(ctx, outer)
+			} else {
+				var cancelOuter context.CancelFunc
+				ctx, cancelOuter = withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outer, false)
+				ctx = models.WithUpstreamHeaderObserver(ctx, rc.RecordUpstreamHeaders)
+				defer cancelOuter()
+			}
 		}
 	}
 	if !nativePassThrough {
