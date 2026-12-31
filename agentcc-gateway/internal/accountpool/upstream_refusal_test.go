@@ -67,7 +67,7 @@ func TestRefusalOfAProviderIsNamedWithoutItsMessage(t *testing.T) {
 			}
 
 			acct, _ := mgr.store.Get(view.ID)
-			_, _, err = mgr.fetchLiveProviderModels(context.Background(), acct, token)
+			_, err = mgr.discoverModels(context.Background(), acct, CredentialMaterial{AccessToken: token})
 			if want := "upstream /models returned " + tc.want; err == nil || err.Error() != want {
 				t.Errorf("models error = %v, want %q", err, want)
 			}

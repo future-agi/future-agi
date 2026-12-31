@@ -1140,7 +1140,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
       "10",
       "Custom",
     ]);
-    expect(cellTexts("Monitors")).toEqual([
+    expect(cellTexts("Monitors & alerts")).toEqual([
       "3",
       "15",
       "Unlimited",
