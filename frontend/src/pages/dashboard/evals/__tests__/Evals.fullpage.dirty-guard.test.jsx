@@ -59,7 +59,11 @@ vi.mock("src/sections/evals/hooks/useCreateEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
-  useUpdateEval: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  useUpdateEval: () => ({
+    mutate: vi.fn(),
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
   usePublishEvalById: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -72,7 +76,7 @@ vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
 }));
 
 vi.mock("src/sections/evals/components/EvalsListView", () => ({
-  default: () => <div data-testid="evals-list-view">Evals List</div>,
+  default: () => <div data-testid="evals-list-view" />,
 }));
 
 vi.mock("src/components/page-header", () => ({
@@ -166,7 +170,7 @@ function LocationProbe() {
   return <div data-testid="current-path">{location.pathname}</div>;
 }
 
-function renderRealEvalsDrawer(initialPath) {
+function renderRealEvals(initialPath) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -188,23 +192,20 @@ function renderRealEvalsDrawer(initialPath) {
   );
 }
 
-describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", () => {
+describe("Evals full-page unsaved-changes guard with the real EvalCreatePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     axiosPostMock.mockResolvedValue({ data: { result: { id: "draft-new" } } });
   });
 
-  it("closes immediately on Escape when a new EvalCreatePage is clean", async () => {
-    renderRealEvalsDrawer("/dashboard/evaluations/create");
+  it("goes straight back to the list when a new EvalCreatePage is clean", async () => {
+    renderRealEvals("/dashboard/evaluations/create");
 
     expect(
       await screen.findByPlaceholderText("Eg: Hallucination detector"),
     ).toBeTruthy();
 
-    fireEvent.keyDown(screen.getByRole("presentation"), {
-      key: "Escape",
-      code: "Escape",
-    });
+    fireEvent.click(screen.getByText("Evals List"));
 
     await waitFor(() => {
       expect(screen.getByTestId("current-path").textContent).toBe(
@@ -214,17 +215,15 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
     expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
   });
 
-  it("prompts ConfirmDialog on backdrop/Escape when single eval name is edited", async () => {
-    renderRealEvalsDrawer("/dashboard/evaluations/create");
+  it("asks before leaving when the single eval name is edited", async () => {
+    renderRealEvals("/dashboard/evaluations/create");
 
     const nameInput = await screen.findByPlaceholderText(
       "Eg: Hallucination detector",
     );
     fireEvent.change(nameInput, { target: { value: "hallucination_check" } });
 
-    const backdrop = document.querySelector(".MuiBackdrop-root");
-    expect(backdrop).toBeTruthy();
-    fireEvent.click(backdrop);
+    fireEvent.click(screen.getByText("Evals List"));
 
     expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
     expect(screen.getByTestId("current-path").textContent).toMatch(
@@ -239,8 +238,8 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
     });
   });
 
-  it("includes compositeName in dirty compare and prompts on Escape when edited", async () => {
-    renderRealEvalsDrawer("/dashboard/evaluations/create");
+  it("includes compositeName in dirty compare and asks before leaving when edited", async () => {
+    renderRealEvals("/dashboard/evaluations/create");
 
     const compositeTab = await screen.findByRole("tab", { name: "Composite" });
     fireEvent.click(compositeTab);
@@ -250,10 +249,7 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
       target: { value: "safety_composite" },
     });
 
-    fireEvent.keyDown(screen.getByRole("presentation"), {
-      key: "Escape",
-      code: "Escape",
-    });
+    fireEvent.click(screen.getByText("Evals List"));
 
     expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
     expect(screen.getByTestId("current-path").textContent).toMatch(
@@ -261,7 +257,7 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
     );
   });
 
-  it("does NOT prompt on an unedited saved draft, and prompts once edited", async () => {
+  it("does not ask on an unedited saved draft, and asks once edited", async () => {
     axiosGetMock.mockResolvedValue({
       data: {
         result: {
@@ -275,7 +271,7 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
       },
     });
 
-    const firstRender = renderRealEvalsDrawer(
+    const firstRender = renderRealEvals(
       "/dashboard/evaluations/create/draft-99",
     );
 
@@ -286,11 +282,8 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
       );
     });
 
-    // Unedited saved draft must close immediately without prompting
-    fireEvent.keyDown(screen.getByRole("presentation"), {
-      key: "Escape",
-      code: "Escape",
-    });
+    // Unedited saved draft must leave at once without asking
+    fireEvent.click(screen.getByText("Evals List"));
 
     await waitFor(() => {
       expect(screen.getByTestId("current-path").textContent).toBe(
@@ -300,8 +293,8 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
     expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
     firstRender.unmount();
 
-    // Re-open the same saved draft and edit instructions -> must prompt
-    renderRealEvalsDrawer("/dashboard/evaluations/create/draft-99");
+    // Re-open the same saved draft and edit instructions -> must ask
+    renderRealEvals("/dashboard/evaluations/create/draft-99");
     const instructionsInput2 = await screen.findByLabelText("Instructions");
     await waitFor(() => {
       expect(instructionsInput2.value).toBe(
@@ -313,10 +306,7 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
       target: { value: "Modified draft instructions" },
     });
 
-    fireEvent.keyDown(screen.getByRole("presentation"), {
-      key: "Escape",
-      code: "Escape",
-    });
+    fireEvent.click(screen.getByText("Evals List"));
 
     expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
   });
