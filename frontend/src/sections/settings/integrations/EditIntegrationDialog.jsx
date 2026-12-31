@@ -18,6 +18,7 @@ import z from "zod";
 import Iconify from "src/components/iconify";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useUpdateConnection } from "src/api/integrations";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import {
   EDITABLE_CREDENTIALS,
   EXPORT_PLATFORMS,
@@ -26,7 +27,6 @@ import {
   reconnectsInEdit,
 } from "./constants";
 import { outlinedNeutralButtonSx } from "./styles";
-import { getErrorMessage } from "./utils";
 
 const editSchema = z.object({
   display_name: z.string().optional(),
@@ -43,6 +43,65 @@ const editSchema = z.object({
 });
 
 const REQUIRED_TO_RECONNECT = "Required to reconnect.";
+
+const INTEGRATION_FIELD_LABELS = {
+  access_key_id: "Access Key ID",
+  api_key: "API key",
+  api_secret: "API Secret",
+  ca_certificate: "CA certificate",
+  credentials: "Credentials",
+  display_name: "Display name",
+  host_url: "Host URL",
+  public_key: "Public key",
+  secret_key: "Secret key",
+  workspace_id: "Workspace ID",
+};
+
+function formatFieldLabel(field) {
+  return field
+    .split(".")
+    .map(
+      (part) =>
+        INTEGRATION_FIELD_LABELS[part] ||
+        part.replace(/_/g, " ").replace(/^./, (char) => char.toUpperCase()),
+    )
+    .join(".");
+}
+
+function formatIntegrationError(error, fallback) {
+  const statusCode = Number(
+    error?.response?.status ||
+      error?.response?.data?.statusCode ||
+      error?.status ||
+      error?.statusCode,
+  );
+  const code = error?.response?.data?.code || error?.code;
+  const normalizedError =
+    statusCode === 403 && code === "support_session"
+      ? {
+          ...error,
+          code: "permission_denied",
+          response: error?.response
+            ? {
+                ...error.response,
+                data: { ...error.response.data, code: "permission_denied" },
+              }
+            : error?.response,
+        }
+      : error;
+  const message = getInlineActionErrorMessage(normalizedError, fallback, {
+    allowPermissionDenied: statusCode >= 400 && statusCode < 500,
+  });
+  return message.replace(
+    /(^|[;:]\s+)((?:[a-z][a-z0-9_.]*:\s+)+)/gi,
+    (_match, prefix, run) =>
+      prefix +
+      run.replace(
+        /([a-z][a-z0-9_.]*):/gi,
+        (_fieldMatch, field) => `${formatFieldLabel(field)}:`,
+      ),
+  );
+}
 
 // Saving reconnects a connection whose saved credentials cannot be read, so
 // each credential it requires is entered: a blank one is refused under its
@@ -83,7 +142,12 @@ SecretAdornment.propTypes = {
 function EditDialogContent({ onClose, connection }) {
   const [showSecret, setShowSecret] = useState(false);
   const [shownCredentials, setShownCredentials] = useState({});
-  const { mutate: updateConnection, isPending, error } = useUpdateConnection();
+  const {
+    mutate: updateConnection,
+    isPending,
+    error,
+    reset: resetUpdate,
+  } = useUpdateConnection();
   // Saved credentials that cannot be read: Save reconnects the connection
   // with its credentials entered again, where Edit can (reconnectsInEdit);
   // where it can't, Edit offers no credential fields.
@@ -130,6 +194,12 @@ function EditDialogContent({ onClose, connection }) {
     },
   });
 
+  const clearUpdateError = () => {
+    if (error) resetUpdate?.();
+  };
+
+  const resetUpdateError = () => resetUpdate?.();
+
   const publicKey = watch("public_key");
   const secretKey = watch("secret_key");
   const newCredentials = watch("credentials") || {};
@@ -140,11 +210,9 @@ function EditDialogContent({ onClose, connection }) {
   const onSubmit = (formData) => {
     const payload = {};
 
-    // Only include fields that changed (skip empty strings to avoid wiping values)
-    if (
-      formData.display_name &&
-      formData.display_name !== (connection?.display_name || "")
-    ) {
+    // Include a changed display name even when blank so the backend can reject
+    // it according to its serializer contract instead of silently dropping it.
+    if (formData.display_name !== (connection?.display_name || "")) {
       payload.display_name = formData.display_name;
     }
     if (formData.public_key) payload.public_key = formData.public_key;
@@ -180,13 +248,14 @@ function EditDialogContent({ onClose, connection }) {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)}>
+    <form onSubmit={handleSubmit(onSubmit, resetUpdateError)}>
       <DialogContent>
         <Stack spacing={2.5} sx={{ mt: 1 }}>
           <FormTextFieldV2
             control={control}
             fieldName="display_name"
             label="Display Name"
+            onChange={clearUpdateError}
             fullWidth
             size="small"
           />
@@ -195,6 +264,7 @@ function EditDialogContent({ onClose, connection }) {
               control={control}
               fieldName="host_url"
               label="Host URL"
+              onChange={clearUpdateError}
               fullWidth
               size="small"
             />
@@ -205,6 +275,7 @@ function EditDialogContent({ onClose, connection }) {
                 control={control}
                 fieldName="public_key"
                 label="Public Key"
+                onChange={clearUpdateError}
                 fullWidth
                 size="small"
                 placeholder={
@@ -219,6 +290,7 @@ function EditDialogContent({ onClose, connection }) {
                 control={control}
                 fieldName="secret_key"
                 label="Secret Key"
+                onChange={clearUpdateError}
                 fullWidth
                 size="small"
                 type={showSecret ? "text" : "password"}
@@ -253,6 +325,7 @@ function EditDialogContent({ onClose, connection }) {
                 control={control}
                 fieldName={`credentials.${field.key}`}
                 label={field.label}
+                onChange={clearUpdateError}
                 fullWidth
                 size="small"
                 autoComplete="off"
@@ -311,7 +384,10 @@ function EditDialogContent({ onClose, connection }) {
                 fullWidth
                 size="small"
                 SelectProps={{ native: true }}
-                onChange={(e) => field.onChange(Number(e.target.value))}
+                onChange={(e) => {
+                  clearUpdateError();
+                  field.onChange(Number(e.target.value));
+                }}
               >
                 {SYNC_INTERVALS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -324,7 +400,7 @@ function EditDialogContent({ onClose, connection }) {
 
           {error && (
             <Alert severity="error">
-              {getErrorMessage(error, "Failed to update integration")}
+              {formatIntegrationError(error, "Failed to update integration")}
             </Alert>
           )}
         </Stack>
