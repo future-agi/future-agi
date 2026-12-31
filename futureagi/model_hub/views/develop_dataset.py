@@ -352,6 +352,7 @@ from model_hub.utils.api_column_request import (
     VECTOR_DB_UNAVAILABLE_MESSAGE,
     VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
+    agent_operation_metadata,
     check_client_address,
     check_weaviate_address,
     conditional_api_config_error,
@@ -3410,7 +3411,11 @@ class GetDatasetTableView(APIView):
 
                     status = column.status
                     metadata = {"run_prompt": False, "run_prompt_id": []}
-                    column_metadata = sanitize_operation_metadata(column)
+                    column_metadata = (
+                        agent_operation_metadata(column)
+                        if getattr(request, "mcp_response", False)
+                        else sanitize_operation_metadata(column)
+                    )
                     # Historical columns can have NULL (and JSONField can
                     # technically contain a non-object). Presentation
                     # metadata is optional; it must not make an otherwise
