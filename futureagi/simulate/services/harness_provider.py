@@ -4414,11 +4414,6 @@ def scenarios_meant(
             found.append(name)
 
     for piece in said if isinstance(said, (list, tuple)) else [said]:
-        # A whole name first: "Order 12 is late" is that scenario, not number 12.
-        whole = str(piece or "").strip()
-        if whole in known:
-            take(whole)
-            continue
         for part in re.split(r"[,\s]+(?:and\s+)?", str(piece or "").strip()):
             part = part.strip().strip(".")
             if not part:
