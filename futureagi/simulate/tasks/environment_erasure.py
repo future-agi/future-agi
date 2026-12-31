@@ -24,7 +24,8 @@ def _requeue_remaining(
     include_org_prefixes: bool,
     test_execution_ids: list[str],
     project_ids: list[str],
-    recording_keys: list[str],
+    call_ids: list[str],
+    provider_call_ids: list[str],
     batch_size: int,
     max_batches: int,
 ) -> None:
@@ -41,11 +42,10 @@ def _requeue_remaining(
         requeue_kwargs["test_execution_ids"] = test_execution_ids
     if project_ids:
         requeue_kwargs["project_ids"] = project_ids
-    if recording_keys:
-        requeue_kwargs["recording_keys"] = recording_keys
-    next_key_cursor = result.get("next_recording_key_cursor")
-    if isinstance(next_key_cursor, int) and next_key_cursor > 0:
-        requeue_kwargs["recording_key_cursor"] = next_key_cursor
+    if call_ids:
+        requeue_kwargs["call_ids"] = call_ids
+    if provider_call_ids:
+        requeue_kwargs["provider_call_ids"] = provider_call_ids
     purge_organization_environment_storage_task.delay(organization_id, **requeue_kwargs)
     logger.info(
         "simulate_environment_storage_erasure_requeued organization_id=%s removed=%s next_prefix_cursor=%s",
@@ -62,25 +62,26 @@ def purge_organization_environment_storage_task(
     include_org_prefixes: bool = True,
     test_execution_ids: list[str] | None = None,
     project_ids: list[str] | None = None,
-    recording_keys: list[str] | None = None,
+    call_ids: list[str] | None = None,
+    provider_call_ids: list[str] | None = None,
     prefix_cursor: int = 0,
-    recording_key_cursor: int = 0,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: int = DEFAULT_MAX_BATCHES,
 ) -> dict[str, int | bool | None]:
     """Purge one bounded window of environment objects and re-enqueue if more remain."""
     exec_ids = list(test_execution_ids or ())
     proj_ids = list(project_ids or ())
-    rec_keys = list(recording_keys or ())
+    rec_call_ids = list(call_ids or ())
+    rec_provider_ids = list(provider_call_ids or ())
     try:
         result = purge_organization_environment_storage(
             organization_id,
             include_org_prefixes=include_org_prefixes,
             test_execution_ids=exec_ids,
             project_ids=proj_ids,
-            recording_keys=rec_keys,
+            call_ids=rec_call_ids,
+            provider_call_ids=rec_provider_ids,
             prefix_cursor=prefix_cursor,
-            recording_key_cursor=recording_key_cursor,
             batch_size=batch_size,
             max_batches=max_batches,
         )
@@ -94,7 +95,8 @@ def purge_organization_environment_storage_task(
                     include_org_prefixes=include_org_prefixes,
                     test_execution_ids=exec_ids,
                     project_ids=proj_ids,
-                    recording_keys=rec_keys,
+                    call_ids=rec_call_ids,
+                    provider_call_ids=rec_provider_ids,
                     batch_size=batch_size,
                     max_batches=max_batches,
                 )
@@ -110,7 +112,8 @@ def purge_organization_environment_storage_task(
         include_org_prefixes=include_org_prefixes,
         test_execution_ids=exec_ids,
         project_ids=proj_ids,
-        recording_keys=rec_keys,
+        call_ids=rec_call_ids,
+        provider_call_ids=rec_provider_ids,
         batch_size=batch_size,
         max_batches=max_batches,
     )

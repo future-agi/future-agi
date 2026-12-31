@@ -6,19 +6,21 @@ hard-erasing the owning organization (via ``hard_erase_organization`` or
 transaction commit to purge the organization's stored environment objects,
 including chunked per-execution
 ``harness-bundles/hosted-runner-jobs/<test_execution_id>/`` prefixes,
-per-project ``call-recordings/<project_id>/`` prefixes, and older call-scoped
-recording keys collected before cascade deletion.
+per-project ``call-recordings/<project_id>/`` prefixes, and call-scoped
+recording prefixes derived from server-written call and provider call IDs.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Iterator, Mapping
+import re
+import uuid
+from collections.abc import Iterable, Iterator
 from typing import Any
-from urllib.parse import urlparse
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from minio.deleteobjects import DeleteObject
@@ -26,11 +28,7 @@ from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
 from tfc.utils.private_storage import resolve_private_bucket
-from tfc.utils.storage_client import (
-    PRIVATE_PREFIXES,
-    extract_object_key,
-    get_storage_client,
-)
+from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +36,27 @@ logger = logging.getLogger(__name__)
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_MAX_BATCHES = 50
 HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE = 2000
-RECORDING_KEYS_ERASE_CHUNK_SIZE = 2000
+# Size recording chunks so a chunk of all-empty listings stays around ~500
+# list calls and completes well within the 300-second task time limit.
+PROJECT_RECORDING_ERASE_CHUNK_SIZE = 500
+CALL_RECORDING_ERASE_CHUNK_SIZE = 70
+PROVIDER_CALL_RECORDING_ERASE_CHUNK_SIZE = 500
+_BULK_VALIDATION_CHUNK_SIZE = 1000
 
 # Execution-keyed hosted-runner bundle prefix: objects live under
 # ``harness-bundles/hosted-runner-jobs/<test_execution_id>/...``.
 HOSTED_RUNNER_JOBS_PREFIX = "harness-bundles/hosted-runner-jobs/"
 ALK_SIM_RECORDINGS_PREFIX = "alk-sim/recordings/"
 CALL_RECORDINGS_PREFIX = "call-recordings/"
-_ENCODED_SEPARATORS = ("%2f", "%5c", "%2e")
+UNKNOWN_PROJECT_RECORDING_SEGMENT = "unknown-project"
+UNKNOWN_PROJECT_RECORDING_PROVIDERS: tuple[str, ...] = (
+    "vapi",
+    "retell",
+    "bland",
+    "livekit",
+    "unknown-provider",
+)
+_SAFE_PROVIDER_CALL_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Org-keyed object-key roots where simulation environment artifacts are stored
 # under ``<prefix><organization_id>/...``. Roots in ``PRIVATE_PREFIXES`` live in
@@ -115,219 +126,170 @@ def _clean_segment(value: object) -> str | None:
     return text
 
 
-def _is_safe_recording_key(key: object) -> bool:
-    if not isinstance(key, str) or not key or key != key.strip():
-        return False
-    if "?" in key or "\\" in key:
-        return False
-    lowered = key.lower()
-    if any(code in lowered for code in _ENCODED_SEPARATORS):
-        return False
-    parts = key.split("/")
-    return not any(part in ("", ".", "..") for part in parts)
-
-
-def _recording_key_from_url(url: object, upload_bucket: str) -> str | None:
-    if not isinstance(url, str) or not url.strip() or not upload_bucket:
+def _safe_provider_call_id(value: object) -> str | None:
+    if not isinstance(value, str):
         return None
-    cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    scheme = (parsed.scheme or "").lower()
-    if scheme in {"s3", "gs"}:
-        if parsed.username is not None or parsed.password is not None:
-            return None
-        if parsed.query or parsed.fragment:
-            return None
-        key = parsed.path.lstrip("/")
-        if parsed.netloc == upload_bucket and _is_safe_recording_key(key):
-            return key
+    if not _SAFE_PROVIDER_CALL_ID_RE.fullmatch(value):
         return None
-    if scheme in {"http", "https"}:
-        http_key = extract_object_key(cleaned, upload_bucket)
-        if http_key and _is_safe_recording_key(http_key):
-            return http_key
-    return None
-
-
-def _livekit_room_name(payload: object) -> str | None:
-    if not isinstance(payload, Mapping):
+    if value == UNKNOWN_PROJECT_RECORDING_SEGMENT:
         return None
-    livekit = payload.get("livekit")
-    if isinstance(livekit, Mapping):
-        return _clean_segment(livekit.get("room_name"))
-    return None
+    return value
 
 
-def _is_legacy_owned_recording_key(
-    key: str,
-    *,
-    org_id: str,
-    project_id_set: set[str],
-    call_id: str,
-    call_identifiers: set[str],
-) -> bool:
-    """Return True for a safe legacy recording key owned by this call and not already
-    covered by org- or project-scoped prefixes."""
-    if not _is_safe_recording_key(key):
-        return False
-    if key.startswith(f"{ALK_SIM_RECORDINGS_PREFIX}{org_id}/") or key.startswith(
-        f"{CALL_RECORDINGS_PREFIX}{org_id}/"
-    ):
-        return False
-    parts = key.split("/")
-    if parts[0] == "call-recordings":
-        if len(parts) >= 3 and parts[1] in project_id_set:
-            return False
-        if len(parts) == 5 and parts[1] == "unknown-project":
-            return parts[3] in call_identifiers
-        if len(parts) in (3, 4):
-            return parts[1] in call_identifiers
-        return False
-    if len(parts) >= 4 and parts[0] == "alk-sim" and parts[1] == "recordings":
-        return parts[2] == call_id
-    return False
+def _parse_uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
-def _collect_legacy_recording_keys(
-    org_id: object,
-    project_ids: Iterable[object],
+def _filter_owned_provider_call_ids(
+    org_key: str,
+    candidates: list[str],
     *,
     using: str,
 ) -> list[str]:
-    """Collect older recording object keys without an org or project segment before cascade delete."""
+    """Validate candidate ``service_provider_call_id`` values in bulk.
+
+    Drops any ID that matches an existing organization, project, call execution,
+    or call snapshot ID, or that is referenced by a call outside ``org_key``.
+    """
+    if not candidates:
+        return []
+
+    from accounts.models.organization import Organization
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+    from tracer.models.project import Project
+
+    uuid_by_candidate: dict[str, uuid.UUID] = {}
+    unique_uuids: list[uuid.UUID] = []
+    seen_uuids: set[uuid.UUID] = set()
+    for candidate in candidates:
+        parsed = _parse_uuid(candidate)
+        if parsed is not None:
+            uuid_by_candidate[candidate] = parsed
+            if parsed not in seen_uuids:
+                seen_uuids.add(parsed)
+                unique_uuids.append(parsed)
+
+    blocked_uuids: set[uuid.UUID] = set()
+    for offset in range(0, len(unique_uuids), _BULK_VALIDATION_CHUNK_SIZE):
+        chunk = unique_uuids[offset : offset + _BULK_VALIDATION_CHUNK_SIZE]
+        blocked_uuids.update(
+            Organization._base_manager.using(using)
+            .filter(id__in=chunk)
+            .values_list("id", flat=True)
+        )
+        blocked_uuids.update(
+            Project.with_simulation.using(using)
+            .filter(id__in=chunk)
+            .values_list("id", flat=True)
+        )
+        blocked_uuids.update(
+            CallExecution._base_manager.using(using)
+            .filter(id__in=chunk)
+            .values_list("id", flat=True)
+        )
+        blocked_uuids.update(
+            CallExecutionSnapshot._base_manager.using(using)
+            .filter(id__in=chunk)
+            .values_list("id", flat=True)
+        )
+        blocked_uuids.update(
+            CallExecutionSnapshot._base_manager.using(using)
+            .filter(call_execution_id__in=chunk)
+            .values_list("call_execution_id", flat=True)
+        )
+
+    remaining = [
+        candidate
+        for candidate in candidates
+        if uuid_by_candidate.get(candidate) not in blocked_uuids
+    ]
+    if not remaining:
+        return []
+
+    other_org_call_q = Q(test_execution__run_test__organization_id__isnull=True) | ~Q(
+        test_execution__run_test__organization_id=org_key
+    )
+    other_org_snap_q = Q(
+        call_execution__test_execution__run_test__organization_id__isnull=True
+    ) | ~Q(call_execution__test_execution__run_test__organization_id=org_key)
+
+    shared_ids: set[str] = set()
+    for offset in range(0, len(remaining), _BULK_VALIDATION_CHUNK_SIZE):
+        id_chunk = remaining[offset : offset + _BULK_VALIDATION_CHUNK_SIZE]
+        shared_ids.update(
+            value
+            for value in CallExecution._base_manager.using(using)
+            .filter(service_provider_call_id__in=id_chunk)
+            .filter(other_org_call_q)
+            .values_list("service_provider_call_id", flat=True)
+            if isinstance(value, str)
+        )
+        shared_ids.update(
+            value
+            for value in CallExecutionSnapshot._base_manager.using(using)
+            .filter(service_provider_call_id__in=id_chunk)
+            .filter(other_org_snap_q)
+            .values_list("service_provider_call_id", flat=True)
+            if isinstance(value, str)
+        )
+
+    return [candidate for candidate in remaining if candidate not in shared_ids]
+
+
+def _collect_call_recording_ids(
+    org_id: object,
+    *,
+    using: str,
+) -> tuple[list[str], list[str]]:
+    """Collect server-written call IDs and validated provider call IDs before cascade delete."""
     org_key = _clean_segment(org_id)
     if not org_key:
-        return []
-    upload_bucket = str(getattr(settings, "UPLOAD_BUCKET_NAME", "") or "").strip()
-    project_id_set = {
-        segment for pid in project_ids if (segment := _clean_segment(pid)) is not None
-    }
+        return [], []
 
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
-    collected: list[str] = []
-    seen: set[str] = set()
-    call_identifiers_by_id: dict[str, set[str]] = {}
+    call_ids: list[str] = []
+    seen_calls: set[str] = set()
+    provider_candidates: list[str] = []
+    seen_providers: set[str] = set()
 
-    def _record_key(key: str | None, call_id: str, identifiers: set[str]) -> None:
-        if (
-            key
-            and key not in seen
-            and _is_legacy_owned_recording_key(
-                key,
-                org_id=org_key,
-                project_id_set=project_id_set,
-                call_id=call_id,
-                call_identifiers=identifiers,
-            )
-        ):
-            seen.add(key)
-            collected.append(key)
+    def _add_provider_candidate(raw_value: object) -> None:
+        safe = _safe_provider_call_id(raw_value)
+        if safe and safe not in seen_providers:
+            seen_providers.add(safe)
+            provider_candidates.append(safe)
 
     call_rows = (
         CallExecution._base_manager.using(using)
         .filter(test_execution__run_test__organization_id=org_key)
-        .values_list(
-            "id",
-            "service_provider_call_id",
-            "customer_call_id",
-            "recording_url",
-            "stereo_recording_url",
-            "call_metadata",
-            "provider_call_data",
-        )
+        .values_list("id", "service_provider_call_id")
         .iterator(chunk_size=1000)
     )
-    for (
-        raw_call_id,
-        provider_call_id,
-        customer_call_id,
-        recording_url,
-        stereo_recording_url,
-        call_metadata,
-        provider_call_data,
-    ) in call_rows:
+    for raw_call_id, provider_call_id in call_rows:
         call_id = _clean_segment(raw_call_id)
-        if not call_id:
-            continue
-        identifiers = {call_id}
-        for candidate in (
-            _clean_segment(provider_call_id),
-            _clean_segment(customer_call_id),
-            _livekit_room_name(provider_call_data),
-            _livekit_room_name(call_metadata),
-        ):
-            if candidate:
-                identifiers.add(candidate)
-        call_identifiers_by_id[call_id] = identifiers
-        _record_key(
-            _recording_key_from_url(recording_url, upload_bucket), call_id, identifiers
-        )
-        _record_key(
-            _recording_key_from_url(stereo_recording_url, upload_bucket),
-            call_id,
-            identifiers,
-        )
-        if isinstance(call_metadata, Mapping):
-            artifacts = call_metadata.get("alk_recording_artifacts")
-            if isinstance(artifacts, Mapping):
-                for entry in artifacts.values():
-                    if not isinstance(entry, Mapping):
-                        continue
-                    artifact_key = entry.get("object_key")
-                    if isinstance(artifact_key, str):
-                        _record_key(artifact_key, call_id, identifiers)
-                    else:
-                        _record_key(
-                            _recording_key_from_url(
-                                entry.get("recording_url"), upload_bucket
-                            ),
-                            call_id,
-                            identifiers,
-                        )
+        if call_id and call_id not in seen_calls:
+            seen_calls.add(call_id)
+            call_ids.append(call_id)
+        _add_provider_candidate(provider_call_id)
 
-    snapshot_rows = (
+    snapshot_provider_ids = (
         CallExecutionSnapshot._base_manager.using(using)
         .filter(call_execution__test_execution__run_test__organization_id=org_key)
-        .values_list(
-            "call_execution_id",
-            "service_provider_call_id",
-            "customer_call_id",
-            "recording_url",
-            "stereo_recording_url",
-            "provider_call_data",
-        )
+        .exclude(service_provider_call_id__isnull=True)
+        .exclude(service_provider_call_id="")
+        .values_list("service_provider_call_id", flat=True)
         .iterator(chunk_size=1000)
     )
-    for (
-        raw_call_id,
-        provider_call_id,
-        customer_call_id,
-        recording_url,
-        stereo_recording_url,
-        provider_call_data,
-    ) in snapshot_rows:
-        call_id = _clean_segment(raw_call_id)
-        if not call_id:
-            continue
-        identifiers = set(call_identifiers_by_id.get(call_id, (call_id,)))
-        for candidate in (
-            _clean_segment(provider_call_id),
-            _clean_segment(customer_call_id),
-            _livekit_room_name(provider_call_data),
-        ):
-            if candidate:
-                identifiers.add(candidate)
-        _record_key(
-            _recording_key_from_url(recording_url, upload_bucket), call_id, identifiers
-        )
-        _record_key(
-            _recording_key_from_url(stereo_recording_url, upload_bucket),
-            call_id,
-            identifiers,
-        )
+    for provider_call_id in snapshot_provider_ids:
+        _add_provider_candidate(provider_call_id)
 
-    return collected
+    owned_provider_ids = _filter_owned_provider_call_ids(
+        org_key, provider_candidates, using=using
+    )
+    return call_ids, owned_provider_ids
 
 
 def hosted_runner_job_prefixes(test_execution_ids: Iterable[object]) -> tuple[str, ...]:
@@ -354,28 +316,44 @@ def project_recording_prefixes(project_ids: Iterable[object]) -> tuple[str, ...]
     return tuple(prefixes)
 
 
-def _dedupe_safe_recording_keys(recording_keys: Iterable[str]) -> list[str]:
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    for key in recording_keys or ():
-        if (
-            isinstance(key, str)
-            and key not in seen
-            and _is_safe_recording_key(key)
-            and (
-                key.startswith(ALK_SIM_RECORDINGS_PREFIX)
-                or key.startswith(CALL_RECORDINGS_PREFIX)
+def call_recording_prefixes(call_ids: Iterable[object]) -> tuple[str, ...]:
+    """Return deduplicated call-scoped recording prefixes for ``call_ids``."""
+    prefixes: list[str] = []
+    seen_calls: set[str] = set()
+    for raw_call_id in call_ids or ():
+        call_key = _clean_segment(raw_call_id)
+        if not call_key or call_key in seen_calls:
+            continue
+        seen_calls.add(call_key)
+        prefixes.append(f"{ALK_SIM_RECORDINGS_PREFIX}{call_key}/")
+        prefixes.append(f"{CALL_RECORDINGS_PREFIX}{call_key}/")
+        for provider in UNKNOWN_PROJECT_RECORDING_PROVIDERS:
+            prefixes.append(
+                f"{CALL_RECORDINGS_PREFIX}{UNKNOWN_PROJECT_RECORDING_SEGMENT}/{provider}/{call_key}/"
             )
-        ):
-            seen.add(key)
-            cleaned.append(key)
-    return cleaned
+    return tuple(prefixes)
+
+
+def provider_call_recording_prefixes(
+    provider_call_ids: Iterable[object],
+) -> tuple[str, ...]:
+    """Return deduplicated provider-call recording prefixes for validated IDs."""
+    prefixes: list[str] = []
+    seen_ids: set[str] = set()
+    for raw_id in provider_call_ids or ():
+        provider_key = _safe_provider_call_id(raw_id)
+        if provider_key and provider_key not in seen_ids:
+            seen_ids.add(provider_key)
+            prefixes.append(f"{CALL_RECORDINGS_PREFIX}{provider_key}/")
+    return tuple(prefixes)
 
 
 def organization_environment_prefixes(
     organization_id: object,
     test_execution_ids: Iterable[object] = (),
     project_ids: Iterable[object] = (),
+    call_ids: Iterable[object] = (),
+    provider_call_ids: Iterable[object] = (),
 ) -> tuple[str, ...]:
     """Return all object-key prefixes to purge for ``organization_id``."""
     org_key = str(organization_id or "").strip()
@@ -384,6 +362,8 @@ def organization_environment_prefixes(
     prefixes = [f"{prefix}{org_key}/" for prefix in ENVIRONMENT_STORAGE_PREFIXES]
     prefixes.extend(hosted_runner_job_prefixes(test_execution_ids))
     prefixes.extend(project_recording_prefixes(project_ids))
+    prefixes.extend(call_recording_prefixes(call_ids))
+    prefixes.extend(provider_call_recording_prefixes(provider_call_ids))
     return tuple(prefixes)
 
 
@@ -465,9 +445,9 @@ def purge_organization_environment_storage(
     include_org_prefixes: bool = True,
     test_execution_ids: Iterable[object] = (),
     project_ids: Iterable[object] = (),
-    recording_keys: Iterable[str] = (),
+    call_ids: Iterable[object] = (),
+    provider_call_ids: Iterable[object] = (),
     prefix_cursor: int = 0,
-    recording_key_cursor: int = 0,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: int = DEFAULT_MAX_BATCHES,
 ) -> dict[str, int | bool | None]:
@@ -475,28 +455,23 @@ def purge_organization_environment_storage(
 
     Uses paginated ``list_objects`` + batch ``remove_objects`` with a
     ``prefix_cursor`` so large organizations drain across multiple resumable
-    task invocations without starving later prefixes. A storage error in one
-    prefix is logged and recorded while remaining prefixes continue to be
-    cleaned; ``EnvironmentStoragePurgeError`` is raised at the end of the window
-    so the caller retries the failed prefix while still requeueing later work.
+    task invocations without starving later prefixes. A partial batch failure
+    records the error and continues deleting later batches in the same prefix;
+    a prefix stops early only when an entire batch fails or listing fails,
+    while remaining prefixes continue cleaning and
+    ``EnvironmentStoragePurgeError`` is raised at the end of the window.
     """
     all_prefixes: list[str] = []
     if include_org_prefixes:
         all_prefixes.extend(organization_environment_prefixes(organization_id))
     all_prefixes.extend(hosted_runner_job_prefixes(test_execution_ids))
     all_prefixes.extend(project_recording_prefixes(project_ids))
+    all_prefixes.extend(call_recording_prefixes(call_ids))
+    all_prefixes.extend(provider_call_recording_prefixes(provider_call_ids))
 
     targets = _erasure_targets(tuple(all_prefixes))
-    clean_recording_keys = _dedupe_safe_recording_keys(recording_keys)
-    upload_bucket = str(getattr(settings, "UPLOAD_BUCKET_NAME", "") or "").strip()
-
     start_index = max(0, int(prefix_cursor))
-    key_start_index = max(0, int(recording_key_cursor))
-    has_prefix_work = start_index < len(targets)
-    has_recording_key_work = bool(upload_bucket) and key_start_index < len(
-        clean_recording_keys
-    )
-    if not has_prefix_work and not has_recording_key_work:
+    if start_index >= len(targets):
         return {
             "removed": 0,
             "errors": 0,
@@ -513,7 +488,6 @@ def purge_organization_environment_storage(
     batches_used = 0
     has_more = False
     next_prefix_cursor: int | None = None
-    next_recording_key_cursor: int | None = None
     failed_prefixes: list[str] = []
 
     for idx in range(start_index, len(targets)):
@@ -524,6 +498,7 @@ def purge_organization_environment_storage(
             break
 
         prefix_failed = False
+        stop_prefix = False
         chunk: list[str] = []
         try:
             for item in _listed_objects(client, bucket, prefix):
@@ -548,10 +523,13 @@ def purge_organization_environment_storage(
                     chunk = []
                     if batch_errors > 0:
                         prefix_failed = True
-                        break
+                        if batch_removed == 0:
+                            stop_prefix = True
+                            break
         except _STORAGE_ERRORS:
             errors += 1
             prefix_failed = True
+            stop_prefix = True
             chunk = []
             logger.warning(
                 "simulate_environment_erasure_list_failed organization_id=%s bucket=%s prefix=%s",
@@ -561,7 +539,7 @@ def purge_organization_environment_storage(
                 exc_info=True,
             )
 
-        if chunk and not prefix_failed:
+        if chunk and not stop_prefix:
             if batches_used >= effective_max_batches:
                 has_more = True
                 next_prefix_cursor = idx
@@ -581,31 +559,12 @@ def purge_organization_environment_storage(
         if has_more:
             break
 
-    if not has_more and has_recording_key_work:
-        cursor = key_start_index
-        while cursor < len(clean_recording_keys):
-            if batches_used >= effective_max_batches:
-                has_more = True
-                next_prefix_cursor = len(targets)
-                next_recording_key_cursor = cursor
-                break
-            batch_keys = clean_recording_keys[cursor : cursor + effective_batch_size]
-            batch_removed, batch_errors = _delete_batch(
-                client, upload_bucket, batch_keys, organization_id
-            )
-            removed += batch_removed
-            errors += batch_errors
-            batches_used += 1
-            cursor += len(batch_keys)
-
     result: dict[str, int | bool | None] = {
         "removed": removed,
         "errors": errors,
         "has_more": has_more,
         "next_prefix_cursor": next_prefix_cursor,
     }
-    if next_recording_key_cursor is not None:
-        result["next_recording_key_cursor"] = next_recording_key_cursor
     logger.info(
         "simulate_environment_storage_purged organization_id=%s removed=%s errors=%s failed_prefixes=%s has_more=%s next_prefix_cursor=%s",
         organization_id,
@@ -666,13 +625,15 @@ def _enqueue_organization_environment_purge(
     test_execution_ids: list[str] | None = None,
     *,
     project_ids: list[str] | None = None,
-    recording_keys: list[str] | None = None,
+    call_ids: list[str] | None = None,
+    provider_call_ids: list[str] | None = None,
 ) -> None:
-    """Enqueue durable background tasks to purge org, execution, project, and legacy recording storage.
+    """Enqueue durable background tasks to purge org, execution, project, and call recording prefixes.
 
     Always enqueues the org-keyed prefixes task independently so large
-    execution or recording counts never starve or block org-keyed cleanup, then
-    enqueues bounded chunks for per-execution, per-project, and legacy keys.
+    execution or call counts never starve or block org-keyed cleanup, then
+    enqueues bounded chunks for per-execution, per-project, per-call, and
+    per-provider-call prefixes.
     """
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
@@ -707,17 +668,27 @@ def _enqueue_organization_environment_purge(
             scope="project_recordings",
             arg_name="project_ids",
             items=proj_ids,
-            chunk_size=HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE,
+            chunk_size=PROJECT_RECORDING_ERASE_CHUNK_SIZE,
         )
 
-    rec_keys = list(recording_keys or ())
-    if rec_keys:
+    rec_call_ids = list(call_ids or ())
+    if rec_call_ids:
         _enqueue_chunked_purge(
             organization_id,
-            scope="legacy_recordings",
-            arg_name="recording_keys",
-            items=rec_keys,
-            chunk_size=RECORDING_KEYS_ERASE_CHUNK_SIZE,
+            scope="call_recordings",
+            arg_name="call_ids",
+            items=rec_call_ids,
+            chunk_size=CALL_RECORDING_ERASE_CHUNK_SIZE,
+        )
+
+    rec_provider_ids = list(provider_call_ids or ())
+    if rec_provider_ids:
+        _enqueue_chunked_purge(
+            organization_id,
+            scope="provider_call_recordings",
+            arg_name="provider_call_ids",
+            items=rec_provider_ids,
+            chunk_size=PROVIDER_CALL_RECORDING_ERASE_CHUNK_SIZE,
         )
 
 
@@ -746,14 +717,15 @@ def erase_organization_environment_storage(sender, instance, using, **kwargs) ->
         .filter(organization_id=org_id)
         .values_list("id", flat=True)
     ]
-    recording_keys = _collect_legacy_recording_keys(org_id, project_ids, using=using)
+    call_ids, provider_call_ids = _collect_call_recording_ids(org_id, using=using)
     org_id_str = str(org_id)
     transaction.on_commit(
         lambda: _enqueue_organization_environment_purge(
             org_id_str,
             test_execution_ids=test_execution_ids,
             project_ids=project_ids,
-            recording_keys=recording_keys,
+            call_ids=call_ids,
+            provider_call_ids=provider_call_ids,
         ),
         using=using,
     )

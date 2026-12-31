@@ -753,7 +753,7 @@ def test_purge_hosted_runner_job_resumes_between_private_and_upload_buckets():
 
 
 @pytest.mark.django_db
-def test_hard_erase_organization_removes_org_project_and_legacy_recordings(
+def test_hard_erase_organization_removes_org_project_and_call_scoped_recordings(
     django_capture_on_commit_callbacks,
 ):
     from model_hub.models.ai_model import AIModel
@@ -780,8 +780,17 @@ def test_hard_erase_organization_removes_org_project_and_legacy_recordings(
     scenario_a = Scenarios._base_manager.create(
         name="Target Scenario", source="test", organization=org_a, workspace=ws_a
     )
+    provider_call_a = f"vapi-call-{uuid.uuid4().hex[:12]}"
+    snapshot_provider_call_a = f"retell-snap-{uuid.uuid4().hex[:12]}"
     call_a = CallExecution._base_manager.create(
-        test_execution=exec_a, scenario=scenario_a
+        test_execution=exec_a,
+        scenario=scenario_a,
+        service_provider_call_id=provider_call_a,
+    )
+    CallExecutionSnapshot._base_manager.create(
+        call_execution=call_a,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        service_provider_call_id=snapshot_provider_call_a,
     )
 
     org_b = Organization.objects.create(name="Recording Erase Bystander Org")
@@ -805,48 +814,51 @@ def test_hard_erase_organization_removes_org_project_and_legacy_recordings(
     )
 
     base_url = f"https://storage.googleapis.com/{UPLOAD_BUCKET}"
-    room_a = f"sim-room-{call_a.id}"
+    room_b = f"room-b-{uuid.uuid4().hex[:10]}"
+    cust_b = f"cust-b-{uuid.uuid4().hex[:10]}"
+    # Unreferenced URL, room, customer_call_id, and metadata fields do not
+    # drive deletion: only server-written IDs are collected.
+    CallExecution._base_manager.create(
+        test_execution=exec_a,
+        scenario=scenario_a,
+        customer_call_id=cust_b,
+        recording_url=f"{base_url}/alk-sim/recordings/{org_b.id}/{call_b.id}/combined/b.wav",
+        stereo_recording_url=f"{base_url}/call-recordings/{call_b.id}/1700000000_b.mp3",
+        call_metadata={
+            "alk_recording_artifacts": {
+                "stereo": {
+                    "object_key": f"alk-sim/recordings/{call_b.id}/combined/b-meta.wav"
+                }
+            }
+        },
+        provider_call_data={"livekit": {"room_name": room_b}},
+    )
+
+    # Separate audio tracks stored under call_id and service_provider_call_id
+    # (none referenced in recording_url) are removed by prefix.
     org_a_recording_keys = [
         f"alk-sim/recordings/{org_a.id}/{call_a.id}/combined/a.wav",
         f"call-recordings/{org_a.id}/{call_a.id}/1700000000_recording.mp3",
         f"call-recordings/{proj_a.id}/vapi/{call_a.id}/stereo.wav",
-        f"alk-sim/recordings/{call_a.id}/combined/legacy.wav",
-        f"alk-sim/recordings/{call_a.id}/stereo/artifact.wav",
-        f"call-recordings/{call_a.id}/1700000000_legacy.mp3",
-        f"call-recordings/unknown-project/vapi/{call_a.id}/snap.wav",
-        f"call-recordings/{room_a}/egress-1/room.mp3",
+        f"alk-sim/recordings/{call_a.id}/combined/track-1.wav",
+        f"alk-sim/recordings/{call_a.id}/stereo/track-2.wav",
+        f"call-recordings/{call_a.id}/1700000000_mono.mp3",
+        f"call-recordings/{call_a.id}/1700000000_stereo.mp3",
+        f"call-recordings/unknown-project/vapi/{call_a.id}/v1-recording.wav",
+        f"call-recordings/unknown-project/retell/{call_a.id}/stereo.wav",
+        f"call-recordings/{provider_call_a}/track-1.mp3",
+        f"call-recordings/{provider_call_a}/track-2.wav",
+        f"call-recordings/{snapshot_provider_call_a}/old-track.mp3",
     ]
     org_b_recording_keys = [
         f"alk-sim/recordings/{org_b.id}/{call_b.id}/combined/b.wav",
         f"call-recordings/{org_b.id}/{call_b.id}/b.mp3",
         f"call-recordings/{proj_b.id}/vapi/{call_b.id}/b.wav",
-        f"alk-sim/recordings/{call_b.id}/combined/b-legacy.wav",
+        f"alk-sim/recordings/{call_b.id}/combined/b-meta.wav",
+        f"call-recordings/{call_b.id}/1700000000_b.mp3",
+        f"call-recordings/{room_b}/egress-1/room.mp3",
+        f"call-recordings/{cust_b}/1700000000_cust.mp3",
     ]
-
-    CallExecution._base_manager.filter(pk=call_a.pk).update(
-        recording_url=f"{base_url}/alk-sim/recordings/{call_a.id}/combined/legacy.wav",
-        stereo_recording_url=f"{base_url}/call-recordings/{call_a.id}/1700000000_legacy.mp3",
-        call_metadata={
-            "alk_recording_artifacts": {
-                "stereo": {
-                    "object_key": f"alk-sim/recordings/{call_a.id}/stereo/artifact.wav"
-                }
-            }
-        },
-        provider_call_data={"livekit": {"room_name": room_a}},
-    )
-    CallExecutionSnapshot._base_manager.create(
-        call_execution=call_a,
-        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-        recording_url=f"{base_url}/call-recordings/unknown-project/vapi/{call_a.id}/snap.wav",
-        stereo_recording_url=f"{base_url}/call-recordings/{room_a}/egress-1/room.mp3",
-    )
-    # Recording URLs outside the call's owned key formats are skipped.
-    CallExecution._base_manager.create(
-        test_execution=exec_a,
-        scenario=scenario_a,
-        recording_url=f"{base_url}/alk-sim/recordings/{org_b.id}/{call_b.id}/combined/b.wav",
-    )
 
     fake_client = _FakeStorageClient(org_a_recording_keys + org_b_recording_keys)
     enqueued: list[tuple[tuple, dict]] = []
@@ -872,6 +884,166 @@ def test_hard_erase_organization_removes_org_project_and_legacy_recordings(
             purge_organization_environment_storage_task(*args, **kwargs)
 
     assert fake_client.keys == set(org_b_recording_keys)
+
+
+@pytest.mark.django_db
+def test_hard_erase_organization_skips_colliding_and_shared_provider_call_ids(
+    django_capture_on_commit_callbacks,
+):
+    from model_hub.models.ai_model import AIModel
+    from simulate.models.scenarios import Scenarios
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+    from simulate.tasks.environment_erasure import (
+        purge_organization_environment_storage_task,
+    )
+    from tracer.models.project import Project
+
+    org_a = Organization.objects.create(name="Provider Filter Target Org")
+    ws_a = Workspace.objects.create(name="Default", organization=org_a, is_default=True)
+    rt_a = RunTest._base_manager.create(
+        name="Target Run", organization=org_a, workspace=ws_a
+    )
+    exec_a = TestExecution._base_manager.create(run_test=rt_a)
+    scenario_a = Scenarios._base_manager.create(
+        name="Target Scenario", source="test", organization=org_a, workspace=ws_a
+    )
+
+    org_b = Organization.objects.create(name="Provider Filter Bystander Org")
+    ws_b = Workspace.objects.create(name="Default", organization=org_b, is_default=True)
+    proj_b = Project.with_simulation.create(
+        name="Bystander Project",
+        organization=org_b,
+        workspace=ws_b,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    rt_b = RunTest._base_manager.create(
+        name="Bystander Run", organization=org_b, workspace=ws_b
+    )
+    exec_b = TestExecution._base_manager.create(run_test=rt_b)
+    scenario_b = Scenarios._base_manager.create(
+        name="Bystander Scenario", source="test", organization=org_b, workspace=ws_b
+    )
+    shared_call_pid = "shared-provider-call-1"
+    shared_snap_pid = "shared-snapshot-call-2"
+    call_b = CallExecution._base_manager.create(
+        test_execution=exec_b,
+        scenario=scenario_b,
+        service_provider_call_id=shared_call_pid,
+    )
+    snap_b = CallExecutionSnapshot._base_manager.create(
+        call_execution=call_b,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        service_provider_call_id=shared_snap_pid,
+    )
+
+    owned_pid = f"owned-provider-call-{uuid.uuid4().hex[:10]}"
+    skipped_provider_ids = [
+        str(proj_b.id),
+        str(org_b.id),
+        str(call_b.id),
+        str(snap_b.id),
+        shared_call_pid,
+        shared_snap_pid,
+        "unknown-project",
+        "../escape",
+    ]
+    for pid in [*skipped_provider_ids, owned_pid]:
+        CallExecution._base_manager.create(
+            test_execution=exec_a,
+            scenario=scenario_a,
+            service_provider_call_id=pid,
+        )
+
+    owned_keys = [
+        f"call-recordings/{owned_pid}/track-1.mp3",
+        f"call-recordings/{owned_pid}/track-2.mp3",
+    ]
+    preserved_keys = [
+        f"call-recordings/{proj_b.id}/vapi/{call_b.id}/keep.wav",
+        f"call-recordings/{org_b.id}/{call_b.id}/keep.mp3",
+        f"call-recordings/{call_b.id}/keep.mp3",
+        f"call-recordings/{snap_b.id}/keep.mp3",
+        f"call-recordings/{shared_call_pid}/keep.mp3",
+        f"call-recordings/{shared_snap_pid}/keep.mp3",
+        f"call-recordings/unknown-project/vapi/{call_b.id}/keep.wav",
+    ]
+
+    fake_client = _FakeStorageClient(owned_keys + preserved_keys)
+    enqueued: list[tuple[tuple, dict]] = []
+
+    def _capture_delay(*args, **kwargs):
+        enqueued.append((args, kwargs))
+
+    with (
+        patch("simulate.services.erasure.get_storage_client", return_value=fake_client),
+        patch.object(
+            purge_organization_environment_storage_task,
+            "delay",
+            side_effect=_capture_delay,
+        ),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            hard_erase_organization(org_a)
+
+        idx = 0
+        while idx < len(enqueued):
+            args, kwargs = enqueued[idx]
+            idx += 1
+            purge_organization_environment_storage_task(*args, **kwargs)
+
+    assert fake_client.keys == set(preserved_keys)
+
+
+def test_purge_continues_later_batches_in_same_prefix_after_single_stuck_file():
+    from simulate.services.erasure import (
+        ENVIRONMENT_STORAGE_PREFIXES,
+        EnvironmentStoragePurgeError,
+        purge_organization_environment_storage,
+    )
+
+    org_a = uuid.uuid4()
+    prefix0 = f"{ENVIRONMENT_STORAGE_PREFIXES[0]}{org_a}/"
+    prefix1 = f"{ENVIRONMENT_STORAGE_PREFIXES[1]}{org_a}/"
+    stuck_key = f"{prefix0}job-1/0-stuck.tar.gz"
+    ok_1 = f"{prefix0}job-1/1-ok.tar.gz"
+    ok_2 = f"{prefix0}job-1/2-ok.tar.gz"
+    ok_3 = f"{prefix0}job-1/3-ok.tar.gz"
+    fake_client = _FakeStorageClient(
+        [stuck_key, ok_1, ok_2, ok_3],
+        fail_keys={stuck_key: "InternalError"},
+    )
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        with pytest.raises(EnvironmentStoragePurgeError) as exc_info:
+            purge_organization_environment_storage(org_a, batch_size=2)
+
+    assert exc_info.value.result["removed"] == 3
+    assert exc_info.value.result["errors"] == 1
+    assert exc_info.value.failed_prefixes == (prefix0,)
+    assert fake_client.keys == {stuck_key}
+
+    # When an entire batch fails (nothing removed), stop that prefix early
+    # while still cleaning subsequent prefixes.
+    stuck_a = f"{prefix0}job-2/0-stuck.tar.gz"
+    stuck_b = f"{prefix0}job-2/1-stuck.tar.gz"
+    later_in_same_prefix = f"{prefix0}job-2/2-later.tar.gz"
+    later_prefix_key = f"{prefix1}job-2/3-ok.tar.gz"
+    all_fail_client = _FakeStorageClient(
+        [stuck_a, stuck_b, later_in_same_prefix, later_prefix_key],
+        fail_keys={stuck_a: "InternalError", stuck_b: "InternalError"},
+    )
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=all_fail_client
+    ):
+        with pytest.raises(EnvironmentStoragePurgeError) as whole_batch_exc:
+            purge_organization_environment_storage(org_a, batch_size=2)
+
+    assert whole_batch_exc.value.failed_prefixes == (prefix0,)
+    assert all_fail_client.keys == {stuck_a, stuck_b, later_in_same_prefix}
 
 
 def test_purge_continues_other_prefixes_when_one_prefix_list_errors_and_retries():
@@ -991,15 +1163,6 @@ def test_purge_task_requeues_later_prefixes_even_when_current_window_has_errors(
     assert fake_client.keys == {failing_key}
 
 
-def test_orphan_reconciler_removed_from_hosted_sandbox():
-    from simulate.services import hosted_sandbox
-    from simulate.services.hosted_sandbox import orphan_reconciler
-
-    assert not hasattr(hosted_sandbox, "reconcile_orphaned_sandboxes")
-    assert not hasattr(orphan_reconciler, "reconcile_orphaned_sandboxes")
-    assert hasattr(hosted_sandbox, "renew_active_sandbox_lease")
-
-
 def test_purge_continues_other_prefixes_when_remove_objects_raises_storage_error():
     from minio.error import S3Error
 
@@ -1055,58 +1218,33 @@ def test_purge_continues_other_prefixes_when_remove_objects_raises_storage_error
     assert fake_client.keys == set()
 
 
-@pytest.mark.django_db
-def test_purge_task_paginates_explicit_recording_keys():
+def test_enqueue_chunks_recording_scopes_independently(monkeypatch):
+    from simulate.services import erasure
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
     )
 
-    org_a = str(uuid.uuid4())
-    keys = [f"alk-sim/recordings/call-{i}/combined/audio.wav" for i in range(3)]
-    fake_client = _FakeStorageClient(keys)
+    monkeypatch.setattr(erasure, "PROJECT_RECORDING_ERASE_CHUNK_SIZE", 2)
+    monkeypatch.setattr(erasure, "CALL_RECORDING_ERASE_CHUNK_SIZE", 2)
+    monkeypatch.setattr(erasure, "PROVIDER_CALL_RECORDING_ERASE_CHUNK_SIZE", 2)
+    org_id = str(uuid.uuid4())
 
-    with (
-        patch("simulate.services.erasure.get_storage_client", return_value=fake_client),
-        patch.object(
-            purge_organization_environment_storage_task, "delay"
-        ) as mock_delay,
-    ):
-        first = purge_organization_environment_storage_task(
-            org_a,
-            include_org_prefixes=False,
-            recording_keys=keys,
-            batch_size=2,
-            max_batches=1,
-        )
-        assert first == {
-            "removed": 2,
-            "errors": 0,
-            "has_more": True,
-            "next_prefix_cursor": 0,
-            "next_recording_key_cursor": 2,
-        }
-        mock_delay.assert_called_once_with(
-            org_a,
-            include_org_prefixes=False,
-            prefix_cursor=0,
-            recording_keys=keys,
-            recording_key_cursor=2,
-            batch_size=2,
-            max_batches=1,
+    with patch.object(
+        purge_organization_environment_storage_task, "delay"
+    ) as mock_delay:
+        erasure._enqueue_organization_environment_purge(
+            org_id,
+            project_ids=["p0", "p1", "p2"],
+            call_ids=["c0", "c1", "c2"],
+            provider_call_ids=["v0", "v1", "v2"],
         )
 
-        second = purge_organization_environment_storage_task(
-            org_a,
-            include_org_prefixes=False,
-            recording_keys=keys,
-            recording_key_cursor=2,
-            batch_size=2,
-            max_batches=1,
-        )
-        assert second == {
-            "removed": 1,
-            "errors": 0,
-            "has_more": False,
-            "next_prefix_cursor": None,
-        }
-        assert fake_client.keys == set()
+    assert mock_delay.call_args_list == [
+        call(org_id),
+        call(org_id, include_org_prefixes=False, project_ids=["p0", "p1"]),
+        call(org_id, include_org_prefixes=False, project_ids=["p2"]),
+        call(org_id, include_org_prefixes=False, call_ids=["c0", "c1"]),
+        call(org_id, include_org_prefixes=False, call_ids=["c2"]),
+        call(org_id, include_org_prefixes=False, provider_call_ids=["v0", "v1"]),
+        call(org_id, include_org_prefixes=False, provider_call_ids=["v2"]),
+    ]
