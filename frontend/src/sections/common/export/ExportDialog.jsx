@@ -348,6 +348,7 @@ function DatasetExportContent({
     })),
   });
   const filterCountQ = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, and serialized filter/search state
     queryKey: [
       "dataset-export",
       "filter-count",
@@ -355,7 +356,6 @@ function DatasetExportContent({
       version?.id ?? "latest",
       JSON.stringify([appliedFilters, currentFilter?.search ?? ""]),
     ],
-    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, and serialized filter/search state
     queryFn: () =>
       countDatasetRows({
         datasetId,
@@ -372,6 +372,7 @@ function DatasetExportContent({
   const useFilter = rowsChoice === "filter" && hasFilter;
   const [progress, setProgress] = useState(null);
   const rowsQ = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, rowsChoice, and serialized filter/search state
     queryKey: [
       "dataset-export",
       "rows",
@@ -382,7 +383,6 @@ function DatasetExportContent({
         ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
         : "",
     ],
-    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, rowsChoice, and serialized filter/search state
     queryFn: () =>
       fetchDatasetRows({
         datasetId,
