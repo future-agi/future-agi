@@ -20,7 +20,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
-	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager, *accountpool.Account) {
@@ -298,15 +297,12 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
-	// A name whose first part is no provider passes the key's group, and is refused once the
-	// account is chosen and before the pipeline runs, which gives a reservation back in a
-	// way of its own.
-	srv.handlers.accessGroupChecker = routing.NewAccessGroupChecker(config.AccessGroupsConfig{"g1": {Models: []string{"meta/llama-4-maverick"}}})
+	// An organization's key may not send a deferred job. That is refused once the account is
+	// chosen and before the pipeline runs, which gives a reservation back in a way of its own.
 
 	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
-		"org_id":        "org-refusal",
-		"user_id":       "alice",
-		"access_groups": "g1",
+		"org_id":  "org-refusal",
+		"user_id": "alice",
 	})
 	adminCaller := accountpool.Caller{WorkspaceID: "org-refusal", UserID: "admin", IsAdmin: true}
 	const dailyCap = 1000
@@ -327,10 +323,11 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 		strings.NewReader(`{"model":"meta/llama-4-maverick","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-agentcc-async", "true")
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "is not available for this API key") {
-		t.Fatalf("expected the refusal of the name, got %d; body=%s", w.Code, w.Body.String())
+	if w.Code/100 != 4 || !strings.Contains(w.Body.String(), "async inference") {
+		t.Fatalf("expected the refusal of the job, got %d; body=%s", w.Code, w.Body.String())
 	}
 
 	if got := srv.accountPoolMgr.Quota().OpenReservations(view.ID); got != 0 {
