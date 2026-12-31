@@ -195,17 +195,19 @@ def validate_choice_scores(choice_scores: dict) -> list[str]:
     return errors
 
 
-def choice_label_error(choice_scores: dict[str, float] | None) -> str | None:
+def choice_label_error(
+    choice_scores: dict[str, float] | None, *, required: bool = False
+) -> str | None:
     """Why these labels cannot tell results apart, or None when they can.
 
     Labels are compared as a user reads them, ignoring case and surrounding
     whitespace: ``Yes``/``yes`` and ``Yes``/``Yes `` are ambiguous. Missing or
-    empty scores are not checked here. Decision models have their own rules
+    empty scores pass unless ``required``. Decision models have their own rules
     (``ee.jev.mapping``), so callers skip this check for them.
     """
-    if not choice_scores:
+    if not choice_scores and not required:
         return None
-    if len(choice_scores) < 2:
+    if not choice_scores or len(choice_scores) < 2:
         return "At least two distinct choices are required."
     labels = [str(label).strip().casefold() for label in choice_scores]
     if not all(labels):
