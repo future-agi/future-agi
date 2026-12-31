@@ -15,9 +15,9 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 
 /**
- * First-class Eval Task source selector: Live trace traffic vs. Dataset.
+ * Eval Task source selector. New tasks run on live trace traffic.
  *
- * When "Dataset" is chosen, lets the user pick a workspace dataset, inspect
+ * When the source is a dataset, lets the user pick a workspace dataset, inspect
  * pre-filled URL row/version scope, and configure evaluator variable-to-column
  * mappings cleanly without schema migrations.
  */
@@ -158,16 +158,19 @@ const TaskSourceSelector = ({
               </Box>
             }
           />
-          <Tab
-            value="dataset"
-            disabled={locked && sourceType !== "dataset"}
-            label={
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <Iconify icon="solar:database-linear" width={13} />
-                Dataset
-              </Box>
-            }
-          />
+          {/* Shown only on a task that already has a dataset source: a new
+              task cannot pick one until dataset rows are really evaluated. */}
+          {sourceType === "dataset" && (
+            <Tab
+              value="dataset"
+              label={
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Iconify icon="solar:database-linear" width={13} />
+                  Dataset
+                </Box>
+              }
+            />
+          )}
         </SegmentedTabs>
       </Box>
 

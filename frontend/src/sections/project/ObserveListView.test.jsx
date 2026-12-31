@@ -196,11 +196,20 @@ describe("ObserveListView", () => {
             last_active: "2025-12-31T21:00:00Z",
             activity_query_exact: false,
           }),
+          // The hour before: its newest trace can be 21 minutes old.
+          project({
+            id: "previous",
+            last_active: "2025-12-31T23:00:00Z",
+            activity_query_exact: false,
+          }),
         ]);
         const { container } = renderList();
         await screen.findAllByText("Checkout Service");
         expect(lastActiveCell(container, "older")).toHaveTextContent(
           "about 3 hours ago",
+        );
+        expect(lastActiveCell(container, "previous")).toHaveTextContent(
+          "Within the last 2 hours",
         );
         const currentCell = lastActiveCell(container, "p1");
         expect(currentCell).toHaveTextContent("Within the last hour");

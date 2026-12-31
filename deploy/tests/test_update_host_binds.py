@@ -1,11 +1,12 @@
 """An upgrade keeps the UI and LLM gateway on every interface when they are there.
 
-Releases up to v1.68.0 published both on every interface; FI_UI_BIND and
-FI_GATEWAY_BIND now default to 127.0.0.1. deploy/update/host_binds.py (for
-./bin/update apply) and keep_wide_binds in bin/lib/ports.sh (for bin/install)
-write 0.0.0.0 only for an install whose container publishes the port on every
-interface today and whose variable is unset in the env file and the shell
-(the updater also needs the release's compose files to narrow it).
+Releases up to v1.68.0 published both on every interface, and so do the compose
+files while FI_UI_BIND and FI_GATEWAY_BIND are unset. keep_wide_binds in
+bin/lib/ports.sh (for bin/install) records the wide bind of an install whose
+container publishes the port on every interface today and whose variable is
+unset in .env and the shell; deploy/update/host_binds.py (for ./bin/update
+apply) does so only when the resolved compose files would narrow it.
+bind_new_install_to_loopback writes 127.0.0.1 for a new install.
 The shell tests run the library under /bin/bash with a fake `docker` first on
 PATH; nothing here starts Docker.
 """
@@ -40,8 +41,8 @@ def port(target, host_ip="127.0.0.1"):
     return item
 
 
-# The resolved Compose models: this release's (loopback unless set) and an
-# older release's (every interface).
+# The resolved Compose models: one that narrows an unset bind to loopback, as an
+# override file can, and this release's (every interface).
 NEW = {
     "services": {
         "app": {"ports": [port(3000), port(8000, None), port(8080)]},
@@ -333,7 +334,9 @@ class KeepWideBindsShellTests(unittest.TestCase):
         docker.chmod(0o700)
         self.path = f"{shims}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}"
 
-    def run_install(self, env_text, containers, *, exported=None, fail=False):
+    def run_install(
+        self, env_text, containers, *, exported=None, fail=False, new_install=False
+    ):
         self.env_file.write_text(env_text)
         self.env_file.chmod(0o600)
         world = {"project": self.PROJECT, "containers": containers, "fail": fail}
@@ -353,6 +356,8 @@ class KeepWideBindsShellTests(unittest.TestCase):
             'warn() { printf "WARN %s\\n" "$*"; }\n'
             'keep_wide_binds "$3"\n'
         )
+        if new_install:
+            script += "bind_new_install_to_loopback\n"
         result = subprocess.run(
             ["/bin/bash", "-c", script, "-", str(self.work), str(ROOT), self.PROJECT],
             env=environ,
@@ -376,7 +381,9 @@ class KeepWideBindsShellTests(unittest.TestCase):
         self.assertEqual(values["SECRET_KEY"], "kept")
         self.assertEqual((values[UI], values[GATEWAY]), ("", ""))
         self.assertIn(
-            "WARN FI_UI_BIND= (all IPv4/IPv6 interfaces) written to .env",
+            "WARN FI_UI_BIND= (all IPv4/IPv6 interfaces) written to .env: this "
+            "install publishes it on every interface, as before. Set "
+            "FI_UI_BIND=127.0.0.1 in .env to keep it to this machine.",
             result.stdout,
         )
         self.assertIn(
@@ -439,6 +446,27 @@ class KeepWideBindsShellTests(unittest.TestCase):
             with self.subTest(containers=containers):
                 self.run_install("SECRET_KEY=kept\n", containers)
                 self.assertEqual(self.env_file.read_text(), "SECRET_KEY=kept\n")
+
+    def test_a_new_install_is_bound_to_this_machine(self):
+        self.run_install("SECRET_KEY=kept\n", {}, new_install=True)
+        self.assertEqual(
+            self.values(),
+            {"SECRET_KEY": "kept", UI: "127.0.0.1", GATEWAY: "127.0.0.1"},
+        )
+
+    def test_a_new_install_keeps_values_that_say_where(self):
+        ports = {"3000/tcp": [""], "8080/tcp": [""]}
+        for env_text, containers, exported, expected in (
+            ("FI_UI_BIND=0.0.0.0\n", {}, {GATEWAY: "::1"}, {UI: "0.0.0.0"}),
+            ("FI_UI_BIND=\n", {}, {}, {UI: "", GATEWAY: "127.0.0.1"}),
+            # No volume is left, but its container still says where.
+            ("", {"c1": {"service": "app", "ports": ports}}, {}, {UI: "", GATEWAY: ""}),
+        ):
+            with self.subTest(env_text=env_text, exported=exported):
+                self.run_install(
+                    env_text, containers, exported=exported, new_install=True
+                )
+                self.assertEqual(self.values(), expected)
 
     def test_docker_failing_changes_nothing_and_never_trips_errexit(self):
         self.run_install("SECRET_KEY=kept\n", {}, fail=True)

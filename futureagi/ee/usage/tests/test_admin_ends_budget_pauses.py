@@ -223,6 +223,7 @@ class TestWithTheBillingPackage:
     ):
         from ee.cloud.billing import budget_enforcement
 
+        monkeypatch.setenv("BILLING_V2_CONTRACT_SPEND_CAPS_ENABLED", "true")
         monkeypatch.setattr(
             budget_enforcement, "_is_below_every_pause", lambda *a, **k: False
         )

@@ -4,7 +4,8 @@ A replacement is a new key with an id of its own. It takes every setting of the
 old key that the request does not give. What the organization set for the old
 key under its id (a budget, a rate limit, a guardrail policy, MCP access, an
 alert) stays with that id, together with what was counted for it. So a key with
-such a rule is not replaced: a new secret on the same key keeps all of it.
+such a rule is not replaced: a new secret on the same key keeps all of it. The
+same holds for a key of a deleted workspace, in which no new key can be made.
 """
 
 from typing import Any
@@ -152,10 +153,14 @@ def refusal(key: AgentccAPIKey) -> str | None:
     given = {"org_id", "user_id", PLATFORM_ALLOWED_IPS}
     if marks := set(reserved_key_metadata_names(key.metadata)) - given:
         reasons.append(f"the platform set {', '.join(sorted(marks))} on it")
-    if not reasons:
+    if reasons:
+        why = f"{'; '.join(reasons)}. A new key would work without that"
+    elif key.workspace is not None and not key.workspace.is_active:
+        # A replacement belongs to the workspace of the old key.
+        why = "its workspace was deleted, and no new key can be made in it"
+    else:
         return None
     return (
-        f"This key cannot be replaced: {'; '.join(reasons)}. A new key would work "
-        "without that. Use Rotate secret instead: the key gets a new secret and "
-        "keeps everything else."
+        f"This key cannot be replaced: {why}. Use Rotate secret instead: the key "
+        "gets a new secret and keeps everything else."
     )

@@ -48,7 +48,8 @@ Kubernetes fail the hook Job with DeadlineExceeded and roll back a Helm
 schedule registration, no first admin. config.extraEnvFrom cannot supply the
 Omega variables (futureagi.omega.envFromPins), as for the bootstrap job. */ -}}
 {{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
-{{- $component := mergeOverwrite (dict) $omegaEnvFromPins (dict
+{{- $postgresEnv := include "futureagi.postgres.jobEnv" . | fromYaml | default dict -}}
+{{- $component := mergeOverwrite (dict) $omegaEnvFromPins $postgresEnv (dict
       "SERVICE_TYPE" "bootstrap"
       "STARTUP_DB_MUTATION_MODE" "operator"
       "NO_STARTUP_DB_MUTATIONS" "false") -}}

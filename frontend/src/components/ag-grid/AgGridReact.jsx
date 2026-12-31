@@ -201,6 +201,22 @@ function CommunitySelectAllHeader({ api }) {
 
 CommunitySelectAllHeader.propTypes = { api: PropTypes.object };
 
+// Enterprise draws its select-all checkbox beside a header that the grid
+// brings for the selection column, so a blank one still has the checkbox.
+function CommunitySelectionHeader({ ownHeader: OwnHeader, ...props }) {
+  return (
+    <>
+      <CommunitySelectAllHeader api={props.api} />
+      <OwnHeader {...props} />
+    </>
+  );
+}
+
+CommunitySelectionHeader.propTypes = {
+  api: PropTypes.object,
+  ownHeader: PropTypes.elementType.isRequired,
+};
+
 const BUILT_IN_MENU_ITEMS = {
   sortAscending: (api, column) => ({
     name: "Sort Ascending",
@@ -496,7 +512,7 @@ const CommunityAgGridReact = forwardRef(
       [autoGroupColumnDef, toColDef],
     );
     // The infinite row model has no header checkbox; a server-side grid that
-    // had one gets the select-all header instead, unless it brings its own.
+    // had one gets the select-all header instead, beside any header of its own.
     const selectAllHeader =
       isServerSide &&
       rowSelection !== null &&
@@ -508,10 +524,21 @@ const CommunityAgGridReact = forwardRef(
         selectionColumnDef === undefined
           ? undefined
           : toColDef(selectionColumnDef);
-      if (!selectAllHeader || translated?.headerComponent) return translated;
+      const ownHeader = translated?.headerComponent;
+      // A registered header is known to AG Grid by its name only.
+      if (!selectAllHeader || typeof ownHeader === "string") return translated;
+      if (!ownHeader)
+        return {
+          ...(translated ?? {}),
+          headerComponent: CommunitySelectAllHeader,
+        };
       return {
-        ...(translated ?? {}),
-        headerComponent: CommunitySelectAllHeader,
+        ...translated,
+        headerComponent: CommunitySelectionHeader,
+        headerComponentParams: {
+          ...translated.headerComponentParams,
+          ownHeader,
+        },
       };
     }, [selectionColumnDef, toColDef, selectAllHeader]);
     const translatedRowSelection = useMemo(
@@ -554,14 +581,24 @@ const CommunityAgGridReact = forwardRef(
             caches.menusByColId.get(String(column.getColId())) ??
             current.defaultColDef?.mainMenuItems ??
             current.getMainMenuItems;
-          if (source === undefined) return false;
+          // A filterable column without items of its own keeps the Community
+          // filter popup; any other gets AG Grid's default menu, as on
+          // Enterprise, where a column that can't be sorted has no sort items.
+          if (source === undefined && column.isFilterAllowed?.()) return false;
           const params = {
             api: gridApi,
             context: gridApi.getGridOption("context"),
             column,
             defaultItems: [...COMMUNITY_DEFAULT_MENU_ITEMS],
           };
-          const items = typeof source === "function" ? source(params) : source;
+          const items =
+            typeof source === "function"
+              ? source(params)
+              : source ??
+                params.defaultItems.filter(
+                  (item) =>
+                    !item.startsWith("sort") || column.isSortable?.() !== false,
+                );
           const entries = toMenuEntries(items, gridApi, column);
           if (!entries.length) return false;
           setMenu({ anchor, api: gridApi, column, entries });
@@ -694,7 +731,11 @@ const CommunityAgGridReact = forwardRef(
             }}
           >
             <Detail
+              // One panel serves every row. A new row gets a new panel, so
+              // nothing it holds (a role choice) carries over to the next.
+              key={expanded.id}
               {...(props.detailCellRendererParams ?? {})}
+              belowGrid
               api={api}
               node={detailNode}
               data={detailData}

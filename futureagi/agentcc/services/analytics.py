@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
     Avg,
+    Case,
     Count,
     DecimalField,
     F,
@@ -29,6 +30,7 @@ from django.db.models import (
     Sum,
     TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import (
@@ -44,7 +46,7 @@ from django.db.models.functions import (
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from agentcc.models.request_log import RequestLogTag
+from agentcc.models.request_log import AgentccRequestLog, RequestLogTag
 from agentcc.services.attribution_enrichment import resolve_api_keys
 from agentcc.services.cost_pricing import (
     ESTIMATED_COST_LOG_Q,
@@ -53,7 +55,18 @@ from agentcc.services.cost_pricing import (
     priced_total_or_none,
 )
 from agentcc.services.percentile import OrderedPercentile
-from agentcc.services.provider_label import billing_mode_label_expression
+from agentcc.services.provider_label import (
+    BYOK,
+    MANAGED,
+    MANAGED_MODE_LABEL,
+    OWN_KEY_LABEL,
+    billing_mode_label_expression,
+)
+from agentcc.services.request_log_facts import (
+    DENIED,
+    REFUSED_CATEGORIES,
+    error_category_expression,
+)
 
 # ---------------------------------------------------------------------------
 # Time range utilities
@@ -240,28 +253,62 @@ def _annotate_tag_group(queryset, group_by):
     )
 
 
+def _billing_mode_group():
+    """The billing mode as the console names it. A row stored before the column
+    existed has the mode the gateway stamped on it in its metadata only."""
+    missing_billing_mode = Q(billing_mode__isnull=True) | Q(billing_mode="")
+    return Case(
+        When(
+            missing_billing_mode,
+            metadata__billing_mode=MANAGED,
+            then=Value(MANAGED_MODE_LABEL),
+        ),
+        When(
+            missing_billing_mode,
+            metadata__billing_mode=BYOK,
+            then=Value(OWN_KEY_LABEL),
+        ),
+        default=billing_mode_label_expression(),
+        output_field=TextField(),
+    )
+
+
+def _error_category():
+    """Who stopped a request, or the unknown group.
+
+    A row stored before the column existed has the category in the gateway's own
+    facts, or in the metadata of a denied tool call. A caller's own property of
+    that name on another request is not one.
+    """
+    return Coalesce(
+        NullIf("error_category", Value("")),
+        Case(
+            When(
+                provider="mcp",
+                metadata__error_category=DENIED,
+                then=Value(DENIED),
+            ),
+            output_field=TextField(),
+        ),
+        error_category_expression(UNKNOWN_GROUP),
+        output_field=TextField(),
+    )
+
+
 def _prepare_group_field(queryset, group_by):
     """Return ``(annotated_queryset, group_field_name)`` for analytics grouping.
 
-    Supports metadata tags, ``billing_mode`` (rendered via
-    ``billing_mode_label_expression``), and ``error_category`` (column with
-    metadata fallback).
+    Supports metadata tags, ``billing_mode`` and ``error_category`` (columns
+    with a fallback for rows stored before them).
     """
     if group_by == "billing_mode":
         return (
-            queryset.annotate(_billing_mode_group=billing_mode_label_expression()),
+            queryset.annotate(_billing_mode_group=_billing_mode_group()),
             "_billing_mode_group",
         )
     if group_by == "error_category":
         return (
-            queryset.annotate(
-                _error_category_group=Coalesce(
-                    NullIf("error_category", Value("")),
-                    NullIf(KeyTextTransform("error_category", "metadata"), Value("")),
-                    Value(UNKNOWN_GROUP),
-                    output_field=TextField(),
-                )
-            ),
+            queryset.annotate(_error_category_group=_error_category()),
             "_error_category_group",
         )
     return _annotate_tag_group(queryset, group_by), group_by
@@ -572,6 +619,12 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         "cache_hit_rate": {
             "value": round(cache_hit_rate, 2),
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
+        },
+        "cache_hits": {
+            "value": current["cache_hit_count"],
+            "trend": _compute_trend(
+                current["cache_hit_count"], prev["cache_hit_count"]
+            ),
         },
         "p95_latency_ms": {
             "value": round(p95_latency, 2) if p95_latency is not None else None,
@@ -1768,10 +1821,10 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
 # ---------------------------------------------------------------------------
 
 MAX_CHART_BUCKETS = 2000
+MAX_CHART_REQUESTS = 2_000_000
 MAX_ZONE_NAME_LENGTH = 64
 UTC_ZONE_NAME = "UTC"
 CALENDAR_GRANULARITIES = frozenset({"day", "week", "month"})
-REFUSED_CATEGORIES = ("denied", "budget", "rate_limit")
 
 
 class InvalidGranularity(ValueError):
@@ -1779,7 +1832,26 @@ class InvalidGranularity(ValueError):
 
 
 class ChartWindowTooLarge(ValueError):
-    """A chart window with more than MAX_CHART_BUCKETS buckets."""
+    """A chart window with more buckets or requests than a chart may read."""
+
+
+def check_volume_window(organization, period_start, period_end):
+    """Refuse a window with more than MAX_CHART_REQUESTS of the organization's
+    requests: every filter reads the window's rows, which takes too long.
+
+    The base manager reads the (organization, -started_at) index alone, so
+    looking does not cost what it refuses.
+    """
+    window = AgentccRequestLog._base_manager.filter(
+        organization=organization,
+        started_at__gte=period_start,
+        started_at__lte=period_end,
+    )
+    if window[MAX_CHART_REQUESTS : MAX_CHART_REQUESTS + 1].exists():
+        raise ChartWindowTooLarge(
+            f"This time range has more than {MAX_CHART_REQUESTS:,} requests, too "
+            "many for the chart. Choose a shorter time range."
+        )
 
 
 @cache
@@ -1907,25 +1979,16 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         if granularity in CALENDAR_GRANULARITIES
         else trunc_cls("started_at", tzinfo=UTC)
     )
-    # Rows stored before the error_category column existed carry the category
-    # in metadata only; a row with neither is not a refusal.
+    # Never null (see _error_category), so ~refused holds for every other row.
     refused = Q(refusal_category__in=REFUSED_CATEGORIES)
-    not_refused = Q(refusal_category__isnull=True) | ~refused
 
     rows = list(
         queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
-        .annotate(
-            bucket=trunc_expr,
-            refusal_category=Coalesce(
-                "error_category",
-                KeyTextTransform("error_category", "metadata"),
-                output_field=TextField(),
-            ),
-        )
+        .annotate(bucket=trunc_expr, refusal_category=_error_category())
         .values("bucket")
         .annotate(
             request_count=Count("id"),
-            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & not_refused),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & ~refused),
             refused_count=Count("id", filter=refused),
         )
         .order_by("bucket")

@@ -48,6 +48,44 @@ describe("whole-file CSV admission", () => {
     expect(blockReason(parsed)).toBeNull();
   });
 
+  // file_reader.py `_has_unclosed_csv_quote`: a quote counts only as the
+  // first character of a field.
+  it("reads a quote inside an unquoted value as text, as the server does", () => {
+    const parsed = parseImport(
+      'id,size\n1,small\n2,5" tall\n3,"6"" tall, wide"\n',
+      "csv",
+      { rejectMalformedCsv: true },
+    );
+
+    expect(parsed.rows).toEqual([
+      ["1", "small"],
+      ["2", '5" tall'],
+      ["3", '6" tall, wide'],
+    ]);
+    expect(parsed.rejected).toEqual([]);
+    expect(blockReason(parsed)).toBeNull();
+  });
+
+  // file_reader.py `_deduplicate_columns` imports these files.
+  it.each([
+    ["id,name,id\n1,a,2\n", ["id", "name", "id_1"], '"id_1"'],
+    ["a,a,a_1\n1,a,2\n", ["a", "a_2", "a_1"], '"a_2"'],
+    ["id,name,,\n1,a,,\n", ["id", "name", "", "_1"], '"_1"'],
+  ])("warns about repeated headers in %j", (text, columns, named) => {
+    const parsed = parseImport(text, "csv", {
+      rejectMalformedCsv: true,
+      renameRepeated: true,
+    });
+
+    expect(parsed.columns).toEqual(columns);
+    expect(parsed.rows).toEqual([text.split("\n")[1].split(",")]);
+    expect(parsed.problem).toBeNull();
+    expect(parsed.warning).toBe(
+      `Some column names appear more than once. The repeated ones are imported as ${named}.`,
+    );
+    expect(blockReason(parsed)).toBeNull();
+  });
+
   it.each(["“", "”", "„", "‟"])(
     "tries normalized %s wrappers before refusing an inconsistent raw parse",
     (quote) => {

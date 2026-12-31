@@ -15,6 +15,7 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   agreementPairsForView,
   agreementReportForView,
+  labelSourceOf,
   sourceLine,
 } from "./agreementModel";
 import SourceReport from "./SourceReport";
@@ -31,12 +32,13 @@ import StoredAgreement from "./StoredAgreement";
  * verdicts can be checked against (dataset labels, judge reviews, run
  * feedback), one source's agreement report (Cohen's kappa, exact agreement,
  * confusion matrix), disagreements with reviewers' notes, judge comparison,
- * instruction improvement, training-set split export, and decision confidence.
+ * instruction improvement, training files with the tuned judge's check, and
+ * decision confidence.
  */
 const AdvancedAgreementTab = ({ templateId, evalData }) => {
   const [searchParams] = useSearchParams();
-  const [sourceKey, setSourceKey] = useState(
-    () => searchParams.get("source") || null,
+  const [sourceKey, setSourceKey] = useState(() =>
+    labelSourceOf(searchParams.get("source")),
   );
   const params = {
     source: sourceKey,
@@ -69,7 +71,6 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
   const report = agreementReportForView(data?.report ?? null);
   const pairs = agreementPairsForView(data?.pairs ?? []);
   const name = evalData?.name ?? "";
-  const improveMode = data?.improvement?.mode ?? data?.improve_mode ?? null;
   const panelReport =
     report && data?.improvement?.judge_model
       ? {
@@ -77,13 +78,6 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
           judge_model: data.improvement.judge_model,
         }
       : report;
-  const compareReport =
-    panelReport && !panelReport.labelled_rows && pairs.length > 0
-      ? {
-          ...panelReport,
-          labelled_rows: pairs.map((p) => p.row_id),
-        }
-      : panelReport;
   return (
     <Stack
       direction={{ xs: "column", lg: "row" }}
@@ -128,9 +122,9 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
                 items={report.disagreements}
               />
               <ComparePanel
-                key={`cmp-${report.source_key}`}
+                key={`compare-${report.source_key}`}
                 templateId={templateId}
-                report={compareReport}
+                report={report}
               />
               <ImproveJudgePanel
                 key={report.source_key}
@@ -144,9 +138,7 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
                 key={`train-${report.source_key}`}
                 templateId={templateId}
                 templateName={name}
-                mode={improveMode}
-                editableCopy={data?.editable_copy ?? null}
-                report={panelReport}
+                report={report}
               />
               <ConfidencePanel templateId={templateId} />
             </>

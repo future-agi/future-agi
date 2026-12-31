@@ -641,14 +641,23 @@ def _keys(organization, key_ids):
         return {}
     keys = AgentccAPIKey.objects.filter(
         organization=organization, gateway_key_id__in=key_ids, deleted=False
-    ).select_related("user")
+    )
     return {key.gateway_key_id: key for key in keys}
 
 
 def _clients(client_ids):
-    """Return display names for OAuth clients when client metadata is stored."""
-    _ = client_ids
-    return {}
+    """Display names of the OAuth clients among ``client_ids``. The client
+    chose its name itself, so it is cut and cleaned like every other name."""
+    from agentcc.models.mcp_oauth import AgentccMCPOAuthClient
+
+    wanted = {value for value in client_ids if value}
+    if not wanted:
+        return {}
+    return {
+        row.client_id: clip(row.metadata.get("client_name") or "", NAME_LIMIT)
+        for row in AgentccMCPOAuthClient.objects.filter(client_id__in=wanted)
+        if isinstance(row.metadata, dict)
+    }
 
 
 def _requester(rec, keys, members, clients, call):
@@ -657,7 +666,8 @@ def _requester(rec, keys, members, clients, call):
     key = keys.get(principal.get("key_id", ""))
     if key is not None:
         out["key_name"] = clip(key.name, NAME_LIMIT)
-        owner = _person(key.user) or clip(key.owner, NAME_LIMIT)
+        # Only a member of the organization is named, as on the keys page.
+        owner = members.get(str(key.user_id)) or clip(key.owner, NAME_LIMIT)
         if owner:
             out["key_owner"] = owner
     user_name = members.get(principal.get("user_id", ""))
@@ -681,7 +691,8 @@ def summarize(organization, records):
     members = _members(
         organization,
         [p.get("user_id", "") for p in principals]
-        + [rec.get("decided_by", "") for rec in records],
+        + [rec.get("decided_by", "") for rec in records]
+        + [str(key.user_id) for key in keys.values() if key.user_id],
     )
     clients = _clients(p.get("client_id", "") for p in principals)
     out = []

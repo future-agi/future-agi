@@ -20,6 +20,7 @@ from agent_playground.models.choices import (
     PortDirection,
 )
 from agent_playground.models.edge import Edge
+from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.node import Node
 from agent_playground.models.node_execution import NodeExecution
@@ -31,6 +32,7 @@ from agent_playground.services.engine import (
     collect_node_inputs,
     route_node_outputs,
 )
+from agent_playground.services.engine.runners import http_request as runner_module
 from agent_playground.services.engine.runners.http_request import HttpRequestRunner
 from agent_playground.services.http_request_config import (
     extract_http_variables as _extract_http_variables,
@@ -82,6 +84,30 @@ def _http_data(**overrides):
     }
     data.update(overrides)
     return data
+
+
+def _text_port():
+    """A response port declared as text, as a client may send it."""
+    return {
+        "id": uuid.uuid4(),
+        "key": "response",
+        "display_name": "response_1",
+        "direction": PortDirection.OUTPUT,
+        "data_schema": {"type": "string"},
+    }
+
+
+def _runner_answer():
+    """The value the real runner puts on the response port."""
+    url = "https://api.example.com/users/1"
+    with patch.object(runner_module, "safe_fetch") as fetch:
+        fetch.return_value = SsrfResponse(
+            200, {"Content-Type": "application/json"}, b'{"name": "Ada"}', url
+        )
+        outputs = runner_module.HttpRequestRunner().run(
+            {"method": "GET", "url": url}, {}, {}
+        )
+    return outputs["response"]
 
 
 # The node is added before its URL is typed, so a draft accepts this.
@@ -231,6 +257,19 @@ class TestCreateHttpNode:
             node=node, direction=PortDirection.OUTPUT, deleted=False
         )
         assert [p.key for p in output_ports] == ["response"]
+        assert output_ports[0].data_schema == {"type": "object"}
+
+    def test_response_port_accepts_the_runner_answer_whatever_type_was_sent(
+        self, db, graph_version, http_template, user, organization, workspace
+    ):
+        data = _http_data(node_template_id=http_template.id, ports=[_text_port()])
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        port = Port.no_workspace_objects.get(node=node, direction=PortDirection.OUTPUT)
+        assert (port.key, port.display_name) == ("response", "response_1")
+        assert port.data_schema == {"type": "object"}
+        answer = ExecutionData(port=port, payload=_runner_answer())
+        assert answer.validate_payload() == (True, None)
 
     def test_create_does_not_create_prompt_template_node(
         self, db, graph_version, http_template, user, organization, workspace
@@ -499,12 +538,36 @@ class TestHttpConfigValidatedOnEveryWritePath:
             (PortDirection.OUTPUT, "response"),
         ]
 
+    def test_version_snapshot_stores_an_object_response_port(
+        self, db, graph, graph_version, http_template, user, organization, workspace
+    ):
+        node_data = self._snapshot_node(
+            http_template, {"method": "GET", "url": "https://api.example.com/users/1"}
+        )
+        node_data["ports"] = [_text_port()]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=[node_data],
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        port = Port.no_workspace_objects.get(
+            node_id=node_data["id"], direction=PortDirection.OUTPUT
+        )
+        assert port.data_schema == {"type": "object"}
+        answer = ExecutionData(port=port, payload=_runner_answer())
+        assert answer.validate_payload() == (True, None)
+
 
 @pytest.mark.integration
 class TestHttpOutputPortSchema:
-    """The template owns the output schema; the client only names the port."""
+    """The handler owns the output schema; the client only names the port."""
 
-    template_schema = HTTP_REQUEST_TEMPLATE["output_definition"][0]["data_schema"]
+    output_schema = {"type": "object"}
 
     def _string_port(self, **overrides):
         port = {
@@ -539,7 +602,7 @@ class TestHttpOutputPortSchema:
             },
         )
 
-    def test_create_uses_template_schema(
+    def test_create_uses_output_schema(
         self, db, graph_version, http_template, user, organization, workspace
     ):
         port = self._string_port()
@@ -550,7 +613,7 @@ class TestHttpOutputPortSchema:
         assert stored.id == port["id"]
         assert stored.key == "response"
         assert stored.display_name == "response_1"
-        assert stored.data_schema == self.template_schema
+        assert stored.data_schema == self.output_schema
 
     def test_create_ignores_client_input_ports(
         self, db, graph_version, http_template, user, organization, workspace
@@ -579,7 +642,7 @@ class TestHttpOutputPortSchema:
             create_node(graph_version, data, user, organization, workspace)
         assert not Node.no_workspace_objects.filter(id=data["id"]).exists()
 
-    def test_version_snapshot_uses_template_schema_and_a_new_port_id(
+    def test_version_snapshot_uses_output_schema_and_a_new_port_id(
         self, db, graph, graph_version, http_template, user, organization, workspace
     ):
         """A snapshot recreates every port, so it never reuses a client port id."""
@@ -605,9 +668,9 @@ class TestHttpOutputPortSchema:
         assert stored.id != port["id"]
         assert Port.all_objects.get(id=port["id"]).deleted is True
         assert stored.display_name == "response_1"
-        assert stored.data_schema == self.template_schema
+        assert stored.data_schema == self.output_schema
 
-    def test_config_update_restores_template_schema_and_keeps_edges(
+    def test_config_update_restores_output_schema_and_keeps_edges(
         self, db, graph_version, http_template, user, organization, workspace
     ):
         data = _http_data(
@@ -637,7 +700,7 @@ class TestHttpOutputPortSchema:
         stored = self._output_port(node.id)
         assert stored.id == port.id
         assert stored.display_name == "response_1"
-        assert stored.data_schema == self.template_schema
+        assert stored.data_schema == self.output_schema
         assert Edge.no_workspace_objects.filter(source_port=port).count() == 1
 
     @pytest.mark.parametrize("with_config", [False, True])
@@ -695,7 +758,7 @@ class TestHttpOutputPortSchema:
         assert stored.deleted is False
         assert stored.key == "response"
         assert stored.display_name == name
-        assert stored.data_schema == self.template_schema
+        assert stored.data_schema == self.output_schema
         kept = Edge.all_objects.get(source_port=port)
         assert kept.id == edge.id
         assert kept.deleted is False
@@ -720,7 +783,7 @@ class TestHttpOutputPortSchema:
         stored = self._output_port(node.id)
         assert stored.id == port["id"]
         assert stored.display_name == "response_1"
-        assert stored.data_schema == self.template_schema
+        assert stored.data_schema == self.output_schema
 
     def test_ports_update_moves_an_older_port_to_the_template_key(
         self, db, graph_version, http_template, user, organization, workspace

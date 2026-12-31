@@ -8,6 +8,8 @@ import {
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "src/sections/develop-detail/states";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
+import { notify } from "src/sections/common/ux/toast";
 import {
   datasetReadFilter,
   transformFilter,
@@ -16,6 +18,7 @@ import {
 import {
   DEFAULT_DENSITY,
   DEFAULT_SYSTEM_COLS,
+  MAX_NAMED_ROW_IDS,
   normalizeDensity,
   partitionInboundFilters,
   readStored,
@@ -23,6 +26,7 @@ import {
   splitNamesParam,
   storageKey,
   systemFilters,
+  tooManyNamedRows,
   writeStored,
 } from "./dataGridView";
 
@@ -49,6 +53,49 @@ const R2_SYSTEM_DEFAULTS = {
   expression: null,
 };
 
+// A link can carry two filters the real table read has no answer for: rows
+// that fail the schema, and sources it does not record. They are left out of
+// the view (never a pill over rows it did not filter) and the page says so.
+const RECORDED_SOURCES = ["trace", "span", "session"];
+function dropUnansweredFilters(parts) {
+  if (!isRealBackend()) return false;
+  const source =
+    parts.sourceKind && !RECORDED_SOURCES.includes(parts.sourceKind);
+  const dropped = parts.invalidOnly || Boolean(source);
+  parts.invalidOnly = false;
+  if (source) parts.sourceKind = null;
+  return dropped;
+}
+
+/**
+ * A view of picked rows that one read can't name is not kept: the grid would
+ * fail to load. It says so, whatever door set it (a link, an import, a save).
+ */
+function withinNamedRowLimit(patch) {
+  if (!tooManyNamedRows(patch.rowIds)) return patch;
+  notify(
+    `The grid can show up to ${MAX_NAMED_ROW_IDS} picked rows at once. These are ${patch.rowIds.length.toLocaleString("en-US")}, so it isn't narrowed to them.`,
+    { key: "grid-row-limit", variant: "warning" },
+  );
+  return { ...patch, rowIds: [], rowIdsLabel: null };
+}
+
+/** Split ids for a link's or view's names; says which splits are gone. */
+function splitIdsFor(names, splits) {
+  const ids = splitIdsFromNames(names, splits);
+  const known = new Set(["none", ...(splits ?? []).map((s) => s.name)]);
+  const gone = String(names ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name && !known.has(name));
+  if (gone.length)
+    notify(
+      `This dataset has no split named ${gone.join(", ")}, so it isn't filtered by it.`,
+      { key: "grid-link-splits", variant: "warning" },
+    );
+  return ids;
+}
+
 const initialView = (datasetId) => ({
   failedOnly: false,
   failedEvalIds: [],
@@ -74,7 +121,7 @@ export const useDataGridViewStore = create((set, get) => ({
         ...s.views,
         [datasetId]: {
           ...(s.views[datasetId] ?? initialView(datasetId)),
-          ...patch,
+          ...withinNamedRowLimit(patch),
         },
       },
     })),
@@ -229,7 +276,7 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
     const patch = { cellErrorOnly: false, ...R2_SYSTEM_DEFAULTS };
     const failedParam = searchParams.get("failed");
     patch.failedOnly = failedParam === "1" || failedParam === "true";
-    patch.splitIds = splitIdsFromNames(searchParams.get("splits"), splits);
+    patch.splitIds = splitIdsFor(searchParams.get("splits"), splits);
     // R3 (DG#1): search, density and per-eval Failed only live in the URL.
     const fevals = searchParams.get("fevals");
     patch.failedEvalIds = fevals ? fevals.split(",").filter(Boolean) : [];
@@ -255,6 +302,11 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
         list = [];
       }
       const parts = partitionInboundFilters(list);
+      if (dropUnansweredFilters(parts))
+        notify(
+          "One of this link's row filters isn't available, so it was left out.",
+          { key: "grid-link-filter", variant: "warning" },
+        );
       if (parts.failedOnly) patch.failedOnly = true;
       if (parts.cellErrorOnly) patch.cellErrorOnly = true;
       if (parts.splitIds.length) patch.splitIds = parts.splitIds;
@@ -341,7 +393,7 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
   useEffect(() => {
     if (!enabled || pendingSplitNames == null || !splits) return;
     useDataGridViewStore.getState().patch(datasetId, {
-      splitIds: splitIdsFromNames(pendingSplitNames, splits),
+      splitIds: splitIdsFor(pendingSplitNames, splits),
       pendingSplitNames: null,
     });
   }, [enabled, pendingSplitNames, splits, datasetId]);

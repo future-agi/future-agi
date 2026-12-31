@@ -5,6 +5,7 @@ budget counters on startup.
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -15,10 +16,17 @@ from rest_framework.test import APIClient
 from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccDeploymentGrant,
+    AgentccEEAgentKey,
+    AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
+    AgentccSavedLogRetention,
     AgentccSpendLedger,
 )
+from agentcc.services.deployment_grants import spend_of
+from agentcc.services.ee_agent_key_policy import workspace_agent_keys
+from agentcc.services.retention import purge_expired_request_logs
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
@@ -462,8 +470,6 @@ class TestSpendSummary:
         self, admin_client, organization, workspace, db
     ):
         """Logs outside the current period are not counted."""
-        from datetime import timedelta
-
         old_time = timezone.now() - timedelta(days=60)
         AgentccRequestLog.objects.create(
             organization=organization,
@@ -478,6 +484,168 @@ class TestSpendSummary:
         response = admin_client.get("/agentcc/spend-summary/?period=daily")
         data = response.json()
         assert data["result"]["orgs"] == {}
+
+    def test_expired_log_still_counts_and_a_resent_duplicate_does_not(
+        self, admin_client, organization, workspace, now, settings
+    ):
+        """Live logs are rolled up into the spend ledger on retention and
+        removed, keeping spend summary and deployment grant spend intact;
+        soft-deleted duplicate or hidden rows are never counted before or after
+        retention."""
+        settings.RETENTION_DELETES_DATA = True
+        started_at = now - timedelta(days=40)
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
+        )
+
+        def store(request_id, **fields):
+            defaults = {
+                "organization": organization,
+                "workspace": workspace,
+                "request_id": request_id,
+                "api_key_id": "key-1",
+                "model": "gpt-4o",
+                "cost": Decimal("7.50"),
+                "started_at": started_at,
+                "status_code": 200,
+                **fields,
+            }
+            return AgentccRequestLog.objects.create(**defaults)
+
+        store("req-resent")
+        store("req-resent", deleted=True, deleted_at=now)
+        store("req-second-live")
+        marked_elsewhere = store("req-marked-elsewhere")
+        AgentccRequestLog.objects.filter(pk=marked_elsewhere.pk).update(
+            deleted=True, deleted_at=now
+        )
+
+        def spend():
+            response = admin_client.get("/agentcc/spend-summary/?period=total")
+            org_data = response.json()["result"]["orgs"][str(organization.id)]
+            assert org_data["per_model"] == {
+                "gpt-4o": pytest.approx(org_data["total_spend"])
+            }
+            return org_data["total_spend"]
+
+        assert spend() == pytest.approx(15.00)
+
+        result = purge_expired_request_logs(now=now)
+
+        assert result == {str(organization.id): {"request_logs": 2}}
+        assert not AgentccRequestLog.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert spend() == pytest.approx(15.00)
+
+        parent_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            gateway_key_id="parent-key-1",
+            name="parent-key-1",
+        )
+        grant_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            gateway_key_id="key-1",
+            name="key-1",
+        )
+        grant = AgentccDeploymentGrant.objects.create(
+            api_key=grant_key,
+            parent_key=parent_key,
+            organization=organization,
+            workspace=workspace,
+            deployment_id="dep-spend-1",
+            revision=1,
+            spend_cap_micros=20_000_000,
+            expires_at=now + timedelta(days=7),
+            created_at=started_at,
+            idempotency_key_sha256="a" * 64,
+            request_sha256="b" * 64,
+        )
+        assert spend_of([grant]) == {grant.pk: (15_000_000, 2)}
+
+        # Additional live logs combine with rolled-up ledger rows.
+        store(
+            "req-live-after-purge",
+            cost=Decimal("2.50"),
+            started_at=now - timedelta(days=1),
+        )
+        assert spend_of([grant]) == {grant.pk: (17_500_000, 3)}
+
+    def test_workspace_agent_keys_includes_spend_ledger_after_retention(
+        self, organization, workspace, settings
+    ):
+        """An EE agent key's period spend and request count include rolled-up
+        spend ledger rows after expired request logs are purged."""
+        settings.RETENTION_DELETES_DATA = True
+        # Pin mid-month so a 10-day-old log falls inside the same monthly period
+        # while crossing the 7-day retention window.
+        fixed_now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
+        expired_in_period = fixed_now - timedelta(days=10)
+        prior_period = fixed_now - timedelta(days=30)
+        live_in_period = fixed_now - timedelta(days=2)
+
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
+        )
+        agent_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            gateway_key_id="ee-agent-key-1",
+            name="ee-agent-key-1",
+        )
+        AgentccEEAgentKey.objects.create(
+            organization=organization,
+            workspace=workspace,
+            api_key=agent_key,
+        )
+
+        # Two expired logs inside the current monthly period, one from the prior
+        # month (excluded by spend_date >= start.date()), and one live log.
+        for req_id, cost, ts in (
+            ("ee-exp-1", Decimal("4.250000"), expired_in_period),
+            ("ee-exp-2", Decimal("3.750000"), expired_in_period),
+            ("ee-prior", Decimal("99.000000"), prior_period),
+            ("ee-live-1", Decimal("2.000000"), live_in_period),
+        ):
+            row = AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                request_id=req_id,
+                api_key_id="ee-agent-key-1",
+                model="gpt-4o",
+                cost=cost,
+                started_at=ts,
+                status_code=200,
+            )
+            AgentccRequestLog.all_objects.filter(pk=row.pk).update(created_at=ts)
+
+        result = purge_expired_request_logs(now=fixed_now)
+        assert result == {str(organization.id): {"request_logs": 3}}
+
+        with patch(
+            "agentcc.services.ee_agent_key_policy.timezone.now",
+            return_value=fixed_now,
+        ):
+            keys = workspace_agent_keys(organization, workspace)
+
+        assert len(keys) == 1
+        assert keys[0]["agent_key_id"] == "ee-agent-key-1"
+        assert keys[0]["period_spend_usd"] == "10.000000"
+        assert keys[0]["requests"] == 3
 
     def test_console_user_receives_only_own_org_spend(
         self, auth_client, db, organization
@@ -1060,8 +1228,6 @@ class TestSpendSummaryScoping:
     def test_cross_org_and_unverified_scope_refusals(
         self, organization, workspace, now
     ):
-        from types import SimpleNamespace
-
         from rest_framework.test import APIRequestFactory
 
         from accounts.models import Organization

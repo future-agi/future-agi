@@ -44,7 +44,7 @@ describe("917: the organization's Fail open and Mode", () => {
       ).toBeNull();
       expect(
         screen.getAllByText(
-          "Fail open never applies to a check that rewrites the request: if one does not finish, the request is refused.",
+          "Fail open never applies to a check that rewrites the request, or to a blocking check whose key or settings are wrong: the request is refused.",
         ),
       ).toHaveLength(1);
     },

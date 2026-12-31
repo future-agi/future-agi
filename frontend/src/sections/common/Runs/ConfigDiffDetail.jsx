@@ -13,7 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
-import { kindDiffLabel } from "./configDiff";
+import { kindDiffLabel, namedModelOf } from "./configDiff";
 import { captureLabel, provenanceOf } from "./provenanceModel";
 
 const names = (list) => (list ?? []).map((x) => x.name ?? x.id).join(", ");
@@ -450,8 +450,7 @@ const keysOf = (...objs) => [
 ];
 
 const modelNameOf = (run, config) =>
-  config?.model?.id ??
-  config?.model?.name ??
+  namedModelOf(config) ??
   config?.harness?.model ??
   run?.target?.model ??
   null;

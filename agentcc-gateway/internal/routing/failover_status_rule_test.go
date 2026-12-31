@@ -15,8 +15,10 @@ func providerAnswer(status, provider int, code string) *models.APIError {
 	return &models.APIError{Status: status, ProviderStatus: provider, Code: code, Message: "x"}
 }
 
-// A provider's own status decides whether a request moves on, however its
-// error body parsed, and a refusal of the gateway's own never moves one.
+// The provider's own status and the one that the client gets decide whether a
+// request moves on, and a refusal of the gateway's own never moves one. The default
+// list does not cover a 403 for content moderation, a list that somebody wrote does.
+// Words alone make such a 403 only when the client gets it as a 403.
 func TestShouldFailoverJudgesTheProvidersOwnStatus(t *testing.T) {
 	unparsed := func(status int) *models.APIError {
 		e := models.ErrUpstreamProvider(status, "x")
@@ -28,6 +30,17 @@ func TestShouldFailoverJudgesTheProvidersOwnStatus(t *testing.T) {
 	perplexity := models.ErrBadRequest("route_not_supported_upstream", "x")
 	perplexity.UpstreamStatus = http.StatusNotFound
 
+	otherForm := func(status int, code string) *models.APIError {
+		e := providerAnswer(status, status, code)
+		e.FailoverAs502 = true
+		return e
+	}
+
+	aboutAFilter := func(e *models.APIError) *models.APIError {
+		e.Message = "blocked by content filter"
+		return e
+	}
+
 	refusals := []int{401, 402, 403, 404}
 	fiveXX := []int{500, 502, 503, 504}
 	for name, tc := range map[string]struct {
@@ -38,27 +51,39 @@ func TestShouldFailoverJudgesTheProvidersOwnStatus(t *testing.T) {
 		"parsed 402":                         {providerAnswer(402, 402, "x"), true, false, true},
 		"parsed 403":                         {providerAnswer(403, 403, "x"), true, false, true},
 		"parsed 404":                         {providerAnswer(404, 404, "x"), true, false, true},
-		"unparsed 401":                       {unparsed(401), true, false, true},
-		"unparsed 402":                       {unparsed(402), true, false, true},
-		"unparsed 403":                       {unparsed(403), true, false, true},
-		"unparsed 404":                       {unparsed(404), true, false, true},
-		"anthropic 402 of an unmapped type":  {providerAnswer(502, 402, "provider_billing_error"), true, false, true},
-		"error object in a stream, code 404": {models.ErrUpstreamProvider(404, "x"), true, false, true},
+		"unparsed 401":                       {unparsed(401), true, true, true},
+		"unparsed 402":                       {unparsed(402), true, true, true},
+		"unparsed 403":                       {unparsed(403), true, true, true},
+		"unparsed 404":                       {unparsed(404), true, true, true},
+		"anthropic 402 of an unmapped type":  {providerAnswer(502, 402, "provider_billing_error"), true, true, true},
+		"error object in a stream, code 404": {models.ErrUpstreamProvider(404, "x"), true, true, true},
 		"perplexity 404 answered as a 400":   {perplexity, true, false, true},
 
 		"parsed 400":                    {providerAnswer(400, 400, "x"), false, false, false},
-		"unparsed 400":                  {unparsed(400), false, false, false},
-		"gemini FAILED_PRECONDITION":    {providerAnswer(502, 400, "provider_FAILED_PRECONDITION"), false, false, false},
-		"unparsed 422":                  {unparsed(422), false, false, false},
-		"content moderation 403":        {providerAnswer(403, 403, "moderation_blocked"), false, false, false},
-		"403 that the provider marks":   {&models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "x", ContentModerated: true}, false, false, false},
+		"unparsed 400":                  {unparsed(400), true, true, false},
+		"gemini FAILED_PRECONDITION":    {providerAnswer(502, 400, "provider_FAILED_PRECONDITION"), true, true, false},
+		"anthropic request_too_large":   {providerAnswer(502, 413, "provider_request_too_large"), true, true, false},
+		"unparsed 422":                  {unparsed(422), true, true, false},
+		"400 in another form":           {otherForm(400, "provider_400"), true, true, false},
+		"401 in another form":           {otherForm(401, "UNAUTHENTICATED"), true, true, true},
+		"429 in another form":           {otherForm(429, "provider_429"), true, true, false},
+		"moderation 403, another form":  {otherForm(403, "moderation_blocked"), false, true, true},
+		"content moderation 403":        {providerAnswer(403, 403, "moderation_blocked"), false, false, true},
+		"content moderation 403 as 502": {providerAnswer(502, 403, "moderation_blocked"), false, true, true},
+		"content filter 400 as 502":     {providerAnswer(502, 400, "content_filter"), true, true, false},
+		"403 that the provider marks":   {&models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "x", ContentModerated: true}, false, false, true},
+		"marked 403 as 502":             {&models.APIError{Status: 502, ProviderStatus: 403, Code: "provider_403", Message: "x", ContentModerated: true}, false, true, true},
+		"unparsed 403 about a filter":   {aboutAFilter(unparsed(403)), true, true, true},
+		"403 of an unmapped type, same": {aboutAFilter(providerAnswer(502, 403, "provider_some_error")), true, true, true},
+		"403 in another form, same":     {aboutAFilter(otherForm(403, "PERMISSION_DENIED")), true, true, true},
+		"parsed 403 about a filter":     {aboutAFilter(providerAnswer(403, 403, "provider_403")), false, false, true},
 		"gateway 401":                   {models.ErrUnauthorized("x"), false, false, false},
 		"gateway 402":                   {models.ErrLimit(402, "x", "managed_credits_exhausted", "x", models.PaymentMeta{}), false, false, false},
 		"gateway 403":                   {models.ErrForbidden("x"), false, false, false},
 		"gateway 404":                   {models.ErrNotFound("model_not_found", "x"), false, false, false},
 		"guardrail 403":                 {models.ErrGuardrailBlocked("remediation_unavailable", "x"), false, false, false},
 		"parsed 429":                    {providerAnswer(429, 429, "x"), true, false, false},
-		"unparsed 429":                  {unparsed(429), true, false, false},
+		"unparsed 429":                  {unparsed(429), true, true, false},
 		"parsed 503":                    {providerAnswer(502, 503, "x"), true, true, false},
 		"unparsed 503":                  {unparsed(503), true, true, false},
 		"no answer":                     {models.ErrUpstreamProvider(0, "x"), true, true, false},

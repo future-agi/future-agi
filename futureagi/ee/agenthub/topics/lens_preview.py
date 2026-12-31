@@ -153,7 +153,7 @@ def examples(
     out = []
     for unit_id, label in picked:
         unit_text = by_id.get(canonical_unit_id(unit_id))
-        if unit_text is None or getattr(unit_text, "content_unavailable", False):
+        if unit_text is None:
             continue
         excerpt = (
             summarise._redacted(unit_text.excerpt) if redact_pii else unit_text.excerpt

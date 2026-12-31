@@ -725,6 +725,10 @@ export const promptConfigTransform = (
           {
             target_type: "external",
             name: String(promptConfig?.runName ?? "").trim(),
+            // Uploaded from its card already (serverBody.js leaves it out).
+            ...(promptConfig?.uploadedRun?.id && {
+              done_run_id: promptConfig.uploadedRun.id,
+            }),
             ...runRef(promptConfig?.runId),
           },
         ];

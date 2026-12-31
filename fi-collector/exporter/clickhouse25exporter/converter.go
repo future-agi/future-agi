@@ -21,7 +21,6 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,7 +30,6 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -286,73 +284,14 @@ func Convert(traces ptrace.Traces) ([]map[string]any, error) {
 // distinct end_user_id / trace_session_id); cross-batch duplicates collapse on
 // the CH side via ReplacingMergeTree(version), so only within-batch dedup is
 // done here.
-// ConvertOptions controls optional content-addressed trajectory
-// deduplication during conversion. The zero value preserves exact legacy
-// behavior.
-type ConvertOptions struct {
-	Trajectory trajectory.Config
-	Seen       *trajectory.SeenStore
-	// Gate must be open for any span to be extracted. Nil is closed: rows
-	// are byte-identical to dedup off whatever Trajectory says.
-	Gate trajectory.DedupGate
-	// BillingKey is the request's usage event key (made of its single trace
-	// id and its span ids, or "" for a request with several traces). Items are classified
-	// for its committer token (trajectory.SeenCommitterToken), so an item
-	// earns credit only when a different billing key committed it.
-	BillingKey string
-}
-
-// ConvertResult bundles the converted span rows with their curated dimension
-// identities, deduplicated trajectory items + inline fallbacks, and exact
-// dedup-aware storage accounting.
-type ConvertResult struct {
-	Rows       []map[string]any
-	Identities *curatedwriter.Batch
-	Trajectory *trajectory.Batch
-	Usage      trajectory.UsageReport
-	// SentinelNameSpans counts dedup spans left unextracted because a
-	// producer attribute carries a compaction sentinel's name.
-	SentinelNameSpans int
-}
-
 func ConvertWithIdentities(ctx context.Context, traces ptrace.Traces, pricer Pricer) ([]map[string]any, *curatedwriter.Batch, error) {
-	res, err := ConvertWithOptions(ctx, traces, pricer, ConvertOptions{})
-	if err != nil {
-		return nil, nil, err
-	}
-	return res.Rows, res.Identities, nil
-}
-
-// ConvertWithOptions walks an OTLP Traces payload once and produces span rows,
-// curated identities, Phase 1 deduplicated trajectory items (with automatic
-// inline fallback snapshots), and exact storage-billing metrics.
-func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer, opts ConvertOptions) (ConvertResult, error) {
 	if reason := normalization.IngestionHold(traces); reason != "" {
-		return ConvertResult{}, fmt.Errorf("%s", reason)
+		return nil, nil, fmt.Errorf("%s", reason)
 	}
 	normalization.Prepare(traces)
-	cfg := opts.Trajectory
-	if !cfg.Normalized() {
-		// Normally normalized once at startup (server.WithTrajectory); the
-		// normalized config is shared read-only by every request.
-		cfg = cfg.Normalize()
-	}
-	// One gate read per request: every span of the request sees the same
-	// answer. The drain re-checks before writing pointer rows.
-	dedupOpen := cfg.Active() && opts.Gate != nil && opts.Gate.Open()
 
 	rows := make([]map[string]any, 0, traces.SpanCount())
 	ids := curatedwriter.NewBatch()
-	var trajBatch *trajectory.Batch
-	var allTrajItems []trajectory.Item
-	dedupApplied := false
-
-	var report trajectory.UsageReport
-	sentinelNameSpans := 0
-	var projectSet map[string]struct{}
-	if dedupOpen {
-		projectSet = make(map[string]struct{}, 1)
-	}
 
 	simHeaderSecret := strings.TrimSpace(os.Getenv(simulationHeaderSecretEnv))
 	allowUnsignedSimHeader := parseBoolEnv(os.Getenv(simulationHeaderAllowUnsignedEnv))
@@ -377,7 +316,6 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		// didn't tag it (legacy SDKs) — see the gating note in spanToRow.
 		projectType := stringAttr(rs.Resource().Attributes(), resAttrProjectTy, "")
 		fromOpenRouter := isOpenRouterResource(rs, serviceName)
-		dedupProject := dedupOpen && cfg.EnabledForProject(projectID)
 
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
@@ -401,82 +339,11 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						traceSim.suppressID = true
 					}
 				}
-				row, identity, content, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, traceSim)
+				row, identity, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, traceSim)
 				if err != nil {
-					return ConvertResult{}, fmt.Errorf("span %s: %w", span.SpanID().String(), err)
+					return nil, nil, fmt.Errorf("span %s: %w", span.SpanID().String(), err)
 				}
-				origInput, origOutput := content.input, content.output
-				// collectTrace runs against the original lossless input/output
-				// BEFORE Phase 1 replaces spans.input/output with 512B previews,
-				// because trace-level evals read traces.input/output directly.
-				curatedRoot := collectTraceWithIO(ids, row, projectID, origInput, origOutput)
-				if dedupOpen {
-					if pid, _ := row["project_id"].(string); pid != "" {
-						projectSet[pid] = struct{}{}
-					}
-				}
-
-				if dedupProject && hasSentinelNamedAttr(row) {
-					// A producer attribute named like a compaction sentinel
-					// would be read as one: the span is not extracted, so
-					// its row is the dedup-off row.
-					sentinelNameSpans++
-				} else if dedupProject {
-					pid, _ := row["project_id"].(string)
-					tid, _ := row["trace_id"].(string)
-					sid, _ := row["trace_session_id"].(string)
-					ext := trajectory.ExtractSpan(pid, sid, tid, origInput, origOutput, cfg.PreviewMaxBytes)
-					if ext.Applied {
-						dedupApplied = true
-						if trajBatch == nil {
-							trajBatch = trajectory.NewBatch()
-						}
-						fb := trajectory.SpanFallback{Row: row, OrigInput: origInput, OrigOutput: origOutput}
-						// Only the attributes_extra copy of an extracted side
-						// leaves the span; attrs_string and every other
-						// attribute (flattened llm.input_messages.*,
-						// gen_ai.prompt.N.* and so on) stay as on dev.
-						fb.PromotedInput, fb.PromotedOutput = compactExtractedSides(row, content, ext)
-						row["input"] = ext.InputPreview
-						row["output"] = ext.OutputPreview
-						row["input_item_hashes"] = ext.InputHashes
-						row["output_item_hashes"] = ext.OutputHashes
-						row["tool_def_hashes"] = ext.ToolDefHashes
-						row["item_scope_id"] = ext.ItemScopeID
-						row["payload_encoding"] = trajectory.EncodingItemsV1
-						row["payload_envelope"] = ext.EnvelopeJSON
-						trajBatch.AddFallback(fb)
-
-						// Storage credit: the bytes of the raw request that
-						// are no longer stored. That is an extracted side
-						// whose attribute copy was removed, counted once as
-						// raw carries it (the spans.input column copy was
-						// never billed). A side whose content stays in
-						// attrs_string, or that was not extracted, is still
-						// stored and earns nothing. Neither does a root span
-						// whose full input/output is copied into the curated
-						// traces table: that copy is stored.
-						inCredit := promotedCredit(span, fb.PromotedInput, origInput)
-						outCredit := promotedCredit(span, fb.PromotedOutput, origOutput)
-						report.PromotedCopyBytes += inCredit + outCredit
-						if !curatedRoot {
-							report.OrigExtractedBytes += inCredit + outCredit
-						}
-						if ext.InputApplied {
-							report.KeptSpanOverheadBytes += int64(len(ext.InputPreview))
-						}
-						if ext.OutputApplied {
-							report.KeptSpanOverheadBytes += int64(len(ext.OutputPreview))
-						}
-						report.KeptSpanOverheadBytes += int64(len(ext.ItemScopeID)) + int64(len(ext.EnvelopeJSON)) +
-							stringSliceBytes(ext.InputHashes) + stringSliceBytes(ext.OutputHashes) + stringSliceBytes(ext.ToolDefHashes)
-						allTrajItems = append(allTrajItems, ext.Items...)
-					}
-				}
-
-				if curatedRoot {
-					report.CuratedCopyBytes += int64(len(origInput) + len(origOutput))
-				}
+				collectTrace(ids, row, projectID)
 				rows = append(rows, row)
 				identity.addTo(ids)
 			}
@@ -498,44 +365,7 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		}
 	}
 
-	report.DedupApplied = dedupApplied
-	if dedupApplied {
-		report.ProjectIDs = sortedCapped(projectSet, trajectory.MaxUsageProjectIDs)
-	}
-	if len(allTrajItems) > 0 {
-		check := classifyItems(ctx, opts.Seen, allTrajItems, opts.BillingKey)
-		for _, d := range check.Decisions {
-			n := int64(len(d.Item.Content))
-			switch d.Class {
-			case trajectory.SeenNew:
-				report.NewItems++
-				report.NewItemBytes += n
-				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
-			case trajectory.SeenReuseSelf:
-				report.SelfReusedItems++
-				report.ReusedItems++
-				report.SelfReusedBytes += n
-				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
-			case trajectory.SeenRefresh:
-				report.RefreshItems++
-				report.RefreshItemBytes += n
-			default: // ReuseOther, Duplicate
-				report.ReusedItems++
-				report.ReusedItemBytes += n
-			}
-		}
-		for _, it := range check.CommitItems() {
-			trajBatch.AddItem(it)
-		}
-	}
-
-	return ConvertResult{
-		Rows:              rows,
-		Identities:        ids,
-		Trajectory:        trajBatch,
-		Usage:             report,
-		SentinelNameSpans: sentinelNameSpans,
-	}, nil
+	return rows, ids, nil
 }
 
 // collectTrace derives the `traces` identity from a ROOT span (no parent) — the
@@ -604,59 +434,6 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	return true
 }
 
-// promotedCredit is the credit for one compacted side: its bytes as the raw
-// request carries them, once. A string side is its value; a non-string side
-// (the column holds its JSON encoding) is no more than the OTLP encoding of
-// the attribute, so the credit never exceeds what raw carried. nil p (the
-// side's attribute copy was not removed) earns nothing.
-func promotedCredit(span ptrace.Span, p *trajectory.PromotedAttr, content string) int64 {
-	if p == nil {
-		return 0
-	}
-	n := int64(len(content))
-	v, ok := span.Attributes().Get(p.Key)
-	if !ok {
-		return 0
-	}
-	if v.Type() == pcommon.ValueTypeStr {
-		return min(n, int64(len(v.Str())))
-	}
-	return min(n, attrProtoBytes(p.Key, v))
-}
-
-// attrProtoBytes is the OTLP protobuf size of one span attribute (its
-// KeyValue entry, key included).
-func attrProtoBytes(key string, v pcommon.Value) int64 {
-	td := ptrace.NewTraces()
-	sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
-	m := &ptrace.ProtoMarshaler{}
-	base := m.TracesSize(td)
-	v.CopyTo(sp.Attributes().PutEmpty(key))
-	return int64(m.TracesSize(td) - base)
-}
-
-// classifyItems classifies a request's items for its billing key. Without a
-// seen store, only repeats within the request are reused.
-func classifyItems(ctx context.Context, seen *trajectory.SeenStore, items []trajectory.Item, billingKey string) trajectory.SeenCheck {
-	if seen != nil {
-		return seen.Check(ctx, items, trajectory.SeenCommitterToken(billingKey))
-	}
-	return trajectory.CheckWithinRequest(items, trajectory.SeenCommitterToken(billingKey))
-}
-
-// sortedCapped returns the set's members sorted, at most n of them.
-func sortedCapped(set map[string]struct{}, n int) []string {
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	if len(out) > n {
-		out = out[:n]
-	}
-	return out
-}
-
 // spanToRow does the per-span conversion. Keeping this in one function
 // makes it grep-friendly when a column is added: search for the column name
 // and you find the one place it's populated.
@@ -673,7 +450,7 @@ func spanToRow(
 	fromOpenRouter bool,
 	pricer Pricer,
 	traceSim traceSimState,
-) (map[string]any, spanIdentity, spanContent, error) {
+) (map[string]any, spanIdentity, error) {
 	// Pre-allocate destination maps. Sizing is a heuristic — typical LLM
 	// spans have 20-50 attrs, but customer-instrumented spans run smaller.
 	attrsStr := make(map[string]string, 16)
@@ -817,14 +594,9 @@ func spanToRow(
 	// Inputs/outputs: the first non-empty content key in inputContentKeys /
 	// outputContentKeys. OpenInference `input.value` / `output.value` still
 	// win; the GenAI keys after them fill spans that only carry those
-	// (OpenRouter Broadcast, plain OTel GenAI). spanToRow changes no
-	// attribute: the dedup path decides, after extraction, which attribute
-	// copy leaves the row (compactExtractedSides).
-	input, inKey, inWasJSON := contentValueWithSource(attrsStr, overflow, inputContentKeys)
-	output, outKey, outWasJSON := contentValueWithSource(attrsStr, overflow, outputContentKeys)
-	content := spanContent{input: input, output: output}
-	content.in = newContentSource(attrsStr, overflow, inKey, inWasJSON)
-	content.out = newContentSource(attrsStr, overflow, outKey, outWasJSON)
+	// (OpenRouter Broadcast, plain OTel GenAI).
+	input, _, _ := contentValueWithSource(attrsStr, overflow, inputContentKeys)
+	output, _, _ := contentValueWithSource(attrsStr, overflow, outputContentKeys)
 
 	// CH-derived dimensions (P3b step2): stamp the DETERMINISTIC end_user_id /
 	// trace_session_id so collector-written spans unify with the read-side
@@ -911,63 +683,7 @@ func spanToRow(
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
 	versionID, _ = canonicalUUID(versionID)
 	row["project_version_id"] = nullableUUID(versionID)
-	return row, identity, content, nil
-}
-
-// spanContent is a span's input/output column values and the attribute each
-// came from.
-type spanContent struct {
-	input, output string
-	in, out       contentSource
-}
-
-// contentSource names the attribute a content column was read from. overflow
-// reports that it lives in attributes_extra (the overflow tier); wasJSON that
-// its value is not a string and the column holds its JSON encoding.
-type contentSource struct {
-	key      string
-	overflow bool
-	wasJSON  bool
-}
-
-// newContentSource records where contentValueWithSource found key: in
-// attrs_string when it holds a non-empty string there (checked first), else
-// in the overflow tier.
-func newContentSource(attrsStr map[string]string, overflow map[string]any, key string, wasJSON bool) contentSource {
-	if key == "" {
-		return contentSource{}
-	}
-	_, inOverflow := overflow[key]
-	return contentSource{key: key, overflow: inOverflow && attrsStr[key] == "", wasJSON: wasJSON}
-}
-
-// compactExtractedSides removes, for each side ExtractSpan extracted, the
-// attributes_extra copy of the side's content and writes that side's
-// sentinels; readers restore the attribute from the hydrated column. Nothing
-// else is touched: a side that was not extracted, or whose content came from
-// attrs_string, keeps the dedup-off attributes, and attrs_string is never
-// changed. Spans carrying a sentinel-named attribute never get here
-// (hasSentinelNamedAttr).
-func compactExtractedSides(row map[string]any, c spanContent, ext trajectory.ExtractionResult) (in, out *trajectory.PromotedAttr) {
-	extra, ok := row["attributes_extra"].(map[string]any)
-	if !ok {
-		return nil, nil
-	}
-	if ext.InputApplied && c.in.overflow {
-		in = trajectory.CompactPromoted(extra, c.in.key, c.in.wasJSON, true)
-	}
-	if ext.OutputApplied && c.out.overflow {
-		out = trajectory.CompactPromoted(extra, c.out.key, c.out.wasJSON, false)
-	}
-	return in, out
-}
-
-// hasSentinelNamedAttr reports whether a producer attribute of row carries
-// the name of a compaction sentinel, in attrs_string or attributes_extra.
-func hasSentinelNamedAttr(row map[string]any) bool {
-	extra, _ := row["attributes_extra"].(map[string]any)
-	attrs, _ := row["attrs_string"].(map[string]string)
-	return trajectory.HasSentinelKey(extra) || trajectory.HasSentinelKey(attrs)
+	return row, identity, nil
 }
 
 // spanIdentity is the per-span CURATED dimension identity (P3b step2 HALF 2):
@@ -1407,14 +1123,6 @@ func overflowAsStringWithKind(overflow map[string]any, key string) (string, bool
 	return string(b), true
 }
 
-func stringSliceBytes(ss []string) int64 {
-	var total int64
-	for _, s := range ss {
-		total += int64(len(s))
-	}
-	return total
-}
-
 // statusString maps OTel StatusCode → CH `status` LowCardinality strings.
 // Keeps the existing PG enum values so dashboards continue to work.
 func statusString(c ptrace.StatusCode) string {
@@ -1834,6 +1542,7 @@ func detectForwardedSimulationHeader(
 	}
 	return false, "", "invalid_value"
 }
+
 // detailedUsageKeys lists cache and reasoning token keys that prevent two-count
 // estimation on qualified spans. Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS
 // in futureagi/tracer/utils/otel.py.

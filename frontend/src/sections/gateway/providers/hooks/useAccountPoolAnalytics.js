@@ -26,8 +26,9 @@ export const ACCOUNT_POOL_ANALYTICS_SCOPES = [
   { id: "workspace", label: "Workspace" },
 ];
 
+// Only names the server sends (AccountPoolsAnalyticsResponseSerializer in
+// agentcc/serializers/account_pools.py). error_rate_pct is already 0 to 100.
 export const EMPTY_ACCOUNT_POOL_ANALYTICS = Object.freeze({
-  source: "live",
   range: "7d",
   scope: "all",
   summary: {
@@ -55,7 +56,6 @@ export function normalizeAccountPoolAnalytics(raw, { range = "7d", scope = "all"
   }
   const summary = payload.summary && typeof payload.summary === "object" ? payload.summary : {};
   return {
-    source: payload.source || "live",
     range: payload.range || range,
     scope: payload.scope || scope,
     summary: {

@@ -90,12 +90,28 @@ func WithMarkup(usd float64, markupBps int) int64 {
 
 // EstimateInputTokens is the request's prompt size in tokens: its messages
 // (tokenizer.EstimateTokens) and its tool definitions (tools, and the legacy
-// functions), about four bytes of JSON to a token.
+// functions), about four bytes of JSON to a token. With req.CountDense it is
+// EstimateDenseInputTokens.
 func EstimateInputTokens(req *models.ChatCompletionRequest) int {
+	if req != nil && req.CountDense {
+		return EstimateDenseInputTokens(req)
+	}
+	return inputTokens(req, tokenizer.EstimateTokens)
+}
+
+// EstimateDenseInputTokens is EstimateInputTokens with the messages counted by
+// tokenizer.EstimateDenseTokens. It is for a prompt that has to fit in a
+// model's context beside an output limit, and for a strict budget; other holds
+// and prices take EstimateInputTokens.
+func EstimateDenseInputTokens(req *models.ChatCompletionRequest) int {
+	return inputTokens(req, tokenizer.EstimateDenseTokens)
+}
+
+func inputTokens(req *models.ChatCompletionRequest, messages func([]models.Message) int) int {
 	if req == nil {
 		return 0
 	}
-	n := tokenizer.EstimateTokens(req.Messages)
+	n := messages(req.Messages)
 	if len(req.Tools) > 0 {
 		if b, err := json.Marshal(req.Tools); err == nil {
 			n += (len(b) + 3) / 4

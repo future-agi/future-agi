@@ -24,10 +24,10 @@ func TestLogMasksTheLegacyFunctionCall(t *testing.T) {
 			msg := models.Message{Role: "assistant", FunctionCall: &models.FunctionCall{Name: "lookup", Arguments: `{"label":"sample-sensitive"}`}}
 			rc.Request = &models.ChatCompletionRequest{Model: rc.Model, Messages: []models.Message{msg}}
 			rc.Response = &models.ChatCompletionResponse{Model: rc.Model, Choices: []models.Choice{{Message: msg}}}
-			trace, entry := w2B1Log(t, rc, tenant.NewStore(), privacy.New(mode, []privacy.PatternConfig{{Name: "sample", Pattern: "sample-sensitive"}}))
-			for place, m := range map[string]models.Message{"request": trace.RequestBody.Messages[0], "answer": trace.ResponseBody.Choices[0].Message} {
+			record, entry := w2B1Log(t, rc, tenant.NewStore(), privacy.New(mode, []privacy.PatternConfig{{Name: "sample", Pattern: "sample-sensitive"}}))
+			for place, m := range map[string]models.Message{"request": record.RequestBody.Messages[0], "answer": record.ResponseBody.Choices[0].Message} {
 				if m.FunctionCall == nil || m.FunctionCall.Arguments != want {
-					t.Errorf("trace %s keeps %+v, want arguments %s", place, m.FunctionCall, want)
+					t.Errorf("record %s keeps %+v, want arguments %s", place, m.FunctionCall, want)
 				}
 			}
 			sent, _ := json.Marshal(entry)

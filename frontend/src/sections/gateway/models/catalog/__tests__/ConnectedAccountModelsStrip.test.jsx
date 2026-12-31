@@ -43,7 +43,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
       live_synced: 1,
       live_failed: 0,
       static_fallback_count: 0,
-      skipped_count: 0,
       live_model_count: 12,
       connected_provider_count: 1,
       last_refreshed_at: "2026-12-19T10:00:00Z",
@@ -65,7 +64,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
       live_synced: 0,
       live_failed: 0,
       static_fallback_count: 6,
-      skipped_count: 0,
       live_model_count: 0,
       connected_provider_count: 1,
     });
@@ -85,5 +83,32 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
     mockModelsQuery.mockReturnValue({ data: { models: [] }, isLoading: false });
     renderStrip();
     expect(screen.queryByTestId("connected-account-models-strip")).toBeNull();
+  });
+
+  it("does not read a failed list as no models", () => {
+    mockModelsQuery.mockReturnValue({ data: undefined, isError: true });
+    renderStrip();
+    expect(screen.getByText("Model list unavailable")).toBeVisible();
+  });
+
+  it("reports empty workspace honestly when no OAuth subscriptions are connected", async () => {
+    mockModelsQuery.mockReturnValue({ data: undefined, isError: true });
+    mockMutateAsync.mockResolvedValueOnce({
+      live_synced: 0,
+      live_failed: 0,
+      static_fallback_count: 0,
+      live_model_count: 0,
+      connected_provider_count: 0,
+    });
+
+    renderStrip();
+    fireEvent.click(screen.getByTestId("models-refresh-btn"));
+
+    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
+    const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
+    expect(message).toBe(
+      "No connected OAuth subscriptions to sync models from",
+    );
+    expect(opts.variant).toBe("info");
   });
 });

@@ -24,6 +24,7 @@ from django.utils import timezone
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
 from simulate.services import agent_setup
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.voice_binding import MARKER
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import (
@@ -138,9 +139,15 @@ def snapshot_as_shown(snapshot, agent_definition: AgentDefinition):
     starts from it sends the on back, which would make a new project after the
     user deleted the old one. So a stored on reads off while the link is off or
     dead. A stored off is never turned on. The stored value is not rewritten.
+
+    A password or token in the endpoint URL is masked, as in the agent's own
+    ``websocket_url``.
     """
     if isinstance(snapshot, dict) and MARKER in snapshot:
         snapshot = {k: v for k, v in snapshot.items() if k != MARKER}
+    if isinstance(snapshot, dict) and snapshot.get("websocket_url"):
+        url = mask_websocket_url(snapshot["websocket_url"])
+        snapshot = {**snapshot, "websocket_url": url}
     if not isinstance(snapshot, dict) or not snapshot.get("observability_enabled"):
         return snapshot
     if observability_is_on(agent_definition):

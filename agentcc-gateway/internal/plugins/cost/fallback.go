@@ -32,6 +32,24 @@ func prepaidKey(rc *models.RequestContext) bool {
 	return rc.Metadata["key_type"] == "managed" && rc.Metadata["auth_key_id"] != ""
 }
 
+// modelDBFor is the price list for the tokens of rc's own-key calls. A prepaid
+// key pays what it was sold at (modeldb.ForPrepaidKeys), as at every service tier
+// (setPricedTier).
+func (p *Plugin) modelDBFor(rc *models.RequestContext) *modeldb.ModelDB {
+	if prepaidKey(rc) {
+		return p.modelDB().ForPrepaidKeys()
+	}
+	return p.modelDB()
+}
+
+// longWritePriced reports whether the cache writes of rc that live longer than the
+// others, an hour (hour) or else half a day, have a price of their own. A prepaid key
+// pays that of an hour only for a Messages request that Anthropic gets as it was
+// written; everywhere else it pays all writes alike.
+func longWritePriced(rc *models.RequestContext, hour bool) bool {
+	return !prepaidKey(rc) || hour && rc.EndpointType == "anthropic_messages" && rc.PassThrough != nil
+}
+
 // priceAfterMiss prices into c the BYOK attempt a that nothing else priced:
 // from the second price list, else at the cost its response states. It
 // returns false, and leaves c as it was, when neither has one.

@@ -328,6 +328,37 @@ def test_a_session_deleted_whole_takes_what_was_read_of_every_trace(
     assert [_gone(rows) for rows in read] == [{True}, {True}, {False}]
 
 
+@pytest.mark.parametrize("together", [True, False], ids=["one-delete", "one-by-one"])
+def test_the_results_of_an_ask_run_go_with_each_trace_it_read(
+    observe_project, custom_eval_config, delete, together
+):
+    """The trace with a Postgres row goes first and ends the run, whose eval
+    task is deleted by the time the collector's trace goes: what the run found
+    there goes all the same."""
+    session = TraceSession.objects.create(project=observe_project)
+    traces = [
+        _stored(observe_project, session, where) for where in ("postgres", "clickhouse")
+    ]
+    task = _asked(observe_project, "traces", traces[0], str(session.id))
+    task.instant_rows.create(row_id=traces[1], unit="traces")
+    results = [
+        EvalLogger.objects.create(
+            trace_id=trace_id,
+            observation_span_id=uuid.uuid4().hex[:16],
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.TRACE,
+            output_float=0.2,
+            eval_task_id=str(task.id),
+        )
+        for trace_id in traces
+    ]
+
+    for deleted in [traces] if together else [traces[:1], traces[1:]]:
+        delete("public-traces", str(session.id), deleted)
+
+    assert _gone([task, *results]) == {True}
+
+
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
 def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
     observe_project, delete, where
@@ -499,6 +530,49 @@ def test_a_cascade_that_failed_serves_nothing_and_its_retry_finishes(
     _assert_gone(read)
 
 
+def _marking(monkeypatch) -> list:
+    """The traces whose own ClickHouse rows a cascade marks from here on, a
+    call at a time."""
+    marked: list = []
+    monkeypatch.setattr(
+        collector_tombstones,
+        "tombstone_trace_rows",
+        lambda project_id, trace_ids, *, written_before: marked.append(trace_ids),
+    )
+    return marked
+
+
+def test_traces_whose_own_rows_cannot_be_marked_hold_up_no_reading(
+    observe_project, delete_failing, monkeypatch
+):
+    """What was read of the session does not wait for the rows. Those are left
+    to the retry that outlasts an outage, which marks them and touches nothing
+    begun since."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    read = _read(observe_project, session_id)
+
+    retry = delete_failing(trace_id, collector_tombstones, "tombstone_trace_rows")
+
+    _assert_gone(read)
+    fenced = _generation(observe_project)
+    marked = _marking(monkeypatch)
+    retry()
+    assert marked == [[trace_id]]
+    assert _generation(observe_project) == fenced
+
+
+def test_sessions_that_cannot_be_looked_up_leave_no_trace_row_unmarked(
+    observe_project, delete_failing, monkeypatch
+):
+    marked = _marking(monkeypatch)
+    trace_id = _trace(observe_project, str(uuid.uuid4()))
+
+    delete_failing(trace_id, collector_tombstones, "session_ids_of_traces")
+
+    assert marked == [[trace_id]]
+
+
 def test_a_topics_list_holds_no_word_of_what_was_deleted(
     observe_project, auth_client, delete_failing
 ):
@@ -662,7 +736,7 @@ def test_what_is_found_by_trace_id_goes_at_once_whatever_the_session_read_says(
 def test_the_worker_that_runs_the_retries_knows_them():
     """A queued retry is a name: one no activity module registers is started
     and never runs."""
-    assert trace_delete_cascade.__name__ in TEMPORAL_ACTIVITY_MODULES
+    assert TEMPORAL_ACTIVITY_MODULES.count(trace_delete_cascade.__name__) == 1
 
 
 @pytest.mark.parametrize("task", WAITS_FOR_CLICKHOUSE, ids=lambda task: task.__name__)
@@ -688,10 +762,11 @@ def _generation(project) -> int:
     ("module", "step", "fences"),
     [
         (analysis_retention, "retire_analysis_sources", 1),
+        (collector_tombstones, "tombstone_trace_rows", 0),
         (collector_tombstones, "session_ids_of_traces", 0),
         (analysis_retention, "_session_aliases", 0),
     ],
-    ids=["removal", "session-ids", "merged-ids"],
+    ids=["removal", "trace-rows", "session-ids", "merged-ids"],
 )
 def test_work_begun_since_the_delete_goes_on_through_every_retry(
     observe_project, delete_failing, monkeypatch, module, step, fences

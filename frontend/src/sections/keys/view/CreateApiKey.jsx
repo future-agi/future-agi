@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  MenuItem,
   TextField,
   Typography,
 } from "@mui/material";
@@ -28,6 +29,7 @@ import { useNavigate } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { expiresAtFromDate } from "./keyExpiry";
+import { createKeyBody, DEFAULT_KEY_ACCESS, KEY_ACCESS } from "./keyScopes";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
 const isDuplicateName = (error) =>
@@ -46,11 +48,13 @@ const CreateApiKey = ({
   const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
+  const [access, setAccess] = useState(DEFAULT_KEY_ACCESS);
   const [showKeys, setShowKeys] = useState(false);
 
   const handleClose = () => {
     setKeyName("");
     setExpiryDate(null);
+    setAccess(DEFAULT_KEY_ACCESS);
     setShowKeys(false);
     reset();
     onClose();
@@ -73,7 +77,7 @@ const CreateApiKey = ({
   } = useMutation({
     mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: name,
+        ...createKeyBody(name, access),
         ...(expiresAt && { expires_at: expiresAt }),
       }),
     meta: { errorHandled: true },
@@ -104,6 +108,7 @@ const CreateApiKey = ({
     if (!open) {
       setKeyName("");
       setExpiryDate(null);
+      setAccess(DEFAULT_KEY_ACCESS);
       setShowKeys(false);
       reset();
     }
@@ -203,6 +208,29 @@ const CreateApiKey = ({
                 }}
                 sx={{ marginTop: 2 }}
               />
+              {/* A key made for a code snippet sends data, so only the Keys
+                  pages offer a narrower one. */}
+              {showAccess && (
+                <TextField
+                  select
+                  label="Access"
+                  value={access}
+                  onChange={(e) => setAccess(e.target.value)}
+                  helperText={
+                    KEY_ACCESS.find(({ value }) => value === access)?.help ||
+                    "Acts as you, with everything you can do."
+                  }
+                  fullWidth
+                  size="small"
+                  sx={{ marginTop: 2 }}
+                >
+                  {KEY_ACCESS.map(({ value, label }) => (
+                    <MenuItem key={value} value={value}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
             </Box>
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>

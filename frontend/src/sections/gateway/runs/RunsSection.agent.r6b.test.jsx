@@ -35,10 +35,6 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("./RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
 const PARENT_ID = "9d2c8e1f-0a5b-4c3d-8f2a-3f2a9c1d7b4e";
@@ -123,6 +119,8 @@ describe("Agent references on Runs", () => {
     async (_view, narrow, detail) => {
       vi.stubGlobal("matchMedia", (query) => ({
         matches: narrow && query === CARD_QUERY,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));

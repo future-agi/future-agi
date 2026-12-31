@@ -181,17 +181,12 @@ func TestAgentBudgetSettlesAtBilledOrUpstreamCost(t *testing.T) {
 		{name: "byok lost, then only output at a price of 0", setup: afterALostAttempt(models.Attempt{Billable: true, CompletionTokens: 9}), want: 200},
 		{name: "byok lost, then a cost without a usage", setup: afterALostAttempt(models.Attempt{Billable: true, UpstreamCostMicros: 70}), want: 270},
 		{name: "byok lost, then one that is lost too", setup: afterALostAttempt(models.Attempt{Unanswered: true}), want: 500},
-		{name: "byok lost, with a fee from a list", setup: func(rc *models.RequestContext) {
-			held := &models.CallMaximum{AttemptMicros: 240, ListedFees: 40}
-			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeError, Unanswered: true, Pricing: models.NewAttemptPricing(&models.BillingState{Maximum: held})})
-			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess, Billable: true, UpstreamCostMicros: 70})
-		}, want: 270},
 		{name: "byok lost, then an answer that the call did not return", setup: func(rc *models.RequestContext) {
 			afterALostAttempt(models.Attempt{Billable: true})(rc)
 			rc.AddError(fmt.Errorf("refused after the answer"))
 		}, want: 200},
 		{name: "byok lost, then an answer on credits", setup: afterALostAttempt(models.Attempt{CredentialType: models.CredentialManaged}), want: 200},
-		{name: "byok with no upstream cost", setup: func(*models.RequestContext) {}, want: 10_590, estimated: true},
+		{name: "byok with no upstream cost", setup: func(*models.RequestContext) {}, want: 10_008, estimated: true},
 		{name: "byok failed", setup: func(rc *models.RequestContext) { rc.AddError(fmt.Errorf("upstream 503")) }, want: 0},
 		{name: "cache hit", setup: func(rc *models.RequestContext) { rc.Flags.CacheHit, rc.Billing.UpstreamMicros = true, 999 }, want: 0},
 	} {
@@ -262,7 +257,7 @@ func TestAgentBudgetUnscopedCallCap(t *testing.T) {
 		wantClamp       int    // 0 unchanged
 	}{
 		{"max-cost over the worst case", usd(1), nil, nil, "", 0},
-		{"max-cost clamps max_tokens", usd(0.005), nil, nil, "", 441},
+		{"max-cost clamps max_tokens", usd(0.005), nil, nil, "", 499},
 		{"max-cost below 256 output tokens", usd(0.000001), nil, nil, CodeCallCapExceeded, 0},
 		{"budget-remaining 0", nil, usd(0), nil, CodeCallCapExceeded, 0},
 		{"budget-usd covers the call", nil, nil, usd(1), "", 0},

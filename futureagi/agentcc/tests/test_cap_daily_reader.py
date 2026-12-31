@@ -20,7 +20,8 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import WorkspaceMembership
 from agentcc.models import AgentccRequestLog
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.gateway_client import GatewayClientError
@@ -419,6 +420,50 @@ def other_org_user():
     return other, member
 
 
+def org_user(org, workspace, role, level):
+    """A person of ``org`` with this role, seated in ``workspace``."""
+    person = User.objects.create_user(
+        email=f"cap-{secrets.token_hex(4)}@futureagi.com",
+        password="testpassword123",
+        name="Cap Daily Person",
+        organization=org,
+        organization_role=role,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=person,
+        organization=org,
+        defaults={"role": role, "level": level, "is_active": True},
+    )
+    seat = min(level, Level.WORKSPACE_ADMIN)
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=person,
+        workspace=workspace,
+        defaults={
+            "role": Level.to_ws_role(seat),
+            "level": seat,
+            "organization_membership": membership,
+            "is_active": True,
+        },
+    )
+    return person
+
+
+def key_client(owner, org, workspace):
+    """A caller with an API key of ``workspace``, or of the whole organization."""
+    key = OrgApiKey.no_workspace_objects.create(
+        name="cap-daily-key",
+        organization=org,
+        type="user",
+        user=owner,
+        api_key=f"cap-key-{secrets.token_hex(8)}",
+        secret_key=f"cap-secret-{secrets.token_hex(8)}",
+    )
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=workspace)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
 def session_client(member, org):
     client = APIClient()
     client.credentials(
@@ -467,13 +512,60 @@ class TestAccess:
         assert "agent:a1" not in response.content.decode()
         gateway.get_cap_daily.assert_not_called()
 
-    def test_a_member_reads_only_their_own_org(
-        self, user, organization, config, gateway
+    @pytest.mark.parametrize(
+        ("role", "level"),
+        [
+            (OrganizationRoles.OWNER, Level.OWNER),
+            (OrganizationRoles.ADMIN, Level.ADMIN),
+        ],
+        ids=["owner", "admin"],
+    )
+    def test_an_owner_or_admin_reads_only_their_own_org(
+        self, workspace, organization, config, gateway, role, level
     ):
-        client, decode = session_client(user, organization)
+        client, decode = session_client(
+            org_user(organization, workspace, role, level), organization
+        )
         with decode:
             response = get(client)
         assert response.status_code == status.HTTP_200_OK, response.content
+        gateway.get_cap_daily.assert_called_once_with(str(organization.id), DAY_TEXT)
+
+    @pytest.mark.parametrize(
+        ("role", "level"),
+        [
+            (OrganizationRoles.WORKSPACE_ADMIN, Level.WORKSPACE_ADMIN),
+            (OrganizationRoles.MEMBER, Level.MEMBER),
+            (OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER),
+        ],
+        ids=["workspace-admin", "member", "viewer"],
+    )
+    def test_the_whole_orgs_counters_need_an_owner_or_admin(
+        self, workspace, organization, config, gateway, role, level
+    ):
+        client, decode = session_client(
+            org_user(organization, workspace, role, level), organization
+        )
+        with decode:
+            response = get(client)
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert "agent:a1" not in response.content.decode()
+        gateway.get_cap_daily.assert_not_called()
+
+    def test_a_workspaces_key_reads_no_organization_counters(
+        self, user, workspace, organization, config, gateway
+    ):
+        response = get(key_client(user, organization, workspace))
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert "agent:a1" not in response.content.decode()
+        gateway.get_cap_daily.assert_not_called()
+
+    def test_an_owners_organization_key_reads_the_counters(
+        self, user, workspace, organization, config, gateway
+    ):
+        response = get(key_client(user, organization, None))
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert "agent:a1" in levels_of(response)
         gateway.get_cap_daily.assert_called_once_with(str(organization.id), DAY_TEXT)
 
     def test_the_admin_token_names_the_org_it_reads(

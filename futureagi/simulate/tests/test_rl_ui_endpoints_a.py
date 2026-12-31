@@ -231,7 +231,7 @@ def test_support_not_locked_other_org_and_trainer_refused(
     assert body["held_out"]["available"] is False
     assert body["held_out"]["reason_code"] == "setting_off"
 
-    # Unlocking -> support returns locked=False, others return 409 not_locked.
+    # Unlocking -> support returns locked=False; the run's tabs stay readable.
     HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
         unlocked_at=timezone.now()
     )
@@ -240,17 +240,98 @@ def test_support_not_locked_other_org_and_trainer_refused(
     assert unlocked_res.json()["locked"] is False
     assert unlocked_res.json()["lock"] is None
     missing_id = uuid.uuid4()
-    for subpath in (
-        "scenarios/",
-        "pass-rules/",
-        "attempts/",
-        f"attempts/s_{missing_id}/",
-        f"attempts/s_{missing_id}/log/",
-        "runs/untagged/logs/",
-    ):
+    for subpath in ("scenarios/", "pass-rules/", "attempts/", "runs/untagged/logs/"):
         r = client.get(f"{base}/{subpath}")
-        assert r.status_code == 409
-        assert r.json()["error"] == "not_locked"
+        assert r.status_code == 200
+        assert r.json()["results"] == []
+    for subpath in (f"attempts/s_{missing_id}/", f"attempts/s_{missing_id}/log/"):
+        r = client.get(f"{base}/{subpath}")
+        assert r.status_code == 404
+        assert r.json()["error"] == "attempt_not_found"
+
+
+def test_a_run_stays_readable_after_unlock_and_reads_the_roster_once(
+    lock, user, workspace
+):
+    """The RL training page lists the runs of an unlocked environment, so each run's tabs
+    open too: train attempts only, by the split their own lock gave them, and without
+    reading that lock again for every attempt."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    splits = locked_version_splits(lock.id).splits
+    train_key = next(k for k, v in splits.items() if v == TaskSplit.TRAIN)
+    test_key = next(k for k, v in splits.items() if v == TaskSplit.TEST)
+    HostedHarnessScenario.no_workspace_objects.filter(
+        job=lock.environment, scenario_key=train_key
+    ).update(name="Rebook a delayed flight")
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    def _make_session(task: str) -> RlSession:
+        now = timezone.now()
+        return RlSession.no_workspace_objects.create(
+            organization=workspace.organization,
+            workspace=workspace,
+            locked_version=lock,
+            sandbox_token=f"tok-{uuid.uuid4()}",
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task=task,
+            split=TaskSplit.TRAIN,
+            finished_at=now,
+            reward=1.0,
+            grading={
+                "graded": True,
+                "passed": True,
+                "observations": {"sub_goals": {"rebooked": True}},
+            },
+            log_key=f"rl-logs/{workspace.organization_id}/{uuid.uuid4()}.jsonl",
+            log_error_count=0,
+        )
+
+    first = _make_session(train_key)
+    hidden = _make_session(test_key)
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+    tabs = (
+        "scenarios/?run=untagged",
+        "pass-rules/?run=untagged",
+        "attempts/?run=untagged",
+        "runs/untagged/logs/",
+    )
+
+    def _queries(path: str) -> int:
+        with CaptureQueriesContext(connection) as queries:
+            assert client.get(f"{base}/{path}").status_code == 200
+        return len(queries)
+
+    bodies = {path: client.get(f"{base}/{path}").json()["results"] for path in tabs}
+    (scenario,) = bodies["scenarios/?run=untagged"]
+    assert (scenario["scenario"], scenario["passed"]) == (train_key, 1)
+    (rule,) = bodies["pass-rules/?run=untagged"]
+    assert (rule["rule"], rule["passed"]) == ("rebooked", 1)
+    (attempt,) = bodies["attempts/?run=untagged"]
+    assert attempt["attempt_ref"] == f"s_{first.id}"
+    assert attempt["title"] == "Rebook a delayed flight"
+    (log,) = bodies["runs/untagged/logs/"]
+    assert log["attempt_ref"] == f"s_{first.id}"
+    # The Logs tab names the scenario as the other tabs do, not by its key.
+    assert log["scenario"] == "Rebook a delayed flight"
+    detail = client.get(f"{base}/attempts/s_{first.id}/")
+    assert detail.status_code == 200
+    assert detail.json()["result"] == "passed"
+    assert client.get(f"{base}/attempts/s_{hidden.id}/").status_code == 404
+
+    with_one = {path: _queries(path) for path in tabs}
+    for _ in range(4):
+        _make_session(train_key)
+    assert {path: _queries(path) for path in tabs} == with_one
 
 
 def test_support_unserved_scenarios_known_and_bundle_change(

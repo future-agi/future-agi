@@ -58,6 +58,7 @@ const SHARED_LINK_ERROR_COPY = {
   403: "Ask the person who shared this to add your email.",
   404: "This link doesn't exist or the item was deleted.",
   410: "This link was revoked or has expired.",
+  413: "This trace has more spans than a shared link can open.",
 };
 
 export default function SharedView() {
@@ -104,6 +105,10 @@ export default function SharedView() {
   const detailLimited =
     isTrace &&
     Boolean(resourceData?.detail_limited || resourceData?.detailLimited);
+  // A link serves a bounded number of spans, the earliest of a longer trace.
+  const spansTruncated =
+    isTrace &&
+    Boolean(resourceData?.spans_truncated || resourceData?.spansTruncated);
 
   const selectedSpanData = useMemo(() => {
     if (!selectedSpanId || !spans) return null;
@@ -172,6 +177,8 @@ export default function SharedView() {
     // The axios interceptor rejects with { ...body, statusCode }, not an
     // axios error. Server text is never shown, only fixed copy per status.
     const status = error?.statusCode ?? error?.response?.status;
+    // A dataset link's rows have a size limit of their own.
+    const largeRows = status === 413 && error?.code === "request_too_large";
     return (
       <>
         <Helmet>
@@ -191,10 +198,15 @@ export default function SharedView() {
                 401: "Sign in required",
                 403: "Access denied",
                 410: "Link expired",
+                413: largeRows ? "Rows too large" : "Trace too large",
                 404: "Link not found",
               }[status] || "Something went wrong"
             }
-            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+            sub={
+              largeRows
+                ? "These rows are too large for a shared link."
+                : SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."
+            }
           />
           {status === 401 && (
             <a
@@ -225,15 +237,15 @@ export default function SharedView() {
                 ? `Shared Issue — ${resourceData?.issue?.row?.error?.name || resourceId || "..."}`
                 : resourceType === "session"
                   ? `Shared Session — ${resourceId?.substring(0, 8) || "..."}`
-                : isTrace
-                  ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
-                  : resourceType === "dashboard"
-                    ? resourceData?.name
-                      ? `Shared Dashboard — ${resourceData.name}`
-                      : "Shared Dashboard"
-                    : resourceType === "project"
-                      ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
-                      : "Shared Resource"}
+                  : isTrace
+                    ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
+                    : resourceType === "dashboard"
+                      ? resourceData?.name
+                        ? `Shared Dashboard — ${resourceData.name}`
+                        : "Shared Dashboard"
+                      : resourceType === "project"
+                        ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
+                        : "Shared Resource"}
         </title>
       </Helmet>
 
@@ -352,7 +364,7 @@ export default function SharedView() {
           </Typography>
         </Box>
 
-        {detailLimited && !isLoading && (
+        {(detailLimited || spansTruncated) && !isLoading && (
           <Typography
             sx={{
               px: 2,
@@ -365,8 +377,9 @@ export default function SharedView() {
               flexShrink: 0,
             }}
           >
-            This trace is large, so evaluations and annotations are not included
-            on this link.
+            {spansTruncated
+              ? "This trace is long, so this link shows only its first spans."
+              : "This trace is large, so evaluations and annotations are not included on this link."}
           </Typography>
         )}
 
@@ -506,15 +519,23 @@ export default function SharedView() {
                       <Typography variant="caption">
                         {summary.total_spans} spans
                       </Typography>
-                      <Typography variant="caption">
-                        {formatLatency(summary.total_duration_ms)}
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatTokenCount(summary.total_tokens)} tokens
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatCost(summary.total_cost)}
-                      </Typography>
+                      {/* A total that is missing or null is unknown: left out,
+                          while a zero is still shown. */}
+                      {summary.total_duration_ms != null && (
+                        <Typography variant="caption">
+                          {formatLatency(summary.total_duration_ms)}
+                        </Typography>
+                      )}
+                      {summary.total_tokens != null && (
+                        <Typography variant="caption">
+                          {formatTokenCount(summary.total_tokens)} tokens
+                        </Typography>
+                      )}
+                      {summary.total_cost != null && (
+                        <Typography variant="caption">
+                          {formatCost(summary.total_cost)}
+                        </Typography>
+                      )}
                     </Box>
                   )}
                 </Box>
@@ -875,7 +896,9 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  const normalized = String(value || "chart").trim().toLowerCase();
+  const normalized = String(value || "chart")
+    .trim()
+    .toLowerCase();
   if (normalized === "distribution") return "Distribution";
   return normalized.replaceAll("_", " ");
 }

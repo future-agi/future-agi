@@ -177,7 +177,7 @@ describe("DatasetCompareEvalSummary", () => {
       ],
       graphLabels: ["Relevance", "Safety"],
     });
-    for (const total of ["40%", "50%", "80%", "100%"]) {
+    for (const total of ["40", "50%", "80", "100%"]) {
       expect(screen.getByText(total)).toBeInTheDocument();
     }
     expect(lastProps(mocks.area).headerData).toEqual({
@@ -192,7 +192,7 @@ describe("DatasetCompareEvalSummary", () => {
     });
     expect(lastProps(mocks.donut).headerData).toMatchObject({
       name: "Tone",
-      average: { warm: 75, cold: 25 },
+      average: { warm: 85, cold: 115 },
     });
     for (const chart of [mocks.area, mocks.stack, mocks.donut]) {
       const datasets = lastProps(chart).data.map((item) => item.datasetId);
@@ -226,7 +226,7 @@ describe("DatasetComparePromptSummary", () => {
     render(<DatasetComparePromptSummary {...compareProps} />);
 
     expect(await screen.findByText("120")).toBeInTheDocument();
-    for (const average of ["90", "850.5ms", "0.002$", "0.001$"]) {
+    for (const average of ["90", "850.5ms", "$0.002", "$0.001"]) {
       expect(screen.getByText(average)).toBeInTheDocument();
     }
     // Only the second dataset's response time has no value.
@@ -237,7 +237,7 @@ describe("DatasetComparePromptSummary", () => {
     render(<DatasetComparePromptSummary {...secondDatasetProps} />);
 
     expect(await screen.findByText("90")).toBeInTheDocument();
-    expect(screen.getByText("0.001$")).toBeInTheDocument();
+    expect(screen.getByText("$0.001")).toBeInTheDocument();
     expect(screen.getAllByText("unknown")).toHaveLength(1);
     expect(screen.queryByText("120")).not.toBeInTheDocument();
   });

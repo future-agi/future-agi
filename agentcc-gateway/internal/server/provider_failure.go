@@ -218,6 +218,9 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		meta["error_class"] = routing.ClientClassProviderAuth
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed
 		out.Message = providerAuthMessage(name, owner, status)
+		if status == http.StatusForbidden && routing.IsContentModerationBlock(e) {
+			out.Message = fmt.Sprintf("%s refused this request because of its content (HTTP 403). This is not a problem with an API key.", who)
+		}
 		out.RetryAfter = ""
 		delete(meta, "provider_message")
 		return out

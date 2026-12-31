@@ -304,6 +304,8 @@ class TemporalSetupTests(OfflineMixin, unittest.IsolatedAsyncioTestCase):
         for env in (
             {"ENV_TYPE": "prod", "CLOUD_DEPLOYMENT": "US"},
             {"ENV_TYPE": " Production ", "CLOUD_DEPLOYMENT": " eu "},
+            {"CLOUD_DEPLOYMENT": "EU"},
+            {"ENV_TYPE": "", "CLOUD_DEPLOYMENT": "US"},
             *(
                 {"CH_USE_REPLICATED_ENGINES": value}
                 for value in ("1", "true", "YES", " on ")
@@ -330,8 +332,11 @@ class TemporalSetupTests(OfflineMixin, unittest.IsolatedAsyncioTestCase):
         )
         self.client.operator_service.add_search_attributes.assert_not_awaited()
 
-    async def test_hosted_guard_requires_both_production_and_cloud_region(self):
-        for env in ({"ENV_TYPE": "production"}, {"CLOUD_DEPLOYMENT": "US"}):
+    async def test_hosted_guard_leaves_own_servers_and_named_environments_alone(self):
+        for env in (
+            {"ENV_TYPE": "production"},
+            {"ENV_TYPE": "local", "CLOUD_DEPLOYMENT": "US"},
+        ):
             with self.subTest(env=env):
                 fake = client()
                 self.connect.return_value = fake

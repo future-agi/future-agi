@@ -55,6 +55,7 @@ from integrations.services.credentials import (
     CredentialManager,
     EncryptionKeyNotConfigured,
 )
+from tfc.utils.compose_secrets import FORMER_COMPOSE_SECRET_KEY
 
 logger = structlog.get_logger(__name__)
 
@@ -272,7 +273,8 @@ def legacy_salt_bytes() -> bytes:
 
 
 def legacy_candidate_salts() -> tuple[bytes, ...]:
-    """Return distinct legacy 16-byte salt candidates from Django and tfc settings."""
+    """Return distinct legacy 16-byte salt candidates from Django and tfc settings,
+    then the one of Distributed installs that set no SECRET_KEY up to v1.68."""
     candidates: list[Any] = [getattr(settings, "SECRET_KEY", None)]
     try:
         from tfc.settings import settings as tfc_settings
@@ -280,6 +282,7 @@ def legacy_candidate_salts() -> tuple[bytes, ...]:
         candidates.append(getattr(tfc_settings, "SECRET_KEY", None))
     except ImportError:
         pass
+    candidates.append(FORMER_COMPOSE_SECRET_KEY)
     salts: list[bytes] = []
     for candidate in candidates:
         if candidate:

@@ -24,6 +24,7 @@ from model_hub.serializers.dataset_splits import (
     DatasetSplitUpdateResponseSerializer,
     DatasetSplitWriteSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_splits import (
     change_membership,
     list_splits,
@@ -162,7 +163,7 @@ class DatasetSplitExportView(APIView):
                 id=request.validated_query_data["split_id"],
             )
             row_ids = list(
-                live_rows(dataset)
+                shown_rows(live_rows(dataset))
                 .filter(
                     id__in=memberships(dataset).filter(split=split).values("row_id")
                 )

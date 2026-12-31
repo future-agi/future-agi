@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"mime"
@@ -24,7 +25,9 @@ type SpeechRequest struct {
 func (r *SpeechRequest) Characters() int {
 	instructions := ""
 	if raw := r.Options["instructions"]; json.Unmarshal(raw, &instructions) != nil {
-		instructions = string(raw)
+		var sent bytes.Buffer // without the spaces between its values
+		_ = json.Compact(&sent, raw)
+		instructions = sent.String()
 	}
 	return utf8.RuneCountInString(r.Input) + utf8.RuneCountInString(instructions)
 }

@@ -10,6 +10,19 @@ import {
   keySentence,
 } from "./orgRules";
 
+/**
+ * The pairs a person may edit. `kind` says what the dataset holds and the
+ * server refuses to change it (dataset_metadata.py RESERVED_KEYS); a list or an
+ * object can't be written as a value here, so it is left as it is stored.
+ */
+export const editableMetadata = (metadata) =>
+  Object.fromEntries(
+    Object.entries(metadata ?? {}).filter(
+      ([key, value]) =>
+        key !== "kind" && (value === null || typeof value !== "object"),
+    ),
+  );
+
 /** Rows `{key, value}` from a metadata map, in key order. */
 export const rowsOf = (metadata) =>
   Object.keys(metadata ?? {})
@@ -162,7 +175,7 @@ export function fullPatch(before, after) {
 export function keysAcross(datasets) {
   const counts = new Map();
   (datasets ?? []).forEach((d) =>
-    Object.keys(d?.metadata ?? {}).forEach((k) =>
+    Object.keys(editableMetadata(d?.metadata)).forEach((k) =>
       counts.set(k, (counts.get(k) ?? 0) + 1),
     ),
   );

@@ -855,6 +855,7 @@ const ScopedOrgConfigEditor = ({
               >
                 <BudgetsConfigTab
                   budgets={budgetsForSave}
+                  savedBudgets={saved.budgets}
                   gatewayId={gatewayId}
                   budgetKeyMatches={
                     gatewayConfigQuery.data?.budget_key_matches ??

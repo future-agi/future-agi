@@ -312,6 +312,9 @@ class RetentionPolicyUnavailable(RuntimeError):
 def trace_retention_cutoff(organization_id, *, now=None):
     """The Cloud org's trace cutoff, or None for self-hosted/unlimited.
 
+    None too while the Cloud retention job leaves traces in place whatever
+    their window: what is made from a trace that stays may stay with it.
+
     A failed Cloud policy lookup must not become unlimited retention.
     Call once per materialization/settlement operation, not once per unit.
     """
@@ -324,6 +327,14 @@ def trace_retention_cutoff(organization_id, *, now=None):
 
     if capability_service.get_deployment_location() != DeploymentLocation.CLOUD:
         return None
+    try:
+        # The Billing page says "Not enforced" by the same answer.
+        from ee.cloud.tasks.retention import unenforced_data_types
+    except ImportError:
+        pass
+    else:
+        if "traces" in unenforced_data_types():
+            return None
     from ee.usage.services.entitlements import Entitlements
 
     try:

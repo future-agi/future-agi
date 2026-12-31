@@ -27,6 +27,8 @@ const Line = ({ label, children }) => (
 );
 Line.propTypes = { label: PropTypes.string, children: PropTypes.node };
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 /**
  * `Eval details` from a results group ⋮ menu (PRODUCT-SPEC §3.10.7): what
  * the eval measures, its direction and pass mark, and the version each run
@@ -34,7 +36,8 @@ Line.propTypes = { label: PropTypes.string, children: PropTypes.node };
  */
 const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
   const open = !!def;
-  const versions = Object.entries(def?.versions ?? {});
+  // `versions` holds ids; the names of the same versions come beside them.
+  const versions = Object.entries(def?.version_labels ?? def?.versions ?? {});
   return (
     <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="xs">
       <DialogTitle sx={{ pr: 6 }}>
@@ -59,19 +62,20 @@ const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
           <Line label="Output">
             {def?.output_type === "pass_fail" ? "Pass / Fail" : "Score 0–1"}
           </Line>
-          <Line label="Direction">
-            {def?.higher_is_better === false
-              ? "Lower is better"
-              : "Higher is better"}
-          </Line>
+          {/* Without a declared direction a score neither passes nor fails. */}
+          {def?.higher_is_better != null && (
+            <Line label="Direction">
+              {def.higher_is_better ? "Higher is better" : "Lower is better"}
+            </Line>
+          )}
           <Line label="Pass mark">
             {def?.output_type === "pass_fail"
               ? "Pass"
-              : def?.pass_threshold != null
-                ? `≥ ${def.pass_threshold}`
+              : def?.pass_threshold != null && def.higher_is_better != null
+                ? `${def.higher_is_better ? "≥" : "≤"} ${def.pass_threshold}`
                 : "None set"}
           </Line>
-          <Line label="Latest version">{def?.version ?? "—"}</Line>
+          <Line label="Latest version">{def?.latest_version ?? "—"}</Line>
           {/* L7c g7 (colmenu:eval-details): the judge each run in view was
               scored with, and the integration to the eval's page. */}
           {Object.keys(def?.scored_with ?? {}).length > 0 && (
@@ -121,12 +125,13 @@ const EvalDetailsDialog = ({ def, runsById, colors, onClose }) => {
                       typography="s2"
                       fontWeight={500}
                       color={
-                        def?.versions_differ && v !== def?.version
+                        def?.versions_differ && v !== def?.latest_version
                           ? "warning.dark"
                           : "text.primary"
                       }
                     >
-                      {v ?? "—"}
+                      {/* A pin saved without a version number is only an id. */}
+                      {v == null || UUID.test(v) ? "—" : v}
                     </Typography>
                   </Stack>
                 ))}

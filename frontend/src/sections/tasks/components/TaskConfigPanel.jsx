@@ -37,6 +37,7 @@ import TaskSchedulingSection from "./TaskSchedulingSection";
 import TaskSamplingSection from "./task_sampling_section";
 import TaskExecutionFields from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import TaskWebhookFields from "src/sections/common/EvalsTasks/TaskWebhookFields";
+import { withoutFieldName } from "src/sections/common/EvalsTasks/task_execution";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { mappingChipLabel } from "src/sections/evals/utils/evalMappingPath";
@@ -59,6 +60,19 @@ const ROW_TYPE_OPTIONS = [
   { value: "traces", label: "Traces", icon: "solar:flow-outline" },
   { value: "sessions", label: "Sessions", icon: "solar:chat-line-outline" },
 ];
+
+// The version a task's evaluator runs is its own field, `pinned_version`. One
+// that sits only in the settings comes from an earlier release: no run reads
+// it, so it is neither shown as the version that runs nor saved again.
+const withoutVersionPick = (value) =>
+  _.omit(value, ["version_pin", "pinned_version_id", "pinnedVersionId"]);
+
+const settingsWithoutVersionPick = (config) => ({
+  ...withoutVersionPick(config),
+  ...(config.run_config && {
+    run_config: withoutVersionPick(config.run_config),
+  }),
+});
 
 // ── Section Header ──
 const SectionHeader = ({ title, subtitle, action }) => (
@@ -116,15 +130,11 @@ const EVAL_TYPE_META = {
   code: { icon: "solar:code-square-linear", label: "Code" },
 };
 
+// The number of the version the runs use. A version named only in the settings
+// is left out: no run reads it (see `withoutVersionPick`).
 export const formatEvalVersionLabel = (evalItem) => {
   const raw =
-    evalItem?.config?.version_pin ??
-    evalItem?.config?.run_config?.version_pin ??
-    evalItem?.version_pin ??
-    evalItem?.versionPin ??
-    evalItem?.pinned_version_number ??
-    evalItem?.pinnedVersionNumber ??
-    null;
+    evalItem?.pinned_version_number ?? evalItem?.pinnedVersionNumber ?? null;
   if (raw === null || raw === undefined || raw === "") return null;
   if (typeof raw === "number") {
     return Number.isInteger(raw) && raw > 0 ? `V${raw}` : null;
@@ -229,24 +239,25 @@ export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               }}
             />
           )}
+          {versionLabel && (
+            <Tooltip title="Runs use this saved version. Later edits to the evaluator don't change them.">
+              <Chip
+                label={`${versionLabel} · pinned`}
+                size="small"
+                data-testid="configured-eval-version"
+                sx={{
+                  bgcolor: "background.neutral",
+                  color: "text.secondary",
+                  "& .MuiChip-label": { px: 0.5 },
+                }}
+              />
+            </Tooltip>
+          )}
           {outputLabel && (
             <Chip
               label={outputLabel}
               size="small"
               variant="outlined"
-              sx={{
-                borderColor: "divider",
-                color: "text.secondary",
-                "& .MuiChip-label": { px: 0.5 },
-              }}
-            />
-          )}
-          {versionLabel && (
-            <Chip
-              label={versionLabel}
-              size="small"
-              variant="outlined"
-              data-testid="configured-eval-version"
               sx={{
                 borderColor: "divider",
                 color: "text.secondary",
@@ -437,22 +448,35 @@ const TaskConfigPanel = ({
 
   const [pendingProject, setPendingProject] = useState(null);
 
+  // A run condition reads a task of the old project, and the webhook's rule one
+  // of the evaluations removed with it.
+  const clearProjectSettings = useCallback(() => {
+    ["task_id", "eval_config_id", "operator", "value"].forEach((key) =>
+      setValue(`run_condition.${key}`, ""),
+    );
+    setValue("webhook_condition.eval_config_id", "");
+  }, [setValue]);
+
   const hasTaskFilters = (taskFilters?.length ?? 0) > 0;
 
   const handleProjectFieldChange = useCallback(
     (newVal) => {
       if (!newVal || newVal === project) return;
-      if (configuredEvals.length === 0 && !hasTaskFilters) return;
+      if (configuredEvals.length === 0 && !hasTaskFilters) {
+        clearProjectSettings();
+        return;
+      }
       setPendingProject(project);
     },
-    [project, configuredEvals.length, hasTaskFilters],
+    [project, configuredEvals.length, hasTaskFilters, clearProjectSettings],
   );
 
   const handleConfirmProjectChange = useCallback(() => {
     replaceEvals([]);
     setValue("filters", [], { shouldDirty: true });
+    clearProjectSettings();
     setPendingProject(null);
-  }, [replaceEvals, setValue]);
+  }, [replaceEvals, setValue, clearProjectSettings]);
 
   const handleCancelProjectChange = useCallback(() => {
     setValue("project", pendingProject, {
@@ -486,10 +510,19 @@ const TaskConfigPanel = ({
         model: evalConfig.model || null,
         mapping: serialized.mapping,
         config: {
-          ...serialized.config,
+          ...settingsWithoutVersionPick(serialized.config),
           mapping: serialized.mapping,
         },
         error_localizer: !!evalConfig.errorLocalizerEnabled,
+        // Null runs the evaluator's default version.
+        pinned_version: evalConfig.pinned_version_id ?? null,
+      };
+      // What the card and the next edit read, as the task detail returns it.
+      const savedVersion = {
+        pinned_version: corePayload.pinned_version,
+        pinned_version_number: corePayload.pinned_version
+          ? evalConfig.versionPin?.replace(/^v/, "") || null
+          : null,
       };
 
       let finalEval = { ...evalConfig, template_id: tplId };
@@ -505,6 +538,7 @@ const TaskConfigPanel = ({
               ...corePayload.config,
             },
             mapping: serialized.mapping,
+            ...savedVersion,
             pendingUpdate: corePayload,
           };
         } else if (customEvalConfigId) {
@@ -522,6 +556,7 @@ const TaskConfigPanel = ({
               ...corePayload.config,
             },
             mapping: serialized.mapping,
+            ...savedVersion,
           };
         } else {
           const { data: resp } = await axios.post(
@@ -542,13 +577,16 @@ const TaskConfigPanel = ({
               ...corePayload.config,
             },
             mapping: serialized.mapping,
+            ...savedVersion,
           };
         }
       } catch (error) {
         enqueueSnackbar(
-          getSafeActionErrorMessage(
-            error,
-            "Evaluation could not be saved. Please retry.",
+          withoutFieldName(
+            getSafeActionErrorMessage(
+              error,
+              "Evaluation could not be saved. Please retry.",
+            ),
           ),
           { variant: "error" },
         );
@@ -609,10 +647,16 @@ const TaskConfigPanel = ({
 
     const savedErrorLocalizer =
       stored.error_localizer_enabled ?? stored.error_localizer;
-    const existingRunConfig =
-      stored.run_config || stored.config?.run_config || {};
+    const existingRunConfig = withoutVersionPick(
+      stored.run_config || stored.config?.run_config,
+    );
     return {
-      ...stored,
+      ...withoutVersionPick(stored),
+      ...(stored.config && {
+        config: settingsWithoutVersionPick(stored.config),
+      }),
+      // Always handed over: null is the choice "default version".
+      pinned_version_id: stored.pinned_version ?? null,
       id: tplId,
       template_id: tplId,
       templateId: tplId,
@@ -995,6 +1039,7 @@ const TaskConfigPanel = ({
           setValue("filters", f || [], { shouldDirty: true })
         }
         sourceTimeWindow={{ startDate, endDate }}
+        hasEarlierResults={mode === "edit"}
       />
 
       <ModalWrapper

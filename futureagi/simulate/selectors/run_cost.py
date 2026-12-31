@@ -52,16 +52,16 @@ from simulate.services.harness_usage import (
     _billable_records,
     _bounded_usage_timestamp,
     _is_run_job,
-    credits_decimal,
-    credits_of,
     dimension_unit_usd,
     harness_consumption,
+    hosted_sandbox_rates_usd,
     is_billable_receipt,
     is_cloud_billing_active,
     native_sim_usd,
     provisional_sim_usd,
     provisional_sim_usd_batch,
     sandbox_compute_usd,
+    shown_credits,
     voice_simulation_pricing_unit_usd,
     workspace_max_run_credits,
 )
@@ -76,6 +76,7 @@ from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
 )
+from simulate.services.run_limit_unit import shown_credit_places
 
 _QUANT_4 = Decimal("0.0001")
 _QUANT_6 = Decimal("0.000001")
@@ -1971,7 +1972,7 @@ def estimate_run(
         total_usd = (run.fix_cost_usd or Decimal(0)) + (
             run.fix_eval_cost_usd or Decimal(0)
         )
-        per_call_averages.append(credits_of(total_usd) / billable)
+        per_call_averages.append(float(shown_credits(total_usd)) / billable)
         if len(per_call_averages) >= MAX_BASIS_RUNS:
             break
 
@@ -1982,6 +1983,7 @@ def estimate_run(
     min_per_call = min(per_call_averages)
     max_per_call = max(per_call_averages)
     call_count = max(0, int(calls))
+    places = shown_credit_places()
     run_word = "run" if basis_count == 1 else "runs"
     assumptions = [
         (
@@ -1996,10 +1998,10 @@ def estimate_run(
     return {
         "available": True,
         "reason": None,
-        "low": round(call_count * min_per_call, 2),
-        "high": round(call_count * max_per_call, 2),
-        "per_call_low": round(min_per_call, 4),
-        "per_call_high": round(max_per_call, 4),
+        "low": round(call_count * min_per_call, places),
+        "high": round(call_count * max_per_call, places),
+        "per_call_low": round(min_per_call, places + 2),
+        "per_call_high": round(max_per_call, places + 2),
         "basis_runs": basis_count,
         "assumptions": assumptions,
         "max_allowed": max_allowed,
@@ -2135,8 +2137,8 @@ def _hosted_job_cost(
             result["uncounted"] = list(UNCOUNTED_ITEMS)
         return result
 
-    sim_credits_dec = credits_decimal(sim_usd)
-    eval_credits_dec = credits_decimal(eval_usd)
+    sim_credits_dec = shown_credits(sim_usd)
+    eval_credits_dec = shown_credits(eval_usd)
     total_credits_dec = sim_credits_dec + eval_credits_dec
     total_credits = float(total_credits_dec)
 
@@ -2144,7 +2146,7 @@ def _hosted_job_cost(
     late_usage_credits: float | None = None
     if state == "final":
         if job.final_usd is not None:
-            final_credits_dec = credits_decimal(job.final_usd)
+            final_credits_dec = shown_credits(job.final_usd)
             final_credits = float(final_credits_dec)
             if job.cost_adjusted_at is not None:
                 delta_dec = total_credits_dec - final_credits_dec
@@ -2200,10 +2202,10 @@ def _hosted_job_cost(
             rate_credits = None
         try:
             sbx_usd, sbx_usage = sandbox_compute_usd(job, org_id=job_org_id)
-            sbx_credits_dec = credits_decimal(sbx_usd)
+            sbx_credits_dec = shown_credits(sbx_usd)
+            vcpu_rate_usd, _ram_rate_usd = hosted_sandbox_rates_usd(org_id=job_org_id)
             sbx_vcpu_rate_credits: float | None = float(
-                dimension_unit_usd("sandbox_vcpu_hours", org_id=job_org_id)
-                * SIMULATION_CREDITS_PER_USD
+                vcpu_rate_usd * SIMULATION_CREDITS_PER_USD
             )
         except Exception:
             logger.exception("run_cost_sandbox_rate_lookup_failed job_id=%s", job.id)
@@ -2357,8 +2359,8 @@ def _native_execution_cost(
                 "reason": "pricing_unavailable",
             }
 
-    sim_credits_dec = credits_decimal(sim_usd)
-    eval_credits_dec = credits_decimal(eval_usd)
+    sim_credits_dec = shown_credits(sim_usd)
+    eval_credits_dec = shown_credits(eval_usd)
     total_credits_dec = sim_credits_dec + eval_credits_dec
     total_credits = float(total_credits_dec)
 
@@ -2366,7 +2368,7 @@ def _native_execution_cost(
     late_usage_credits: float | None = None
     if state == "final":
         if budget.get("final_usd") is not None:
-            final_credits_dec = credits_decimal(Decimal(str(budget["final_usd"])))
+            final_credits_dec = shown_credits(Decimal(str(budget["final_usd"])))
             final_credits = float(final_credits_dec)
             if cost_adjusted_at is not None:
                 delta_dec = total_credits_dec - final_credits_dec

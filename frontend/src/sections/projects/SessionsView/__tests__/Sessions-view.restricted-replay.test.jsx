@@ -275,6 +275,34 @@ describe("Sessions create environment test", () => {
     expect(harness.handoffProps.selection).toBeUndefined();
   });
 
+  // Community tables mark loaded rows as selected during select-all. The
+  // server-side selection state remains authoritative for exclusions.
+  it.each([
+    ["Community", [{ data: { session_id: "s1" } }], []],
+    ["Enterprise", [], []],
+    ["Community, s2 unticked", [{ data: { session_id: "s1" } }], ["s2"]],
+  ])(
+    "leaves out of a select-all only the rows unticked: %s",
+    async (_, selectedNodes, toggledNodes) => {
+      renderView();
+      await lastBulkActions();
+      act(() =>
+        harness.gridProps.onSelectionChanged({
+          api: {
+            getServerSideSelectionState: () => ({
+              selectAll: true,
+              toggledNodes,
+            }),
+            getSelectedNodes: () => selectedNodes,
+          },
+        }),
+      );
+      expect(harness.gridSetState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectAll: true, toggledNodes }),
+      );
+    },
+  );
+
   it("hands a select-all over as the grid's filter, minus the rows left out", async () => {
     harness.grid = { toggledNodes: ["s7"], selectAll: true };
     harness.handoffProps = null;

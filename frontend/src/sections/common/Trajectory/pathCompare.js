@@ -4,7 +4,7 @@
 /**
  * Path-distribution compare: A = the run on screen, B = `Compare with`.
  * `delta` = B share − A share in pts (1 dp, as displayed); `chip`
- * `new` = only B takes it (`New in #3A`), `gone` = only A (`Gone in #3A`).
+ * `new` = only B takes it (`Only in #3A`), `gone` = only A (`Only in #2B`).
  */
 export function comparePaths(aggA, aggB) {
   const a = new Map((aggA?.paths ?? []).map((p) => [p.id, p]));

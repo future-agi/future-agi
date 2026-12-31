@@ -16,8 +16,10 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useRunUnits } from "../useRunUnits";
 import { useTopicSessions } from "../api/topicSessionsApi";
@@ -49,6 +51,16 @@ const FAILED = new Set([
 ]);
 const LIMIT = 50;
 const HTTPS = /^https:\/\/\S+$/i;
+const NOT_SAVED = "Could not save. Check permissions and the selected data.";
+// The server takes only a Slack incoming-webhook address and a valid email,
+// and names the one it refused in `details` (tfc/utils/api_errors.py).
+const refusedDestination = (failure) => {
+  if (failure?.details?.slack_webhook_url)
+    return "Slack webhook URL: enter the incoming-webhook address Slack gave you (https://hooks.slack.com/services/…).";
+  if (failure?.details?.emails)
+    return "Email recipient: enter a valid email address.";
+  return null;
+};
 // The topic alerts the Watch step saves, and so the ones it can change in
 // place. A growth alert on the topic is a different condition.
 const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
@@ -209,7 +221,10 @@ export default function TopicFixPlan({
     setGoalSeen(goal);
     if (!alertId) setThreshold(startThreshold());
   }
-  const [recipient, setRecipient] = useState(user?.email ?? "");
+  // A new alert goes to the person adding it. One already saved keeps its own
+  // recipients, who may be other people, until an address is typed here.
+  const [typedRecipient, setRecipient] = useState(null);
+  const recipient = typedRecipient ?? (alertId ? "" : user?.email ?? "");
   const [slack, setSlack] = useState("");
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
@@ -323,10 +338,11 @@ export default function TopicFixPlan({
     (picking && (read.isLoading || read.isError || !ids.length)) ||
     (active === "dataset" && !name.trim()) ||
     (active === "watch" &&
-      (!Number.isFinite(value) ||
+      (topic.hidden ||
+        !Number.isFinite(value) ||
         value <= 0 ||
         value > 100 ||
-        (!email && !webhook) ||
+        (!alertId && !email && !webhook) ||
         webhookBad));
   const submit = async () => {
     if (disabled) return;
@@ -385,9 +401,15 @@ export default function TopicFixPlan({
       }
       setActive(null);
       leaveAction();
-    } catch {
+    } catch (failure) {
       if (mounted.current)
-        setError("Could not save. Check permissions and the selected data.");
+        setError(
+          refusedDestination(failure) ??
+            actionErrorMessage(failure, {
+              fallback: NOT_SAVED,
+              retry: NOT_SAVED,
+            }),
+        );
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -428,6 +450,8 @@ export default function TopicFixPlan({
         borderColor: "divider",
         borderRadius: 1,
         outline: "none",
+        // The page's Fix plan button brings the focus here.
+        "&:focus": { borderColor: "primary.main" },
       }}
     >
       <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
@@ -541,9 +565,11 @@ export default function TopicFixPlan({
                 ? "Alerts watch the whole topic. Clear filters to create one."
                 : watching
                   ? "An alert watches this topic. Click to change it."
-                  : alertId
-                    ? "This topic’s alert is off. Save it to turn it back on."
-                    : "Review the threshold and where it is sent before saving an alert."
+                  : topic.hidden
+                    ? "This topic is hidden, so no alert can watch it. Show the topic first."
+                    : alertId
+                      ? "This topic’s alert is off. Save it to turn it back on."
+                      : "Review the threshold and where it is sent before saving an alert."
             }
             meta={
               filtered
@@ -699,8 +725,14 @@ export default function TopicFixPlan({
                   size="small"
                   value={recipient}
                   onChange={(e) => setRecipient(e.target.value)}
+                  helperText={
+                    alertId
+                      ? "Leave empty to keep the saved recipients. An address here replaces them."
+                      : undefined
+                  }
                 />
                 <TextField
+                  {...replayBlockProps()}
                   label="Slack webhook URL"
                   type="url"
                   size="small"
@@ -715,9 +747,14 @@ export default function TopicFixPlan({
                   }
                 />
                 <Typography variant="s1" color="text.secondary">
-                  {alertId
-                    ? "Watch future readings. Saving changes the alert already on this topic."
-                    : "Watch future readings."}
+                  {/* The server saves no alert that is on for a hidden topic. */}
+                  {topic.hidden
+                    ? "This topic is hidden, so no alert can watch it. Show the topic first."
+                    : alertOff && shownAlert.status === "muted"
+                      ? "This topic’s alert is off. Saving changes it and turns it back on."
+                      : alertId
+                        ? "Watch future readings. Saving changes the alert already on this topic."
+                        : "Watch future readings."}
                 </Typography>
               </>
             )}

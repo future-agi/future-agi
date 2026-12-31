@@ -1,8 +1,9 @@
 /* eslint-disable react/prop-types */
-// The experiment Compare tab in this release: saving reviews isn't
-// available. The three votes under the output cards stay on screen turned
-// off and show no key, the strip says so once, no click or key 1, 2 or 3
-// sends a review request, and nothing on the strip reads as saved.
+// The drawer's Compare tab outside an experiment's two-run view (the Matrix,
+// Compare; pair-votes-saved.test.jsx has the view that saves). The three
+// votes under the output cards stay on screen turned off and show no key, the
+// strip says once where to vote, no click or key 1, 2 or 3 sends a request,
+// and nothing on the strip reads as saved.
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,11 +87,11 @@ vi.mock(
 
 import { datasetColumnsKey } from "src/sections/develop/useDatasetColumnsLite";
 import ResultCompareTab from "../ResultCompareTab";
-import { myPairVotes } from "../usePairVote";
 import { useReviewMarks } from "../../reviewMarks";
 
 const DATASET = "8b1c0f6e-0000-4000-8000-00000000d5e9";
-const SENTENCE = "Saving reviews isn't available in this release.";
+const SENTENCE =
+  "To vote, open the experiment's Data tab with exactly two runs in view.";
 const RUN_A = { run_id: "r1", label: "#1A", name: "Support bot v1" };
 const RUN_B = { run_id: "r2", label: "#2B", name: "Support bot v2" };
 const ROW = {
@@ -148,7 +149,7 @@ const voteButtons = () =>
   );
 const reviewRequests = () =>
   requests.post.mock.calls.filter(([url]) =>
-    String(url).includes("result-reviews"),
+    /result-reviews|pairwise/.test(String(url)),
   );
 const saveToasts = () =>
   enqueueSnackbar.mock.calls.filter(([text]) => /sav/i.test(String(text)));
@@ -162,15 +163,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   requests.get.mockResolvedValue({ data: { status: true, result: {} } });
   requests.post.mockResolvedValue({ data: { status: true, result: {} } });
-  myPairVotes.clear();
 });
 afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
-  myPairVotes.clear();
 });
 
-describe("ResultCompareTab pair vote: saving reviews isn't available in this release", () => {
+describe("ResultCompareTab pair vote where no vote can be saved", () => {
   it("the three votes stay on screen, turned off, show no key and are described by the sentence shown once", () => {
     openCompare();
     const votes = voteButtons();
@@ -208,7 +207,6 @@ describe("ResultCompareTab pair vote: saving reviews isn't available in this rel
     voteButtons().forEach((vote) =>
       expect(vote).not.toHaveAttribute("aria-pressed", "true"),
     );
-    expect(myPairVotes.size).toBe(0);
     expect(screen.getByText(SENTENCE)).toBeInTheDocument();
   });
 

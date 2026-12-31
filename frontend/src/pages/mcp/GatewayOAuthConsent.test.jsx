@@ -38,6 +38,19 @@ const detail = () => ({
   scopes: [{ name: "mcp:tools", description: "List and call tools" }],
   pre_approved: false,
 });
+// The server's error body (tfc/utils/api_errors.py build_error_envelope) as
+// src/utils/axios rejects with it: flat, with no `response`.
+const refusal = (statusCode, { type, code, reason }) => ({
+  status: false,
+  type,
+  code,
+  detail: reason,
+  message: reason,
+  error: reason,
+  result: reason,
+  statusCode,
+  transportCode: "ERR_BAD_REQUEST",
+});
 function mount(query = `request=${REQUEST}`) {
   return render(
     <HelmetProvider>
@@ -145,25 +158,50 @@ describe("Gateway MCP consent", () => {
   });
 
   it("shows an expired request without actions or redirecting", async () => {
-    axios.get.mockRejectedValue({ response: { status: 404 } });
+    const reason = "This sign-in request has expired or was already used.";
+    axios.get.mockRejectedValue(
+      refusal(404, { type: "not_found", code: "not_found", reason }),
+    );
     mount();
-    expect(await screen.findByRole("alert")).toHaveTextContent("expired");
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
     expect(
       screen.queryByRole("button", { name: "Approve" }),
     ).not.toBeInTheDocument();
     expect(returnToClient).not.toHaveBeenCalled();
   });
 
-  it("surfaces a denied decision and never redirects on failure", async () => {
-    axios.post.mockRejectedValue({
-      response: {
-        status: 403,
-        data: { result: "Membership is no longer active." },
-      },
+  it("tells a person signed in through SAML why the request is refused", async () => {
+    const reason =
+      "Sign in with your password or OAuth to manage authentication factors or connected apps";
+    axios.get.mockRejectedValue({
+      ...refusal(403, {
+        type: "permission_error",
+        code: "saml_scoped_session",
+        reason,
+      }),
+      details: { detail: [reason] },
     });
     mount();
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(screen.queryByText(/Start again/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("surfaces a denied decision and never redirects on failure", async () => {
+    const reason =
+      "You are not a member of an organization that holds this MCP server. Ask an admin of its organization to invite you.";
+    axios.post.mockRejectedValue(
+      refusal(403, {
+        type: "permission_error",
+        code: "permission_denied",
+        reason,
+      }),
+    );
+    mount();
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    await screen.findByText("Membership is no longer active.");
+    await screen.findByText(reason);
     expect(returnToClient).not.toHaveBeenCalled();
   });
 

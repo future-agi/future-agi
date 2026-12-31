@@ -103,12 +103,16 @@ export const PARTNER_CHECKS_A = [
     hideConfidence: true,
     description: "AI-powered PII detection via Microsoft Presidio",
     fields: [
+      // No defaultValue: Presidio runs on the customer's own host, and the
+      // gateway's address on its own machine is not one settings may name.
       {
         key: "endpoint",
         label: "Endpoint URL",
         type: "text",
-        defaultValue: "http://localhost:5001",
-        placeholder: "http://localhost:5001",
+        required: true,
+        placeholder: "https://presidio.example.com",
+        helperText:
+          "The gateway must be able to reach this address. Private and local addresses work only when the gateway operator has allowed them.",
       },
       {
         key: "language",

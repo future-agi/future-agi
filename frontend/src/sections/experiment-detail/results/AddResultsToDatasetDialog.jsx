@@ -243,6 +243,8 @@ const AddResultsToDatasetDialog = ({
   pills,
   focusedRunId,
   metrics = [],
+  initialExpected = "keep",
+  initialTrial = 1,
 }) => {
   const navigate = useNavigate();
   const [target, setTarget] = useState("new");
@@ -295,10 +297,10 @@ const AddResultsToDatasetDialog = ({
     setOtherId("");
     setNewName("");
     setRunId(sourceRunFor({ pills, runs, baselineId, focusedRunId }));
-    setExpectedChoice("keep");
+    setExpectedChoice(initialExpected);
     setNote("");
     setTouchedNote(false);
-    setTrial(1);
+    setTrial(initialTrial);
     setPicks({ otherId: "", map: {} });
     setIncluded({});
     setNameError("");
@@ -1036,6 +1038,9 @@ AddResultsToDatasetDialog.propTypes = {
   pills: PropTypes.array,
   focusedRunId: PropTypes.string,
   metrics: PropTypes.array,
+  // What a door that names its choice opens with; the person can change both.
+  initialExpected: PropTypes.oneOf(["keep", "none", "output", "output_review"]),
+  initialTrial: PropTypes.number,
 };
 
 export default AddResultsToDatasetDialog;

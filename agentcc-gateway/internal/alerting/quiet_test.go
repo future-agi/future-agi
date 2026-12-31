@@ -1,6 +1,7 @@
 package alerting
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -154,5 +155,52 @@ func TestEvaluatePause(t *testing.T) {
 				t.Fatalf("fired = %v, want %v", fired, tt.fires)
 			}
 		})
+	}
+}
+
+// A rule that a window without a request meets reports a pause of two windows
+// once, with the request that ends it. A gap of one window is no pause, and a
+// rule for too much counts that request.
+func TestEvaluate_ReportsAPauseThatARequestEnds(t *testing.T) {
+	for _, tt := range []struct {
+		windows   time.Duration
+		condition string
+		threshold float64
+		want      []float64 // the value of each alert
+	}{
+		{1, "<", 1, nil},
+		{2, "<", 1, []float64{0}},
+		{100, "<", 1, []float64{0}},
+		{100, "<=", 0, []float64{0}},
+		{100, "==", 0, []float64{0}},
+		{100, ">=", 3, []float64{3}},
+	} {
+		ch := &captureChannel{}
+		r := NewRule("rule", "request_count", tt.condition, tt.threshold, time.Minute, 0, []string{"c"})
+		c := &clock{}
+		c.drive(r)
+		m := NewManagerWithChannels([]*Rule{r}, map[string]Channel{"c": ch})
+		s := NewSender()
+		// A request reports the pause before it, then counts.
+		request := func(pause time.Duration) {
+			s.EvaluatePause("o", m, pause)
+			m.Record("request_count", 1)
+			s.Evaluate("o", m)
+		}
+		request(0)
+		pause := tt.windows * time.Minute
+		c.t = c.t.Add(pause)
+		request(pause)
+		request(0)
+		request(0)
+		finish(t, s, 5*time.Second)
+		var got []float64
+		for _, a := range ch.Alerts() {
+			got = append(got, a.Value)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("request_count %s %v after a pause of %d windows: alerts with the values %v, want %v",
+				tt.condition, tt.threshold, tt.windows, got, tt.want)
+		}
 	}
 }

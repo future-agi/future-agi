@@ -34,6 +34,7 @@ var toolCallReaders = map[string]string{
 	"internal/guardrails/mcpsec/mcpsec.go":          "reads the name and the text",
 	"internal/guardrails/pii/pii.go":                "reads and rewrites the text",
 	"internal/guardrails/requesttext.go":            "reads and rewrites the text",
+	"internal/guardrails/rewrite_message.go":        "reads and rewrites the text",
 	"internal/guardrails/secrets/places.go":         "reads the name",
 	"internal/guardrails/secrets/secrets.go":        "reads the name and the text",
 	"internal/guardrails/stream_checker.go":         "puts the parts together; sends on the text as the checks rewrote it",

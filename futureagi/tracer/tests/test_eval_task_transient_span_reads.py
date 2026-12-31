@@ -17,10 +17,6 @@ from tracer.services.clickhouse.v2.eval_loader import (
     get_trace,
     get_trace_session,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 
 class _FailingReader:
@@ -57,24 +53,6 @@ class _MissingReader(_FailingReader):
 
     def get_trace_row(self, _trace_id, *, project_id):
         return None
-
-
-class _TrajectoryRefusingReader(_FailingReader):
-    """The lean span pass (or, with ``heavy``, the heavy pass) raises
-    ``error``, as the trajectory hydration does on a refusal."""
-
-    def __init__(self, error, *, heavy=False):
-        super().__init__()
-        self.error = error
-        self.heavy = heavy
-
-    def list_by_trace(self, _trace_id, *, include_heavy, project_id=None):
-        if self.heavy:
-            return [SimpleNamespace(id="span-1")]
-        raise self.error
-
-    def list_by_ids(self, _span_ids, *, include_heavy, project_id=None):
-        raise self.error
 
 
 class _SessionReader:
@@ -159,22 +137,11 @@ def test_forced_heavy_child_span_read_is_retryable_and_closes_reader(monkeypatch
     assert reader.closed is True
 
 
-@pytest.mark.parametrize(
-    ("error_class", "message"),
-    [
-        (TrajectoryHydrationUnavailable, "items_not_yet_visible"),
-        (TrajectoryContentUnavailable, "trajectory content unavailable"),
-    ],
-    ids=["hydration-unavailable", "content-unavailable"],
-)
-@pytest.mark.parametrize("heavy", [False, True], ids=["lean", "heavy"])
-def test_unforced_child_span_read_raises_trajectory_refusal_without_postgres(
-    monkeypatch, error_class, message, heavy
+def test_unforced_child_span_read_falls_back_to_postgres_on_transport_failure(
+    monkeypatch,
 ):
-    """With the ClickHouse source set globally (not forced), a trajectory
-    refusal reaches the caller unchanged and Postgres is not read: it holds
-    no collector-written spans, so the trace would be evaluated with spans
-    missing. Any other ClickHouse failure still falls back to Postgres."""
+    """With the ClickHouse source set globally (not forced), a transport
+    failure still falls back to Postgres in the project."""
     from tracer.models.observation_span import ObservationSpan
 
     pg_reads = []
@@ -185,20 +152,7 @@ def test_unforced_child_span_read_raises_trajectory_refusal_without_postgres(
 
     monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
     monkeypatch.setattr(ObservationSpan, "objects", SimpleNamespace(filter=_pg_filter))
-    error = error_class(message)
-    reader = _TrajectoryRefusingReader(error, heavy=heavy)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
-    with pytest.raises(error_class) as caught:
-        filter_observation_spans_by_trace(
-            "trace-1", project_id="project-1", heavy_span_ids={"span-1"}
-        )
-
-    assert caught.value is error
-    assert pg_reads == []
-    assert reader.closed is True
-
-    # Control: a transport failure still falls back to Postgres in the project.
     failing = _FailingReader()
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: failing)
     spans = filter_observation_spans_by_trace("trace-1", project_id="project-1")

@@ -121,8 +121,15 @@ test('AGENT-E2E-029: an agent whose only build failed before it got a version co
 
   await test.step('ui: Delete is offered and deletes the agent', async () => {
     await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
-    await page.getByPlaceholder(SEARCH_PLACEHOLDER).fill(seed.agentName);
+    const search = page.getByPlaceholder(SEARCH_PLACEHOLDER);
+    // The list keeps prior rows while its debounced search changes.  Pass through a
+    // unique empty result so the row selection starts after that query has settled.
+    await search.fill(`${seed.agentName}-no-match`);
+    await expect(page.getByText('No agents match your search or filters', { exact: true }))
+      .toBeVisible({ timeout: UI_READY });
+    await search.fill(seed.agentName);
     await expect(agentsRow()).toHaveCount(1, { timeout: UI_READY });
+    await expect(agentsRow().getByText(seed.buildName, { exact: true })).toBeVisible({ timeout: UI_READY });
     await agentsRow().getByRole('checkbox').check();
     // A blocked Delete carries its reason in the name ("Delete: ..."), so the exact name is only the offered one.
     const offered = page.getByRole('button', { name: 'Delete', exact: true });

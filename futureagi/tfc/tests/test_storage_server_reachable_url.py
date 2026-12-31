@@ -7,6 +7,7 @@ call had no audio.
 """
 
 import importlib
+import sys
 
 import pytest
 
@@ -14,8 +15,20 @@ import pytest
 def _reload_with(monkeypatch, **environment):
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    module = importlib.import_module("tfc.utils.storage_client")
-    return importlib.reload(module)
+    original = importlib.import_module("tfc.utils.storage_client")
+    monkeypatch.setattr(sys.modules["tfc.utils"], "storage_client", original)
+    monkeypatch.delitem(sys.modules, "tfc.utils.storage_client")
+    return importlib.import_module("tfc.utils.storage_client")
+
+
+def test_reload_puts_the_original_module_back():
+    original = importlib.import_module("tfc.utils.storage_client")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        reloaded = _reload_with(monkeypatch, STORAGE_BACKEND="s3")
+        assert reloaded is not original
+        assert sys.modules["tfc.utils.storage_client"] is reloaded
+    assert sys.modules["tfc.utils.storage_client"] is original
+    assert sys.modules["tfc.utils"].storage_client is original
 
 
 def test_a_minio_url_is_rewritten_to_the_internal_endpoint(monkeypatch):

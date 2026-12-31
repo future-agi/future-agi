@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import secrets
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from django.apps import apps
+from django.db import connection
 from django.db.models import Value
+from django.db.models.signals import pre_migrate
+from django.test.utils import CaptureQueriesContext
 
+from model_hub.apps import ModelHubConfig
+from simulate import migration_preconditions
 from simulate.management.commands.scrub_call_metadata_keys import (
+    _long_columns_rewritten,
     scrub_legacy_user_api_keys,
 )
 from simulate.models.run_test import CreateCallExecution
@@ -151,3 +161,172 @@ def test_scrub_legacy_user_api_keys_keyset_idempotent_and_non_forwarding(
         'metadata["user_api_key"]'
         not in (sim_root / "services" / "test_executor.py").read_text()
     )
+
+
+# Long, and too random to compress into the row itself.
+LONG_VALUES = {
+    "eval_outputs": {"config-1": {"output": secrets.token_hex(4000)}},
+    "customer_latency_metrics": {"systemMetrics": secrets.token_hex(4000)},
+    "provider_call_data": {"vapi": {"id": "c-1", "log": secrets.token_hex(4000)}},
+    "ended_reason": secrets.token_hex(4000),
+    "call_summary": secrets.token_hex(4000),
+}
+APPLIES_0186 = [
+    (
+        SimpleNamespace(
+            app_label="simulate", name=migration_preconditions.SCRUB_MIGRATION[1]
+        ),
+        False,
+    )
+]
+
+
+def _out_of_line_values() -> set[int]:
+    """The ids of the call table's values that Postgres stores out of line."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT reltoastrelid::regclass::text FROM pg_class "
+            "WHERE oid = 'simulate_call_execution'::regclass"
+        )
+        (toast_table,) = cursor.fetchone()
+        cursor.execute(f"SELECT DISTINCT chunk_id FROM {toast_table}")
+        return {chunk_id for (chunk_id,) in cursor.fetchall()}
+
+
+def _call_with_long_values(organization, workspace):
+    """A call that still has the old key, and the ids of its long values."""
+    _run_test, _test_exec, (call,) = _voice_run(organization, workspace)
+    other_values = _out_of_line_values()
+    CallExecution.no_workspace_objects.filter(pk=call.pk).update(
+        call_metadata={"user_api_key": "legacy-key", "keep_me": "v"},
+        evaluation_data=None,
+        **LONG_VALUES,
+    )
+    call.refresh_from_db()
+    stored = _out_of_line_values() - other_values
+    assert len(stored) >= len(LONG_VALUES)
+    return call, stored
+
+
+@pytest.mark.django_db
+def test_scrub_writes_every_long_column_of_a_call_again(organization, workspace):
+    """An UPDATE that keeps a long value's stored copy is logged without it, and a
+    replication consumer then has no value for that column."""
+    call, before = _call_with_long_values(organization, workspace)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert scrub_legacy_user_api_keys()["call_execution"] >= 1
+
+    assert not before & _out_of_line_values()
+    (update,) = [
+        query["sql"]
+        for query in queries.captured_queries
+        if query["sql"].startswith('UPDATE "simulate_call_execution"')
+        # psycopg writes a UUID literal without its hyphens.
+        and call.pk.hex in query["sql"]
+    ]
+    for column in (*LONG_VALUES, "monitor_call_data", "error_message"):
+        assert f'"{column}" = ' in update
+
+    call.refresh_from_db()
+    assert call.call_metadata == {"keep_me": "v"}
+    for name, value in LONG_VALUES.items():
+        assert getattr(call, name) == value
+    assert CallExecution.no_workspace_objects.filter(
+        pk=call.pk, evaluation_data__isnull=True, error_message__isnull=True
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_scrub_names_only_columns_the_table_already_has(monkeypatch):
+    # migrate starts it before the migrations of its own release.
+    monkeypatch.setattr(
+        connection.introspection,
+        "get_table_description",
+        lambda _cursor, _table: [
+            SimpleNamespace(name=name)
+            for name in ("id", "call_metadata", "eval_outputs", "duration_seconds")
+        ],
+    )
+
+    assert set(_long_columns_rewritten(CallExecution, "call_metadata")) == {
+        "eval_outputs"
+    }
+
+
+@pytest.mark.django_db
+def test_migrate_scrubs_the_calls_before_0186(organization, workspace):
+    """0186 finds no call to change, and every long value was written again."""
+    call, before = _call_with_long_values(organization, workspace)
+    updated_at = call.updated_at
+
+    migration_preconditions.scrub_calls_before_0186(
+        sender=None, using="default", plan=APPLIES_0186
+    )
+
+    assert not before & _out_of_line_values()
+    assert not CallExecution._base_manager.filter(
+        call_metadata__has_key="user_api_key"
+    ).exists()
+    call.refresh_from_db()
+    assert call.call_metadata == {"keep_me": "v"}
+    assert call.updated_at == updated_at
+    for name, value in LONG_VALUES.items():
+        assert getattr(call, name) == value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "plan",
+    [
+        None,
+        [],
+        [(SimpleNamespace(app_label="simulate", name="0187_other"), False)],
+        [(APPLIES_0186[0][0], True)],  # unapplying 0186
+    ],
+)
+def test_migrate_leaves_the_calls_alone_without_0186(organization, workspace, plan):
+    call, before = _call_with_long_values(organization, workspace)
+
+    migration_preconditions.scrub_calls_before_0186(
+        sender=None, using="default", plan=plan
+    )
+
+    assert before <= _out_of_line_values()
+    call.refresh_from_db()
+    assert "user_api_key" in call.call_metadata
+
+
+def test_migrate_starts_on_a_new_database_without_the_calls_table(monkeypatch):
+    fresh = SimpleNamespace(
+        vendor="postgresql",
+        introspection=SimpleNamespace(table_names=lambda: ["django_migrations"]),
+    )
+    monkeypatch.setattr(migration_preconditions, "connections", {"default": fresh})
+
+    migration_preconditions.scrub_calls_before_0186(
+        sender=None, using="default", plan=APPLIES_0186
+    )
+
+
+def test_the_scrub_is_connected_to_the_simulate_app():
+    sender = apps.get_app_config("simulate")
+    keys = [key for key, *_ in pre_migrate.receivers]
+    assert ("simulate_scrub_calls_before_0186", id(sender)) in keys
+
+
+def test_the_scrub_command_starts_in_the_operator_one_shot_only(monkeypatch):
+    monkeypatch.setattr("model_hub.apps.is_cloud_env", lambda: False)
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
+    monkeypatch.setenv("SERVICE_TYPE", "backend")
+    monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "disabled")
+    monkeypatch.setattr(sys, "argv", ["manage.py", "scrub_call_metadata_keys"])
+    config = ModelHubConfig("model_hub", sys.modules["model_hub"])
+
+    with pytest.raises(RuntimeError, match="^scrub_call_metadata_keys is disabled"):
+        config.ready()
+
+    monkeypatch.setenv("SERVICE_TYPE", "bootstrap")
+    monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
+    config.ready()

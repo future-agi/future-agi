@@ -490,6 +490,10 @@ fi
 if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]')" == true ]]; then
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
+# Up to v1.68 this ran code evals inside the Distributed backend and workers.
+if [[ "$(env_value CODE_EXECUTOR_LOCAL_FALLBACK "" | tr '[:upper:]' '[:lower:]')" =~ ^(true|1|yes)$ ]]; then
+  warn "CODE_EXECUTOR_LOCAL_FALLBACK no longer has any effect: code evals, built-in ones such as Is JSON included, run only in the code-executor service and fail while it is not running (INSTALLATION.md › Code evals and the sandbox)."
+fi
 
 # The telemetry state of the configuration Compose will use, as the
 # telemetry notice found it: on, off or unknown.
@@ -909,6 +913,7 @@ append_csv_entry() { # LIST PROFILE
     printf '%s' "$entry"
   fi
 }
+
 distributed_setting=""
 if (( DISTRIBUTED == 1 )); then
   distributed_setting="$compose_file_setting"
@@ -1147,9 +1152,17 @@ FRESH_INSTALL=1
 if (( ${#STALE_VOLS[@]} > 0 && WIPE_VOLS == 0 )); then FRESH_INSTALL=0; fi
 write_secrets "$FRESH_INSTALL" "$DISTRIBUTED" "$project_name"
 # An upgraded install keeps the UI and LLM gateway on every interface when
-# they listen there now (bin/lib/ports.sh).
-if (( FRESH_INSTALL == 0 )); then
+# they listen there now, and a Standalone one the network its Python code
+# evals had; a new one publishes the UI and gateway on this machine only
+# (bin/lib/ports.sh). Wiped volumes do not make an install new: its unset binds
+# stay unset.
+if (( WIPE_VOLS == 0 )); then
   keep_wide_binds "$project_name"
+  if (( FRESH_INSTALL == 0 )); then
+    if (( DISTRIBUTED == 0 )); then keep_eval_network "$project_name"; fi
+  elif (( FRESH_INSTALL == 1 )); then
+    bind_new_install_to_loopback
+  fi
 fi
 
 # ---------------- port preflight ----------------
@@ -1507,6 +1520,16 @@ if (( DISTRIBUTED == 1 )); then
   effective_gateway_ver=$(compose_env_value AGENTCC_GATEWAY_VERSION "")
   if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
     die "$gw_order_err"
+  fi
+  # A collector built from this checkout matches it; a pinned one can be older.
+  # Both tags are those of the images Compose resolved above: with
+  # FUTURE_AGI_VERSION empty, the backend is the release the compose file pins.
+  if (( collector_pinned == 1 )); then
+    backend_tag="${app_image%%@*}"
+    collector_tag="${collector_image%%@*}"
+    if ! collector_order_err=$(check_collector_version_order "${backend_tag##*:}" "${collector_tag##*:}" 2>&1); then
+      preflight_fail "$collector_order_err"
+    fi
   fi
 fi
 

@@ -15,10 +15,11 @@ import (
 // chain that chat runs. Such a request uses canonical attempts and Messages
 // rendering, or messagesChain where the translation would lose a part of it; a
 // single native call keeps its lossless pass-through (including beta fields).
-// So does one whose only chain is that of the model without its provider: the
-// canonical path changes what the provider and the caller get, and a chain saved
-// under another name is no reason to do that to a call the provider answers. Its
-// chain runs around the pass-through (messagesChain).
+// So does one whose only chain is that of the model without its provider, or with
+// it in another letter case (onlyPlainFallbackPlan): the canonical path changes
+// what the provider and the caller get, and a chain saved under another name is no
+// reason to do that to a call the provider answers. Its chain runs around the
+// pass-through (messagesChain).
 func (h *Handlers) messagesRoutingChain(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
 	if rc.Metadata["auto_model"] != "" ||
 		h.effectiveFailover(orgCfg).IsEnabled() ||

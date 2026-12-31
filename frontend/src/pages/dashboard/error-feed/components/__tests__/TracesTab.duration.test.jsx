@@ -82,6 +82,16 @@ describe("Error feed TracesTab duration and score", () => {
     expect(within(p95Card).getByText("2m 20s")).toBeInTheDocument();
   });
 
+  it("shows a dash in the P50/P95 cards when no trace has a duration", () => {
+    mockTraces([{ id: "t1", latency_ms: null }]);
+    render(<TracesTab error={error} />);
+
+    for (const label of ["P50 duration", "P95 duration"]) {
+      const card = screen.getByText(label).parentElement;
+      expect(within(card).getByText("—")).toBeInTheDocument();
+    }
+  });
+
   it("renders the backend score column without unbacked columns", () => {
     mockTraces([{ id: "t1", input: "Refund order", score: 0.42, latency_ms: 500 }]);
     render(<TracesTab error={error} />);
