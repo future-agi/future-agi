@@ -115,6 +115,7 @@ import {
   groupOfColumn,
   listFields,
   matchLine,
+  queryableGroup,
   savedListState,
   urlFromFilters,
 } from "./organize/datasetListView";
@@ -274,6 +275,9 @@ const DevelopView = () => {
     (next) => setView({ f: urlFromFilters(next), page: 0 }),
     [setView],
   );
+  // The list never asks for a Group by the server would refuse.
+  const queryGroup =
+    caps.listGroupBy && serverListQuery ? queryableGroup(view.group) : "";
   const { data, isLoading, isError, error, refetch } = useDatasetListQuery({
     page: view.page,
     pageSize: view.size,
@@ -281,7 +285,7 @@ const DevelopView = () => {
     sortBy,
     sortOrder,
     filters: view.f,
-    groupBy: view.group,
+    groupBy: queryGroup,
     starred: starredOnly,
     folderPath:
       railPick(filters).kind === "folder"
@@ -349,12 +353,7 @@ const DevelopView = () => {
     [facets, metadataTypes],
   );
   // Group by rides the list query whenever server-backed querying is active.
-  const groupBy =
-    caps.listGroupBy &&
-    serverListQuery &&
-    fields.some((f) => f.id === view.group)
-      ? view.group
-      : "";
+  const groupBy = fields.some((f) => f.id === queryGroup) ? queryGroup : "";
   const grouped = Boolean(groupBy) && Array.isArray(data?.groups);
   const visibleGroups = useMemo(
     () =>
@@ -859,17 +858,36 @@ const DevelopView = () => {
   const showStarredInMore = caps.real && caps.listStars && !railShown;
   const showFolderInMore = caps.real && caps.listFolders;
   const moreItemsShown = showStarredInMore || showFolderInMore;
+  // A refused read can come from the filter, or from anything else the URL
+  // holds. Offer only what changes the next request, and always a way to ask
+  // again, so no refusal leaves a button that does nothing.
+  const filterSent = Boolean(view.f);
+  const viewSet =
+    filterSent || searching || starredOnly || Boolean(view.group || view.page);
+  const sortSet = view.sort !== LIST_URL_DEFAULTS.sort;
+  const resetListView = () => {
+    cancelPendingSearch();
+    setSearchInput("");
+    setView({ ...LIST_URL_DEFAULTS, size: view.size, starred: false });
+  };
   const emptyNode = refused ? (
     <EmptyState
       compact
       icon="solar:filter-outline"
-      title="This filter can't be answered"
+      title={
+        filterSent
+          ? "This filter can't be answered"
+          : "This view can't be answered"
+      }
       body={refused}
       actions={[
-        {
-          label: "Clear filters",
-          onClick: () => setFilters([]),
-        },
+        ...(filterSent
+          ? [{ label: "Clear filters", onClick: () => setFilters([]) }]
+          : []),
+        ...(viewSet || sortSet
+          ? [{ label: "Reset view", onClick: resetListView }]
+          : []),
+        { label: "Try again", onClick: () => refetch() },
       ]}
     />
   ) : starredOnly ? (

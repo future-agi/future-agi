@@ -14,6 +14,7 @@ import {
 } from "./liveModel";
 
 const loadDashboard = () => import("./LiveDashboard");
+const QUIET = { upgradeRefusalHandled: true };
 
 // The address's own choices that change what the landing reads. With any
 // of them the page reads for itself; the landing is the common case.
@@ -94,7 +95,7 @@ export function useEarlyOverviewRead(projectId, landing, params) {
     client
       .fetchQuery({
         queryKey: topicsKeys.config(projectId),
-        queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
+        queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal, QUIET),
         meta: { errorHandled: true },
       })
       .then((config) => {

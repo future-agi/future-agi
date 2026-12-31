@@ -53,8 +53,8 @@ describe("FalconAIFab", () => {
     rerender(<DrawerHarness open />);
     expect(screen.queryByRole("button")).toBeNull();
 
-    // Global Cmd+K shortcut remains mounted even while the floating button is hidden.
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    // Global Cmd+I shortcut remains mounted even while the floating button is hidden.
+    fireEvent.keyDown(window, { key: "i", metaKey: true });
     expect(toggleSidebarMock).toHaveBeenCalledTimes(1);
 
     rerender(<DrawerHarness open={false} />);

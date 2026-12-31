@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: bitbucket
 id: mcp-oauth
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,90 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Hub-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+# Declared here because an existing test pins the version of the api-key record.
+triggers:
+  events:
+    - event: "repo:push"
+      description: "A user pushes 1 or more commits to a repository."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Hub-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Request-UUID"
+        eventTypeHeader: "X-Event-Key"
+      sources:
+        - { fact: event, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+    - event: "pullrequest:created"
+      description: "A user creates a pull request for a repository."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Hub-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Request-UUID"
+        eventTypeHeader: "X-Event-Key"
+      sources:
+        - { fact: event, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+    - event: "pullrequest:fulfilled"
+      description: "A user merges a pull request for a repository."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Hub-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Request-UUID"
+        eventTypeHeader: "X-Event-Key"
+      sources:
+        - { fact: event, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/", fetchedAt: 2026-12-31 }

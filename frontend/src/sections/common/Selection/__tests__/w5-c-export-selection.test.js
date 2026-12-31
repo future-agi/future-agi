@@ -37,7 +37,7 @@ describe("w5-c export selection", () => {
     expect(view.pills).toHaveLength(2);
   });
 
-  it("gives the dataset dialog a system:row_ids filter named by its count", () => {
+  it("gives the dataset dialog a system:row_ids filter named by its count without label in filter_config", () => {
     expect(datasetSelectionFilter(["x", "y", "x", "z"])).toEqual({
       filters: [
         {
@@ -46,7 +46,6 @@ describe("w5-c export selection", () => {
             filter_type: "categorical",
             filter_op: "in",
             filter_value: ["x", "y", "z"],
-            label: "3 selected rows",
           },
         },
       ],

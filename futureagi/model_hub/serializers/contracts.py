@@ -1900,6 +1900,8 @@ class DatasetSortParamField(SortParamField):
             raise serializers.ValidationError(
                 f"Unknown sort item keys: {', '.join(extra)}"
             )
+        if not isinstance(value["column_id"], str):
+            raise serializers.ValidationError("column_id must be a string.")
         sort_type = value.get("type", "ascending")
         if sort_type not in ("ascending", "descending"):
             raise serializers.ValidationError(
@@ -3773,7 +3775,9 @@ class AddAsNewDatasetRequestSerializer(serializers.Serializer):
 
 
 class AddRowsFromFileRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
+    # Let the view turn a zero-byte upload into a clean domain error instead
+    # of exposing DRF's internal ``file:`` field prefix.
+    file = serializers.FileField(allow_empty_file=True)
     dataset_id = serializers.UUIDField()
     model_type = serializers.CharField(required=False, allow_blank=True)
 

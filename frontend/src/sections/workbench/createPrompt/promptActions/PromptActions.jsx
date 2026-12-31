@@ -213,6 +213,8 @@ const PromptActions = () => {
       return;
     }
     changeName({ name: title });
+    // Closed now, as on Enter: left open, a refused name would stay in it.
+    resetEdit();
   };
 
   const handleNameChange = (event) => {

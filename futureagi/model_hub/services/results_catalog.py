@@ -1234,6 +1234,11 @@ def experiment_runs_detail(request, experiment, *, limit=500, offset=0):
         },
         include_unrecorded=True,
     )
+    # The run list carries only the immutable version id. Add the display
+    # number in one bulk query, matching leaderboard enrichment.
+    from model_hub.services.leaderboard_fields import enrich_dataset_version_numbers
+
+    enrich_dataset_version_numbers(experiment.dataset, page["results"])
     return {
         "runs": page["results"],
         "runs_total": page["count"],

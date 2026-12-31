@@ -22,6 +22,25 @@ SYSTEM = [
 ]
 
 
+def enrich_dataset_version_numbers(dataset, runs):
+    """Add each run's immutable dataset version number in one bulk query."""
+    numbers = {
+        str(pk): number
+        for pk, number in DatasetVersion.all_objects.filter(
+            dataset=dataset,
+            id__in={r["dataset_version_id"] for r in runs if "dataset_version_id" in r},
+        )
+        .annotate(number=dataset_version_order()["number"])
+        .values_list("id", "number")
+    }
+    for run in runs:
+        if run.get("dataset_version_id") in numbers:
+            run["dataset_version"] = {
+                **(run.get("dataset_version") or {}),
+                "number": numbers[run["dataset_version_id"]],
+            }
+
+
 def enrich(dataset, runs):
     ids = [r["run_id"] for r in runs]
     stored = bounded_list(
@@ -66,21 +85,8 @@ def enrich(dataset, runs):
             if known_number(value) is not None:
                 groups.setdefault((str(item.run_id), key), []).append(value)
     # The number the dataset's version list shows; the run list sends only the id.
-    numbers = {
-        str(pk): number
-        for pk, number in DatasetVersion.all_objects.filter(
-            dataset=dataset,
-            id__in={r["dataset_version_id"] for r in runs if "dataset_version_id" in r},
-        )
-        .annotate(number=dataset_version_order()["number"])
-        .values_list("id", "number")
-    }
+    enrich_dataset_version_numbers(dataset, runs)
     for run in runs:
-        if run.get("dataset_version_id") in numbers:
-            run["dataset_version"] = {
-                **(run.get("dataset_version") or {}),
-                "number": numbers[run["dataset_version_id"]],
-            }
         run["metadata"] = metadata.get(run["run_id"], run.get("metadata", {}))
         run["dataset_metadata"] = dataset.metadata
         if run["run_id"] in authors:

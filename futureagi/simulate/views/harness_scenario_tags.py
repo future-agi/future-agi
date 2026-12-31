@@ -2,10 +2,11 @@ from uuid import UUID
 
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from simulate.models import HostedHarnessJob
 from simulate.serializers.harness_scenario_tags import (
     HarnessEnvironmentTagsSerializer,
@@ -69,6 +70,14 @@ class HarnessScenarioTagViewSet(viewsets.ViewSet):
     """Tags on an environment's scenarios: free-text labels that never change the versioned suite."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # A session started by support can read the tags but never change them.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _environment(self, request, environment_id):
         try:

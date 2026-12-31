@@ -1086,7 +1086,10 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data = form.cleaned_data.copy()
         # ChoiceField returns strings, while the persisted field is an integer.
         if data.get("identity_type"):
-            data["identity_type"] = int(data["identity_type"])
+            try:
+                data["identity_type"] = int(data["identity_type"])
+            except (TypeError, ValueError):
+                return None, "Invalid identity type."
         else:
             data.pop("identity_type", None)
         metadata_file = data.pop("file", None)
@@ -1202,6 +1205,8 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
+        if "identity_type" not in data:
+            return self._gm.bad_request("Please select a valid identity type.")
         if SAMLMetadataModel.objects.filter(
             deleted=False, organization=organization
         ).exists():
@@ -1250,7 +1255,9 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
-        _require_saml_sso_entitlement(obj.organization_id)
+        # Allow deleting an existing SAML IdP even after Security Pack is
+        # detached so organizations can clean up and revoke IdP tokens;
+        # create, update, and SAML login remain gated on Security Pack.
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True

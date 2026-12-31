@@ -755,6 +755,13 @@ class EditRunPromptColumnSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
+        # Checked here, not on the fields, so the published schema stays the same.
+        if attrs.get("config") is None:
+            raise serializers.ValidationError(
+                {"config": ["This field is required."]}, code="required"
+            )
+        # The view reads None as "keep the saved name".
+        attrs.setdefault("name", None)
         PromptConfigSerializer.validate_audio_support(
             attrs.get("config"),
             dataset_id=attrs.get("dataset_id"),

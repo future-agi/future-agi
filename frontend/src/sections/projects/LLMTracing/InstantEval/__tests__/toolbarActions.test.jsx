@@ -57,6 +57,12 @@ const menuTitles = () =>
 describe("ObserveToolbar Evaluate menu", () => {
   beforeEach(() => {
     capabilities.denied = new Set();
+    setInsightsHubOverride(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
   });
 
   it.each([
@@ -192,6 +198,7 @@ describe("the Evaluate menu with the Insights hub on", () => {
   const item = (name) => screen.getByRole("menuitem", { name });
 
   it("says each action in one short line and where its result lands", () => {
+    setTopicsTabOverride(false);
     renderToolbar({ mode: "sessions", ...handlers() });
     openMenu();
     expect(menuTitles()).toEqual([
@@ -248,6 +255,7 @@ describe("the Evaluate menu with the Insights hub on", () => {
   });
 
   it("has no Sort into topics with Topics off", () => {
+    setTopicsTabOverride(false);
     renderToolbar({ mode: "sessions", ...handlers() });
     openMenu();
     expect(

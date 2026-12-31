@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: ipe-data
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,77 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Ipe-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "kpi.updated"
+      description: "A release KPI was added or changed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ipe-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+    - event: "data.corrected"
+      description: "An already published figure was corrected."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ipe-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+    - event: "announcement.published"
+      description: "The company filed a material fact or announcement."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ipe-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://ipe.com.ai/en/developers/webhooks.md", fetchedAt: 2026-12-31 }

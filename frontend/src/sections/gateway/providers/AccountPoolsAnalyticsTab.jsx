@@ -17,7 +17,6 @@ import TableRow from "@mui/material/TableRow";
 import { CustomTabs } from "src/components/tabs/tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { enqueueSnackbar } from "notistack";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
@@ -33,11 +32,8 @@ import {
   buildGatewayLogsHref,
   useAccountPoolAnalytics,
 } from "./hooks/useAccountPoolAnalytics";
-import {
-  extractPoolError,
-  useAccountPools,
-  useRefreshPoolUsage,
-} from "./hooks/useAccountPools";
+import { extractPoolError, useAccountPools } from "./hooks/useAccountPools";
+import { useRefreshAccountLimits } from "./hooks/useRefreshAccountLimits";
 import LiveQuotaSummaryPanel from "./LiveQuotaSummaryPanel";
 
 const NUM_SX = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
@@ -442,8 +438,8 @@ export default function AccountPoolsAnalyticsTab({
   const [subTab, setSubTab] = useState("user");
 
   const poolsQuery = useAccountPools();
-  const refreshUsage = useRefreshPoolUsage();
-  const [refreshingLimits, setRefreshingLimits] = useState(false);
+  const { refreshing: refreshingLimits, refresh: refreshLimits } =
+    useRefreshAccountLimits();
   const analyticsQuery = useAccountPoolAnalytics({
     range,
     scope,
@@ -502,21 +498,6 @@ export default function AccountPoolsAnalyticsTab({
       account.auth_type !== "api_key" &&
       (!selectedAccountId || String(account.id) === selectedAccountId),
   );
-
-  const handleRefreshLimits = async () => {
-    setRefreshingLimits(true);
-    const results = await Promise.allSettled(
-      limitAccounts.map((account) => refreshUsage.mutateAsync(account.id)),
-    );
-    setRefreshingLimits(false);
-    const failed = results.filter((r) => r.status === "rejected").length;
-    if (failed) {
-      enqueueSnackbar(
-        `Limits of ${failed} of ${results.length} accounts could not be refreshed`,
-        { variant: "warning" },
-      );
-    }
-  };
 
   const openLogsHref = buildGatewayLogsHref({
     accountPoolId: selectedAccountId || undefined,
@@ -619,7 +600,7 @@ export default function AccountPoolsAnalyticsTab({
       <LiveQuotaSummaryPanel
         accounts={limitAccounts}
         refreshing={refreshingLimits}
-        onRefreshUsage={handleRefreshLimits}
+        onRefreshUsage={() => refreshLimits(limitAccounts)}
       />
 
       {/* Error state */}

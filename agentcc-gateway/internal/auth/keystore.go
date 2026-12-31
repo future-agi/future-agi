@@ -530,6 +530,11 @@ func (ks *KeyStore) Snapshot(key *APIKey) *APIKey {
 	}
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
+	return snapshotLocked(key)
+}
+
+// snapshotLocked is Snapshot for a caller that holds the store's lock.
+func snapshotLocked(key *APIKey) *APIKey {
 	view := &APIKey{
 		ID:               key.ID,
 		KeyHash:          key.KeyHash,
@@ -697,6 +702,19 @@ func (ks *KeyStore) IsActiveForOrg(id, orgID string) bool {
 		return false
 	}
 	return k.Metadata["org_id"] == orgID
+}
+
+// SnapshotActiveForOrg returns a Snapshot of the key with id when IsActiveForOrg
+// holds for it, or nil. The lookup, the check and the copy share one hold of the
+// store lock, so no revoke, sync or update can come between them.
+func (ks *KeyStore) SnapshotActiveForOrg(id, orgID string) *APIKey {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	k := ks.byID[id]
+	if k == nil || !k.IsActive() || k.Metadata["org_id"] != orgID {
+		return nil
+	}
+	return snapshotLocked(k)
 }
 
 // List returns all canonical keys. Snapshot each before reading mutable fields.

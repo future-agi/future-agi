@@ -14,11 +14,12 @@ returned again instead, with no workflow, no spend and no place taken in the
 hourly bound.
 
 Every view needs the topics entitlement and answers 404 while Topics is off
-for the caller's organization. Starting a preview calls models, so it needs
-the model gate, a place in the organization's hourly bound (shared with the
-grouping preview) and the credit check, and write access to the workspace. A
-sample read with the model, as the saved settings say, is charged like any
-session Topics reads, so the credits left must cover all of it.
+for the caller's organization. Starting a preview needs a place in the
+organization's hourly bound (shared with the grouping preview) and write
+access to the workspace. A sample read with the model, as the saved settings
+say, also needs the model gate and credit checks, and is charged like any
+session Topics reads; a Basic preview (no config yet, or ``basic_only``) uses
+local embeddings only and skips model and credit gates.
 """
 
 from typing import cast
@@ -115,9 +116,10 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         reused = setup_preview.recent(project.id, key)
         if reused:
             return self._gm.success_response({"preview_id": reused})
-        denied = model_gate(self._gm, organization)
-        if denied:
-            return denied
+        if by_model:
+            denied = model_gate(self._gm, organization)
+            if denied:
+                return denied
         # A reading that can never reach a model here fails at once, saying
         # why, rather than after a sample read and a retry; it spends none of
         # the hour's previews.
@@ -128,18 +130,16 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
             )
-        refused = (
-            None
-            if no_model
-            else credits_refused(
+        refused = None
+        if by_model and not no_model:
+            refused = credits_refused(
                 self._gm, organization, project, sample_size=BASIC_CREDIT_SAMPLE
             )
-        )
-        if not refused and not no_model and by_model:
-            # The whole sample is charged (``run_preview``), not a few sessions.
-            refused = sample_refused(
-                self._gm, organization, project, data["sample_size"]
-            )
+            if not refused:
+                # The whole sample is charged (``run_preview``), not a few sessions.
+                refused = sample_refused(
+                    self._gm, organization, project, data["sample_size"]
+                )
         if refused:
             return refused
         try:

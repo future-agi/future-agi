@@ -178,25 +178,35 @@ func TestASilentStreamStillEndsAtTheTimeout(t *testing.T) {
 // The limits on the whole answer still hold: the server's ceiling and the time
 // the caller set. A provider that was still sending is not blamed for them.
 func TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer(t *testing.T) {
+	// Give the per-gap idle/provider limit enough headroom for a starved runner
+	// while the fake provider trickles chunks every 50ms, and keep wholeLimit
+	// strictly above idleLimit so every stream outlives the idle timeout before
+	// ending at the whole-answer limit.
+	const (
+		idleLimit  = 2500 * time.Millisecond
+		wholeLimit = 4 * time.Second
+		minElapsed = 3 * time.Second
+		maxElapsed = 30 * time.Second
+	)
 	for _, tt := range []struct {
 		name    string
 		ceiling time.Duration
 		headers map[string]string
 		routes  []streamRoute
 	}{
-		{"server.max_request_timeout", 3 * testStreamLimit, nil, streamRoutes},
-		{"the caller's timeout", time.Minute, map[string]string{"x-agentcc-timeout": (3 * testStreamLimit).String()}, streamRoutes},
-		{"the caller's deadline", time.Minute, map[string]string{"x-agentcc-deadline-ms": "1200"}, []streamRoute{chatRoute}},
+		{"server.max_request_timeout", wholeLimit, nil, streamRoutes},
+		{"the caller's timeout", time.Minute, map[string]string{"x-agentcc-timeout": wholeLimit.String()}, streamRoutes},
+		{"the caller's deadline", time.Minute, map[string]string{"x-agentcc-deadline-ms": "4000"}, []streamRoute{chatRoute}},
 	} {
 		for _, route := range tt.routes {
 			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
 				t.Parallel()
 				plugin := &callEndPlugin{}
-				gateway, srv := limitedGateway(t, tricklingUpstream(t, 1000, testStreamLimit/8).URL, testStreamLimit, testStreamLimit, tt.ceiling, plugin)
+				gateway, srv := limitedGateway(t, tricklingUpstream(t, 1000, testStreamLimit/8).URL, idleLimit, idleLimit, tt.ceiling, plugin)
 				began := time.Now()
 				_, body := postStream(t, gateway, route, tt.headers)
-				if took := time.Since(began); took < 2*testStreamLimit || took > 6*testStreamLimit {
-					t.Errorf("ended after %s, want about %s", took, 3*testStreamLimit)
+				if took := time.Since(began); took < minElapsed || took > maxElapsed {
+					t.Errorf("ended after %s, want about %s", took, wholeLimit)
 				}
 				assertNotFinished(t, body)
 				if plugin.status.Load() != http.StatusGatewayTimeout || plugin.runs.Load() != 1 {

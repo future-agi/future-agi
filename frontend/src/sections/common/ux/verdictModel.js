@@ -143,7 +143,8 @@ export function withPairedCompare(compare, paired) {
  * - else, only where no paired data exists, the two unpaired Wilson ranges:
  *   `lo = cand.low − base.high`, `hi = cand.high − base.low` (`paired:
  *   false`).
- * `significant` = the interval does not hold 0. Null without the inputs.
+ * `significant` = the interval does not hold 0. Both ends stay within -100
+ * to 100, the most two success rates can differ. Null without the inputs.
  * @returns {{lo: number, hi: number, half: number|null, paired: boolean,
  *   significant: boolean, n: number|null}|null}
  */
@@ -153,8 +154,8 @@ export function successInterval(success = {}, deltaPts = success.deltaPts) {
     const lo = deltaPts - half;
     const hi = deltaPts + half;
     return {
-      lo,
-      hi,
+      lo: Math.max(-100, Math.min(100, lo)),
+      hi: Math.max(-100, Math.min(100, hi)),
       half,
       paired: true,
       significant: lo > 0 || hi < 0,

@@ -1,6 +1,7 @@
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { creditsAsUsd } from "src/sections/topics/explore/live/creditUnit";
 import { eventById, formatAmount, formatValue, windowText } from "./whyApi";
 
 // Re-scoring a change in how the number is measured: the same rows of the
@@ -120,7 +121,7 @@ export function quoteRows(quote) {
 /**
  * The confirmation's sentence: what is scored, with which versions, and
  * what it costs. "Scores the same 400 sessions (200 before the change, 200
- * after) with Tone v3 and Tone v4. About 48 credits, about 3 min."
+ * after) with Tone v3 and Tone v4. About $0.48, about 3 min."
  */
 export function quoteText(asked) {
   const quote = asked?.quote;
@@ -135,7 +136,10 @@ export function quoteText(asked) {
   const parts = [`Scores the same ${rows} ${noun} (${sides})${versions}.`];
   const cost = [];
   if (isNumber(quote.credits)) {
-    cost.push(`About ${Math.round(quote.credits)} credits`);
+    const text = creditsAsUsd(Math.max(0, quote.credits));
+    cost.push(
+      text.startsWith("<") ? `Under ${text.slice(1)}` : `About ${text}`,
+    );
   }
   if (isNumber(quote.minutes)) cost.push(`about ${quote.minutes} min`);
   if (cost.length) parts.push(`${cost.join(", ")}.`);

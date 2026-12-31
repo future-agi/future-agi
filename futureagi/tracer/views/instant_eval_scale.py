@@ -29,6 +29,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import NamedTuple, TypedDict
 
 import structlog
@@ -805,25 +806,43 @@ def _fits(
     return min(population, int((left + 1e-9) // per_unit))
 
 
+def _usd_amount(credits: float) -> str:
+    """Server credits ($0.01 each) formatted in US dollars, matching frontend
+    ``creditsAsUsd`` ("$1.20", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = max(0.0, value)
+    if 0 < safe < 1:
+        return "<$0.01"
+    whole = math.trunc(safe)
+    cents = whole + (1 if safe - whole >= 0.5 else 0)
+    usd = Decimal(str(float(cents) / 100))
+    with localcontext() as ctx:
+        exp = usd.as_tuple().exponent
+        extra = abs(exp) if isinstance(exp, int) else 0
+        ctx.prec = max(ctx.prec, len(usd.as_tuple().digits) + extra + 10)
+        quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"${quantized:,.2f}"
+
+
 def _amount(credits: float) -> str:
-    """Credits as people read them, as the Ask page prints them: whole from
-    10 up, else to a tenth ("0.7")."""
-    if credits >= 10:
-        return f"{credits:,.0f}"
-    return f"{credits:.1f}".rstrip("0").rstrip(".")
+    """Prose USD amount for left/budget copy: "$1.20", "under $0.01"."""
+    text = _usd_amount(credits)
+    return f"under {text[1:]}" if text.startswith("<") else text
 
 
-def _credit_count(credits: float) -> str:
-    """Credits with their noun: "120 credits", "0.7 credits", "1 credit"."""
-    amount = _amount(credits)
-    return f"{amount} credit{'' if amount == '1' else 's'}"
+def _credit_words(credits: float) -> str:
+    """Prose USD estimate: "about $1.20", "under $0.01"."""
+    text = _usd_amount(credits)
+    return f"under {text[1:]}" if text.startswith("<") else f"about {text}"
 
 
 def _credit_message(result, credits: float, left: float | None, fits, unit) -> str:
     if result.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
         # Sign-up and added credits: none of them come back next month.
         return (
-            f"This run needs about {_credit_count(credits)}; your credits are used "
+            f"This run needs {_credit_words(credits)}; your credits are used "
             "up. Add credits or upgrade your plan in billing to run it."
         )
     if result.error_code in CAP_CODES and left is not None:
@@ -833,7 +852,7 @@ def _credit_message(result, credits: float, left: float | None, fits, unit) -> s
             have = f"your budget limit allows {_amount(left) if some else 'no'} more"
         else:
             have = f"you have {_amount(left) if some else 'none'} left"
-        message = f"This run needs about {_credit_count(credits)}; {have} this month."
+        message = f"This run needs {_credit_words(credits)}; {have} this month."
         if fits:
             return f"{message} A sample of up to {fits:,} {unit} fits."
         if budget:
@@ -865,9 +884,9 @@ def _credit_refusal(gm, refused, credits, unit, questions, population, rate):
 
 def _confirm_response(gm, reading: str, rows: int, credits: float | None):
     """409 holding a large run for its confirm: "Reading 6,000 rows costs
-    about 360 credits. Confirm to start.", without the credits where the run
-    isn't billed."""
-    cost = f" costs about {credits:,.0f} credits" if credits is not None else ""
+    about $3.60. Confirm to start.", without the cost where the run isn't
+    billed."""
+    cost = f" costs {_credit_words(credits)}" if credits is not None else ""
     return gm.custom_error_response(
         409,
         {

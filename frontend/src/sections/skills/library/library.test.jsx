@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,6 +17,14 @@ const api = vi.hoisted(() => ({
   // The organization, workspace and user the library belongs to, whether that scope names a signed-in user yet, and
   // the agents for the Used by filter.
   scopeKey: "scope-a", scopeReady: true, agents: vi.fn(),
+}));
+// Whether the Omega Console is offered here; off unless a test turns it on.
+const omega = vi.hoisted(() => ({ enabled: false }));
+vi.mock("src/sections/omega/shell/useOmegaConsole", () => ({
+  useOmegaConsole: () => ({ enabled: omega.enabled }),
+}));
+vi.mock("src/sections/omega/shell/useOmegaProducts", () => ({
+  useOmegaProductStatus: () => "admitted",
 }));
 const AGENT_ID = "00000000-1111-2222-3333-444444444444";
 // One list for every render, as a loaded query keeps its data.
@@ -174,6 +182,7 @@ const bundle = (key, status = "new", warnings = 0, errors = 0) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  omega.enabled = false;
   // Filters saved from the chips row would come back in every later test.
   window.localStorage.clear();
   api.isViewer = false; api.canAdmin = true; api.restoreReady = false; api.canArchive = true;
@@ -860,6 +869,58 @@ describe("Skills library", () => {
     expect(api.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 }),
     );
+  });
+
+  it("offers Run in Omega Console in the row menu only with its flag on", () => {
+    const openMenu = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Actions for support-policy" }),
+      );
+    omega.enabled = true;
+    const { unmount } = renderLibrary();
+    openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: "Run in Omega Console" }),
+    ).toBeNull();
+    unmount();
+
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { VITE_OMEGA_CONSOLE_SKILLS: "1" });
+    onTestFinished(() => vi.unstubAllGlobals());
+    renderLibrary();
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Run in Omega Console" }),
+    );
+    expect(window.location.pathname).toBe("/dashboard/console/chat");
+    expect(window.location.search).toBe(
+      "?platformSkill=skill-1&skillName=support-policy",
+    );
+  });
+
+  it("opens New skill at /dashboard/skills/new and returns to the library on Cancel", async () => {
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("New skill")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(window.location.pathname).toBe("/dashboard/skills");
+  });
+
+  it("opens the editor of a skill created at /dashboard/skills/new", async () => {
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    fillCreate("refund-policy");
+    fireEvent.click(screen.getByRole("button", { name: "Create skill" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/skills/created-1/edit"),
+    );
+  });
+
+  it("shows a viewer the library at /dashboard/skills/new", () => {
+    api.isViewer = true;
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("requires archive confirmation and keeps portal clicks from opening the row", async () => {

@@ -20,7 +20,7 @@ const MINT_FAILURE_COPY = {
   },
   [MINT_STATE.REAUTH]: {
     title: "Confirm it's you to open Omega Console",
-    body: "You're still signed in to Future AGI. Omega Console also needs a recent check of your password or passkey.",
+    body: "You're still signed in to Future AGI. Omega Console also needs a recent check that it's you. Confirm here, or sign in again and you'll come back to this page.",
   },
   [MINT_STATE.REFUSED]: {
     title: "Omega Console isn't available for your role",
@@ -46,22 +46,33 @@ const MINT_FAILURE_COPY = {
   },
 };
 
-// The exchange wants a recent password or passkey check. What the person can do
+// The exchange wants a recent check that it's this person. What they can do
 // about it depends on their session (use-console-reauth.jsx): `title` and `body`
-// before the Console opens, `notice` above one that is open.
+// before the Console opens, `notice` above one that is open. `other` is the
+// second button. A social session's first button names its provider, so its
+// words here have no `action`.
 export const REAUTH_COPY = Object.freeze({
   prompt: {
     ...MINT_FAILURE_COPY[MINT_STATE.REAUTH],
     notice:
       "Confirm it's you to keep using Omega Console. What you typed stays here.",
     action: "Confirm it's you",
+    other: "Sign in again",
+  },
+  social: {
+    title: "Sign in again to open Omega Console",
+    body: "You're still signed in to Future AGI. Omega Console also needs a recent sign-in. Sign in again and you'll come back to this page.",
+    notice:
+      "Omega Console needs a recent sign-in. Signing in again leaves this page and brings you back, so copy what you typed first.",
+    other: "Confirm another way",
   },
   "add-method": {
-    title: "Add a passkey to open Omega Console",
-    body: "Omega Console needs a recent check of your password or passkey, and your account has none that works in this browser. Add a passkey in your profile settings, then come back here.",
+    title: "Sign in again to open Omega Console",
+    body: "You're still signed in to Future AGI. Omega Console also needs a recent sign-in. Sign in again and you'll come back to this page. To confirm without leaving it next time, add a passkey in your profile settings.",
     notice:
-      "Omega Console needs a passkey to go on. Add one in your profile settings, then come back here. What you typed stays here.",
-    action: "Open profile settings",
+      "Omega Console needs a recent sign-in. Signing in again leaves this page and brings you back, so copy what you typed first.",
+    action: "Sign in again",
+    other: "Open profile settings",
   },
   organization: {
     title: "Your organization's sign-in can't open Omega Console",

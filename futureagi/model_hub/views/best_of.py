@@ -1,9 +1,10 @@
 """Read options/snapshots and persist a Best-of stored-score selection."""
 
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers.best_of import (
     BestOfCreatedResponseSerializer,
     BestOfOptionsSerializer,
@@ -37,6 +38,13 @@ class BestOfJSONParser(BoundedJSONParser):
 class DatasetBestOfView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [BestOfJSONParser]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         query_serializer=BestOfQuerySerializer,

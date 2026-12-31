@@ -87,11 +87,12 @@ export const GROUP_TITLES = Object.freeze({
 export const KEYMAP = [
   // ------------------------------------------------------------ global
   // The command palette opens from Search commands at the top of the side
-  // navigation, or with Cmd/Ctrl+Shift+P or Cmd/Ctrl+Shift+K.
+  // navigation, or with Cmd/Ctrl+K. Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K
+  // open it too.
   {
     action: "palette",
-    keys: ["mod+shift+p", "mod+shift+k"],
-    display: ["⌘⇧P", "⌘⇧K"],
+    keys: ["mod+k", "mod+shift+p", "mod+shift+k"],
+    display: ["⌘K", "⌘⇧P", "⌘⇧K"],
     description: "Command palette: go to, search, run a command",
     group: "navigate",
     surfaces: { global: true },

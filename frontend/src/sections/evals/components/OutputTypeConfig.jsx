@@ -51,6 +51,10 @@ const OutputTypeConfig = ({
   // Told why the choices on screen cannot be saved ("" when they can),
   // including names typed but not accepted, so the form can hold its Save.
   onChoiceErrorChange,
+  // Told while a new choice name is being typed. The rename itself reaches
+  // onChoiceScoresChange when the field loses focus, but a form that enables
+  // Save on an unsaved change has to know before that click.
+  onChoiceDraftChange,
 }) => {
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
@@ -140,6 +144,9 @@ const OutputTypeConfig = ({
     onChange: (e) => {
       const typed = e.target.value;
       setDrafts((prev) => ({ ...prev, [label]: typed }));
+      // A blank name, or the same one with spaces, renames nothing on blur.
+      const name = typed.trim();
+      if (name && name !== label) onChoiceDraftChange?.();
     },
     onBlur: (e) => {
       if (drafts[label] === undefined) return;
@@ -625,6 +632,7 @@ OutputTypeConfig.propTypes = {
   isJevModel: PropTypes.bool,
   modelLabel: PropTypes.string,
   onChoiceErrorChange: PropTypes.func,
+  onChoiceDraftChange: PropTypes.func,
 };
 
 export default OutputTypeConfig;

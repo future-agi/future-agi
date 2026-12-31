@@ -1715,6 +1715,8 @@ def test_an_endpoint_run_does_not_use_another_workspaces_version(
     assert endpoint.cell("Shared").value == "Passed"
     assert "http_recording_error" not in run.metadata["_futureagi_run_write"]
     assert run.status == "completed"
+    endpoint.experiment.refresh_from_db()
+    assert endpoint.experiment.status == "Completed"
     assert run.evaluator_versions[0]["definition_source"] == "template"
     metric = endpoint.metrics["Shared"]
     assert _outcomes(run) == [("completed", {str(metric.id): ("assessed", 1)})]

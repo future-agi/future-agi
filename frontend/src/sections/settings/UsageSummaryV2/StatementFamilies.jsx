@@ -56,10 +56,11 @@ function listPriceText(dim) {
     .map((tier) => Number(tier.price_per_unit))
     .filter((price) => price > 0);
   if (prices.length === 0) return "";
-  const first = unitPriceText(prices[0], dim.display_unit);
+  const lowest = Math.min(...prices);
+  const first = unitPriceText(prices[0], dim.display_unit, lowest);
   return prices.length === 1
     ? first
-    : `${first}, down to ${unitPriceText(prices.at(-1), dim.display_unit)} at volume`;
+    : `${first}, down to ${unitPriceText(prices.at(-1), dim.display_unit, lowest)} at volume`;
 }
 
 function MeterRates({ dim, loading }) {

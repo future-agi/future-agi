@@ -15,10 +15,12 @@ from omega_rollout import ops
 from omega_rollout import products as p
 from omega_rollout.tests.conftest import admit, client_for
 from tfc.capabilities import service as capability_service
+from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 
 pytestmark = pytest.mark.django_db
 CAPABILITIES = "/api/capabilities/"
+preserve_capability_service = capability_testing.preserve_capability_service
 
 
 def features(person, workspace=None):
@@ -99,35 +101,28 @@ def test_no_posthog_dependency(tenants, monkeypatch):
             ), source
 
 
-def test_cloud_plan_row_can_only_take_a_product_away(tenants):
+def test_cloud_plan_row_can_only_take_a_product_away(
+    tenants, preserve_capability_service
+):
     admit(tenants, p.CONSOLE)
     capability_service.configure(
         flavor=DeploymentFlavor.CLOUD, location=DeploymentLocation.CLOUD
     )
-    try:
-        with patch(
-            "ee.usage.services.entitlements.Entitlements.get_entitlement",
-            return_value=None,
-        ):
-            assert features(tenants.a)["console"]["allowed"] is True
-        with patch(
-            "ee.usage.services.entitlements.Entitlements.get_entitlement",
-            return_value=False,
-        ):
-            assert (
-                features(tenants.a)["console"]["reason_code"] == "PRODUCT_NOT_ADMITTED"
-            )
-        with patch(
-            "ee.usage.services.entitlements.Entitlements.get_entitlement",
-            return_value=True,
-        ):
-            assert (
-                features(tenants.b)["console"]["reason_code"] == "PRODUCT_NOT_ADMITTED"
-            )
-    finally:
-        capability_service.configure(
-            flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
-        )
+    with patch(
+        "ee.usage.services.entitlements.Entitlements.get_entitlement",
+        return_value=None,
+    ):
+        assert features(tenants.a)["console"]["allowed"] is True
+    with patch(
+        "ee.usage.services.entitlements.Entitlements.get_entitlement",
+        return_value=False,
+    ):
+        assert features(tenants.a)["console"]["reason_code"] == "PRODUCT_NOT_ADMITTED"
+    with patch(
+        "ee.usage.services.entitlements.Entitlements.get_entitlement",
+        return_value=True,
+    ):
+        assert features(tenants.b)["console"]["reason_code"] == "PRODUCT_NOT_ADMITTED"
 
 
 def test_an_unreadable_store_is_read_once_per_capabilities_request(tenants):

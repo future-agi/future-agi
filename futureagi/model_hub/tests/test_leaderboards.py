@@ -115,7 +115,12 @@ def test_create_ranks_all_source_pages_and_preserves_unranked(auth_client, sourc
         "n": {KEY: 2},
     }
     assert [(r["label"], r["rank"]) for r in board["unranked"]] == [("#3", None)]
-    assert board["left_out"] == {"no_value": 1, "not_finished": 1}
+    assert board["left_out"] == {
+        "no_value": 1,
+        "not_finished": 1,
+        "failed": 0,
+        "stopped": 0,
+    }
     assert board["matched"] == 4
     assert board["filter_error"] is None
     assert board["count"] == 3
@@ -265,7 +270,12 @@ def test_filter_uses_aggregate_values_and_boolean_groups(auth_client, source):
         auth_client, source, run_filter='Quality >= 0.8 and name = "Candidate"'
     )
     assert board["matched"] == 3
-    assert board["left_out"] == {"no_value": 0, "not_finished": 1}
+    assert board["left_out"] == {
+        "no_value": 0,
+        "not_finished": 1,
+        "failed": 0,
+        "stopped": 0,
+    }
     assert [r["label"] for r in board["rows"]] == ["#2", "#10"]
     changed = auth_client.patch(
         detail(board),
@@ -382,7 +392,12 @@ def test_persisted_assessments_are_ranked_without_catalog_mocks(
     assert board["rows"][0]["n"] == {key: 2}
     assert board["rows"][0]["rank"] == 1
     assert board["unranked"] == []
-    assert board["left_out"] == {"no_value": 0, "not_finished": 0}
+    assert board["left_out"] == {
+        "no_value": 0,
+        "not_finished": 0,
+        "failed": 0,
+        "stopped": 0,
+    }
 
 
 def test_list_pages_are_disjoint_and_keep_total(auth_client, source):
@@ -426,8 +441,22 @@ def test_all_error_terminal_run_is_not_ranked(auth_client, source):
     source[1][0]["progress"] = {"done": 2, "total": 2, "errors": 2}
     board = create(auth_client, source)
     assert [r["label"] for r in board["rows"]] == ["#2"]
-    assert board["left_out"] == {"no_value": 1, "not_finished": 2}
+    assert board["left_out"] == {
+        "no_value": 1,
+        "not_finished": 1,
+        "failed": 1,
+        "stopped": 0,
+    }
     assert board["matched"] == 4
+
+
+def test_cancelled_run_is_stopped_not_not_finished(auth_client, source):
+    source[1][3]["status"] = "cancelled"
+
+    board = create(auth_client, source)
+
+    assert board["left_out"]["stopped"] == 1
+    assert board["left_out"]["not_finished"] == 0
 
 
 @pytest.mark.parametrize(
@@ -945,4 +974,9 @@ def test_a_column_mapped_eval_of_two_experiments_is_one_board_column(
         (str(runs[0].id), 2, pytest.approx(0.3)),
     ]
     assert board["unranked"] == []
-    assert board["left_out"] == {"no_value": 0, "not_finished": 0}
+    assert board["left_out"] == {
+        "no_value": 0,
+        "not_finished": 0,
+        "failed": 0,
+        "stopped": 0,
+    }

@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import axios, { endpoints } from "src/utils/axios";
+import { isSurfaceShown } from "src/launch/launchSwitch";
+import { routeOffered } from "src/sections/common/Collab/routeOffer";
 
 const MAX_LEADERBOARD_PAGES = 100;
+const LEADERBOARDS_ROUTE = "/model-hub/leaderboards/";
+
+/**
+ * Whether this build has leaderboards. The surface alone does not say:
+ * `exp.leaderboards` ships shown while its route is still unclaimed, and the
+ * launch guard refuses an unclaimed route before the network.
+ */
+export const leaderboardsOffered = () =>
+  isSurfaceShown("exp.leaderboards") && routeOffered(LEADERBOARDS_ROUTE);
 
 async function fetchLinkedLeaderboardCount(datasetIdSet, signal) {
   let offset = 0;
@@ -75,7 +86,8 @@ async function fetchStoredResultsCount(datasetIds, signal) {
 /**
  * Tenant-scoped discovery of downstream leaderboards and stored run results
  * referencing one or more datasets. Returns `null` for any dependency count
- * that cannot be verified from the backend instead of fabricating `0`.
+ * that cannot be verified from the backend instead of fabricating `0`. A build
+ * without leaderboards has none to lose: that count is `0`, with no request.
  */
 export async function fetchDatasetDeleteDependencies(
   datasets,
@@ -95,7 +107,9 @@ export async function fetchDatasetDeleteDependencies(
 
   const datasetIdSet = new Set(datasetIds);
   const [leaderboards, results] = await Promise.all([
-    fetchLinkedLeaderboardCount(datasetIdSet, signal).catch(() => null),
+    leaderboardsOffered()
+      ? fetchLinkedLeaderboardCount(datasetIdSet, signal).catch(() => null)
+      : 0,
     fetchStoredResultsCount(datasetIds, signal).catch(() => null),
   ]);
 

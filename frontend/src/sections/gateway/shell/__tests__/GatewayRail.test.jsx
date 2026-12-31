@@ -176,8 +176,8 @@ function paletteFixture(
   );
 }
 
-// The palette's key on this platform: ⌘⇧P on a Mac, Ctrl+Shift+P elsewhere.
-const PALETTE_CAP = MOD_KEY_LABEL === "⌘" ? "⌘⇧P" : "Ctrl+Shift+P";
+// The palette's key on this platform: ⌘K on a Mac, Ctrl+K elsewhere.
+const PALETTE_CAP = MOD_KEY_LABEL === "⌘" ? "⌘K" : "Ctrl+K";
 
 async function openPalette() {
   const trigger = screen.getByRole("button", { name: "Search commands" });
@@ -340,15 +340,15 @@ describe.each([false, true])(
       ).not.toBeInTheDocument();
     });
 
-    // Every gateway page mounts the Falcon AI launcher, which takes no key:
+    // Every gateway page mounts the Falcon AI launcher, whose key is Ctrl+I:
     // Ctrl+K opens the one palette, from the trigger as anywhere.
-    it("opens the one palette with Ctrl+Shift+K from the trigger, and Escape returns to it", async () => {
+    it("opens the one palette with Ctrl+K from the trigger, and Escape returns to it", async () => {
       render(paletteFixture(collapsed));
       const trigger = screen.getByRole("button", {
         name: "Search commands",
       });
       trigger.focus();
-      fireEvent.keyDown(trigger, { key: "k", ctrlKey: true, shiftKey: true });
+      fireEvent.keyDown(trigger, { key: "k", ctrlKey: true });
       expect(useShortcutStore.getState().paletteOpen).toBe(true);
       const input = await screen.findByRole("combobox", { name: "Command" });
       expect(
@@ -362,7 +362,7 @@ describe.each([false, true])(
     });
 
     // The platform search opens the palette: its tooltip names the palette's key, and
-    // that key opens it from the trigger too.
+    // its Ctrl+Shift+P alias opens it from the trigger too.
     it("names the palette's key in the platform search tooltip, and Ctrl+Shift+P from the trigger opens the palette", async () => {
       render(paletteFixture(collapsed));
       const trigger = screen.getByRole("button", {
@@ -370,7 +370,7 @@ describe.each([false, true])(
       });
       expect(trigger).toHaveAttribute(
         "aria-keyshortcuts",
-        "Meta+Shift+P Control+Shift+P Meta+Shift+K Control+Shift+K",
+        "Meta+K Control+K Meta+Shift+P Control+Shift+P Meta+Shift+K Control+Shift+K",
       );
       fireEvent.mouseOver(trigger);
       expect((await screen.findByRole("tooltip")).textContent).toBe(

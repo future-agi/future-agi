@@ -3382,13 +3382,15 @@ def build_scan_sandbox_logs(
     else:
         # Honest phase records backed by real AgentScan columns + S3 log.
         if source:
-            repo_desc = str(
-                source.get("repository")
-                or source.get("archive_artifact_id")
-                or source.get("kind")
-                or "source"
-            )
-            commit = str(source.get("commit_sha") or "")[:12]
+            kind = str(source.get("kind") or "").strip()
+            upload_id = str(source.get("archive_artifact_id") or "").strip()
+            if upload_id or kind.lower() == "archive":
+                # An upload has no commit, and its id means nothing to the reader.
+                repo_desc, commit = "your upload", ""
+            else:
+                repository = str(source.get("repository") or "").strip()
+                repo_desc = repository or kind or "source"
+                commit = str(source.get("commit_sha") or "").strip()[:12]
             fetching_now = live and sandbox_started_at is None and not sandbox_id
             src_msg = (
                 f"Fetching {repo_desc}"
