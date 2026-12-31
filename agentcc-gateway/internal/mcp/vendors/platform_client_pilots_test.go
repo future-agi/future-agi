@@ -21,7 +21,7 @@ var launchedPilots = map[string]string{
 	"google-drive": "google", "google-sheets": "google", "google-slides": "google",
 	"google-admin": "google", "google-chat": "google", "google-contacts": "google",
 	"google-forms": "google", "google-meet": "google", "google-tasks": "google",
-	"gcp-gcs": "google", "gcp-pubsub": "google",
+	"gcp-gcs": "google", "gcp-pubsub": "google", "youtube": "google",
 	"microsoft-excel": "microsoft", "microsoft-onedrive": "microsoft",
 	"microsoft-onenote": "microsoft", "microsoft-outlook": "microsoft",
 	"microsoft-planner": "microsoft", "microsoft-sharepoint": "microsoft",
