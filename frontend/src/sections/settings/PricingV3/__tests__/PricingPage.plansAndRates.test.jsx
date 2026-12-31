@@ -109,11 +109,17 @@ describe("Plans & Pricing", () => {
       expect(
         await screen.findByTestId("usage-rates-drawer-body"),
       ).toHaveTextContent("Storage");
-      expect(document.body.textContent).not.toMatch(
+      // The one notice that offers the new plans by name and price is set apart
+      // from the customer's own plans and rates.
+      const page = document.body.cloneNode(true);
+      page
+        .querySelector('[data-testid="new-plans-after-addon"]')
+        ?.remove();
+      expect(page.textContent).not.toMatch(
         /\$0 \/ req|judge runs|Text simulation is|Team \(\$29/,
       );
       if (plan === "boost" || plan === "scale") {
-        expect(document.body.textContent).not.toMatch(
+        expect(page.textContent).not.toMatch(
           /New customers start on Team|Upgrade to Team|Billed yearly:.*Team \$312/,
         );
       }
@@ -136,11 +142,18 @@ describe("Plans & Pricing", () => {
       },
     };
     show();
-    expect(await screen.findByTestId("usage-rate-table")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("platform-rate-card-table"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-rate-table")).toBeNull();
     expect(
       screen.getByText(/Prices agreed in your contract come before/),
     ).toBeInTheDocument();
     expect(screen.queryByText("Feature comparison")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All usage rates" }));
+    expect(
+      await screen.findByTestId("usage-rates-drawer-body"),
+    ).toHaveTextContent("Storage");
   });
 
   it("warns that a change of plan takes a cancellation back", async () => {

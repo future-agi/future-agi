@@ -23,6 +23,13 @@ from accounts.models.auth_token import (
 )
 from accounts.services.token_service import issue_tokens
 from saml2_auth.views import _issue_oauth_access_token
+from tfc.utils.redis_serializer import SignedSafeCacheSerializer
+
+
+def _assert_old_pods_see_a_cache_miss(entry):
+    """Every session entry this release writes is stored behind the prefix that
+    v1.67.0 and older read as a cache miss (see SignedSafeCacheSerializer)."""
+    assert SignedSafeCacheSerializer({}).dumps(entry).startswith(b"N.v2:hmac:")
 
 
 def _make_access_token(user):
@@ -51,6 +58,7 @@ def test_decode_token_caches_sha256_digest_never_raw_token(user):
     assert cached["token_digest"] == access_token_cache_digest(token)
     assert "token" not in cached
     assert token not in repr(cached)
+    _assert_old_pods_see_a_cache_miss(cached)
 
     # Warm hit authenticates cleanly using the stored digest.
     warm_user, warm_returned, _ = decode_token(token)
@@ -115,6 +123,7 @@ def test_issue_tokens_writes_digest_only_entries(user):
     assert access_entry["token_digest"] == access_token_cache_digest(pair["access"])
     assert "token" not in access_entry
     assert pair["access"] not in repr(access_entry)
+    _assert_old_pods_see_a_cache_miss(access_entry)
 
     assert isinstance(refresh_entry, dict)
     assert refresh_entry["token_digest"] == access_token_cache_digest(pair["refresh"])
@@ -150,6 +159,7 @@ def test_token_refresh_view_caches_digest_only_entry(api_client, user):
     assert cached["token_digest"] == access_token_cache_digest(new_access)
     assert "token" not in cached
     assert new_access not in repr(cached)
+    _assert_old_pods_see_a_cache_miss(cached)
 
 
 @pytest.mark.django_db
@@ -162,3 +172,4 @@ def test_oauth_access_token_issuer_caches_digest_only_entry(user):
     assert cached["token_digest"] == access_token_cache_digest(token)
     assert "token" not in cached
     assert token not in repr(cached)
+    _assert_old_pods_see_a_cache_miss(cached)

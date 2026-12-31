@@ -68,7 +68,10 @@ const (
 // id, life of the place in ms.
 var takePlaceScript = redis.NewScript(`
 local limit = tonumber(string.match(redis.call('GET', KEYS[1]) or '', '^(%d+)|'))
-if not limit or redis.call('EXISTS', KEYS[4], KEYS[5]) > 0 then return 0 end
+if not limit then return 0 end
+for i = 4, #KEYS do
+  if redis.call('EXISTS', KEYS[i]) > 0 then return 0 end
+end
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)

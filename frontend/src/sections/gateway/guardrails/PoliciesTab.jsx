@@ -6,10 +6,10 @@ import {
   Button,
   IconButton,
   ListItemIcon,
+  Switch,
   Menu,
   MenuItem,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -35,6 +35,8 @@ import {
   NOT_ENFORCED_STATUS,
 } from "../utils/guardrailPipeline";
 import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
+import { GATEWAY_VIEWER_POLICIES_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import PolicyDialog from "./PolicyDialog";
 import GuardrailNotes from "./GuardrailNotes";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
@@ -47,6 +49,7 @@ export default function PoliciesTab({ gatewayId }) {
     refetch,
   } = useGuardrailPolicies();
   const guardrailsOff = useGuardrailsOff(gatewayId);
+  const readOnly = useGatewayReadOnly();
   const update = useUpdateGuardrailPolicy();
   const remove = useDeleteGuardrailPolicy();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -136,6 +139,7 @@ export default function PoliciesTab({ gatewayId }) {
             size="small"
             startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setCreating(true)}
+            disabled={readOnly}
           >
             New policy
           </Button>
@@ -145,6 +149,15 @@ export default function PoliciesTab({ gatewayId }) {
         <Box sx={{ mb: 2 }}>
           <GuardrailNotes notes={notes} />
         </Box>
+      )}
+      {readOnly && (
+        <Typography
+          variant="s2"
+          color="text.secondary"
+          sx={{ display: "block", mb: 2 }}
+        >
+          {GATEWAY_VIEWER_POLICIES_REASON}
+        </Typography>
       )}
       {isError ? (
         <ErrorState title="Could not load policies" onRetry={refetch} />
@@ -162,6 +175,7 @@ export default function PoliciesTab({ gatewayId }) {
               color="primary"
               size="small"
               onClick={() => setCreating(true)}
+              disabled={readOnly}
             >
               New policy
             </Button>
@@ -208,7 +222,7 @@ export default function PoliciesTab({ gatewayId }) {
                           : `Active ${policy.name}`,
                       }}
                       checked={policy.is_active}
-                      disabled={update.isPending}
+                      disabled={readOnly || update.isPending}
                       onChange={() => toggle(policy)}
                     />
                     {guardrailsOff
@@ -271,9 +285,10 @@ export default function PoliciesTab({ gatewayId }) {
           <ListItemIcon>
             <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
-          Edit
+          {readOnly ? "View" : "Edit"}
         </MenuItem>
         <MenuItem
+          disabled={readOnly}
           onClick={() => {
             setDeleting(menu.policy);
             setMenu(null);
@@ -306,6 +321,7 @@ export default function PoliciesTab({ gatewayId }) {
         open={creating || Boolean(editing)}
         policy={editing}
         gatewayId={gatewayId}
+        readOnly={readOnly}
         onClose={close}
       />
     </Box>

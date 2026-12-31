@@ -974,6 +974,16 @@ class TestSweepOrchestrationUnit:
         assert res["emails_sent"] == 1
         assert sent_subjects == ["Evals in EntWS stopped: out of credits"]
 
+    def test_skips_when_email_not_configured(self, settings):
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
+        with (
+            patch.object(bn, "email_delivery_configured", return_value=False),
+            patch.object(bn, "email_helper") as mock_send,
+        ):
+            result = check_and_notify_blocked_continuous_evals()
+        assert result == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
+        mock_send.assert_not_called()
+
     def test_reads_nothing_when_turned_off(self, settings):
         settings.EVAL_BLOCK_EMAILS_ENABLED = False
         with (
@@ -987,16 +997,6 @@ class TestSweepOrchestrationUnit:
             result = check_and_notify_blocked_continuous_evals()
         assert result == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
         read_tasks.assert_not_called()
-
-    def test_skips_when_email_not_configured(self, settings):
-        settings.EVAL_BLOCK_EMAILS_ENABLED = True
-        with (
-            patch.object(bn, "email_delivery_configured", return_value=False),
-            patch.object(bn, "email_helper") as mock_send,
-        ):
-            result = check_and_notify_blocked_continuous_evals()
-        assert result == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
-        mock_send.assert_not_called()
 
     def test_migration_has_no_unmigrated_changes_for_tracer(self):
         loader = MigrationLoader(connection=None, load=True)

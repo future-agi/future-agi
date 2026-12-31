@@ -25,6 +25,9 @@ vi.mock("../console-chrome-link", () => ({
     setFrameShown: chrome.setFrameShown,
   }),
 }));
+vi.mock("../useConsoleSignInExpired", () => ({
+  useConsoleSignInExpired: () => ({ expired: false }),
+}));
 // The viewer's levels and role names, as ConsoleFramePage.host.test.jsx sets
 // the levels. null (the contexts' own default: not loaded) unless a test says
 // otherwise.
@@ -250,6 +253,54 @@ describe("ConsoleFramePage", () => {
 
     expect(currentLocation.pathname).toBe("/dashboard/skills");
     expect(screen.getByTestId("future-agi-page")).toBeInTheDocument();
+  });
+
+  it.each([
+    "/dashboard/skills",
+    "/dashboard/skills/new",
+    "/dashboard/skills/5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11",
+    "/dashboard/skills/5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11/edit",
+  ])("opens %s when the Console links to it", async (path) => {
+    renderPage({ path: "/dashboard/console/chat" });
+    await connect();
+
+    await post({ type: "embed.navigate", path });
+
+    expect(currentLocation.pathname).toBe(path);
+    expect(screen.getByTestId("future-agi-page")).toBeInTheDocument();
+  });
+
+  it("opens the Console's chat with the skill a link names", () => {
+    const query =
+      "?platformSkill=5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11&skillName=refund-policy&skill=refund-policy";
+    renderPage({ path: `/dashboard/console/chat${query}` });
+
+    expect(frame().getAttribute("src")).toBe(
+      `${ORIGIN}/omega/console/?embed=1#/chat${query}`,
+    );
+  });
+
+  it("answers the Console's ask for skills only once its key is confirmed", async () => {
+    renderPage({ path: "/dashboard/console/chat" });
+    const ask = { type: "embed.skills.list", requestId: "r-1" };
+    const answers = (posted) =>
+      posted
+        .map((entry) => entry.message)
+        .filter((message) => message.type === "embed.skills.list.result");
+    const early = spyOnFrame();
+    await post(ask);
+    expect(answers(early)).toEqual([]);
+
+    const posted = await connect();
+    // No workspace is known in this test, so the answer is a refusal.
+    expect(answers([...early, ...posted])).toEqual([
+      {
+        type: "embed.skills.list.result",
+        requestId: "r-1",
+        ok: false,
+        error: "unavailable",
+      },
+    ]);
   });
 
   it("ignores host-page requests that are not exactly one from the keyed frame", async () => {

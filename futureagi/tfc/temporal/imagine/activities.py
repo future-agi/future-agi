@@ -6,12 +6,17 @@ These run on the tasks_xl worker (LLM-heavy).
 
 import asyncio
 import uuid
+from typing import Any
 
 import structlog
 from temporalio import activity
 
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from tfc.temporal.imagine.types import (
-    CONTENT_UNAVAILABLE_ERROR_TYPE,
     FetchTraceInput,
     RunAnalysisInput,
     SaveResultInput,
@@ -21,27 +26,6 @@ logger = structlog.get_logger(__name__)
 
 # The spans of a trace the prompt lists, earliest first.
 MAX_LISTED_SPANS = 20
-
-
-def _require_full_root(root) -> None:
-    """The root's input and output go into the LLM prompt: a side whose full
-    content could not be read fails the analysis (never retried: the content
-    is gone) instead of handing the model a preview as the trace's content."""
-    from temporalio.exceptions import ApplicationError
-
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        require_full_content,
-    )
-
-    try:
-        require_full_content(root, consumer="imagine_analysis")
-    except TrajectoryContentUnavailable as exc:
-        raise ApplicationError(
-            "Full trace content is unavailable.",
-            type=CONTENT_UNAVAILABLE_ERROR_TYPE,
-            non_retryable=True,
-        ) from exc
 
 
 @activity.defn
@@ -141,10 +125,17 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
             if len(listed) < MAX_LISTED_SPANS:
                 return listed, listed
             # There may be more: the count and the totals are the whole
-            # trace's, read without any span's content.
-            return listed, reader.scalar_metrics_by_trace_ids(
-                [canonical_trace_id], project_id=trace_project_id
-            )
+            # trace's, read without any span's content. That read gives a span
+            # stored twice as two rows; it is still one span.
+            listed_ids = {s.id for s in listed}
+            others = {
+                s.id: s
+                for s in reader.scalar_metrics_by_trace_ids(
+                    [canonical_trace_id], project_id=trace_project_id
+                )
+                if s.id not in listed_ids
+            }
+            return listed, [*listed, *others.values()]
         finally:
             reader.close()
 
@@ -200,7 +191,6 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # Root span input/output
     if chspans:
         root = chspans[0]
-        _require_full_root(root)
         inp = str(root.input or "")[:300]
         out = str(root.output or "")[:300]
         if inp:
@@ -211,12 +201,138 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     return "\n".join(lines)
 
 
+def _current_activity_attempt() -> int:
+    """Return the active Temporal attempt number, defaulting to 1 outside workers."""
+    try:
+        return max(1, int(activity.info().attempt))
+    except RuntimeError:
+        return 1
+
+
+def _emit_imagine_analysis_usage(
+    *,
+    org_id: str,
+    analysis_id: str,
+    event_id: str | None,
+    attempt: int,
+    model_used: str,
+    gateway_cost_usd: float,
+    input_tokens: int,
+    output_tokens: int,
+) -> None:
+    """Emit a FALCON_AI_CHAT usage event from the Imagine analysis LLM cost.
+
+    ``event_id`` names the scheduled activity, not the attempt or the analysis:
+    a Temporal retry reports under the same id and is billed once, while a rerun
+    is a new workflow run of the same analysis row and is billed again.
+    """
+    if not org_id or not (input_tokens or output_tokens or gateway_cost_usd > 0):
+        return
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+
+    try:
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+            platform_price_instant,
+        )
+
+        gateway_cost_usd = float(gateway_cost_usd or 0.0)
+        if gateway_cost_usd > 0:
+            actual_cost_usd = platform_model_cost(model_used, gateway_cost_usd)
+            pricing_source = "gateway"
+        else:
+            cost_result = calculate_total_cost(
+                model_used,
+                {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
+                at=platform_price_instant(),
+            )
+            catalog_cost = cost_result.get("total_cost")
+            if catalog_cost is not None:
+                actual_cost_usd = float(catalog_cost)
+                pricing_source = cost_result.get("pricing_source", "")
+            else:
+                actual_cost_usd = (
+                    input_tokens * 5.0 + output_tokens * 15.0
+                ) / 1_000_000.0
+                pricing_source = "unknown_ceiling"
+
+        credits = (
+            BillingConfig.get().calculate_ai_credits(actual_cost_usd)
+            if actual_cost_usd > 0
+            else 0.0
+        )
+        emit(
+            UsageEvent(
+                org_id=str(org_id),
+                event_type=BillingEventType.FALCON_AI_CHAT,
+                amount=credits,
+                properties={
+                    "source": "imagine_analysis",
+                    "source_id": str(analysis_id),
+                    "attempt": attempt,
+                    "model_used": model_used,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "prompt_tokens": input_tokens,
+                    "completion_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                    "raw_cost_usd": str(actual_cost_usd),
+                    "gateway_cost_usd": str(gateway_cost_usd),
+                    "pricing_source": pricing_source,
+                },
+                **usage_event_id_kwargs(event_id),
+            )
+        )
+    except Exception:
+        logger.exception(
+            "imagine_analysis_usage_emit_failed",
+            org_id=org_id,
+            analysis_id=analysis_id,
+            attempt=attempt,
+        )
+
+
 @activity.defn
 async def run_llm_analysis(input: RunAnalysisInput) -> str:
     """Run LLM analysis using Falcon's LLM client. Returns markdown."""
+    from channels.db import database_sync_to_async
+
     from tfc.ee_gating import EEFeature, check_ee_feature
 
     check_ee_feature(EEFeature.FALCON_AI, org_id=input.org_id, activity=True)
+
+    check_usage_fn: Any = None
+    billing_event_type_cls: Any = None
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+
+        check_usage_fn = check_usage
+        billing_event_type_cls = BillingEventType
+    except ImportError:
+        pass
+
+    if check_usage_fn is not None and billing_event_type_cls is not None:
+        usage_check = await database_sync_to_async(check_usage_fn)(
+            input.org_id, billing_event_type_cls.FALCON_AI_CHAT
+        )
+        if not usage_check.allowed:
+            from temporalio.exceptions import ApplicationError
+
+            raise ApplicationError(
+                usage_check.reason or "Usage limit exceeded",
+                type="UsageLimitExceeded",
+                non_retryable=True,
+            )
 
     try:
         from ee.falcon_ai.llm_client import FalconLLMClient
@@ -241,16 +357,38 @@ async def run_llm_analysis(input: RunAnalysisInput) -> str:
     messages = [{"role": "user", "content": full_prompt}]
 
     content = ""
-    async for chunk in client.stream_completion(messages, tools=None):
-        choices = chunk.get("choices", [])
-        if not choices:
-            continue
-        delta = choices[0].get("delta", {})
-        text = delta.get("content", "")
-        if text:
-            content += text
-        if choices[0].get("finish_reason") == "stop":
-            break
+    input_tokens = 0
+    output_tokens = 0
+    attempt = _current_activity_attempt()
+    # Read here: the usage is emitted from another thread.
+    event_id = activity_event_id(
+        scheduled_activity(), "imagine_analysis", input.analysis_id or None
+    )
+    try:
+        async for chunk in client.stream_completion(messages, tools=None):
+            usage = chunk.get("usage")
+            if isinstance(usage, dict):
+                input_tokens += int(usage.get("prompt_tokens") or 0)
+                output_tokens += int(usage.get("completion_tokens") or 0)
+            choices = chunk.get("choices", [])
+            if not choices:
+                continue
+            delta = choices[0].get("delta", {})
+            text = delta.get("content", "")
+            if text:
+                content += text
+    finally:
+        gateway_cost_usd = float(getattr(client, "_gateway_cost", 0.0) or 0.0)
+        await database_sync_to_async(_emit_imagine_analysis_usage)(
+            org_id=input.org_id,
+            analysis_id=input.analysis_id,
+            event_id=event_id,
+            attempt=attempt,
+            model_used=str(getattr(client, "model", "") or ""),
+            gateway_cost_usd=gateway_cost_usd,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
 
     if not content.strip():
         raise Exception("LLM returned empty response")

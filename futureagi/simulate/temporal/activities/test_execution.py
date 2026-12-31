@@ -157,11 +157,20 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
                 await test_execution.asave(update_fields=["agent_version_id"])
 
         if agent_version:
+            snapshot = agent_version.configuration_snapshot
+            if isinstance(snapshot, dict):
+                # Workflow history keeps this copy. It goes without the endpoint
+                # URL, which no later step reads from here.
+                snapshot = {
+                    key: value
+                    for key, value in snapshot.items()
+                    if key != "websocket_url"
+                }
             agent_version_data = {
                 "id": str(agent_version.id),
                 "version_number": agent_version.version_number,
                 "version_name": agent_version.version_name,
-                "configuration_snapshot": agent_version.configuration_snapshot,
+                "configuration_snapshot": snapshot,
             }
 
         # Get workspace_id from run_test
@@ -568,12 +577,14 @@ async def create_call_execution_records(
                         return
                     if dataset_id:
                         yielded = False
+                        # Newest row first: the run lists its newest call
+                        # first, so it shows the calls in the rows' own order.
                         async for rid in (
                             Row.objects.filter(
                                 dataset_id=dataset_id,
                                 deleted=False,
                             )
-                            .order_by("id")
+                            .order_by("-created_at", "id")
                             .values_list("id", flat=True)
                             .aiterator()
                         ):

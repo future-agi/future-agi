@@ -15,7 +15,8 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
       'choose native identity and metric filters in project Users',
       'discover typed custom values and select positive, multiple and zero matches',
       'inspect structured, missing and colliding attributes in workspace Users',
-      'open the user and select Past 7D for their sessions and traces', 'switch workspace, reopen the same spelling and refresh'],
+      'open the user with the Past 7D window of the list for their sessions and select it for their traces',
+      'switch workspace, reopen the same spelling and refresh'],
     backendChecks: [
       'curated user and session identities and authoritative spans equal the independent fixture IDs in each organization, workspace and project',
       'native and custom discovery retain exact identities and typed scoped values, with supported value adapters and explicit unsupported contracts',

@@ -246,7 +246,9 @@ def _cascade_soft_delete_dataset_experiments(dataset):
 @receiver(pre_save, sender="model_hub.PromptTemplate")
 def cascade_soft_delete_on_prompt_template_deletion(sender, instance, **kwargs):
     """
-    When a PromptTemplate is soft-deleted, cascade soft-delete all linked agent playground nodes.
+    When a PromptTemplate is soft-deleted, cascade soft-delete the agent playground
+    nodes linked to it in drafts. A saved version never changes: its steps stay and
+    run from the prompt version they stored.
     """
     if not instance.pk:
         return  # New object, not an update
@@ -259,12 +261,15 @@ def cascade_soft_delete_on_prompt_template_deletion(sender, instance, **kwargs):
     # Check if this is a soft delete operation
     if not old_instance.deleted and instance.deleted:
         # Soft delete is happening - cascade to nodes
+        from agent_playground.models.choices import GraphVersionStatus
         from agent_playground.models.prompt_template_node import PromptTemplateNode
         from agent_playground.services.node_crud import cascade_soft_delete_node
 
-        # Find all PromptTemplateNodes linked to this template
+        # Find the draft PromptTemplateNodes linked to this template
         ptn_records = PromptTemplateNode.no_workspace_objects.filter(
-            prompt_template=instance, deleted=False
+            prompt_template=instance,
+            deleted=False,
+            node__graph_version__status=GraphVersionStatus.DRAFT,
         ).select_related("node")
 
         nodes_cascaded = 0
@@ -284,7 +289,8 @@ def cascade_soft_delete_on_prompt_template_deletion(sender, instance, **kwargs):
 @receiver(pre_save, sender="model_hub.PromptVersion")
 def cascade_soft_delete_on_prompt_version_deletion(sender, instance, **kwargs):
     """
-    When a PromptVersion is soft-deleted, cascade soft-delete all linked agent playground nodes.
+    When a PromptVersion is soft-deleted, cascade soft-delete the agent playground
+    nodes linked to it in drafts. Saved versions keep theirs, as above.
     """
     if not instance.pk:
         return  # New object, not an update
@@ -301,12 +307,15 @@ def cascade_soft_delete_on_prompt_version_deletion(sender, instance, **kwargs):
     # Check if this is a soft delete operation
     if not old_instance.deleted and instance.deleted:
         # Soft delete is happening - cascade to nodes
+        from agent_playground.models.choices import GraphVersionStatus
         from agent_playground.models.prompt_template_node import PromptTemplateNode
         from agent_playground.services.node_crud import cascade_soft_delete_node
 
-        # Find all PromptTemplateNodes linked to this version
+        # Find the draft PromptTemplateNodes linked to this version
         ptn_records = PromptTemplateNode.no_workspace_objects.filter(
-            prompt_version=instance, deleted=False
+            prompt_version=instance,
+            deleted=False,
+            node__graph_version__status=GraphVersionStatus.DRAFT,
         ).select_related("node")
 
         nodes_cascaded = 0

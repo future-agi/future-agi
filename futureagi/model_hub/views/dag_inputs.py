@@ -9,7 +9,7 @@ from model_hub.serializers.dag_eval import DagDefinitionField
 from model_hub.services.dag_eval_definition import DagInvalid, normalize, variables_of
 from model_hub.services.dag_eval_runs import eval_names
 from model_hub.views.dag_eval import RESPONSES, invalid, tree_scope
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 
 
 class DagInputsRequestSerializer(serializers.Serializer):
@@ -27,6 +27,8 @@ class DagInputsResponseSerializer(serializers.Serializer):
 class DagInputsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Names the tree's inputs for the eval page; no eval runs, nothing is stored.
+    @read_only_post
     @validated_request(
         request_serializer=DagInputsRequestSerializer,
         responses={200: DagInputsResponseSerializer, **RESPONSES},

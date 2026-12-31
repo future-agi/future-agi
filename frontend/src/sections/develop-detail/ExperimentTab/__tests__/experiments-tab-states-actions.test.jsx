@@ -116,6 +116,15 @@ describe("footer refreshed time", () => {
     expect(screen.queryByTestId("live-pill")).toBeNull();
   });
 
+  it.each([
+    ["only such runs", [uploaded], "1 run"],
+    ["an experiment beside them", [run(1), uploaded], "2 runs · 1 experiment"],
+  ])("counts no experiment for runs without one: %s", (_label, runs, text) => {
+    const all = { ...view(), runs, allRuns: runs };
+    wrap(<LeaderboardFooter view={all} numbersReady={false} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it("shows the refreshed time once the numbers are in", () => {
     wrap(<LeaderboardFooter view={view()} numbersReady />);
     expect(screen.getByTestId("live-pill")).toHaveTextContent(/^Refreshed /);
@@ -357,5 +366,12 @@ describe("experiment group row", () => {
       run(2, { experiment_name: "" }),
     ]);
     expect(screen.getByText("Unnamed experiment")).toBeInTheDocument();
+  });
+
+  it("does not call the runs of no experiment an experiment", () => {
+    renderGroup([uploaded]);
+    expect(screen.getByText("No experiment")).toBeInTheDocument();
+    expect(screen.queryByText("Unnamed experiment")).toBeNull();
+    expect(screen.queryByTestId("lb-group-kind")).toBeNull();
   });
 });

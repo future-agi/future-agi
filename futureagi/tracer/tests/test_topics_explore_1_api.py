@@ -29,7 +29,7 @@ from rest_framework import status
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
 from tracer.services.topics import faults
-from tracer.services.topics.scope import ScopeUnavailable
+from tracer.services.topics import scope as topic_scope
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -90,7 +90,8 @@ def fake_scope(monkeypatch, found=None, *, raises=None):
         return found
 
     module.matching_unit_ids = matching_unit_ids
-    module.ScopeUnavailable = ScopeUnavailable
+    module.bound_filters = topic_scope.bound_filters
+    module.ScopeUnavailable = topic_scope.ScopeUnavailable
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return module
 
@@ -421,14 +422,17 @@ def test_filters_that_take_too_long_are_refused(
     assert trends.calls == []
 
 
+@pytest.mark.parametrize(
+    "refusal", [topic_scope.ScopeUnavailable, topic_scope.TooManyUnits]
+)
 def test_filters_the_server_cannot_read_say_why(
-    auth_client, observe_project, monkeypatch
+    auth_client, observe_project, monkeypatch, refusal
 ):
     """As on the other Topics pages: 400 with the reader's own reason."""
     live(observe_project)
     trends = fake_view(monkeypatch, "trends")
     reason = "These filters keep too many sessions."
-    fake_scope(monkeypatch, raises=ScopeUnavailable(reason))
+    fake_scope(monkeypatch, raises=refusal(reason))
 
     response = read(auth_client, observe_project, filters=json.dumps([ERRORED]))
 
@@ -474,6 +478,7 @@ def test_my_annotations_are_the_callers_own(
     asked_as = [call[2][0]["filter_config"]["user_id"] for call in scope.calls]
     assert asked_as[0] == str(user.id)
     assert asked_as[1] not in ("", None, str(user.id))
+    assert trends.calls[0]["params"]["filters"] == scope.calls[0][2]
 
 
 # ─── The E2E fault switch ────────────────────────────────────────────────────

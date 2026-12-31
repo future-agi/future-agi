@@ -715,7 +715,7 @@ describe("Annotation scores", () => {
           type="button"
           onClick={() => navigate("/dashboard/observe/p2/score-analytics")}
         >
-          Switch project
+          Switch to p2
         </button>
       );
     }
@@ -726,7 +726,7 @@ describe("Annotation scores", () => {
     });
 
     hook.list = ok(overview([overviewRow("t", { label: label("s") })]));
-    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch to p2" }));
     expect(lastAll().projectId).toBe("p2");
     expect(hook.one.every((call) => call.projectId === "p1")).toBe(true);
     expect(screen.getByTestId("score-row")).toHaveTextContent("Quality");

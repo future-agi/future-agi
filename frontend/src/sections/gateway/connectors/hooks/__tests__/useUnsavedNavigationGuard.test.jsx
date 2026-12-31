@@ -5,6 +5,7 @@ import { MemoryRouter, useNavigate } from "react-router-dom";
 
 import { useUnsavedNavigationGuard } from "../useConnectorNavigationGuard";
 
+/* eslint-disable react/prop-types */
 function GuardHarness({ dirty, onDiscard }) {
   const navigate = useNavigate();
   const guard = useUnsavedNavigationGuard(dirty, onDiscard);

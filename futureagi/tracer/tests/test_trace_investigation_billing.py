@@ -100,7 +100,9 @@ def charged(monkeypatch):
         f"{billing}.price_trace_investigation_usage",
         lambda cost: TraceInvestigationUsagePricing(True, cost * 100 or Decimal(1), ""),
     )
-    monkeypatch.setattr(model_pricing, "platform_model_cost", lambda model, cost: cost)
+    monkeypatch.setattr(
+        model_pricing, "platform_model_cost", lambda model, cost, at=None: cost
+    )
 
     def charge(calls, total, status="completed", is_current=True):
         report = SimpleNamespace(

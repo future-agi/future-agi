@@ -8,11 +8,23 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
+
+// storeUnavailableMessage is shown on the Connected accounts page as it is.
+const storeUnavailableMessage = "This gateway has no writable place to keep connected accounts. " +
+	"Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, then restart it."
+
+// providerStatusPattern finds the provider's HTTP status in the text of an
+// ErrOAuthExchangeFailed. oauth.go writes it ahead of any word of the provider;
+// a failure without an answer has none.
+var providerStatusPattern = regexp.MustCompile(`status (\d{3})`)
 
 // CallerResolver extracts and verifies the authenticated workspace/user caller from an HTTP request.
 // It MUST fail closed (returning ErrUnauthenticated) whenever the request is unauthenticated.
@@ -129,7 +141,7 @@ func (h *HTTPHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	writePoolJSON(w, http.StatusOK, view)
+	writePoolJSON(w, http.StatusOK, h.mgr.discoverOnConnect(r.Context(), view))
 }
 
 // restoreAccountRequest is a saved account and the member who connected it.
@@ -250,6 +262,28 @@ func (h *HTTPHandler) RefreshOAuth(w http.ResponseWriter, r *http.Request) {
 	writePoolJSON(w, http.StatusOK, view)
 }
 
+// RefreshAccount handles POST /-/account-pools/{id}/refresh and /v1/account-pools/{id}/refresh.
+func (h *HTTPHandler) RefreshAccount(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id := extractAccountIDFromSubpath(r, "/refresh")
+	if id == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
+		return
+	}
+	res, err := h.mgr.RefreshAccount(r.Context(), caller, id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	if !h.wantsMirrorCredentials(r) {
+		res.MirrorCredentials = nil
+	}
+	writePoolJSON(w, http.StatusOK, res)
+}
+
 // ListOAuthClientConfigs handles GET /v1/account-pools/oauth/client-config.
 func (h *HTTPHandler) ListOAuthClientConfigs(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)
@@ -333,7 +367,10 @@ func (h *HTTPHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
+	view = h.mgr.discoverOnConnect(r.Context(), view)
 	res := OAuthCallbackResult{
+		ModelsSync: view.ModelsSync,
+
 		Account:  view,
 		Provider: pending.Provider,
 		State:    state,
@@ -381,7 +418,10 @@ func (h *HTTPHandler) ExchangeOAuth(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
+	view = h.mgr.discoverOnConnect(r.Context(), view)
 	res := OAuthCallbackResult{
+		ModelsSync: view.ModelsSync,
+
 		Account:  view,
 		Provider: pending.Provider,
 		State:    pending.State,
@@ -551,10 +591,21 @@ func writeMappedError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):
+		// Its text can hold words of the provider: only the status is for the log.
+		status := "none"
+		if found := providerStatusPattern.FindStringSubmatch(err.Error()); found != nil {
+			status = found[1]
+		}
+		slog.Warn("oauth token exchange failed", "provider_status", status)
 		writePoolError(w, http.StatusBadGateway, "oauth_exchange_failed", "OAuth token exchange failed")
 	case errors.Is(err, ErrNoEligibleAccount):
 		writePoolError(w, http.StatusServiceUnavailable, "no_eligible_account", "No eligible pooled account available")
+	case errors.Is(err, ErrStoreUnavailable):
+		// The cause names a path on the gateway's host: it is for the log only.
+		slog.Error("account pool store write failed", "error", models.RedactSecrets(err.Error()))
+		writePoolError(w, http.StatusServiceUnavailable, "pool_store_unavailable", storeUnavailableMessage)
 	default:
+		slog.Error("account pool request failed", "error", models.RedactSecrets(err.Error()))
 		writePoolError(w, http.StatusInternalServerError, "internal_error", "Internal account pool error")
 	}
 }
@@ -617,6 +668,11 @@ func (h *HTTPHandler) RefreshUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	quota, cached, source, probeErr := h.mgr.refreshUsage(r.Context(), acct)
+	if quota.LimitReset != nil && !CanMutate(caller, acct) {
+		status := *quota.LimitReset // the reading is kept for other callers
+		status.CanReset = false
+		quota.LimitReset = &status
+	}
 	if probeErr != nil {
 		// Probe failures are honest and visible, while retaining any prior quota.
 		if quota.UsageSource == "" {
@@ -658,13 +714,18 @@ func sanitizeUsageProbeError(source string, err error) string {
 // refreshUsage performs a provider-specific live usage probe, with a per-account
 // 30 second cache floor to prevent refresh storms. Failed probes are cached too.
 func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapshot, bool, string, error) {
+	return m.readUsage(ctx, acct, false)
+}
+
+// readUsage is refreshUsage, which with force asks the provider in any case.
+func (m *Manager) readUsage(ctx context.Context, acct *Account, force bool) (QuotaSnapshot, bool, string, error) {
 	if acct == nil {
 		return QuotaSnapshot{}, false, "probe_error", fmt.Errorf("account not found")
 	}
 	now := m.now().UTC()
 	m.usageMu.Lock()
 	if m.usageRefresh != nil {
-		if prev, ok := m.usageRefresh[acct.ID]; ok && now.Sub(prev.at) < 30*time.Second {
+		if prev, ok := m.usageRefresh[acct.ID]; ok && !force && now.Sub(prev.at) < 30*time.Second {
 			m.usageMu.Unlock()
 			return prev.quota, true, prev.source, prev.err
 		}
@@ -679,7 +740,7 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 		case <-ctx.Done():
 			return m.quota.Snapshot(acct), false, "probe_error", ctx.Err()
 		}
-		return m.refreshUsage(ctx, acct)
+		return m.readUsage(ctx, acct, force)
 	}
 	wait := make(chan struct{})
 	m.usageInflight[acct.ID] = wait
@@ -694,16 +755,14 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 	}()
 
 	isCodex := IsCodexOAuthAccount(acct, CredentialMaterial{})
-	isAnthropic := !isCodex && (strings.EqualFold(strings.TrimSpace(acct.Provider), "anthropic") ||
-		strings.EqualFold(strings.TrimSpace(acct.OAuthProvider), "anthropic") ||
-		strings.EqualFold(strings.TrimSpace(acct.OAuthProvider), "anthropic-oauth"))
+	isAnthropic := hasAnthropicUsage(acct)
 	base := ""
 	switch {
 	case isCodex:
-		base = "https://chatgpt.com/backend-api/wham/usage"
+		base = codexBackendBase + codexUsagePath
 		if m.providerBaseOverrides != nil {
 			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["codex-usage"]), "/"); ov != "" {
-				base = ov + "/backend-api/wham/usage"
+				base = ov + codexUsagePath
 			}
 		}
 	case isAnthropic:
@@ -726,7 +785,7 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 	if err != nil {
 		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "probe_error", err)
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, usageProbeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, base, nil)
 	if err != nil {
@@ -738,13 +797,9 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 		req.Header.Set("anthropic-beta", AnthropicOAuthBetaHeader)
 	}
 	if isCodex {
-		req.Header.Set("originator", codexOriginatorHeader)
-		req.Header.Set("User-Agent", codexUserAgent())
-	}
-	if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
-		req.Header.Set("ChatGPT-Account-Id", id)
-	} else if id := strings.TrimSpace(mat.ChatGPTAccountID); id != "" {
-		req.Header.Set("ChatGPT-Account-Id", id)
+		for k, v := range codexAccountHeaders(acct, mat) {
+			req.Header.Set(k, v)
+		}
 	}
 	resp, err := m.refreshClient.Do(req)
 	if err != nil {
@@ -764,7 +819,14 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 	}
 	upd.Source = "upstream_probe"
 	upd.SyncedAt = now
+	if upd.LimitReset != nil && upd.LimitReset.Count > 0 {
+		// Without the details the count still stands; when they expire is unknown.
+		if reading, err := m.readResetCredits(probeCtx, acct, mat); err == nil {
+			upd.LimitReset.Credits = reading.Credits
+		}
+	}
 	m.quota.ApplyUsageProbe(acct.ID, upd)
+	m.shareUsage(acct.ID, upd)
 	quota := m.quota.Snapshot(acct)
 	return m.cacheUsageProbe(acct.ID, quota, false, "upstream_probe", nil)
 }
@@ -804,7 +866,7 @@ func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Tim
 				if util == nil && strings.TrimSpace(resetsAt) == "" && strings.TrimSpace(status) == "" {
 					return
 				}
-				w := QuotaWindow{Name: name, WindowSeconds: winSec, Status: strings.TrimSpace(status)}
+				w := QuotaWindow{Name: name, WindowSeconds: winSec, Status: strings.TrimSpace(status), UsageUnknown: util == nil}
 				if util != nil {
 					used := clampPct(*util)
 					w.UsedPct = used
@@ -853,16 +915,21 @@ func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Tim
 				PrimaryWindow   *codexWindow `json:"primary_window"`
 				SecondaryWindow *codexWindow `json:"secondary_window"`
 			} `json:"rate_limit"`
+			ResetCredits *struct {
+				AvailableCount *int `json:"available_count"`
+			} `json:"rate_limit_reset_credits"`
 		}
 		if json.Unmarshal(body, &codex) == nil {
 			if strings.TrimSpace(codex.PlanType) != "" {
 				upd.PlanType = strings.TrimSpace(codex.PlanType)
 			}
+			if codex.ResetCredits != nil && codex.ResetCredits.AvailableCount != nil {
+				upd.LimitReset = &limitResetReading{Count: *codex.ResetCredits.AvailableCount}
+			}
 			if codex.RateLimit != nil {
+				limitReached := codex.RateLimit.LimitReached != nil && *codex.RateLimit.LimitReached
 				rlStatus := ""
-				if codex.RateLimit.LimitReached != nil && *codex.RateLimit.LimitReached {
-					rlStatus = "rejected"
-				} else if codex.RateLimit.Allowed != nil && *codex.RateLimit.Allowed {
+				if !limitReached && codex.RateLimit.Allowed != nil && *codex.RateLimit.Allowed {
 					rlStatus = "allowed"
 				}
 				addCodexWindow := func(name string, cw *codexWindow) {
@@ -874,6 +941,7 @@ func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Tim
 						WindowSeconds: cw.LimitWindowSeconds,
 						ResetAfterSec: cw.ResetAfterSeconds,
 						Status:        rlStatus,
+						UsageUnknown:  cw.UsedPercent == nil,
 					}
 					if cw.UsedPercent != nil {
 						used := clampPct(*cw.UsedPercent)
@@ -900,17 +968,40 @@ func parseUsageProbePayload(body []byte, isAnthropic, isCodex bool, now time.Tim
 				}
 				addCodexWindow("primary", codex.RateLimit.PrimaryWindow)
 				addCodexWindow("secondary", codex.RateLimit.SecondaryWindow)
+				if limitReached {
+					markLimitReached(upd.Windows)
+				}
 			}
 		}
 	}
 	return upd, nil
 }
 
-// usageProbeTimeout bounds a usage probe that nobody waits for.
+// markLimitReached marks which windows a used-up limit is about: the provider
+// says only that one of them is. That is each full one, or else the fullest.
+func markLimitReached(windows []QuotaWindow) {
+	fullest := -1
+	for i, w := range windows {
+		if w.UsedPct >= 100 {
+			windows[i].Status = "rejected"
+		} else if !w.UsageUnknown {
+			windows[i].Status = "allowed"
+		}
+		if (!w.UsageUnknown || len(windows) == 1) && (fullest < 0 || w.UsedPct > windows[fullest].UsedPct) {
+			fullest = i
+		}
+	}
+	if fullest >= 0 {
+		windows[fullest].Status = "rejected"
+	}
+}
+
+// usageProbeTimeout bounds one read of an account's usage.
 const usageProbeTimeout = 10 * time.Second
 
-// EnableUsageProbes makes the manager read an account's live usage by itself once it is
-// connected or its tokens are refreshed. Without it only RefreshUsage does.
+// EnableUsageProbes makes the manager read an account's live usage and models by itself
+// once it is connected, and its usage when its tokens are refreshed. Without it only the
+// refresh calls do.
 func (m *Manager) EnableUsageProbes() { m.usageProbes.Store(true) }
 
 // probeUsageInBackground reads the live usage of the account with id, best effort and

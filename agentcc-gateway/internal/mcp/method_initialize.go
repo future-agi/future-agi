@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -69,13 +68,9 @@ func (s *Server) handleInitialize(w http.ResponseWriter, r *http.Request, msg *M
 		ProtocolVersion: version,
 		Capabilities:    caps,
 		ServerInfo:      s.serverInfo,
-		Instructions: fmt.Sprintf(
-			"Agentcc MCP gateway with %d tools, %d resources, %d prompts from %d servers",
-			s.registry.ToolCount(),
-			s.registry.ResourceCount(),
-			s.registry.PromptCount(),
-			len(s.registry.ServerIDs()),
-		),
+		// No counts: the registry holds the operator's own servers only, not the
+		// organization's, and what a caller may list is known at tools/list.
+		Instructions: "Agentcc MCP gateway. tools/list returns the tools you can call.",
 	}
 
 	w.Header().Set("MCP-Session-Id", session.ID)

@@ -22,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -157,6 +158,7 @@ type embedGateway struct {
 	capture   *embedCapture
 	upstreams map[string]*embedUpstream
 	noCost    bool // mutate sets it to build the pipeline without the cost plugin
+	budgets   bool // mutate sets it to hold calls to the budgets of the org
 }
 
 var embedProviderModels = map[string]struct {
@@ -197,6 +199,9 @@ func newEmbedGateway(t *testing.T, orgCfg *tenant.OrgConfig, mutate func(*embedG
 	plugins := []pipeline.Plugin{authplugin.New(keyStore, true), g.capture}
 	if !g.noCost {
 		plugins = append(plugins, costplugin.New(true, mdb.Load, tenants, nil))
+	}
+	if g.budgets {
+		plugins = append(plugins, budgetplugin.New(nil, budgetplugin.NewPricingLookup(nil), false, tenants))
 	}
 	engine := pipeline.NewEngine(plugins...)
 	g.srv = New(cfg, "", registry, engine, keyStore, nil, nil, nil, mdb, tenants, nil)
@@ -270,6 +275,41 @@ func TestEmbeddingsCallerMetadataApplied(t *testing.T) {
 	w = g.post(t, "/v1/embeddings", embedInternalKey, `{"model":"text-embedding-3-small","input":"x"}`, map[string]string{"x-agentcc-step": "dreaming"})
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), errAgentHeaderInvalid) || g.upstreams["oai"].calls.Load() != calls {
 		t.Errorf("invalid step: status %d, upstream calls %d -> %d: %s", w.Code, calls, g.upstreams["oai"].calls.Load(), w.Body.String())
+	}
+}
+
+// The body's user of an embeddings call goes to the provider. In budgets the call
+// belongs to the key's owner, as in v1.68: the budget of the named user neither counts
+// nor refuses it, and the owner's does.
+func TestEmbeddingsAreBudgetedUnderTheKeysOwner(t *testing.T) {
+	for _, action := range []string{tenant.BudgetActionBlock, tenant.BudgetActionThrottle} {
+		t.Run(action, func(t *testing.T) {
+			spent := &tenant.BudgetLevelConfig{Limit: 0.000001, Action: action}
+			start := func(user string) *embedGateway {
+				return newEmbedGateway(t, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{
+					Enabled: true, Users: map[string]*tenant.BudgetLevelConfig{user: spent},
+				}}, func(g *embedGateway, _ *config.Config) { g.budgets = true })
+			}
+			send := func(g *embedGateway) *httptest.ResponseRecorder {
+				return g.post(t, "/v1/embeddings", embedInternalKey, `{"model":"text-embedding-3-small","input":"x","user":"end-1"}`, nil)
+			}
+			named := start("end-1")
+			for i := range 4 {
+				if w := send(named); w.Code != http.StatusOK {
+					t.Fatalf("call %d under a budget of the named user: %d %s", i+1, w.Code, w.Body)
+				}
+			}
+			if body, _ := named.upstreams["oai"].last(); !strings.Contains(body, `"user":"end-1"`) {
+				t.Errorf("the provider got %s, want the user in it", body)
+			}
+			owner, refused := start("t"), false
+			for range 4 {
+				refused = send(owner).Code == http.StatusTooManyRequests || refused
+			}
+			if !refused {
+				t.Error("the budget of the key's owner refuses no call")
+			}
+		})
 	}
 }
 

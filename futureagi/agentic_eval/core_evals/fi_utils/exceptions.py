@@ -74,8 +74,8 @@ class CodeEvalInternalServiceError(CodeEvalSetupError):
 
 
 # What the code sandbox lets a code eval do, said after a policy refusal. Each
-# claim is what the executor enforces on a code eval's run (network "egress",
-# the default; sandbox.py's "Sandbox policy refusals" says more):
+# claim is what the executor enforces on a code eval's run (sandbox.py's
+# "Sandbox policy refusals" says more):
 # - files: futureagi/code-executor/server.py _jail_mounts binds the container's
 #   root read only ("-R /") and gives each run its own empty, size-capped tmpfs
 #   mounts, gone when the run ends: /tmp and /dev/shm (16 MB each),
@@ -84,7 +84,8 @@ class CodeEvalInternalServiceError(CodeEvalSetupError):
 # - file access: the run is uid 65534 (code-executor/egress_guard.py EVAL_UID)
 #   under the default AppArmor profile deploy/apparmor/fa-code-executor;
 #   EACCES/EPERM on a path does not say whether it was a read or a write.
-# - network: code-executor/egress_guard.py nft_script allows DNS through the
+# - network: none unless the executor has CODE_EXECUTOR_ALLOW_NETWORK=true.
+#   With it, code-executor/egress_guard.py nft_script allows DNS through the
 #   container's resolvers and TCP/UDP to public addresses on
 #   CODE_EXECUTOR_EGRESS_PORTS (server.py, 80 and 443 by default), and rejects
 #   private, local and other non-public destinations. A failed name lookup or
@@ -112,8 +113,9 @@ SANDBOX_POLICY_MESSAGES = {
     # and no host; network_failure_message says the case when the executor did.
     "network": (
         "This code's network call failed: its host could not be reached. Code "
-        "evals reach only public internet addresses, on the ports this "
-        "deployment allows (80 and 443 by default)."
+        "evals have network access only where this deployment turns it on, and "
+        "then reach only public internet addresses on allowed ports (80 and 443 "
+        "by default)."
     ),
 }
 

@@ -13,6 +13,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { formatCreditTotal } from "src/api/simulate-environments/runCost";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
@@ -51,6 +52,7 @@ const HEADERS = {
   steps: { label: COPY.columns.steps, sx: { ...NUM_SX, width: 64 }, width: 16 },
   credits: {
     label: COPY.columns.credits,
+    tip: RL_RUNS_COPY.columns.creditsTip,
     sx: { ...NUM_SX, width: 80 },
     width: 32,
   },
@@ -145,9 +147,15 @@ export default function RlAttemptsTab({
           >
             <TableHead>
               <TableRow>
-                {headers.map(({ label, sx }) => (
+                {headers.map(({ label, tip, sx }) => (
                   <TableCell key={label} sx={sx}>
-                    {label}
+                    {tip ? (
+                      <Tooltip arrow title={tip}>
+                        <Box component="span">{label}</Box>
+                      </Tooltip>
+                    ) : (
+                      label
+                    )}
                   </TableCell>
                 ))}
               </TableRow>
@@ -208,7 +216,7 @@ export default function RlAttemptsTab({
                           {RL_RUNS_COPY.notPriced}
                         </Box>
                       ) : (
-                        attempt.credits.toLocaleString()
+                        formatCreditTotal(attempt.credits)
                       )}
                     </TableCell>
                   </TableRow>

@@ -143,7 +143,7 @@ python3 scripts/image_size_budget.py check --image futureagi/standalone --arch a
   --ref localhost:5000/futureagi/standalone:ci --baseline futureagi/standalone:latest --standalone-install
 ```
 
-CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
+CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` (v1.68) to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
 
 ### Release image scan reports
 
@@ -182,10 +182,12 @@ and `Dockerfile.base`, `Dockerfile.simulation-runner`). What users see of them
 image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/images), whose tables are rendered from
 `deploy/images.toml`.
 
-- **One tag scheme.** `vX.Y.Z`, `vX.Y` and `latest` (`-slim` for the backend's
-  slim variant, `-gpu` for CUDA serving). A release builds every architecture,
-  checks it, and only then points all three tags at one multi-architecture
-  manifest (`build-image-multiarch.yml`). See [Tags](https://docs.futureagi.com/docs/self-hosting/images#tags).
+- **One tag scheme.** `vX.Y.Z` and `vX.Y` (`-slim` for the backend's slim
+  variant, `-gpu` for CUDA serving). A release builds every architecture,
+  checks it, and only then points both tags at one multi-architecture
+  manifest (`build-image-multiarch.yml`). `latest` stays on v1.68, for the
+  Compose files up to that release, which follow it (`move_latest` in
+  `release-images.yml`). See [Tags](https://docs.futureagi.com/docs/self-hosting/images#tags).
 - **The same OCI labels.** Every image sets the `org.opencontainers.image.*`
   labels that `deploy/images.toml` lists; `documentation` is
   `https://docs.futureagi.com/docs/self-hosting/images`. `version`, `revision` and `created` come from the `VERSION`,
@@ -197,8 +199,9 @@ image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/ima
   Dockerfile, pinned by digest, so a rebuild of the same commit reuses the same
   layers. The deliberate exceptions are explained in each Dockerfile and listed
   as `floating` in the test's `IMAGES` table: `standalone`'s component images
-  and the simulation runner's backend default to `:latest` for a local build
-  (a release passes digests), and `code-executor` pins
+  and the simulation runner's backend default to `:latest`, which is v1.68, so a
+  build of this checkout passes them as build arguments (`bin/lib/build-local.sh`
+  does for Standalone, and a release passes digests), and `code-executor` pins
   `futureagi/code-executor-base` by an immutable version tag.
 - **One Go toolchain.** `fi-collector` and `agentcc-gateway` compile every
   command in one `golang` image, pinned by patch release and digest as
@@ -453,7 +456,7 @@ refusals; real publisher verification is a separate read-only check described in
 
 After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
 unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
-from the repository root. Render the v2 schema so the live trajectory proofs
+from the repository root. Render the v2 schema so the live proofs
 exercise the readiness gate rather than skipping:
 
 ```bash
@@ -464,18 +467,15 @@ docker compose --env-file /dev/null \
 
 (
   set -e
-  schema=$(mktemp)
-  trap 'rm -f -- "$schema"' EXIT
-  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
   cd fi-collector
   OBS_TEST_CH_URL=http://127.0.0.1:18143 \
   OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
   OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
   OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
-  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
+  FI_LIVE_STAGE=ci \
   FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
+    -run '^(TestClickHouse|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
     ./cmd/fi-observed-catalog-backfill ./pkg/server
 )
 

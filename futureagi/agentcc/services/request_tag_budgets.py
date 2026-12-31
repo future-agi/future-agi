@@ -18,13 +18,18 @@ logger = structlog.get_logger(__name__)
 
 REQUEST_TAGS = "request_tags"
 _NAMES = (REQUEST_TAGS, "requestTags")
+# What a gateway of the release before does not know in a budget's entry: the mark, and
+# that model limits hold without a limit above them.
+_NEWER_NAMES = (*_NAMES, "per_model_alone", "perModelAlone")
+_LEVELS = ("teams", "users", "keys", "tags")
 # The page waits for the gateway's count, and shows the rest without it.
 READ_SECONDS = 2.0
 
 OLDER_GATEWAY = (
     "Saved. The gateway is of an older version: it does not count a tag in "
     "x-agentcc-tags or in a request's metadata yet, so tag budgets hold what they "
-    "held before. Update the gateway."
+    "held before. Nor does it apply the model limits of a budget that has no limit of "
+    "its own. Update the gateway."
 )
 _OLDER_GATEWAY_SECONDS = 60 * 60
 
@@ -132,20 +137,33 @@ def _only_warns(entry: Mapping[str, Any]) -> bool:
 
 def without_request_tags(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """The settings as a gateway of the release before takes them. None when they hold
-    nothing that it does not know."""
-    tags = _tags(payload.get("budgets"))
-    plain = {
-        name: _parts(entry)[0] if isinstance(entry, Mapping) else entry
-        for name, entry in tags.items()
-    }
-    if plain == tags:
+    nothing that it does not know: the mark, and ``per_model_alone``. Both go at once,
+    because it names only the first one."""
+    budgets = payload.get("budgets")
+    if not isinstance(budgets, Mapping):
         return None
-    return {**payload, "budgets": {**payload["budgets"], "tags": plain}}
+    plain = {
+        level: {name: _without_newer_names(entry) for name, entry in entries.items()}
+        for level in _LEVELS
+        if isinstance(entries := budgets.get(level), Mapping)
+    }
+    if all(plain[level] == budgets[level] for level in plain):
+        return None
+    return {**payload, "budgets": {**budgets, **plain}}
+
+
+def _without_newer_names(entry: Any) -> Any:
+    if not isinstance(entry, Mapping):
+        return entry
+    return {name: value for name, value in entry.items() if name not in _NEWER_NAMES}
 
 
 def refuses_request_tags(error: Any) -> bool:
-    """Whether a gateway refused the settings for the mark alone."""
-    return getattr(error, "status_code", None) == 400 and REQUEST_TAGS in str(error)
+    """Whether a gateway refused the settings for one of the names that
+    ``without_request_tags`` takes out."""
+    return getattr(error, "status_code", None) == 400 and any(
+        name in str(error) for name in _NEWER_NAMES
+    )
 
 
 def _older_gateway_key(org_id: Any) -> str:

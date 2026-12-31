@@ -38,6 +38,15 @@ class DatasetSchemaView(APIView):
         with transaction.atomic():
             dataset = scoped_dataset(request, dataset_id, write=True, lock=True)
             saved = dict(request.validated_data)
+            if not saved["declared"]:
+                # An empty schema removes it with its transformations. Every
+                # reader takes a config without the key as "never declared".
+                config = dict(dataset.dataset_config or {})
+                config.pop("schema", None)
+                dataset.dataset_config = config
+                dataset.save(update_fields=["dataset_config", "updated_at"])
+                result = {"declared": {}, "enforce": "off", "preset": ""}
+                return Response({"status": True, "result": result})
             if "transforms" not in saved:
                 # A save that does not mention transformations keeps them.
                 saved["transforms"] = stored_transforms(dataset)

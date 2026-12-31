@@ -4,11 +4,12 @@ production, retry and discard."""
 import structlog
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.permissions import RefusesSupportSession
 from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.requests.agent_version import (
@@ -49,6 +50,12 @@ class VersionQuerySerializer(StrictInputSerializer):
 
 class _AgentVersionView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):

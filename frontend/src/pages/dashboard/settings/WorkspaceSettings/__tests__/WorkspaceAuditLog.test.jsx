@@ -384,7 +384,7 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
 
     const details = await screen.findByTestId("org-audit-entry-details");
     expect(details).toHaveTextContent("Workspace role");
-    expect(details).toHaveTextContent("8 → 3");
+    expect(details).toHaveTextContent("Admin → Member");
     expect(details).toHaveTextContent("Status");
     expect(details).toHaveTextContent("Inactive");
     expect(details).toHaveTextContent("Member email");
@@ -462,5 +462,34 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
     expect(
       await screen.findByText("Created gateway API key"),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the events it has when the next page fails, and tries that page again", async () => {
+    const [first, second] = SAMPLE_ORG_EVENTS.data.result.results;
+    const page = (results, offset) => ({
+      data: { result: { results, total: 2, limit: 50, offset } },
+    });
+    mockAxiosGet.mockResolvedValueOnce(page([first], 0));
+    mockAxiosGet.mockRejectedValueOnce({ statusCode: 503 });
+    renderAt("/dashboard/settings/audit-log", "/dashboard/settings/audit-log");
+
+    fireEvent.click(await screen.findByTestId("org-audit-load-more"));
+    expect(
+      await screen.findByTestId("org-audit-load-more-error"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Created gateway API key")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load organization audit logs."),
+    ).toBeNull();
+
+    mockAxiosGet.mockResolvedValueOnce(page([second], 1));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText("Enabled authenticator 2FA"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Created gateway API key")).toBeInTheDocument();
+    expect(
+      mockAxiosGet.mock.calls.map(([, { params }]) => params.offset),
+    ).toEqual([0, 1, 1]);
   });
 });

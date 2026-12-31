@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -39,9 +38,9 @@ type SelectRequest struct {
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
-	// EstimatedTokens / EstimatedUSD are this request's pre-dispatch estimate (max output tokens plus
-	// counted prompt tokens, and its price). Select reserves them against the chosen account's caps
-	// atomically; an account whose reservation is refused is skipped like a capped one.
+	// EstimatedTokens / EstimatedUSD are an estimate that Select reserves against the chosen account's
+	// caps atomically; an account whose reservation is refused is skipped like a capped one. The
+	// gateway's requests leave both 0: a cap counts what finished calls used.
 	EstimatedTokens int64
 	EstimatedUSD    float64
 	// Peek only asks for an account that could take the request: nothing is
@@ -116,7 +115,6 @@ type Manager struct {
 	maxUnverifiedPerUser      int
 	maxUnverifiedGlobal       int
 	instanceID                string
-	refreshInterval           time.Duration
 
 	mu                           sync.RWMutex
 	wsSelections                 map[string]int64
@@ -132,19 +130,17 @@ type Manager struct {
 	usageMu                      sync.Mutex
 	usageRefresh                 map[string]usageRefreshResult
 	usageInflight                map[string]chan struct{}
-	usageProbes                  atomic.Bool // EnableUsageProbes
+	usageProbes                  atomic.Bool          // EnableUsageProbes
+	sharedUsageChecked           map[string]time.Time // account -> last look for another replica's reading
+	shared                       SharedState
 	modelDiscoveryMu             sync.Mutex
 	modelDiscoveryCache          map[string]modelDiscoveryResult
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
 	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
-	stopOnce                     sync.Once
-	stopCh                       chan struct{}
-}
-
-type modelDiscoveryResult struct {
-	at     time.Time
-	models []string
+	onModelsDiscovered           func(workspaceID, accountID string, models []string)
+	background                   context.Context // ends with Stop
+	stop                         context.CancelFunc
 }
 
 type usageRefreshResult struct {
@@ -204,7 +200,16 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		}
 		fs.mu.RUnlock()
 	}
-	return &Manager{
+	shared, ok := store.(SharedState)
+	if !ok {
+		// Such a store serves one process, which can keep this for itself.
+		var err error
+		if shared, err = NewFileStore(""); err != nil {
+			return nil, err
+		}
+	}
+	background, stop := context.WithCancel(context.Background())
+	m := &Manager{
 		vault:                        vault,
 		store:                        store,
 		oauth:                        oauth,
@@ -225,12 +230,19 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		wsLastModelsRefreshAt:        make(map[string]time.Time),
 		wsLastModelsRefreshAttemptAt: make(map[string]time.Time),
 		wsLastModelsRefreshError:     make(map[string]string),
-		refreshClient:                newSSRFSafeHTTPClient(5 * time.Second),
+		refreshClient:                newSSRFSafeHTTPClient(accountRefreshLimit), // each call has a shorter limit of its own
 		usageRefresh:                 make(map[string]usageRefreshResult),
 		usageInflight:                make(map[string]chan struct{}),
 		modelDiscoveryCache:          make(map[string]modelDiscoveryResult),
-		stopCh:                       make(chan struct{}),
-	}, nil
+		sharedUsageChecked:           make(map[string]time.Time),
+		shared:                       shared,
+		background:                   background,
+		stop:                         stop,
+	}
+	if b, ok := store.(RestBroadcaster); ok {
+		b.SetOnRestCleared(m.restCleared)
+	}
+	return m, nil
 }
 
 // SetAccountLimits configures the per-workspace and global account count caps.
@@ -413,15 +425,13 @@ func (m *Manager) putAccountWithLimits(acct *Account) error {
 
 // Stop shuts down background tickers and store subscriptions started by the Manager.
 func (m *Manager) Stop() {
-	if m == nil || m.stopCh == nil {
+	if m == nil || m.stop == nil {
 		return
 	}
-	m.stopOnce.Do(func() {
-		close(m.stopCh)
-		if closer, ok := m.store.(interface{ Close() error }); ok {
-			_ = closer.Close()
-		}
-	})
+	m.stop()
+	if closer, ok := m.store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
 }
 
 // SetOnAccountChanged registers a hook called whenever an account's credentials,
@@ -465,22 +475,25 @@ func (m *Manager) notifyCredentialsRefreshed(workspaceID, accountID string, mat 
 // RehydrateAccountPayload holds the decrypted durable mirror of an OAuth account
 // fetched from the Django control plane during gateway startup rehydration.
 type RehydrateAccountPayload struct {
-	ID            string             `json:"id"`
-	Provider      string             `json:"provider"`
-	Label         string             `json:"label"`
-	AuthType      AuthType           `json:"auth_type"`
-	Scope         Scope              `json:"scope"`
-	Models        []string           `json:"models,omitempty"`
-	UserModels    []string           `json:"user_models,omitempty"` // the ones of Models a person chose
-	Paused        bool               `json:"paused"`
-	BaseURL       string             `json:"base_url,omitempty"`
-	OAuthProvider string             `json:"oauth_provider,omitempty"`
-	OAuthScopes   []string           `json:"oauth_scopes,omitempty"`
-	Priority      int                `json:"priority,omitempty"`
-	Weight        int                `json:"weight,omitempty"`
-	DailyTokenCap int64              `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap float64            `json:"monthly_usd_cap,omitempty"`
-	Credentials   CredentialMaterial `json:"credentials"`
+	ID         string   `json:"id"`
+	Provider   string   `json:"provider"`
+	Label      string   `json:"label"`
+	AuthType   AuthType `json:"auth_type"`
+	Scope      Scope    `json:"scope"`
+	Models     []string `json:"models,omitempty"`
+	UserModels []string `json:"user_models,omitempty"` // the ones of Models a person chose
+	// DiscoveredModels is the provider's own list as last read. With it Models is not needed.
+	DiscoveredModels []string           `json:"discovered_models,omitempty"`
+	ModelsVerified   bool               `json:"models_verified,omitempty"`
+	Paused           bool               `json:"paused"`
+	BaseURL          string             `json:"base_url,omitempty"`
+	OAuthProvider    string             `json:"oauth_provider,omitempty"`
+	OAuthScopes      []string           `json:"oauth_scopes,omitempty"`
+	Priority         int                `json:"priority,omitempty"`
+	Weight           int                `json:"weight,omitempty"`
+	DailyTokenCap    int64              `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap    float64            `json:"monthly_usd_cap,omitempty"`
+	Credentials      CredentialMaterial `json:"credentials"`
 }
 
 // RehydratePolicy restores a durable pool policy from the control plane at startup
@@ -612,6 +625,13 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		}
 	}
 	userModels := sanitizeModels(req.UserModels)
+	userModels = userModels[:min(len(userModels), maxUserModels)]
+	discovered := sanitizeModels(req.DiscoveredModels)
+	discovered = discovered[:min(len(discovered), maxDiscoveredModels)]
+	modelsList := sanitizeModels(req.Models)
+	if len(discovered) > 0 {
+		modelsList = sanitizeModels(append(append([]string(nil), userModels...), discovered...))
+	}
 	now := m.now()
 	acct := &Account{
 		ID:             id,
@@ -621,9 +641,13 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		Label:          strings.TrimSpace(req.Label),
 		AuthType:       authType,
 		Scope:          scope,
-		Models:         sanitizeModels(req.Models),
+		Models:         modelsList,
 		UserModels:     userModels,
 		ExplicitModels: len(userModels) > 0,
+		ModelsVerified: req.ModelsVerified && len(discovered) > 0,
+
+		UserModelsChecked: true, // the control plane says which models a person chose
+
 		Priority:       req.Priority,
 		Weight:         weight,
 		DailyTokenCap:  req.DailyTokenCap,
@@ -642,6 +666,7 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		ChatGPTAccountID: req.Credentials.ChatGPTAccountID,
 		PlanType:         req.Credentials.PlanType,
 		Email:            req.Credentials.Email,
+		DiscoveredModels: discovered,
 	}
 	if err := m.store.Put(acct); err != nil {
 		return err
@@ -742,7 +767,7 @@ const (
 	HoldNotAllowed                   // only accounts of providers the key may not use
 	HoldReauth                       // needs a new sign-in
 	HoldCapped                       // at its own daily or monthly cap until ResetsAt
-	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+	HoldResting                      // rate-limited, cooling down or refused by Reserve for Wait
 )
 
 // AccountHold is what keeps an account from taking a request.
@@ -1038,17 +1063,20 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	}
 	now := m.now()
 	acct := &Account{
-		ID:               id,
-		WorkspaceID:      caller.WorkspaceID,
-		OwnerUserID:      caller.UserID,
-		Provider:         provider,
-		Label:            label,
-		AuthType:         authType,
-		Scope:            scope,
-		Models:           modelsList,
-		UserModels:       userModels,
-		ExplicitModels:   explicitModels,
-		ModelsVerified:   false,
+		ID:             id,
+		WorkspaceID:    caller.WorkspaceID,
+		OwnerUserID:    caller.UserID,
+		Provider:       provider,
+		Label:          label,
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         modelsList,
+		UserModels:     userModels,
+		ExplicitModels: explicitModels,
+		ModelsVerified: false,
+
+		UserModelsChecked: true,
+
 		Priority:         req.Priority,
 		Weight:           weight,
 		DailyTokenCap:    req.DailyTokenCap,
@@ -1111,17 +1139,20 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	}
 	now := m.now()
 	acct := &Account{
-		ID:               id,
-		WorkspaceID:      pending.WorkspaceID,
-		OwnerUserID:      pending.OwnerUserID,
-		Provider:         pending.TargetProv,
-		Label:            pending.Label,
-		AuthType:         AuthTypeOAuth2,
-		Scope:            pending.Scope,
-		Models:           modelsList,
-		UserModels:       oauthUserModels,
-		ExplicitModels:   explicitModels,
-		ModelsVerified:   false,
+		ID:             id,
+		WorkspaceID:    pending.WorkspaceID,
+		OwnerUserID:    pending.OwnerUserID,
+		Provider:       pending.TargetProv,
+		Label:          pending.Label,
+		AuthType:       AuthTypeOAuth2,
+		Scope:          pending.Scope,
+		Models:         modelsList,
+		UserModels:     oauthUserModels,
+		ExplicitModels: explicitModels,
+		ModelsVerified: false,
+
+		UserModelsChecked: true,
+
 		Priority:         priority,
 		Weight:           weight,
 		DailyTokenCap:    pending.DailyTokenCap,
@@ -1221,16 +1252,8 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				return err
 			}
 			acct.UserModels = append([]string(nil), validated...)
-			acct.ExplicitModels = true
-			if len(acct.DiscoveredModels) > 0 {
-				merged := sanitizeModels(append(append([]string(nil), acct.UserModels...), acct.DiscoveredModels...))
-				if len(merged) > maxModelsPerAccount {
-					merged = merged[:maxModelsPerAccount]
-				}
-				acct.Models = merged
-			} else {
-				acct.Models = validated
-			}
+			acct.ExplicitModels, acct.UserModelsChecked = true, true
+			acct.Models = sanitizeModels(append(append([]string(nil), validated...), acct.DiscoveredModels...))
 		}
 		if req.Priority != nil {
 			if *req.Priority < 0 {
@@ -1333,6 +1356,14 @@ func (m *Manager) DeleteAccount(caller Caller, id string) error {
 		m.store.Delete(id)
 	}
 	m.quota.Delete(id)
+	m.forgetDiscoveredModels(id)
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+	_ = m.shared.DeleteShared(ctx, sharedUsageKey(id))
+	m.usageMu.Lock()
+	delete(m.usageRefresh, id)
+	delete(m.sharedUsageChecked, id)
+	m.usageMu.Unlock()
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
 	return nil
 }
@@ -1377,8 +1408,8 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	reservationID := ""
 	for {
 		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, withoutModelRests(candidates), strategy, prefixHash, policy)
-		// reserve the request's estimate atomically before dispatch, so concurrent requests
-		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
+		// Check the caps once more on the use that all replicas share, and reserve the request's
+		// estimate, if it has one, in the same step. A refused account is skipped.
 		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
 		if ok {
 			reservationID = id
@@ -1439,8 +1470,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		} else {
 			// An expired OAuth grant must be visible to callers and excluded from this attempt.
 			// Swallowing invalid_grant/401 leaves a poisoned account selected indefinitely.
-			msg := strings.ToLower(err.Error())
-			if strings.Contains(msg, "invalid_grant") || strings.Contains(msg, "status 401") || strings.Contains(msg, "http 401") {
+			if signInRefused(err) {
 				_, _ = m.store.Update(acctID, func(cur *Account) error {
 					if cur.WorkspaceID != wsID {
 						return ErrNotFound
@@ -1551,6 +1581,7 @@ func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Ca
 			// Fresh tokens from a successful refresh make the account
 			// usable again after an upstream 401 flagged it.
 			cur.ReauthRequired = false
+			clearModelsBackoff(cur)
 			cur.UpdatedAt = m.now()
 			return nil
 		})
@@ -2002,6 +2033,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			if !entry.hasQuota || snap.HeadroomPct > entry.headroom {
 				entry.headroom = snap.HeadroomPct
 				entry.quota = snap
+				entry.quota.LimitReset = nil // of one account, not of the model
 				entry.hasQuota = true
 			}
 			entry.scopes[a.Scope] = true
@@ -2124,139 +2156,6 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 	return summary, nil
 }
 
-type accountRefreshOutcome struct {
-	account        *Account
-	liveSynced     bool
-	staticFallback bool
-	failed         bool
-	discovered     []string
-	errMsg         string
-}
-
-func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountRefreshOutcome {
-	out := accountRefreshOutcome{account: a}
-	if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
-		return out
-	}
-	mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
-	if err != nil || mat.ActiveSecret() == "" {
-		out.failed = true
-		out.errMsg = "failed to decrypt account credentials"
-		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, out.errMsg)
-		return out
-	}
-	// Refresh expiring OAuth tokens before probing upstream /models so valid refreshable
-	// accounts do not spuriously fail with 401.
-	if mat.RefreshToken != "" && mat.ExpiresAt != nil && !m.now().Add(defaultRefreshBuffer).Before(*mat.ExpiresAt) {
-		acctID := a.ID
-		wsID := a.WorkspaceID
-		if refreshed, rErr := m.oauth.EnsureFreshTokenLatest(ctx, acctID, func() (CredentialMaterial, error) {
-			latest, ok := m.store.Get(acctID)
-			if !ok || latest.WorkspaceID != wsID {
-				return CredentialMaterial{}, ErrNotFound
-			}
-			return m.vault.Decrypt(latest.WorkspaceID, latest.ID, latest.Ciphertext)
-		}, func(updated CredentialMaterial) error {
-			ct, encErr := m.vault.Encrypt(wsID, acctID, updated)
-			if encErr != nil {
-				return encErr
-			}
-			_, updErr := m.store.Update(acctID, func(cur *Account) error {
-				if cur.WorkspaceID != wsID {
-					return ErrNotFound
-				}
-				cur.Ciphertext = ct
-				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
-				cur.TokenExpiresAt = updated.ExpiresAt
-				cur.ReauthRequired = false
-				cur.UpdatedAt = m.now()
-				return nil
-			})
-			return updErr
-		}); rErr == nil {
-			mat = refreshed
-		}
-	}
-
-	discoveredRaw, isStaticFallback, fetchErr := m.fetchLiveProviderModelsWithCreds(ctx, a, mat)
-	discovered := sanitizeModels(discoveredRaw)
-	if isStaticFallback {
-		out.staticFallback = true
-		out.discovered = discovered
-		_, _ = m.store.Update(a.ID, func(cur *Account) error {
-			if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
-				return ErrNotFound
-			}
-			if !cur.ExplicitModels && len(cur.Models) == 0 && len(discovered) > 0 {
-				cur.Models = discovered
-			}
-			cur.ModelsVerified = false
-			cur.LastModelsSyncError = ""
-			return nil
-		})
-		return out
-	}
-	if fetchErr != nil || len(discovered) == 0 {
-		errMsg := "upstream /models returned no models"
-		if fetchErr != nil {
-			errMsg = fetchErr.Error()
-		}
-		out.failed = true
-		out.errMsg = errMsg
-		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, errMsg)
-		return out
-	}
-
-	now := m.now()
-	_, updErr := m.store.Update(a.ID, func(cur *Account) error {
-		if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
-			return ErrNotFound
-		}
-		cur.DiscoveredModels = append([]string(nil), discovered...)
-		var nextModels []string
-		if cur.ExplicitModels {
-			userBase := cur.UserModels
-			if len(userBase) == 0 {
-				userBase = cur.Models
-				cur.UserModels = append([]string(nil), cur.Models...)
-			}
-			nextModels = sanitizeModels(append(append([]string(nil), userBase...), discovered...))
-		} else {
-			// Replace stale/unverified default catalog entries with the live provider response.
-			nextModels = discovered
-		}
-		if len(nextModels) > maxModelsPerAccount {
-			nextModels = nextModels[:maxModelsPerAccount]
-		}
-		cur.Models = nextModels
-		cur.ModelsVerified = true
-		ts := now
-		cur.LastModelsSyncAt = &ts
-		cur.LastModelsSyncError = ""
-		cur.ReauthRequired = false
-		cur.UpdatedAt = now
-		return nil
-	})
-	if updErr != nil {
-		out.failed = true
-		out.errMsg = "failed to persist discovered models"
-		return out
-	}
-	out.liveSynced = true
-	out.discovered = discovered
-	return out
-}
-
-func (m *Manager) recordAccountSyncFailure(workspaceID, accountID, errMsg string) {
-	_, _ = m.store.Update(accountID, func(cur *Account) error {
-		if cur.WorkspaceID != workspaceID {
-			return ErrNotFound
-		}
-		cur.LastModelsSyncError = errMsg
-		return nil
-	})
-}
-
 // RefreshModels discovers live models from connected providers (with bounded concurrency)
 // and reports honest sync counts, fallback counts, and sanitized upstream errors.
 func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefreshResult, error) {
@@ -2293,7 +2192,10 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				outcomes[idx] = m.refreshSingleAccount(ctx, a)
+				acctCtx, cancel := context.WithTimeout(ctx, workspaceModelsLimit)
+				defer cancel()
+				outcomes[idx] = m.refreshSingleAccount(acctCtx, a)
+				m.mirrorModels(outcomes[idx])
 			}(i, acct)
 		}
 		wg.Wait()
@@ -2329,30 +2231,7 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		}
 	}
 
-	now := m.now()
-	var lastRefreshedPtr *time.Time
-	m.mu.Lock()
-	if m.wsLastModelsRefreshAt == nil {
-		m.wsLastModelsRefreshAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshAttemptAt == nil {
-		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshError == nil {
-		m.wsLastModelsRefreshError = make(map[string]string)
-	}
-	m.wsLastModelsRefreshAttemptAt[caller.WorkspaceID] = now
-	if liveSynced > 0 {
-		m.wsLastModelsRefreshAt[caller.WorkspaceID] = now
-		m.wsLastModelsRefreshError[caller.WorkspaceID] = ""
-	} else if liveFailed > 0 {
-		m.wsLastModelsRefreshError[caller.WorkspaceID] = refreshErrors[0].Error
-	}
-	if prev, ok := m.wsLastModelsRefreshAt[caller.WorkspaceID]; ok && !prev.IsZero() {
-		ts := prev
-		lastRefreshedPtr = &ts
-	}
-	m.mu.Unlock()
+	lastRefreshedPtr, now := m.recordWorkspaceRefresh(caller.WorkspaceID, outcomes)
 
 	pooledModels, _ := m.ListPoolModels(caller)
 	catalogModels := make(map[string]bool)
@@ -2377,376 +2256,6 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		Providers:              catalog,
 		Models:                 pooledModels,
 	}, nil
-}
-
-// StartModelRefreshTicker periodically refreshes connected account models and
-// sweeps expired OAuth pending states in the background (default 30m model tick,
-// 1m pending state sweep). Timestamps are recorded per workspace only when at
-// least one connected account in that workspace is actually live-synced.
-func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = 30 * time.Minute
-	}
-	m.mu.Lock()
-	m.refreshInterval = interval
-	m.mu.Unlock()
-	stopCh := m.stopCh
-	go func() {
-		ticker := time.NewTicker(interval)
-		sweepTicker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		defer sweepTicker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stopCh:
-				return
-			case <-sweepTicker.C:
-				if m.oauth != nil {
-					m.oauth.SweepExpired()
-				}
-			case <-ticker.C:
-				m.refreshAllLiveAccounts(ctx)
-			}
-		}
-	}()
-}
-
-// refreshAllLiveAccounts elects a single leader replica when backed by a shared
-// store and refreshes active connected OAuth accounts strictly per workspace.
-func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
-	if m == nil || m.store == nil || m.vault == nil {
-		return
-	}
-	if rc, ok := m.store.(RefreshCoordinator); ok {
-		m.mu.RLock()
-		interval := m.refreshInterval
-		m.mu.RUnlock()
-		ttl := interval / 2
-		if ttl < 5*time.Second {
-			ttl = 5 * time.Second
-		}
-		if ttl > 5*time.Minute {
-			ttl = 5 * time.Minute
-		}
-		leader, err := rc.TryAcquireRefreshLeader(ctx, m.instanceID, ttl)
-		if err != nil || !leader {
-			return
-		}
-		wss, err := rc.ListWorkspaces(ctx)
-		if err != nil {
-			return
-		}
-		for _, ws := range wss {
-			if ctx.Err() != nil {
-				return
-			}
-			m.refreshWorkspaceAccounts(ctx, ws, m.store.List(ws))
-		}
-		return
-	}
-	accounts := m.store.List("")
-	byWS := make(map[string][]*Account)
-	for _, a := range accounts {
-		if a == nil || a.WorkspaceID == "" {
-			continue
-		}
-		byWS[a.WorkspaceID] = append(byWS[a.WorkspaceID], a)
-	}
-	for ws, wsAccounts := range byWS {
-		if ctx.Err() != nil {
-			return
-		}
-		m.refreshWorkspaceAccounts(ctx, ws, wsAccounts)
-	}
-}
-
-func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID string, accounts []*Account) {
-	targets := make([]*Account, 0, len(accounts))
-	for _, a := range accounts {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
-			continue
-		}
-		targets = append(targets, a)
-	}
-	if len(targets) == 0 {
-		return
-	}
-
-	outcomes := make([]accountRefreshOutcome, len(targets))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, acct := range targets {
-		wg.Add(1)
-		go func(idx int, a *Account) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			outcomes[idx] = m.refreshSingleAccount(ctx, a)
-		}(i, acct)
-	}
-	wg.Wait()
-
-	now := m.now()
-	liveSynced := false
-	attempted := false
-	var errMsg string
-	for _, o := range outcomes {
-		if o.account == nil {
-			continue
-		}
-		attempted = true
-		if o.liveSynced {
-			liveSynced = true
-		} else if o.failed && errMsg == "" {
-			errMsg = o.errMsg
-		}
-	}
-	if !attempted {
-		return
-	}
-
-	m.mu.Lock()
-	if m.wsLastModelsRefreshAt == nil {
-		m.wsLastModelsRefreshAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshAttemptAt == nil {
-		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshError == nil {
-		m.wsLastModelsRefreshError = make(map[string]string)
-	}
-	m.wsLastModelsRefreshAttemptAt[workspaceID] = now
-	if liveSynced {
-		m.wsLastModelsRefreshAt[workspaceID] = now
-		m.wsLastModelsRefreshError[workspaceID] = ""
-	} else if errMsg != "" {
-		m.wsLastModelsRefreshError[workspaceID] = errMsg
-	}
-	m.mu.Unlock()
-}
-
-// maxModelsResponseBytes bounds a provider's model list. OpenRouter's is over 1 MB.
-const maxModelsResponseBytes = 4 << 20
-
-func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) ([]string, bool, error) {
-	return m.fetchLiveProviderModelsWithCreds(ctx, acct, CredentialMaterial{AccessToken: secret})
-}
-
-func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Account, creds CredentialMaterial) ([]string, bool, error) {
-	secret := creds.ActiveSecret()
-	if acct == nil || secret == "" {
-		return nil, false, errors.New("missing account credentials")
-	}
-	if IsCodexOAuthAccount(acct, creds) {
-		// Codex OAuth exposes model discovery through the ChatGPT backend. Cache
-		// successful discovery briefly so refresh storms do not hammer upstream.
-		m.modelDiscoveryMu.Lock()
-		if cached, ok := m.modelDiscoveryCache[acct.ID]; ok && m.now().Sub(cached.at) < 5*time.Minute && len(cached.models) > 0 {
-			out := append([]string(nil), cached.models...)
-			m.modelDiscoveryMu.Unlock()
-			return out, false, nil
-		}
-		m.modelDiscoveryMu.Unlock()
-		if m.refreshClient == nil {
-			return codexFallbackModels(), true, nil
-		}
-		ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		modelsURL := codexModelsURL(codexBackendBase)
-		if m.providerBaseOverrides != nil {
-			if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides["openai-codex"]), "/"); ov != "" {
-				modelsURL = codexModelsURL(ov)
-			}
-		}
-		req, reqErr := http.NewRequestWithContext(ctx2, http.MethodGet, modelsURL, nil)
-		if reqErr != nil {
-			return codexFallbackModels(), true, reqErr
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Authorization", "Bearer "+secret)
-		req.Header.Set("originator", codexOriginatorHeader)
-		req.Header.Set("User-Agent", codexUserAgent())
-		if id := strings.TrimSpace(acct.ChatGPTAccountID); id != "" {
-			req.Header.Set("ChatGPT-Account-Id", id)
-		} else if id := strings.TrimSpace(creds.ChatGPTAccountID); id != "" {
-			req.Header.Set("ChatGPT-Account-Id", id)
-		}
-		resp, reqErr := m.refreshClient.Do(req)
-		if reqErr != nil {
-			return codexFallbackModels(), true, reqErr
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return codexFallbackModels(), true, fmt.Errorf("codex models returned %w", refusalOf(acct, "models", resp))
-		}
-		body, reqErr := answer.Read(ctx2, resp, maxModelsResponseBytes)
-		if reqErr != nil {
-			return codexFallbackModels(), true, reqErr
-		}
-		type codexModel struct {
-			ID             string `json:"id"`
-			Slug           string `json:"slug"`
-			Name           string `json:"name"`
-			Visibility     string `json:"visibility"`
-			SupportedInAPI *bool  `json:"supported_in_api"`
-		}
-		var payload struct {
-			Data   []codexModel `json:"data"`
-			Models []codexModel `json:"models"`
-		}
-		if reqErr = answer.Unmarshal(ctx2, body, &payload); reqErr != nil {
-			return codexFallbackModels(), true, reqErr
-		}
-		var out []string
-		for _, item := range append(payload.Data, payload.Models...) {
-			// Internal models (codex-auto-review) are listed as hidden.
-			if strings.EqualFold(strings.TrimSpace(item.Visibility), "hide") || (item.SupportedInAPI != nil && !*item.SupportedInAPI) {
-				continue
-			}
-			id := strings.TrimSpace(item.ID)
-			if id == "" {
-				id = strings.TrimSpace(item.Slug)
-			}
-			if id == "" {
-				id = strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
-			}
-			if id != "" {
-				out = append(out, id)
-			}
-		}
-		out = sanitizeModels(out)
-		if len(out) == 0 {
-			return codexFallbackModels(), true, fmt.Errorf("codex models returned no valid model IDs")
-		}
-		if len(out) > maxModelsPerAccount {
-			out = out[:maxModelsPerAccount]
-		}
-		m.modelDiscoveryMu.Lock()
-		m.modelDiscoveryCache[acct.ID] = modelDiscoveryResult{at: m.now(), models: append([]string(nil), out...)}
-		m.modelDiscoveryMu.Unlock()
-		return out, false, nil
-	}
-	if IsGitHubCopilotOAuthAccount(acct, creds) {
-		// GitHub OAuth tokens require Copilot token exchange rather than a direct /models call.
-		return DefaultModelsForProvider("github-models"), true, nil
-	}
-	if m.refreshClient == nil {
-		return nil, false, errors.New("model refresh HTTP client unavailable")
-	}
-	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
-	base := ""
-	usedOverride := false
-	m.mu.RLock()
-	if m.providerBaseOverrides != nil {
-		if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides[prov]), "/"); ov != "" {
-			base = ov
-			usedOverride = true
-		}
-	}
-	m.mu.RUnlock()
-
-	var extraHeaders map[string]string
-	if !usedOverride && IsOAuthAuthType(acct.AuthType) {
-		cfg := ResolveOAuthInferenceConfig(acct, creds)
-		base = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-		extraHeaders = cfg.Headers
-		if base != "" {
-			switch cfg.APIFormat {
-			case "anthropic":
-				if !strings.HasSuffix(base, "/v1") {
-					base += "/v1"
-				}
-			case "gemini":
-				if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
-					base += "/v1beta"
-				}
-			}
-		}
-	}
-	if base == "" {
-		for _, p := range OfficialProviderCatalog() {
-			if p.ID == prov {
-				base = strings.TrimRight(p.DefaultBase, "/")
-				break
-			}
-		}
-	}
-	if base == "" {
-		return nil, false, fmt.Errorf("provider %s has no configured /models endpoint", prov)
-	}
-	if !isSafeOAuthURL(base) {
-		return nil, false, errors.New("provider /models endpoint rejected by SSRF guard")
-	}
-	endpoint := base + "/models"
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, false, errors.New("failed to construct /models request")
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+secret)
-	for k, v := range extraHeaders {
-		req.Header.Set(k, v)
-	}
-	if canonicalCatalogProvider(prov) == "anthropic" {
-		req.Header.Set("anthropic-version", "2023-06-01")
-		if IsOAuthAuthType(acct.AuthType) {
-			req.Header.Set("anthropic-beta", AnthropicOAuthBetaHeader)
-		}
-	}
-	resp, err := m.refreshClient.Do(req)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
-			return nil, false, errors.New("upstream /models request timed out")
-		}
-		return nil, false, errors.New("upstream /models request failed")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("upstream /models returned %w", refusalOf(acct, "models", resp))
-	}
-	body, err := answer.Read(reqCtx, resp, maxModelsResponseBytes)
-	if err != nil {
-		return nil, false, errors.New("failed to read upstream /models response")
-	}
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			Name string `json:"name"`
-			ID   string `json:"id"`
-		} `json:"models"`
-	}
-	if err := answer.Unmarshal(reqCtx, body, &payload); err != nil {
-		return nil, false, errors.New("upstream /models returned invalid JSON")
-	}
-	out := make([]string, 0, len(payload.Data)+len(payload.Models))
-	for _, d := range payload.Data {
-		if id := strings.TrimSpace(d.ID); id != "" {
-			out = append(out, id)
-		}
-	}
-	for _, gm := range payload.Models {
-		id := strings.TrimSpace(gm.ID)
-		if id == "" {
-			id = strings.TrimPrefix(strings.TrimSpace(gm.Name), "models/")
-		}
-		if id != "" {
-			out = append(out, id)
-		}
-	}
-	out = sanitizeModels(out)
-	if len(out) == 0 {
-		return nil, false, errors.New("upstream /models returned no valid model IDs")
-	}
-	if len(out) > maxModelsPerAccount {
-		out = out[:maxModelsPerAccount]
-	}
-	return out, false, nil
 }
 
 type scoredCandidate struct {
@@ -3074,11 +2583,14 @@ func (m *Manager) toViewForCaller(caller Caller, a *Account) *AccountView {
 		v.ChatGPTAccountID = ""
 		v.PlanType = ""
 	}
+	if v.Quota.LimitReset != nil && !CanMutate(caller, a) {
+		v.Quota.LimitReset.CanReset = false
+	}
 	return v
 }
 
 func (m *Manager) toView(a *Account) *AccountView {
-	snap := m.quota.Snapshot(a)
+	snap := m.quotaOf(a)
 	m.mu.RLock()
 	counts := m.stickySessionCountsLocked(m.now())
 	m.mu.RUnlock()
@@ -3098,6 +2610,11 @@ func (m *Manager) toView(a *Account) *AccountView {
 		ModelsVerified:      a.ModelsVerified,
 		LastModelsSyncAt:    a.LastModelsSyncAt,
 		LastModelsSyncError: a.LastModelsSyncError,
+		LastModelsAttemptAt: a.LastModelsAttemptAt,
+		ModelsSyncFailures:  a.ModelsSyncFailures,
+		ModelsSync:          modelsSyncState(a),
+		ModelsFiltered:      a.ModelsFiltered,
+		ModelsTruncated:     a.ModelsTruncated,
 		Priority:            a.Priority,
 		Weight:              a.Weight,
 		DailyTokenCap:       a.DailyTokenCap,
@@ -3121,7 +2638,6 @@ func (m *Manager) toView(a *Account) *AccountView {
 }
 
 const (
-	maxModelsPerAccount               = 128
 	maxModelIDLength                  = 128
 	maxLabelLength                    = 128
 	maxProviderLength                 = 64
@@ -3159,28 +2675,30 @@ func accountSupportsModel(a *Account, model string) bool {
 // case and without the provider's prefix, or "" when none does. One model has
 // one key however it is asked for, and a caller cannot make up new ones.
 func accountModelKey(a *Account, model string) string {
+	// Suffix matching only strips prefixes that map to this account's canonical
+	// provider so cross-provider aliases (openrouter/, vercel/, bedrock/,
+	// azure/, or arbitrary prefixes) cannot hijack native accounts.
+	suffix := ""
+	if prefix, rest, ok := strings.Cut(model, "/"); ok && (prefix == "" || canonicalCatalogProvider(prefix) == canonicalCatalogProvider(a.Provider)) {
+		suffix = rest
+	}
 	found := ""
+	// This runs for every request over every model of every account, so it
+	// compares in place and checks an entry only once it matches.
 	for _, m := range a.Models {
-		if m == "*" || !isValidModelID(m) {
-			continue
-		}
 		// Match exact entry (including aggregator-qualified IDs like
 		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form,
 		// whichever of the two has the prefix ("openrouter/auto" asked as "auto").
-		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) || strings.EqualFold(m, a.Provider+"/"+model) {
-			found = m
-			break
+		exact := strings.EqualFold(m, model) || hasProviderPrefix(model, a.Provider, m) || hasProviderPrefix(m, a.Provider, model)
+		if !exact && (found != "" || suffix == "" || !strings.EqualFold(m, suffix)) {
+			continue
 		}
-		// Suffix matching only strips prefixes that map to this account's canonical
-		// provider so cross-provider aliases (openrouter/, vercel/, bedrock/,
-		// azure/, or arbitrary prefixes) cannot hijack native accounts.
-		if prefix, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
-			if prefix != "" && canonicalCatalogProvider(prefix) != canonicalCatalogProvider(a.Provider) {
-				continue
-			}
-			if strings.EqualFold(m, suffix) {
-				found = m
-			}
+		if m == "*" || !isValidModelID(m) {
+			continue
+		}
+		found = m
+		if exact {
+			break
 		}
 	}
 	found = strings.ToLower(found)
@@ -3188,6 +2706,12 @@ func accountModelKey(a *Account, model string) string {
 		return suffix
 	}
 	return found
+}
+
+// hasProviderPrefix reports whether full is provider + "/" + id in any letter case.
+func hasProviderPrefix(full, provider, id string) bool {
+	n := len(provider)
+	return len(full) == n+1+len(id) && full[n] == '/' && strings.EqualFold(full[:n], provider) && strings.EqualFold(full[n+1:], id)
 }
 
 // RestingModel is the model that a 429 with err rests on an account: key, or
@@ -3391,8 +2915,8 @@ func validateModels(models []string) ([]string, error) {
 	if len(models) == 0 {
 		return nil, fmt.Errorf("%w: models must not be empty", ErrInvalidInput)
 	}
-	if len(models) > maxModelsPerAccount {
-		return nil, fmt.Errorf("%w: too many models (max %d)", ErrInvalidInput, maxModelsPerAccount)
+	if len(models) > maxUserModels {
+		return nil, fmt.Errorf("%w: too many models (max %d)", ErrInvalidInput, maxUserModels)
 	}
 	seen := make(map[string]bool, len(models))
 	out := make([]string, 0, len(models))

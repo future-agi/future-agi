@@ -12,7 +12,6 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
-import { isSideUnavailable } from "src/utils/contentUnavailable";
 import type {
   AgentFixIssueDefaultsApi,
   EvidenceEpochApi,
@@ -183,6 +182,8 @@ export function useEvidenceReview(
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
+    // Polled with the socket up too: a draft's verdict and an Epoch's launch are
+    // written by background ticks that send this screen no event.
     refetchInterval: (query) =>
       fallbackRefetchInterval(query, {
         active: reviewMoving(query.state.data as EvidenceReview | undefined),
@@ -467,13 +468,8 @@ const oneLine = (text: string | null) =>
 const isError = (status: unknown) =>
   typeof status === "string" && /error|fail/i.test(status);
 
-// A session whose first message could not be read in full holds only its
-// stored, shortened preview there, so the preview never titles it: its name
-// does, else its id.
 const sessionTitle = (row: Row) =>
-  isSideUnavailable(row, "first_message")
-    ? str(row.session_name) ?? String(row.session_id ?? row.id)
-    : oneLine(str(row.first_message)) ?? str(row.session_name) ?? "";
+  oneLine(str(row.first_message)) ?? str(row.session_name) ?? "";
 
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")

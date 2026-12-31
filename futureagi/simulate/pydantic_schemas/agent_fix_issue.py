@@ -1,10 +1,11 @@
 """Run Epoch from an Error Feed issue: the sample of the issue's traces, what a person asks
 for at Run Epoch, and the phases a job goes through."""
 
+from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from simulate.pydantic_schemas.agent_fix import (
     ALLOWED_MODELS_MAX,
@@ -52,7 +53,8 @@ class IssueLaunch(BaseModel):
 
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
-    budget_credits: int = Field(ge=1, le=BUDGET_CREDITS_MAX)
+    # In $1.00 credits, to the cent.
+    budget_credits: Decimal = Field(ge=Decimal("0.01"), le=BUDGET_CREDITS_MAX)
     # Left out, sized from the suite the epoch can select from.
     max_minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES_MAX)
     # Left out, the models the baseline's spans show.
@@ -66,6 +68,11 @@ class IssueLaunch(BaseModel):
     notify_user_ids: list[str] = Field(default_factory=list)
     # Left out, the engine picks its own models.
     proposer_model: str | None = Field(default=None, max_length=200)
+
+    @field_serializer("budget_credits", when_used="json")
+    def _budget_number(self, value: Decimal) -> int | float:
+        """Stored as a number, a whole one where it is whole."""
+        return int(value) if value == value.to_integral_value() else float(value)
 
 
 class IssueJobPhase(StrEnum):

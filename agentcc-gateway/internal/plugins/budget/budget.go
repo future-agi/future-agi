@@ -368,7 +368,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		var est float64
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
-			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, NamedOutput: true}); e.State == Estimated && e.USD > 0 {
 				est, longPrompt = e.USD, e.LongPrompt
 			}
 		}
@@ -488,13 +488,16 @@ func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlo
 func (c orgLevelCheck) counter() string { return cmp.Or(c.counted, c.level) }
 
 // enforcedLevel reports whether lc has a limit to hold calls to: its own, or
-// one for a model.
+// one for a model where the budget says that it holds alone.
 func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 	if lc == nil {
 		return false
 	}
 	if lc.Limit > 0 {
 		return true
+	}
+	if !lc.HoldsPerModelAlone() {
+		return false
 	}
 	for _, limit := range lc.PerModel {
 		if limit > 0 {
@@ -569,7 +572,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant
 	// request, and one large body must not hold up the org's other calls.
 	var estimate CallEstimate
 	if budgets.AdmissionEstimate || slices.ContainsFunc(checks, orgLevelCheck.blocks) {
-		estimate = p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate})
+		estimate = p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate, DenseText: budgets.AdmissionEstimate})
 	}
 	if budgets.AdmissionEstimate {
 		if err := requireEstimate(rc, estimate); err != nil {
@@ -677,7 +680,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	var holdAmt int64
 	if c.blocks() {
 		strict = c.estimate.strict(c.admit)
-		holdAmt = p.holdAmount(c.estimate)
+		holdAmt = p.levelHold(rc, bc, c.estimate.Model, p.holdAmount(c.estimate), c.admit)
 		if unpricedOnOwnKey(rc, c.estimate) {
 			holdAmt = unpricedHold(bc, c.limit, 0)
 		}

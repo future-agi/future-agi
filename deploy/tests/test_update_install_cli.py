@@ -1505,6 +1505,7 @@ class ContainersTests(TempRootTest):
         bootstrap = container_record("postgres-schema-bootstrap", image="futureagi/future-agi:v1.2.3",
                                      image_id="sha256:bbb", status="exited", exit_code=0,
                                      entrypoint=["python"], cmd=["manage.py", "migrate", "--check", "--noinput"])
+        app.setdefault("HostConfig", {})["ExtraHosts"] = ["code-executor:127.0.0.1"]
         inst, runner = self.inst(containers=[app, bootstrap])
         found = inst.containers()
         self.assertEqual(runner.commands()[-1], ["docker", "inspect", app["Id"], bootstrap["Id"]])
@@ -1512,11 +1513,12 @@ class ContainersTests(TempRootTest):
             {"id": app["Id"], "service": "app", "image_id": "sha256:aaa", "image": "futureagi/standalone:v1.2.3",
              "status": "running", "exit_code": 0, "restart_count": 2, "health": "healthy",
              "started_at": "2026-10-19T00:00:00Z", "command": ["/entrypoint.sh", "serve", "--port", "8000"],
-             "published": {}},
-            {"id": bootstrap["Id"], "service": "postgres-schema-bootstrap", "image_id": "sha256:bbb",
+             "published": {}, "extra_hosts": ["code-executor:127.0.0.1"]},
+            {"id": bootstrap["Id"],"service": "postgres-schema-bootstrap", "image_id": "sha256:bbb",
              "image": "futureagi/future-agi:v1.2.3", "status": "exited", "exit_code": 0, "restart_count": 0,
              "health": "none", "started_at": "2026-10-19T00:00:00Z",
-             "command": ["python", "manage.py", "migrate", "--check", "--noinput"], "published": {}},
+             "command": ["python", "manage.py", "migrate", "--check", "--noinput"], "published": {},
+             "extra_hosts": []},
         ])
 
     def test_sparse_records_cannot_establish_ownership(self):

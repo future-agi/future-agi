@@ -33,6 +33,7 @@ from agentcc.services.metered_requests import (
 )
 from agentcc.services.metered_requests import COST_CAME_FIRST as _COST_CAME_FIRST
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
+from agentcc.services.request_log_facts import entry_facts, with_facts
 from agentcc.services.request_metrics import request_id_of, settles_request
 from model_hub.services.credit_ledger_port import (
     CODE_CREDITS_INSUFFICIENT,
@@ -1409,14 +1410,16 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
 
     Measured after truncation and header masking, as the row is saved: the
     request and response bodies, headers, metadata, guardrail results and
-    error message. The fixed-size columns are not counted.
+    error message. The fixed-size columns are not counted, and neither are the
+    gateway's own facts about the request, which are kept in metadata only
+    because they have no column: they never raise what a request's log costs.
     """
     return (
         _json_bytes(obj.request_body)
         + _json_bytes(obj.response_body)
         + _json_bytes(obj.request_headers)
         + _json_bytes(obj.response_headers)
-        + _json_bytes(obj.metadata)
+        + _json_bytes(with_facts(obj.metadata or {}, {}))
         + _json_bytes(obj.guardrail_results)
         + len((obj.error_message or "").encode("utf-8"))
     )
@@ -1516,7 +1519,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
-    stored_metadata = _sanitize_entry_metadata(metadata)
+    stored_metadata = with_facts(_sanitize_entry_metadata(metadata), entry_facts(entry))
     if waits_for_cost(entry):
         stored_metadata[COST_PENDING] = True
 
@@ -1683,20 +1686,7 @@ def _ingest_org_logs(org, logs):
                 log_count=len(objects),
             )
 
-    # A call that waits for held credit is reported once, by its first refusal.
-    reported = [e for e in entries if not _is_refused_credit_repeat(e)]
-    if reported:
-        # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, reported)
-        try:
-            _dispatch_webhook_events(org, reported, keys)
-        except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
-            logger.exception("webhook_dispatch_failed", org_id=str(org.id))
-
-        try:
-            _send_email_alerts(org, reported, keys)
-        except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
-            logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+    _notify(org, entries)
 
     if entries:
         try:
@@ -1773,7 +1763,8 @@ def _save_late_costs(org, entries) -> None:
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
     """Set the values of ``late`` on its request's row, which waits no longer;
-    whether there is one."""
+    whether there is one. The row keeps the facts of its request's own entry."""
+    late_metadata = with_facts(late.metadata, {})
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1782,7 +1773,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 **{field: getattr(late, field) for field in _LATE_COST_FIELDS},
                 metadata=models.Func(
                     models.F("metadata"),
-                    models.Value(late.metadata, output_field=models.JSONField()),
+                    models.Value(late_metadata, output_field=models.JSONField()),
                     template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
@@ -1811,7 +1802,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
             obj.id, obj.created_at = row.id, row.created_at
             for field in _LATE_COST_FIELDS:
                 setattr(obj, field, getattr(row, field))
-            obj.metadata = {**obj.metadata, **row.metadata}
+            obj.metadata = {**obj.metadata, **with_facts(row.metadata, {})}
             del obj.metadata[_COST_CAME_FIRST]
             obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
@@ -1819,13 +1810,33 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
     return completed
 
 
+def _notify(org, entries):
+    """Send the batch's webhooks and email alerts; never raises."""
+    # A call that waits for held credit is reported once, by its first refusal.
+    entries = [e for e in entries if not _is_refused_credit_repeat(e)]
+    if not entries:
+        return
+    # One read of the batch's key names, shared by webhooks and alerts.
+    keys = _EntryKeys(org, entries)
+    try:
+        _dispatch_webhook_events(org, entries, keys)
+    except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
+        logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+
+    try:
+        _send_email_alerts(org, entries, keys)
+    except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
+        logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+
+
 def _ingest_unstored_logs(org, logs):
     """Gateway log storage is off: keep no row, only the per-minute request counters.
 
-    Nothing is stored, sent to webhooks or alerted on, and no session is
-    created. The requests are still metered (without log-storage bytes) and
-    counted in the analytics aggregates, and their keys are still marked used.
-    A resent batch is counted once.
+    No request log is stored and no session is created. Webhooks and email
+    alerts are still sent, without the error text, which can quote the request.
+    The requests are still metered (without log-storage bytes) and counted in
+    the analytics aggregates, and their keys are still marked used. A resent
+    batch is counted and notified once.
     """
     from agentcc.services import request_metrics
 
@@ -1850,6 +1861,7 @@ def _ingest_unstored_logs(org, logs):
         stored_bytes=0,
         storage_mode="off",
     )
+    _notify(org, [{**entry, "error_message": ""} for entry in entries])
     unpriced_models: set[str] = set()
     request_metrics.record_unstored_requests(
         org,
@@ -1985,13 +1997,14 @@ def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
                     **own_id(),
                 )
             )
-        emit_gateway_log_bytes(
-            org_id=str(org.id),
-            stored_bytes=stored_bytes,
-            storage_mode=storage_mode,
-            rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
-            **own_id(),
-        )
+        if stored_bytes > 0:
+            emit_gateway_log_bytes(
+                org_id=str(org.id),
+                stored_bytes=stored_bytes,
+                storage_mode=storage_mode,
+                rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
+                **own_id(),
+            )
         if any(_refused_by_usage_limit(e) for e in entries):
             # The gateway reads limits that expire after an hour, and only
             # counted usage renews them. An organization that is refused has none.

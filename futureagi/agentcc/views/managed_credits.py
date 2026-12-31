@@ -757,7 +757,13 @@ def _allowed_checkout_redirect_hosts(request) -> set[str]:
             hosts.add(req_host)
     except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
-    for attr in ("FRONTEND_URL", "BASE_URL", "APP_URL", "SITE_URL"):
+    for attr in (
+        "FRONTEND_URL",
+        "FRONTEND_BASE_URL",
+        "BASE_URL",
+        "APP_URL",
+        "SITE_URL",
+    ):
         val = getattr(django_settings, attr, None)
         if isinstance(val, str) and val.strip():
             parsed = urlparse(val.strip())

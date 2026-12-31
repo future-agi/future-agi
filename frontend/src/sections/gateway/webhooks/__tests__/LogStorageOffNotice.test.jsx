@@ -71,13 +71,6 @@ describe("The Webhooks page while request logging is off", () => {
 
   it.each([
     [
-      "the organization stores no logs",
-      {
-        gateway_log_storage_mode: "off",
-        logging: { request_logging: false, storage_mode: "off" },
-      },
-    ],
-    [
       "the gateway makes no logs",
       {
         gateway_log_storage_mode: "raw_050",
@@ -101,6 +94,13 @@ describe("The Webhooks page while request logging is off", () => {
   });
 
   it.each([
+    [
+      "the organization stores no logs",
+      {
+        gateway_log_storage_mode: "off",
+        logging: { request_logging: false, storage_mode: "off" },
+      },
+    ],
     [
       "logs are stored",
       {

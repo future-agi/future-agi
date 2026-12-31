@@ -79,9 +79,6 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 	if !ok {
 		return capbudget.CapUnenforceable("This gateway cannot enforce a per-call cost limit on /v1/messages.")
 	}
-	if caller {
-		view.Billing.DearerField = agentbudget.DearerField(agentbudget.FieldText(models.FieldValue(body, "service_tier")), agentbudget.DearSpeed(models.FieldValue(body, "speed")))
-	}
 	// Per-call terms only: no run scope, so the plugin reads and holds nothing
 	// on a run (skipStore).
 	a.RunID, a.BudgetScope, view.Runtime = "", "", nil
@@ -98,7 +95,7 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 	}
 	rc.HeldWithout = view.HeldWithout
 	rc.Billing.CallCapUSD = view.Billing.CallCapUSD
-	rc.Billing.Maximum, rc.Billing.OutputCeiling, rc.Billing.DearerField = view.Billing.Maximum, view.Billing.OutputCeiling, view.Billing.DearerField
+	rc.Billing.Maximum, rc.Billing.OutputCeiling = view.Billing.Maximum, view.Billing.OutputCeiling
 	for _, hdr := range view.ResponseHeaders() {
 		rc.SetResponseHeader(hdr.Name, hdr.Value)
 	}

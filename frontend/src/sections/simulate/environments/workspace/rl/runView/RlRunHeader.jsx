@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
+import { formatCreditTotal } from "src/api/simulate-environments/runCost";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
@@ -54,7 +55,7 @@ RlRunCrumb.propTypes = {
 const value = (count) => (count == null ? "—" : count.toLocaleString());
 // No price on this stack: said so, never 0.
 const credits = (amount) =>
-  amount == null ? RL_RUNS_COPY.notPriced : amount.toLocaleString();
+  amount == null ? RL_RUNS_COPY.notPriced : formatCreditTotal(amount);
 
 // The back arrow, the run's name, what it trains and its state, then its numbers.
 // Without a run it draws the same blocks as bars.
@@ -83,6 +84,7 @@ export default function RlRunHeader({ env, run = null, onBack }) {
     },
     {
       label: COPY.metrics.credits,
+      tip: RL_RUNS_COPY.columns.creditsTip,
       value: run ? credits(run.credits) : loadingBar(56),
       change: run?.creditsPartial && run.credits != null && (
         <RlCreditsPartial run={run} />

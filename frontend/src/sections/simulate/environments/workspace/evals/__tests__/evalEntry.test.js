@@ -23,14 +23,14 @@ describe("evalEntry — the entry, read not computed", () => {
     expect(costLabel({})).toBeNull();
     expect(costLabel(undefined)).toBeNull();
     expect(costLabel({ charges_judge_tokens: true }, true)).toBeNull();
-    // Specifically: never the 0.5 the catalogue happens to charge today.
-    expect(costLabel({ name: "no_misselling" })).not.toBe("0.5 credits per run");
+    // Specifically: never the 0.001 the catalogue happens to charge today.
+    expect(costLabel({ name: "no_misselling" })).not.toBe("0.001 credits per run");
     expect(costLabel({ credits_per_run: null })).toBeNull();
   });
 
   it("builds the cost line from `credits_per_run` and `charges_judge_tokens`", () => {
-    expect(costLabel(NO_MISSELLING)).toBe("0.5 credits per run + judge tokens");
-    expect(costLabel(CODE_EVAL)).toBe("0.5 credits per run");
+    expect(costLabel(NO_MISSELLING)).toBe("0.001 credits per run + judge tokens");
+    expect(costLabel(CODE_EVAL)).toBe("0.0005 credits per run");
   });
 
   it("names a real zero price rather than dropping the chip", () => {
@@ -43,8 +43,8 @@ describe("evalEntry — the entry, read not computed", () => {
     // On the run screen "run" already means the simulation run, so the chip
     // reads "per call graded" instead of "per run" — same two numbers
     // (`credits_per_run`, `charges_judge_tokens`), different words.
-    expect(costLabel(NO_MISSELLING, true)).toBe("0.5 credits per call graded + judge tokens");
-    expect(costLabel(CODE_EVAL, true)).toBe("0.5 credits per call graded");
+    expect(costLabel(NO_MISSELLING, true)).toBe("0.001 credits per call graded + judge tokens");
+    expect(costLabel(CODE_EVAL, true)).toBe("0.0005 credits per call graded");
     // runMode defaults to false — the Evaluations tab's call sites are unaffected.
     expect(costLabel(NO_MISSELLING)).toBe(costLabel(NO_MISSELLING, false));
   });

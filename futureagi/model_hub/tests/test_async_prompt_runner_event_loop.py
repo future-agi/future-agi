@@ -72,6 +72,7 @@ def test_blocking_variable_replacement_does_not_block_event_loop(monkeypatch):
                 None,
             ),
             patch("model_hub.utils.async_prompt_runner.close_old_connections"),
+            patch("channels.db.close_old_connections"),
         ):
             runner_task = asyncio.create_task(
                 run_template_async(

@@ -245,7 +245,8 @@ func TestCallsAtOnceShareOneQuestion(t *testing.T) {
 }
 
 // The month is that of the pause, not that in which it was read: December's pause can
-// still be there in January, until the platform has closed the month.
+// still be there in January, until the platform has closed the month, and pauses nothing
+// then.
 func TestAPauseEndsWithItsOwnMonth(t *testing.T) {
 	december := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
 	january := december.Add(2 * time.Hour)
@@ -256,7 +257,8 @@ func TestAPauseEndsWithItsOwnMonth(t *testing.T) {
 	}{
 		"December's, in December":        {"2026-12", december, december, true, true},
 		"December's, over the turn":      {"2026-12", december, january, true, false},
-		"December's, read in January":    {"2026-12", january, january, true, false},
+		"December's, read in January":    {"2026-12", january, january, false, false},
+		"December's, with a line break":  {"2026-12\n", january, january, false, false},
 		"January's":                      {"2027-01", january, january, true, true},
 		"without a month, in December":   {"1", december, december, true, true},
 		"without a month, over the turn": {"1", december, january, true, false},
@@ -278,6 +280,24 @@ func TestAPauseEndsWithItsOwnMonth(t *testing.T) {
 	}
 }
 
+// The first call of January goes through while Redis still answers with December's pause.
+func TestAStalePauseEndsWhileRedisStillHasIt(t *testing.T) {
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	redis := &pauseRedis{pauses: map[string]string{"org": "2026-12"}}
+	s := newSpendPauses(redis.read, func() time.Time { return now })
+	if paused, err, _ := ofIn(s, "org"); !paused || err != nil {
+		t.Fatalf("in December: paused %t, %v", paused, err)
+	}
+	now = now.Add(time.Second)
+	if paused, err, _ := ofIn(s, "org"); paused || err != nil {
+		t.Errorf("in January: paused %t, %v", paused, err)
+	}
+	redis.set(func() { redis.pauses["org"] = "2027-01" })
+	if paused, err, _ := ofIn(s, "org"); !paused || err != nil {
+		t.Errorf("after January's own limit is reached: paused %t, %v", paused, err)
+	}
+}
+
 // A caller that leaves does not wait.
 func TestACallerThatLeavesDoesNotWaitForThePause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -292,4 +312,54 @@ func TestACallerThatLeavesDoesNotWaitForThePause(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(time.Second)
 	})
+}
+
+func TestPaymentPauseDoesNotClearOnMonthRoll(t *testing.T) {
+	december := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	january := december.Add(2 * time.Hour)
+	now := december
+	var mu sync.Mutex
+	paymentPaused := true
+	away := false
+
+	read := func(ctx context.Context, orgIDs []string) []quotaplugin.TotalSpendPause {
+		mu.Lock()
+		defer mu.Unlock()
+		answers := make([]quotaplugin.TotalSpendPause, len(orgIDs))
+		for i := range orgIDs {
+			if away {
+				answers[i] = quotaplugin.TotalSpendPause{Err: errors.New("no answer")}
+				continue
+			}
+			answers[i] = quotaplugin.TotalSpendPause{Payment: paymentPaused}
+		}
+		return answers
+	}
+
+	s := newSpendPauses(read, func() time.Time { return now })
+	paused, payment, err := s.ofWithReason(context.Background(), "org-unpaid")
+	if !paused || !payment || err != nil {
+		t.Fatalf("in December: paused=%t payment=%t err=%v, want true true nil", paused, payment, err)
+	}
+
+	// Advance to January while Redis is away: payment pause must NOT auto-clear.
+	now = january
+	mu.Lock()
+	away = true
+	mu.Unlock()
+	paused, payment, err = s.ofWithReason(context.Background(), "org-unpaid")
+	if !paused || !payment || err == nil {
+		t.Fatalf("in January while away: paused=%t payment=%t err=%v, want true true err", paused, payment, err)
+	}
+
+	// Payment cleared in Redis -> unpaused.
+	mu.Lock()
+	away = false
+	paymentPaused = false
+	mu.Unlock()
+	now = january.Add(2 * spendPauseRest)
+	paused, payment, err = s.ofWithReason(context.Background(), "org-unpaid")
+	if paused || payment || err != nil {
+		t.Fatalf("after payment cleared: paused=%t payment=%t err=%v, want false false nil", paused, payment, err)
+	}
 }

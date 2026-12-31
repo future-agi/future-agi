@@ -25,7 +25,7 @@ from simulate.types import BundleJobMetadata
 logger = structlog.get_logger(__name__)
 
 BUNDLE_UPLOAD_PREFIX = "harness-bundle-uploads/"
-DEFAULT_BUNDLE_UPLOAD_TTL_SECONDS = 24 * 60 * 60
+DEFAULT_BUNDLE_UPLOAD_TTL_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_BUNDLE_CLEANUP_MAX_SCANNED = 1000
 DEFAULT_BUNDLE_CLEANUP_MAX_DELETED = 200
 
@@ -297,6 +297,20 @@ def _parse_index_key(object_name: str) -> tuple[UUID, str] | None:
 
 
 _BUNDLE_CLEANUP_CURSOR_CACHE_KEY = "simulate:harness_bundle_upload_cleanup:start_after"
+_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY = "simulate:harness_bundle_upload_cleanup:first_run"
+
+
+def _cleanup_first_run(now: datetime) -> datetime:
+    """When the clean-up first ran on this install. Uploads made before it had no time
+    limit, so they are kept. A lost or unreadable value starts again at ``now``, which
+    can only keep more."""
+    from django.core.cache import cache
+
+    try:
+        return datetime.fromisoformat(cache.get(_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY))
+    except (TypeError, ValueError):
+        cache.set(_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY, now.isoformat(), timeout=None)
+        return now
 
 
 def _referenced_artifact_ids(
@@ -341,7 +355,8 @@ def cleanup_unused_uploaded_bundles(
     using a wrap-around ``start_after`` cursor so leading referenced or malformed keys
     cannot starve later objects across runs. Any upload still referenced by a
     ``HostedHarnessJob`` payload (including soft-deleted jobs) or an active
-    ``HarnessAgentVersionRuntime`` is preserved.
+    ``HarnessAgentVersionRuntime`` is preserved, and so is any upload made before the
+    clean-up first ran on this install.
 
     Only removes unreferenced upload-index objects under ``harness-bundle-uploads/``;
     sealed archives copied to job/version paths via ``store_bundle_authoring`` follow
@@ -382,6 +397,7 @@ def cleanup_unused_uploaded_bundles(
     if reference_now.tzinfo is None:
         reference_now = reference_now.replace(tzinfo=UTC)
     cutoff = reference_now - timedelta(seconds=effective_ttl)
+    first_run = _cleanup_first_run(reference_now)
 
     if start_after is None:
         cached_cursor = cache.get(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
@@ -454,7 +470,7 @@ def cleanup_unused_uploaded_bundles(
                 continue
             if last_modified is None:
                 continue
-            if last_modified > cutoff:
+            if last_modified > cutoff or last_modified <= first_run:
                 continue
             stats["expired"] += 1
             org_id, artifact_id = parsed

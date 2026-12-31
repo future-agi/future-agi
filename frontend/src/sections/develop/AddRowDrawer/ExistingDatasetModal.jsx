@@ -246,7 +246,8 @@ const ExistingDatasetModal = ({
     "",
     "",
     {},
-    { include_experiments: true },
+    // The server can't copy a run of today's experiments into a new dataset.
+    dataset ? { include_experiments: true } : {},
   );
 
   // The dataset being added to is never its own source. Once the list has

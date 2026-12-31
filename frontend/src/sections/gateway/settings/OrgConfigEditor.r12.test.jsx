@@ -149,7 +149,7 @@ describe("Saving the org alert threshold", () => {
       expect(post.mock.calls[0].slice(0, 2)).toEqual([
         "/agentcc/gateways/gw-1/update-config/",
         {
-          budgets: { org_limit: 600, warn_threshold: 0.015, hard_limit: true },
+          budgets: { org_limit: 600, warn_threshold: 0.015, hard_limit: false },
         },
       ]);
     },
@@ -188,7 +188,7 @@ describe("Saving the org alert threshold", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0].slice(0, 2)).toEqual([
       "/agentcc/gateways/gw-1/update-config/",
-      { budgets: { warn_threshold: 0, hard_limit: true } },
+      { budgets: { warn_threshold: 0 } },
     ]);
   });
 

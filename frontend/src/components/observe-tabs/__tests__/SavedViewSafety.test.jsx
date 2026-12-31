@@ -78,21 +78,27 @@ describe("saved view ownership and consent", () => {
       "Delete",
     ]);
   });
-  it.each([false, true])("non-owner menu, admin cleanup = %s", (admin) => {
+  it.each([false, true])("teammate's shared view, can write = %s", (write) => {
     menu({
       ...own,
       visibility: "project",
       is_owner: false,
-      can_edit: false,
-      can_delete: admin,
+      can_edit: write,
+      can_delete: write,
     });
     expect(
       screen.getAllByRole("menuitem").map((node) => node.textContent),
     ).toEqual(
-      admin
-        ? ["Save a copy", "Copy link", "DeleteAdmin"]
+      write
+        ? ["Rename", "Save a copy", "Copy link", "Delete"]
         : ["Save a copy", "Copy link"],
     );
+  });
+  it("offers the owner of a shared view to make it personal", () => {
+    menu({ ...own, visibility: "project" });
+    expect(
+      screen.getByRole("menuitem", { name: "Make personal" }),
+    ).toBeInTheDocument();
   });
   it("requires explicit project consent and cancel sends no mutation", async () => {
     menu();

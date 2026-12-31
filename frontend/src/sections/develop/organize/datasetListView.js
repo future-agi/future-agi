@@ -102,6 +102,8 @@ export const savedListState = (view) => ({
   size: view?.size,
   f: view?.f ?? "",
   group: view?.group ?? "",
+  // The rail's Starred pick, when it is on.
+  ...(view?.starred ? { starred: true } : {}),
 });
 
 /** A saved view's state applied to the list: the page goes back to 0. */
@@ -111,6 +113,7 @@ export const applySavedListState = (state) => ({
   ...(state?.size ? { size: state.size } : {}),
   f: state?.f ?? "",
   group: state?.group ?? "",
+  ...(state?.starred ? { starred: true } : {}),
   page: 0,
 });
 

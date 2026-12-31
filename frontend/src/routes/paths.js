@@ -83,6 +83,7 @@ export const paths = {
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
+      new: `${ROOTS.DASHBOARD}/skills/new`,
       detail: (id) => `${ROOTS.DASHBOARD}/skills/${id}`,
       edit: (id) => `${ROOTS.DASHBOARD}/skills/${id}/edit`,
       compare: (id) => `${ROOTS.DASHBOARD}/skills/${id}/compare`,
@@ -269,6 +270,9 @@ export const paths = {
     },
     console: {
       root: `${ROOTS.DASHBOARD}/console`,
+      // A new chat with one of the workspace's skills ready to run.
+      chatWithSkill: ({ id, name }) =>
+        `${ROOTS.DASHBOARD}/console/chat?platformSkill=${encodeURIComponent(id)}&skillName=${encodeURIComponent(name)}`,
     },
     omegaLanding: `${ROOTS.DASHBOARD}/home`,
     hub: {

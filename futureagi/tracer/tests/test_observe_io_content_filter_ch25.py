@@ -25,10 +25,6 @@ from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 
 pytestmark = pytest.mark.integration
 
@@ -264,16 +260,15 @@ def _page(ch_client, table, filters, *, page_size=25):
                 query_time_ms=0.0,
             )
 
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        return read_bounded_filter_page(
-            builder=LocalTraceBuilder(project_id=PROJECT_ID, filters=filters),
-            analytics=LocalAnalytics(),
-            filters=filters,
-            key_field="trace_id",
-            page_number=0,
-            page_size=page_size,
-            deadline_ms=20_000,
-        )
+    return read_bounded_filter_page(
+        builder=LocalTraceBuilder(project_id=PROJECT_ID, filters=filters),
+        analytics=LocalAnalytics(),
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=page_size,
+        deadline_ms=20_000,
+    )
 
 
 EXPECTED = sorted(f"trace-{index:03d}" for index in (*PLAIN_MATCHES, *JSON_MATCHES))

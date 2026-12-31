@@ -22,6 +22,13 @@ const {
 const childState = async (page) =>
   (await waitForConsoleFrame(page)).evaluate(() => window.__console);
 
+const SIGN_IN_EXPIRED_TITLE = "Your sign-in to this site has expired";
+const SIGN_IN_EXPIRED_DESCRIPTION =
+  "Reload the page to sign in again. If this comes back after a reload, ask your administrator to check the sign-in for this site.";
+const SIGN_IN_EXPIRED_ACTION = "Reload page";
+const SIGN_IN_EXPIRED_BANNER_TEST_ID = "omega-console-sign-in-expired";
+const SIGN_IN_EXPIRED_RELOAD_TEST_ID = "omega-console-sign-in-expired-reload";
+
 test.describe("Console frame against a fake Console", () => {
   let host;
 
@@ -305,5 +312,194 @@ test.describe("Console frame against a fake Console", () => {
     await expect(gate.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(page.getByText("Opening Omega Console…")).toHaveCount(0);
     await expect(framePage(page)).toHaveAttribute("data-state", "timeout");
+  });
+
+  test("shows sign-in expired wording on the panel when opened after expiry, reloads on click, and clears on focus after recovery", async ({
+    page,
+  }) => {
+    await host.mode({ signInProxyRedirect: true });
+    await page.goto(`${FAKE}/dashboard/console`);
+    await page.evaluate(() => {
+      window.__signInReloadMarker = "before-reload";
+    });
+
+    const gate = page.getByTestId("omega-embed-gate");
+    const banner = page.getByTestId(SIGN_IN_EXPIRED_BANNER_TEST_ID);
+    const gateReload = gate.getByTestId(SIGN_IN_EXPIRED_RELOAD_TEST_ID);
+    const pageReload = page.getByTestId(SIGN_IN_EXPIRED_RELOAD_TEST_ID);
+    const tryAgain = gate.getByRole("button", { name: "Try again" });
+    const reconnect = gate.getByRole("button", { name: "Reconnect" });
+
+    // Mount check + 2 s confirmation marks the session expired while the frame
+    // settles on timeout; the panel replaces its unreachable wording and button
+    // with the shared sign-in words and no separate banner appears.
+    await expect(gate).toHaveAttribute("data-state", "timeout", {
+      timeout: 30_000,
+    });
+    await expect(gate).toContainText(SIGN_IN_EXPIRED_TITLE);
+    await expect(gate).toContainText(SIGN_IN_EXPIRED_DESCRIPTION);
+    await expect(gateReload).toBeVisible();
+    await expect(gateReload).toHaveText(SIGN_IN_EXPIRED_ACTION);
+    await expect(gate).not.toContainText("isn't reachable");
+    await expect(tryAgain).toHaveCount(0);
+    await expect(reconnect).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
+    // Nothing reloads by itself when expiry is detected.
+    expect(await page.evaluate(() => window.__signInReloadMarker)).toBe(
+      "before-reload",
+    );
+
+    // Clicking "Reload page" while expired triggers a real top-level reload.
+    let topReloads = 0;
+    const onRequest = (request) => {
+      if (
+        request.isNavigationRequest() &&
+        request.frame() === page.mainFrame() &&
+        new URL(request.url()).pathname.startsWith("/dashboard/console")
+      ) {
+        topReloads += 1;
+      }
+    };
+    page.on("request", onRequest);
+    await Promise.all([page.waitForEvent("load"), gateReload.click()]);
+    page.off("request", onRequest);
+
+    expect(topReloads).toBeGreaterThanOrEqual(1);
+    expect(
+      await page.evaluate(() => window.__signInReloadMarker ?? null),
+    ).toBeNull();
+
+    // After the reload the sign-in proxy is still redirecting, so the expired
+    // panel returns after the mount check + 2 s confirm.
+    await expect(gate).toHaveAttribute("data-state", "timeout", {
+      timeout: 30_000,
+    });
+    await expect(gate).toContainText(SIGN_IN_EXPIRED_TITLE);
+    await expect(banner).toHaveCount(0);
+
+    // Once the health address answers normally again, returning focus asks at
+    // once and clears the sign-in expired message; the panel's button works.
+    await host.mode({ signInProxyRedirect: false });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText(SIGN_IN_EXPIRED_TITLE)).toHaveCount(0);
+    await expect(page.getByText(SIGN_IN_EXPIRED_DESCRIPTION)).toHaveCount(0);
+    await expect(pageReload).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
+    await expect(tryAgain).toBeVisible();
+    await tryAgain.click();
+    await expectConnected(page);
+  });
+
+  test("shows a banner above an open Console on the real 60 s check, keeps the frame on screen at 390 px, and dismisses on focus", async ({
+    page,
+  }) => {
+    const mountHealthz = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/omega/api/healthz" &&
+        response.status() === 200,
+    );
+    await page.goto(`${FAKE}/dashboard/console`);
+    await mountHealthz;
+    await expectConnected(page);
+    const frame = await waitForConsoleFrame(page);
+    await expect(frame.locator("#title")).toHaveText("Chat");
+
+    const banner = page.getByTestId(SIGN_IN_EXPIRED_BANNER_TEST_ID);
+    const embedFrame = page.getByTestId("omega-embed-frame");
+    await expect(banner).toHaveCount(0);
+
+    await page.evaluate(() => {
+      window.__signInBeforeExpiry = true;
+    });
+    await frame.evaluate(() => {
+      window.__signInFrameAlive = true;
+    });
+
+    // Enable sign-in proxy redirects while the Console is already open and
+    // wait for the real once-a-minute check plus the 2 s confirmation.
+    await host.mode({ signInProxyRedirect: true });
+    await expect(banner).toBeVisible({ timeout: 75_000 });
+
+    const bannerReload = banner.getByTestId(SIGN_IN_EXPIRED_RELOAD_TEST_ID);
+    await expect(banner).toContainText(SIGN_IN_EXPIRED_TITLE);
+    await expect(banner).toContainText(SIGN_IN_EXPIRED_DESCRIPTION);
+    await expect(bannerReload).toBeVisible();
+    await expect(bannerReload).toHaveText(SIGN_IN_EXPIRED_ACTION);
+    await expect(page.getByTestId("omega-embed-gate")).toHaveCount(0);
+    await expect(framePage(page)).toHaveAttribute("data-state", "connected");
+    await expect(embedFrame).toBeVisible();
+    await expect(frame.locator("#title")).toHaveText("Chat");
+    expect(await page.evaluate(() => window.__signInBeforeExpiry)).toBe(true);
+
+    const desktopBannerBox = await banner.boundingBox();
+    const desktopFrameBox = await embedFrame.boundingBox();
+    expect(desktopBannerBox).not.toBeNull();
+    expect(desktopFrameBox).not.toBeNull();
+    expect(desktopBannerBox.y + desktopBannerBox.height).toBeLessThanOrEqual(
+      desktopFrameBox.y + 1,
+    );
+
+    // At 390 px wide the banner wraps above the Console and the bottom of the
+    // Console frame stays inside the viewport with no off-screen overflow.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          width: window.innerWidth,
+          height: window.innerHeight,
+        })),
+      )
+      .toEqual({ width: 390, height: 800 });
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(resolve);
+          });
+        }),
+    );
+
+    const narrowBannerBox = await banner.boundingBox();
+    const narrowReloadBox = await bannerReload.boundingBox();
+    const narrowFrameBox = await embedFrame.boundingBox();
+    const metrics = await page.evaluate(() => {
+      const main = document.querySelector("main");
+      return {
+        scrollWidth: document.scrollingElement.scrollWidth,
+        scrollHeight: document.scrollingElement.scrollHeight,
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        mainScrollHeight: main ? main.scrollHeight : 0,
+        mainClientHeight: main ? main.clientHeight : 0,
+      };
+    });
+
+    expect(narrowBannerBox).not.toBeNull();
+    expect(narrowReloadBox).not.toBeNull();
+    expect(narrowFrameBox).not.toBeNull();
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(390);
+    expect(narrowBannerBox.x).toBeGreaterThanOrEqual(0);
+    expect(narrowBannerBox.x + narrowBannerBox.width).toBeLessThanOrEqual(391);
+    expect(narrowReloadBox.x + narrowReloadBox.width).toBeLessThanOrEqual(391);
+    expect(narrowBannerBox.y + narrowBannerBox.height).toBeLessThanOrEqual(
+      narrowFrameBox.y + 1,
+    );
+    expect(narrowFrameBox.height).toBeGreaterThan(0);
+    expect(narrowFrameBox.y + narrowFrameBox.height).toBeLessThanOrEqual(
+      metrics.innerHeight + 1,
+    );
+    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
+    expect(metrics.mainScrollHeight).toBeLessThanOrEqual(
+      metrics.mainClientHeight + 1,
+    );
+
+    // Restoring normal answers and focusing the window dismisses the banner
+    // immediately without reloading or restarting the open Console frame.
+    await host.mode({ signInProxyRedirect: false });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(banner).toHaveCount(0);
+    await expectConnected(page);
+    await expect(embedFrame).toBeVisible();
+    expect(await frame.evaluate(() => window.__signInFrameAlive)).toBe(true);
   });
 });

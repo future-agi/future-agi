@@ -8,13 +8,28 @@ instead of raw storage errors on the request path. The fake below speaks the min
 
 from __future__ import annotations
 
+import errno
 import io
+import socket
+import ssl
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from minio.error import S3Error
+from urllib3 import HTTPConnectionPool
+from urllib3.connection import HTTPConnection
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    MaxRetryError,
+    NameResolutionError,
+    NewConnectionError,
+    ProtocolError,
+    ProxyError,
+    ReadTimeoutError,
+    SSLError,
+)
 
 from omega_hub.errors import HubError
 from omega_hub.models import Submission
@@ -97,6 +112,72 @@ class FakeS3:
         self.writes.append(("remove_object", key, version_id))
 
 
+class FailingS3(FakeS3):
+    """Raises `error` for the first `failures` checks of the bucket, then answers."""
+
+    def __init__(self, error: Exception, failures: float, **kwargs):
+        super().__init__(**kwargs)
+        self.error = error
+        self.failures = failures
+        self.attempts = 0
+
+    def bucket_exists(self, bucket):
+        self.attempts += 1
+        if self.attempts <= self.failures:
+            raise self.error
+        return super().bucket_exists(bucket)
+
+
+# The errors the storage client raises, chained the way urllib3 chains them. Neither
+# object connects until it is used.
+POOL = HTTPConnectionPool("storage", 9000)
+CONNECTION = HTTPConnection("storage", 9000)
+
+
+def raised_from(error: Exception, cause: Exception) -> Exception:
+    """`error` as `raise error from cause` leaves it."""
+    error.__cause__ = cause
+    return error
+
+
+def exhausted(reason: Exception) -> Exception:
+    """What a request ends with once the client's own retries are used up."""
+    return raised_from(MaxRetryError(POOL, "/omega-hub", reason), reason)
+
+
+def not_connected(cause: OSError) -> Exception:
+    return raised_from(NewConnectionError(CONNECTION, str(cause)), cause)
+
+
+def refused() -> ConnectionRefusedError:
+    return ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+
+
+def reset() -> ConnectionResetError:
+    return ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+
+
+def read_timeout() -> Exception:
+    return ReadTimeoutError(POOL, "/omega-hub", "Read timed out.")
+
+
+def connect_timeout() -> Exception:
+    return raised_from(
+        ConnectTimeoutError(CONNECTION, "Connection to storage timed out."),
+        TimeoutError("timed out"),
+    )
+
+
+def unresolved() -> Exception:
+    cause = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    return raised_from(NameResolutionError("storage", CONNECTION, cause), cause)
+
+
+def proxy_refused() -> Exception:
+    cause = not_connected(refused())
+    return raised_from(ProxyError("Unable to connect to proxy", cause), cause)
+
+
 def ready_bucket(**overrides):
     rule = SimpleNamespace(rule_id=storage_provision.RAW_LIFECYCLE_RULE_ID)
     return {
@@ -108,6 +189,15 @@ def ready_bucket(**overrides):
 def s3(monkeypatch):
     monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "minio")
     return FakeS3()
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """The pauses reconcile takes, on a clock that only those pauses move."""
+    taken: list[float] = []
+    clock = SimpleNamespace(monotonic=lambda: float(sum(taken)), sleep=taken.append)
+    monkeypatch.setattr(storage_provision, "time", clock)
+    return taken
 
 
 def test_a_fresh_deploy_gets_a_locked_versioned_bucket(s3):
@@ -169,30 +259,16 @@ def test_reconcile_is_bounded_when_storage_does_not_answer(s3, settings):
     assert "did not answer within 0.3 s" in result["problems"][0]
 
 
-def test_bootstrap_waits_for_storage_that_is_still_starting(s3, settings):
+def test_bootstrap_waits_for_storage_that_is_still_starting(s3, settings, sleeps):
     settings.OMEGA_HUB_STORAGE = "object"
-
-    class Starting(FakeS3):
-        refusals = 2
-
-        def bucket_exists(self, bucket):
-            if Starting.refusals:
-                Starting.refusals -= 1
-                raise ConnectionRefusedError(61, "Connection refused")
-            return super().bucket_exists(bucket)
-
-    client = Starting()
-    assert (
-        storage_provision.reconcile(timeout=20, client=client, wait_for_storage=True)[
-            "ready"
-        ]
-        is True
+    refusals = storage_provision.CHECK_ATTEMPTS + 2
+    client = FailingS3(refused(), refusals)
+    result = storage_provision.reconcile(
+        timeout=20, client=client, wait_for_storage=True
     )
+    assert result["ready"] is True
     assert ("make_bucket", True) in client.writes
-    Starting.refusals = 1
-    assert (
-        storage_provision.reconcile(client=Starting())["ready"] is False
-    )  # the operations check does not wait
+    assert sleeps == [2] * refusals
 
 
 def test_reconcile_reports_a_refused_credential(s3, settings):
@@ -272,6 +348,92 @@ def test_the_operations_check_pages_unprovisioned_storage(world, monkeypatch):
     monkeypatch.setattr(storage_provision, "reconcile", lambda **kw: {"ready": True})
     assert ops.check_and_page()["alerts"] == []
     assert "omega_hub_storage_ready 1" in metrics.prometheus()
+
+
+@pytest.fixture
+def check_storage(world, s3, settings, sleeps, monkeypatch):
+    """Run the operations check against a client, recording its pages and warnings."""
+    from unittest.mock import Mock
+
+    settings.OMEGA_HUB_STORAGE = "object"
+    paged = Mock(return_value=True)
+    warned = Mock()
+    monkeypatch.setattr(ops.notify, "ops_alert", paged)
+    monkeypatch.setattr(storage_provision.logger, "warning", warned)
+
+    def run(client):
+        monkeypatch.setattr(
+            "tfc.utils.storage_client.get_storage_client", lambda: client
+        )
+        return ops.check_and_page()
+
+    return SimpleNamespace(run=run, paged=paged, warned=warned)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(refused(), id="refused"),
+        pytest.param(exhausted(not_connected(refused())), id="client-refused"),
+        pytest.param(
+            exhausted(ProtocolError("Connection aborted.", reset())),
+            id="client-reset",
+        ),
+    ],
+)
+def test_the_operations_check_rides_out_storage_that_is_still_starting(
+    check_storage, sleeps, error
+):
+    client = FailingS3(error, 2, buckets=ready_bucket())
+    result = check_storage.run(client)
+    assert result["storage"]["ready"] is True
+    assert result["alerts"] == []
+    assert storage_provision.known_unready() is False
+    check_storage.paged.assert_not_called()
+    check_storage.warned.assert_not_called()
+    assert client.attempts == 3
+    assert sleeps == [2, 2]
+
+
+@pytest.mark.parametrize(
+    "error, attempts",
+    [
+        pytest.param(refused(), 3, id="still-refusing"),
+        pytest.param(exhausted(not_connected(refused())), 3, id="client-refused"),
+        pytest.param(s3_error("AccessDenied", "Access Denied."), 1, id="denied"),
+        pytest.param(TimeoutError("timed out"), 1, id="timed-out"),
+        pytest.param(read_timeout(), 1, id="read-timeout"),
+        pytest.param(connect_timeout(), 1, id="connect-timeout"),
+        pytest.param(exhausted(read_timeout()), 1, id="client-read-timeout"),
+        pytest.param(exhausted(connect_timeout()), 1, id="client-connect-timeout"),
+        pytest.param(exhausted(unresolved()), 1, id="unresolved-name"),
+        pytest.param(
+            exhausted(SSLError(ssl.SSLError(1, "certificate verify failed"))),
+            1,
+            id="tls",
+        ),
+        pytest.param(exhausted(proxy_refused()), 1, id="proxy-refused"),
+        pytest.param(
+            exhausted(not_connected(OSError(errno.EHOSTUNREACH, "No route to host"))),
+            1,
+            id="no-route",
+        ),
+    ],
+)
+def test_the_operations_check_pages_storage_that_stays_down(
+    check_storage, sleeps, error, attempts
+):
+    client = FailingS3(error, float("inf"), buckets=ready_bucket())
+    result = check_storage.run(client)
+    assert result["storage"]["ready"] is False
+    assert [alert["id"] for alert in result["alerts"]] == [
+        "omega_hub_storage_unprovisioned"
+    ]
+    assert storage_provision.known_unready() is True
+    check_storage.paged.assert_called_once_with(result["alerts"][0])
+    check_storage.warned.assert_called_once()
+    assert client.attempts == attempts
+    assert sleeps == [2] * (attempts - 1)
 
 
 @pytest.mark.parametrize(

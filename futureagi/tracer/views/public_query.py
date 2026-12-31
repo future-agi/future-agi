@@ -44,6 +44,7 @@ from accounts.omega_rate_window import (
     parse_rate,
     window_key,
 )
+from accounts.permissions import refuse_support_session
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -205,15 +206,17 @@ class PublicQueryThrottle(AtomicRateThrottle):
 
 
 class PublicApiWriteScope(BasePermission):
-    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``).
+    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``)
+    and sessions support started for the user (``support_session``).
 
     Reads ``OrgApiKey.scope``. A base without that attribute has only full
-    keys, and a JWT caller has no key, so both pass.
+    keys, and the person's own sign-in has no key, so both pass.
     """
 
     message = "This API key does not have write access."
 
     def has_permission(self, request, view):
+        refuse_support_session(request)
         api_key = getattr(request, "org_api_key", None)
         scope = getattr(api_key, "scope", None)
         if scope is None:
@@ -291,32 +294,6 @@ class _PublicQueryView(APIView):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        if isinstance(exc, TrajectoryHydrationUnavailable):
-            logger.warning(
-                "public_query_trajectory_unavailable",
-                resource=self.resource,
-                error_code=exc.code,
-                retryable=exc.retryable,
-            )
-            if not exc.retryable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "This trace content read is not supported in this scope. "
-                    "Retrying will not help.",
-                    code="trace_content_unsupported",
-                )
-            response = self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Observe data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-            if exc.retry_after_s is not None:
-                response["Retry-After"] = str(exc.retry_after_s)
-            return response
         if is_clickhouse_api_read_unavailable_error(exc):
             logger.warning(
                 "public_query_read_unavailable",
@@ -1301,9 +1278,21 @@ class PublicExportStartView(_PublicQueryView):
             enforce_one_shot_export_cap,
             fail_export,
         )
+        from tracer.services.export_storage import (
+            EXPORT_STORAGE_UNAVAILABLE_CODE,
+            private_export_storage_refusal,
+        )
         from tracer.tasks.bulk_export import process_bulk_export
 
         project = request.public_project
+        # The app's rule: no job when its file could not be stored at the end.
+        refusal = private_export_storage_refusal()
+        if refusal is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                refusal,
+                code=EXPORT_STORAGE_UNAVAILABLE_CODE,
+            )
         data = request.validated_data
         filters = _window_filter(data["from"], data["to"])
         # The standard 400 body, with no internal field names in it.
@@ -1398,7 +1387,7 @@ class PublicExportDetailView(_PublicQueryView):
             expire_queued_export,
             fail_export,
         )
-        from tracer.services.export_destination import get_export_destination
+        from tracer.services.export_storage import get_export_destination
 
         project = request.public_project
         jobs = default_storage_exports(project.organization_id)

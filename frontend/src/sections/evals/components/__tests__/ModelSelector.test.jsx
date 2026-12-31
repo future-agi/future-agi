@@ -275,9 +275,11 @@ describe("ModelSelector — Connectors where Falcon AI is allowed", () => {
     expect(
       await screen.findByText("Falcon Unique Connector"),
     ).toBeInTheDocument();
-    expect(
-      mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"),
-    ).toBe(true);
+    // Nobody clicked for this read: a licence that refuses it (the capability
+    // answer is kept for the whole visit) must not raise the red 402 error.
+    expect(mockGet).toHaveBeenCalledWith("/falcon-ai/connectors/", {
+      upgradeRefusalHandled: true,
+    });
     await userEvent.click(screen.getByText("Manage connectors"));
     expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
   });

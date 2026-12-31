@@ -271,8 +271,8 @@ def go_pattern_error(pattern):
     """Why the gateway cannot run a pattern, or None.
 
     Adds to ``_scan_go_pattern`` the groups Go does not have and its repetition
-    maximum. Still not an RE2 parser. For a pattern missed here the gateway
-    redacts everything, or reports the guardrail check as unable to run.
+    maximum. Still not an RE2 parser. The gateway skips a redaction pattern
+    missed here, and reports a guardrail check with one as unable to run.
     """
     if reason := _scan_go_pattern(pattern):
         return reason

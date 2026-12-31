@@ -94,8 +94,12 @@ def test_a_member_signs_in_after_the_oauth_app_is_set_up(
     assert mcp["servers"][SERVER_ID]["credential"]["mode"] == "per_user"
     own = mcp["virtual_servers"].pop(SERVER_ID)
     assert own["members"] == [SERVER_ID] and own["id"].startswith("vs_")
+    default = mcp["virtual_servers"].pop("default")
+    assert default["members"] == [SERVER_ID]
+    assert default["access"] == {"default_for_org": True}
+    assert default["id"].startswith("vs_")
     assert mcp["virtual_servers"] == {}
-    assert "default" not in mcp.get("access", {})
+    assert mcp["access"]["default"] == "allow"
 
     back = _connect(auth_client, vendor)
     assert back.status_code == 200, back.content

@@ -179,9 +179,9 @@ func TestRefreshUsagePersistsAnthropicAndCodexWindowsAndRedactsProbeError(t *tes
 	}
 
 	// 3. Codex live model discovery uses client_version=0.180.0 and originator/User-Agent headers.
-	models, fallback, err := mgr.fetchLiveProviderModelsWithCreds(context.Background(), codexAcct, CredentialMaterial{AccessToken: "tok"})
-	if err != nil || fallback || len(models) != 1 || models[0] != "gpt-5.3-codex" {
-		t.Fatalf("codex models = %v fallback=%v err=%v", models, fallback, err)
+	res, err := mgr.discoverModels(context.Background(), codexAcct, CredentialMaterial{AccessToken: "tok"})
+	if err != nil || len(res.Models) != 1 || res.Models[0] != "gpt-5.3-codex" {
+		t.Fatalf("codex models = %+v, %v", res, err)
 	}
 
 	// 4. RefreshUsage HTTP endpoint redacts probe_error when upstream fails.

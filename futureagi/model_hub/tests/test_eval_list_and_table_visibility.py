@@ -175,6 +175,55 @@ class TestEvalListAndExperimentTableVisibility:
         assert "foreign-metric" not in returned_names
         assert "deleted-metric" not in returned_names
 
+    def test_get_evals_list_finds_a_tag_in_every_spelling(self):
+        """The chips send RED_TEAMING; built-ins store 'Red Teaming', evaluators
+        made on the page 'red_teaming'. A saved evaluator has no tags of its own:
+        its template's count."""
+        org, ws, user = _make_org_and_user("evtags")
+        dataset = Dataset.no_workspace_objects.create(
+            name="Tags", organization=org, workspace=ws, user=user
+        )
+        for name, owner, tags in (
+            ("built_in_red", OwnerChoices.SYSTEM.value, ["Red Teaming"]),
+            ("made_red", OwnerChoices.USER.value, ["red_teaming"]),
+            ("made_other", OwnerChoices.USER.value, ["RAG"]),
+        ):
+            built_in = owner == OwnerChoices.SYSTEM.value
+            template = EvalTemplate.no_workspace_objects.create(
+                name=f"evtags_{name}",
+                owner=owner,
+                organization=None if built_in else org,
+                workspace=None if built_in else ws,
+                visible_ui=True,
+                config={"output": "score", "required_keys": ["input"]},
+                eval_tags=tags,
+            )
+            UserEvalMetric.no_workspace_objects.create(
+                name=f"saved_{name}",
+                dataset=dataset,
+                template=template,
+                organization=org,
+                workspace=ws,
+                user=user,
+                show_in_sidebar=True,
+                config={"mapping": {"input": "col_1"}},
+            )
+
+        url = reverse("get-evals-list", kwargs={"dataset_id": dataset.id})
+        with _auth_client(user, org, ws) as client:
+            chips = client.get(url, {"eval_tags": ["RED_TEAMING"]})
+            saved = client.get(url, {"eval_type": "user", "eval_tags": "RED_TEAMING"})
+
+        assert chips.status_code == status.HTTP_200_OK, chips.content
+        names = {item["name"] for item in chips.json()["result"]["evals"]}
+        assert "evtags_built_in_red" in names
+        assert "evtags_made_other" not in names
+        assert saved.status_code == status.HTTP_200_OK, saved.content
+        assert {item["name"] for item in saved.json()["result"]["evals"]} == {
+            "saved_built_in_red",
+            "saved_made_red",
+        }
+
     def test_get_evals_list_experiment_scope_filters_unreadable_templates(self):
         org_a, ws_a1, user_a = _make_org_and_user("explist-a")
         ws_a2 = Workspace.objects.create(
@@ -385,3 +434,114 @@ class TestEvalListAndExperimentTableVisibility:
             assert hidden_col["choices_map"] == {}
             assert hidden_col["output_type"] is None
             assert hidden_col["eval_template_id"] is None
+
+    def test_member_of_second_workspace_sees_attached_eval_without_workspace(self):
+        """The eval picker offers an evaluator with no workspace in every
+        workspace, so an evaluation that uses one stays listed there."""
+        org, ws, member = _make_org_and_user(
+            "unassigned", org_role=OrganizationRoles.MEMBER, org_level=Level.MEMBER
+        )
+        sibling_ws = Workspace.objects.create(
+            name="EvalListVis WS Unassigned Sibling",
+            organization=org,
+            is_default=False,
+            created_by=member,
+        )
+        dataset = Dataset.no_workspace_objects.create(
+            name="EvalListVis Unassigned Dataset",
+            organization=org,
+            workspace=ws,
+            user=member,
+        )
+        base_col = Column.no_workspace_objects.create(
+            name="input",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        experiment = ExperimentsTable.no_workspace_objects.create(
+            name="EvalListVis Unassigned Experiment",
+            dataset=dataset,
+            column=base_col,
+            user=member,
+        )
+        columns = {}
+        templates = {}
+        for name, template_ws in (("unassigned", None), ("sibling", sibling_ws)):
+            template = EvalTemplate.no_workspace_objects.create(
+                name=f"{name}_tpl_{uuid.uuid4().hex[:6]}",
+                owner=OwnerChoices.USER.value,
+                organization=org,
+                workspace=template_ws,
+                visible_ui=True,
+                description=f"{name} evaluator",
+                config={"output": "categorical", "choices_map": {"pass": 1}},
+            )
+            template.refresh_from_db()
+            assert template.workspace_id == getattr(template_ws, "id", None)
+            metric = UserEvalMetric.no_workspace_objects.create(
+                name=name,
+                dataset=dataset,
+                template=template,
+                organization=org,
+                workspace=ws,
+                user=member,
+                show_in_sidebar=True,
+                config={"mapping": {"input": str(base_col.id)}},
+            )
+            experiment.user_eval_template_ids.add(metric)
+            templates[name] = template
+            columns[name] = Column.no_workspace_objects.create(
+                name=name,
+                dataset=dataset,
+                data_type=DataTypeChoices.TEXT.value,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(metric.id),
+            )
+
+        list_url = reverse("get-evals-list", kwargs={"dataset_id": dataset.id})
+        table_url = reverse("experiments-list", kwargs={"experiment_id": experiment.id})
+        with _auth_client(member, org, ws) as client:
+            dataset_list = client.get(list_url, {"eval_type": "user"})
+            experiment_list = client.get(
+                list_url, {"eval_type": "user", "experiment_id": str(experiment.id)}
+            )
+            table = client.get(table_url, {"column_config_only": "true"})
+            detail = client.get(
+                reverse(
+                    "experiments-v2-detail", kwargs={"experiment_id": experiment.id}
+                )
+            )
+            configs = {
+                name: client.get(
+                    reverse("column-config", kwargs={"column_id": column.id})
+                ).json()["result"]
+                for name, column in columns.items()
+            }
+
+        for response in (dataset_list, experiment_list):
+            assert response.status_code == status.HTTP_200_OK
+            names = {item["name"] for item in response.json()["result"]["evals"]}
+            assert names == {"unassigned"}
+
+        assert table.status_code == status.HTTP_200_OK
+        table_columns = {c["name"]: c for c in table.json()["result"]["column_config"]}
+        assert table_columns["unassigned"]["choices_map"] == {"pass": 1}
+        assert table_columns["unassigned"]["eval_template_id"] == str(
+            templates["unassigned"].id
+        )
+        assert table_columns["sibling"]["choices_map"] == {}
+
+        assert detail.status_code == status.HTTP_200_OK
+        # The experiment edit form loads the mapping from here.
+        settings = {
+            metric["name"]: metric["config"]
+            for metric in detail.json()["result"]["user_eval_metrics"]
+        }
+        assert settings["unassigned"]["mapping"] == {"input": str(base_col.id)}
+        assert settings["sibling"] is None
+
+        assert configs["unassigned"]["description"] == "unassigned evaluator"
+        assert "config" in configs["unassigned"]
+        assert configs["sibling"]["description"] is None
+        assert "config" not in configs["sibling"]

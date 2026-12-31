@@ -67,6 +67,7 @@ import {
 } from "../UsageSummaryV2/statement-figures";
 import { fMoney } from "../UsageSummaryV2/usage-pricing";
 
+// eslint-disable-next-line react-refresh/only-export-components
 export { formatInvoiceLineDescription };
 
 // Status badge colors
@@ -158,6 +159,7 @@ function olderRowsText(history) {
   return "";
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
   const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
@@ -179,6 +181,7 @@ export function formatBillingPeriod(period) {
 // the billing interval). No catalog price, no line: Billing keeps no price
 // list of its own to drift from the Plans page. A contract sets its own
 // price (shown in the contract card), so a contract org gets no list price.
+// eslint-disable-next-line react-refresh/only-export-components
 export function billingPlanPriceLabel(data) {
   if (data?.is_custom_contract || data?.custom_contract?.active) return null;
   const fee = Number(data?.plan_fee_interval_usd);
@@ -214,7 +217,7 @@ function CurrentPeriodSummary({ data }) {
           href="/dashboard/settings/pricing"
           sx={{ mt: 2 }}
         >
-          Upgrade to Pay-as-you-go
+          View plans
         </Button>
       </Section>
     );
@@ -733,6 +736,7 @@ const REFUSES_UNTIL_CREDIT_RE =
  * Suppress contradicting "$0 / gateway refuses requests" credit warnings when
  * the gateway currently serves no Future AGI models ("no credit is being spent").
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function filterContradictingCreditBanners(
   banners,
   { gatewayWarning = null } = {},
@@ -761,6 +765,7 @@ export function filterContradictingCreditBanners(
  * already explains that no credit is being spent, so showing an out-of-credit
  * refusal warning alongside it would contradict it.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function shouldShowOutOfCreditBanner(
   summary,
   { purchasePaused = false } = {},
@@ -927,7 +932,6 @@ export default function BillingPageV2() {
         <>
           <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
           <CurrentPeriodSummary data={billingData} />
-          {billingData.plan !== "free" && <WorkspaceCostSection />}
         </>
       ) : (
         <LoadFailedState
@@ -970,19 +974,36 @@ export default function BillingPageV2() {
         </Box>
       )}
 
-      {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
+      {/* Monthly spend limit (reads ?suggested_hard_cap=) */}
       <Box mt={4}>
         <SpendLimitCard />
       </Box>
 
       {/* Usage budgets */}
       <Box mt={4}>
-        <BudgetManager />
+        {/* Budgets on the older meters go on counting for a contract
+            organization, so its form is left as it is. The Startup Plan is a
+            contract too: next to a paid subscription they no longer count. */}
+        <BudgetManager
+          isPricingV2={
+            billingData?.is_pricing_v2 === true &&
+            (!billingData.is_custom_contract ||
+              (billingData.plan === "startup" &&
+                billingData.is_v2_subscription === true))
+          }
+          isV2Subscription={billingData?.is_v2_subscription === true}
+          keepsOldFreePlan={billingData?.keeps_old_free_plan === true}
+        />
       </Box>
 
-      {/* Data retention & log storage */}
+      {/* Payment methods */}
+      <Box id="billing-payment-methods" mt={4}>
+        <PaymentMethods />
+      </Box>
+
+      {/* Billing details */}
       <Box mt={4}>
-        <DataRetentionSection plan={billingData?.plan} />
+        <BillingDetails />
       </Box>
 
       {/* Invoice history */}
@@ -997,14 +1018,16 @@ export default function BillingPageV2() {
       </Typography>
       <InvoiceHistory />
 
-      {/* Payment methods */}
-      <Box id="billing-payment-methods" mt={4}>
-        <PaymentMethods />
-      </Box>
+      {/* Cost by workspace (collapsed by default on Billing) */}
+      {billingData &&
+        billingData.amounts_unavailable !== true &&
+        billingData.plan !== "free" && (
+          <WorkspaceCostSection defaultCollapsed />
+        )}
 
-      {/* Billing details */}
+      {/* Data retention & log storage (collapsed by default on Billing) */}
       <Box mt={4}>
-        <BillingDetails />
+        <DataRetentionSection plan={billingData?.plan} defaultCollapsed />
       </Box>
     </Box>
   );

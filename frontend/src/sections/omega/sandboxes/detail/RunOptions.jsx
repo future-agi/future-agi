@@ -8,6 +8,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
 import SandboxIcon from "../components/SandboxIcon";
 import {
   ENV_MAX_ENTRIES,
@@ -60,6 +61,7 @@ function EnvRow({ row, error, disabled, onChange, onRemove }) {
         }}
       />
       <TextField
+        {...replayBlockProps()}
         size="small"
         placeholder="value"
         value={row.value}

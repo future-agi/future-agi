@@ -1,5 +1,8 @@
 """Workspace-admin routes for Skills webhook endpoints and recent deliveries."""
 
+from rest_framework.permissions import SAFE_METHODS
+
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers import skills_hub_webhooks as s
 from model_hub.serializers.skills_hub_v12 import PageQuery
 from model_hub.services.skills_hub.events import endpoints
@@ -9,6 +12,12 @@ from model_hub.views.skills_hub import SkillsView
 
 class SkillWebhooksView(SkillsView):
     private_resource = True
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @contract(s.WebhookEndpointPage, query=PageQuery)
     def get(self, request):
@@ -49,6 +58,12 @@ class SkillWebhooksView(SkillsView):
 
 class SkillWebhookView(SkillsView):
     private_resource = True
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @contract(s.WebhookEndpointOut, body=s.WebhookEndpointUpdate)
     def patch(self, request, endpoint_id):

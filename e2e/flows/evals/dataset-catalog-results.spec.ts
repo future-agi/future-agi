@@ -439,7 +439,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     assertTablePage(body, ['R2', 'R7', 'R3']);
     expect(body.result.column_config.map(c => c.id).sort()).toEqual(columns.map(c => c.id).sort());
     for (const row of body.result.table)
-      expect(Object.keys(row).filter(key => key !== 'row_id' && key !== 'order').sort())
+      expect(Object.keys(row).filter(key => !['row_id', 'order', 'row_meta'].includes(key)).sort())
         .toEqual(columns.map(c => c.id).sort());
     for (const family of families) for (const wanted of ORACLE) {
       const row = body.result.table.find(r => r.row_id === ids[wanted.alias])!;

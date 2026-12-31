@@ -17,10 +17,14 @@ export default function SummaryClassificationCard({ datasetId }) {
   });
   const runs = useMemo(
     () =>
-      (runsQ.data?.results ?? []).map((r) => ({
-        run_id: r.run_id,
-        label: r.label,
-      })),
+      (runsQ.data?.results ?? [])
+        // `null`: the run has no recorded plan. The classification read
+        // refuses such a run, and every run asked with it.
+        .filter((r) => r.comparison_group !== null)
+        .map((r) => ({
+          run_id: r.run_id,
+          label: r.label,
+        })),
     [runsQ.data],
   );
   if (!datasetId || !runs.length) return null;

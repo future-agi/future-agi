@@ -2,6 +2,8 @@ import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { NOT_IN_RELEASE } from "src/components/NotInRelease/notInRelease";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvalDetailPage from "../EvalDetailPage";
 
 const mocks = vi.hoisted(() => ({
@@ -218,5 +220,29 @@ describe("Eval detail description", () => {
     mocks.data.description = null;
     render(<EvalDetailPage />);
     expect(descriptionBox()).toHaveValue("");
+  });
+});
+
+describe("A typed eval this release does not offer", () => {
+  afterEach(() => setLaunchOverrideForTest(null));
+
+  it("says so for a remote scorer made through the API, without the judge editor", () => {
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    mocks.versions = { versions: [] };
+    // As GET eval-templates/{id}/detail/ sends one.
+    mocks.data = {
+      ...mocks.data,
+      eval_type: "remote",
+      instructions: "",
+      config: {
+        remote: { url: "https://scorer.example.com/****" },
+        eval_type_id: "RemoteEvaluator",
+        required_keys: ["output"],
+      },
+    };
+    render(<EvalDetailPage />);
+    expect(screen.getByText(NOT_IN_RELEASE)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Instructions")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save Version" })).toBeNull();
   });
 });

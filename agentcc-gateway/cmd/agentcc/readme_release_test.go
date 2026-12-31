@@ -150,14 +150,14 @@ func TestReadmeQuickstartMountsTheConfigTheImageReads(t *testing.T) {
 	}
 }
 
-// The quickstart runs a pinned release, not :latest, which moves with every
-// release: the image tag a stable release publishes and the same tag of the
+// The quickstart runs a pinned release, not :latest, which stays on
+// v1.68: the image tag a stable release publishes and the same tag of the
 // repository, so the example config it mounts is that release's own. A stable
 // release's tag is cut by release-please (release-please-config.json: the v,
 // no component) and release-images.yml publishes on that tag push; the
 // version itself is chosen when the release is cut, so the quickstart names
-// the tag's form, vX.Y.Z, and links the published tags. :latest stays only as
-// the alternative, in a comment.
+// the tag's form, vX.Y.Z, and links the published tags. Only a comment
+// names :latest.
 
 // releaseTag is a stable release tag, or the quickstart's placeholder for one.
 var releaseTag = regexp.MustCompile(`^v(?:[0-9]+|X)\.(?:[0-9]+|Y)\.(?:[0-9]+|Z)$`)

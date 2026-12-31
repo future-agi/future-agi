@@ -309,7 +309,7 @@ func TestTheOrgsLimitForACallIsNamed(t *testing.T) {
 			limit float64
 			code  int
 			sent  int
-		}{{0, 200, 0}, {1, 200, 4_096}, {0.02, 200, 1_998}, {0.000001, 402, 0}} {
+		}{{0, 200, 0}, {1, 200, 0}, {0.02, 200, 1_998}, {0.000001, 402, 0}} {
 			t.Run(fmt.Sprintf("own key, $%g", tc.limit), func(t *testing.T) {
 				g := newCappedLimitGateway(t, withLimit(tc.limit))
 				in, out := 2e-6, 10e-6

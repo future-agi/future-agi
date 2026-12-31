@@ -1033,6 +1033,8 @@ def _escape_options(text, start, *, short=False):
                     pass
         return options
     code = int(raw[2:], 16)
+    if code > 0x10FFFF:
+        return []  # No such character, so it is not an escape.
     decoded = chr(code)
     options = [(decoded, end)]
     if raw[1] == "u" and 0xD800 <= code <= 0xDBFF:
@@ -1713,9 +1715,6 @@ def redact_upstream_body(text, limit=UPSTREAM_BODY_LIMIT):
 _KNOWN_VALUE = MARKER_FORMAT.format("known-value")
 _KNOWN_VALUE_MIN_LENGTH = 8
 _RE_BACKSLASH = re.escape("\\")
-# Characters with a short backslash escape: JSON's quote, backslash and
-# slash, and the Python/JS apostrophe.
-_SHORT_ESCAPED = frozenset("\"\\/'")
 
 
 def _hex_digits(number, width=1):
@@ -1758,16 +1757,24 @@ def _char_forms(char):
             + "u"
             + _hex_digits(low, 4)
         )
-        forms.append(_RE_BACKSLASH + "U" + _hex_digits(code, 8))
-    if char in _SHORT_ESCAPED:
-        forms.append(_RE_BACKSLASH + re.escape(char))
+    forms.append(_RE_BACKSLASH + "U" + _hex_digits(code, 8))
+    forms.extend(
+        _RE_BACKSLASH + re.escape(letter)
+        for letter, decoded in _SIMPLE_ESCAPES.items()
+        if decoded == char
+    )
     if code < 0x100:
         forms.append(_RE_BACKSLASH + "x" + _hex_digits(code, 2))
     if code >= 0x80:
         forms.append("".join(_RE_BACKSLASH + "x" + _hex_digits(b, 2) for b in data))
-    forms.append("&#0*" + str(code) + ";")
-    forms.append("&#[xX]0*" + _hex_digits(code) + ";")
+    from html import unescape
     from html.entities import html5
+
+    # HTML reads the numbers 128 to 159 as the Windows-1252 characters.
+    old_numbers = [n for n in range(0x80, 0xA0) if unescape(f"&#{n};") == char]
+    for number in (code, *old_numbers):
+        forms.append("&#0*" + str(number) + ";")
+        forms.append("&#[xX]0*" + _hex_digits(number) + ";")
 
     forms.extend(
         "&" + name

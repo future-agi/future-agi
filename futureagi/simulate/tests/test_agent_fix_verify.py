@@ -84,7 +84,7 @@ from simulate.tests.test_harness_versioning_backfill import (
 from simulate.tests.test_harness_versioning_picks import _ready
 from simulate.tests.test_harness_versioning_runs import _versioned
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 
 @pytest.fixture(autouse=True)

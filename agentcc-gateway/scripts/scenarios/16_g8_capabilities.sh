@@ -61,7 +61,7 @@ scn_assert_jq 2.managed_allowed "$CHAT | .providers.openrouter.managed_allowed" 
 scn_assert_jq 2.no_evidence_not_qualified "$CHAT | .providers.openrouter.qualified" false
 scn_assert_jq 2.no_evidence_null_at "$CHAT | .providers.openrouter.qualified_at" null
 scn_assert_jq 2.images_not_managed '.endpoints[] | select(.endpoint == "images") | .providers.openrouter.managed_allowed' false
-scn_assert_jq 2.batch_is_admin_only '.endpoints[] | select(.endpoint == "batch") | .providers.openrouter.status' unsupported
+scn_assert_jq 2.batch_available_to_key '.endpoints[] | select(.endpoint == "batch") | .providers.openrouter.status' supported
 scn_assert_jq 2.endpoint_count '.endpoints | length' 22
 
 scn_check "3. ?model= reports one model's flags"

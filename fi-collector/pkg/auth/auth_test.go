@@ -1067,7 +1067,7 @@ func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
 		t.Fatal("worker never attempted XADD")
 	}
 	for i := 0; i < usageQueueSize+1; i++ {
-		u.EmitIngestionDedup("org", 1, 1, 100, 90, 1, 10, 1, 0, true, "")
+		u.EmitIngestion("org", 1, 1, 100, "")
 	}
 	if n := u.worker.dropped.Load(); n != 1 {
 		t.Fatalf("dropped %d events, want just the overflowing event", n)

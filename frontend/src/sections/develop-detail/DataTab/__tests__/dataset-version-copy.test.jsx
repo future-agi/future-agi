@@ -87,7 +87,7 @@ const sealedTypeChanges = [
   [
     "boolean",
     "Boolean",
-    "Changing this column to Boolean updates the current dataset and converts its values. Values that aren't recognized as true or false become false. This type change has no undo.",
+    "Changing this column to Boolean updates the current dataset and converts its values. Values that aren't recognized as true or false are kept as-is and marked with an error. This type change has no undo.",
   ],
   [
     "integer",
@@ -102,7 +102,7 @@ const sealedTypeChanges = [
   [
     "json",
     "JSON",
-    "Changing this column to JSON updates the current dataset and converts its values. Values that fail conversion are kept and marked with an error. Values can be changed during conversion, including by automatic repair, without an error. This type change has no undo.",
+    "Changing this column to JSON updates the current dataset and converts its values. Malformed JSON values are kept as-is and marked with an error. Valid values can be reformatted during conversion without an error. This type change has no undo.",
   ],
   [
     "array",

@@ -13,6 +13,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { validateDag } from "src/sections/common/EvalTypes/dagModel";
 import DagDefinitionEditor from "./DagDefinitionEditor";
 import DagPathsTable from "./DagPathsTable";
+import { dagRefusalOf } from "./dagEditorModel";
 import DagRunPanel from "../dag/DagRunPanel";
 
 export default function DagEvalDetail({ templateId, inPanel = false }) {
@@ -72,13 +73,7 @@ export default function DagEvalDetail({ templateId, inPanel = false }) {
       // The wizard's binding summary and the detail read the new outline.
       queryClient.invalidateQueries({ queryKey: ["evals"] });
     } catch (e) {
-      const errs = e?.response?.data?.errors;
-      enqueueSnackbar(
-        errs?.length ? errs.join(" · ") : e?.message ?? "Could not save",
-        {
-          variant: "error",
-        },
-      );
+      enqueueSnackbar(dagRefusalOf(e, "Could not save"), { variant: "error" });
     } finally {
       setSaving(false);
     }

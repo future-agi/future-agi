@@ -8,6 +8,7 @@ import {
   comparisonKeyOf,
   groupUnnamed,
   inOneComparisonGroup,
+  knownApart,
   setUpsDifferLine,
 } from "./matrix/comparableRuns";
 
@@ -32,7 +33,13 @@ export function useExperimentRunHistory(runs = [], { forMatrix = false } = {}) {
     });
     return result;
   }, [runs]);
-  const requested = params.get("history") ?? params.get("run");
+  const requested = [
+    params.get("history"),
+    params.get("baseline"),
+    params.get("run"),
+  ]
+    .filter((id) => Boolean(id) && id !== "none")
+    .find(Boolean);
   // A Matrix default needs a peer. If there isn't one, prefer a readable
   // run so the empty view can explain which runs don't line up.
   const matrixDefault = forMatrix
@@ -108,12 +115,27 @@ export const matrixHistoryRuns = (history) =>
 const runName = (run) =>
   run.label || run.name || (run.ordinal ? `#${run.ordinal}` : run.run_id);
 
+/**
+ * Why a run shown alone is compared with nothing: every other run is known
+ * to have another set-up. Null when one lines up or a record can't tell.
+ */
+const aloneLine = ({ groups, runs }) => {
+  if (runs.length !== 1) return null;
+  const others = groups.flat().filter((run) => run !== runs[0]);
+  return others.length > 0 &&
+    others.every((run) => knownApart([runs[0], run])) &&
+    [runs[0], ...others].every((run) => run.comparison_group !== null)
+    ? `${runName(runs[0])} isn't compared: the other runs use a different dataset version, trial plan or evaluators.`
+    : null;
+};
+
 export default function ExperimentRunHistory({
   history,
   selectedRuns,
   apartRuns,
 }) {
   if (history.groups.length < 2 && !selectedRuns && !apartRuns) return null;
+  const alone = apartRuns || selectedRuns ? null : aloneLine(history);
   return (
     <Box sx={{ px: 2, py: 1 }}>
       <Box component="label">
@@ -145,6 +167,11 @@ export default function ExperimentRunHistory({
             ? "Showing the runs selected in the link. Choose a history group to change the comparison."
             : "Showing up to eight runs with the same immutable examples, trials and evaluators. Earlier runs remain available in Run history."}
       </Typography>
+      {alone && (
+        <Typography variant="body2" color="text.secondary">
+          {alone}
+        </Typography>
+      )}
     </Box>
   );
 }

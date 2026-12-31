@@ -240,8 +240,12 @@ export default function QueueAgreementTab({
               <TableBody>
                 {pairs.map((pair, i) => (
                   <TableRow key={i}>
-                    <TableCell>{pair.annotator_1_id}</TableCell>
-                    <TableCell>{pair.annotator_2_id}</TableCell>
+                    <TableCell>
+                      {pair.annotator_1_name || pair.annotator_1_id}
+                    </TableCell>
+                    <TableCell>
+                      {pair.annotator_2_name || pair.annotator_2_id}
+                    </TableCell>
                     <TableCell
                       sx={{ fontVariantNumeric: "tabular-nums" }}
                       align="right"

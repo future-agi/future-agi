@@ -158,6 +158,7 @@ from model_hub.services.prompt_placeholder import (
     validate_placeholder_bindings,
 )
 from model_hub.services.prompt_service import (
+    agents_using_prompt,
     delete_prompt_template,
     get_next_version_number,
     order_by_version_number,
@@ -173,6 +174,7 @@ from model_hub.utils.prompt_config import (
     resolve_prompt_template_format,
 )
 from model_hub.utils.prompt_sdk_code import render_prompt_sdk_code
+from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
@@ -269,6 +271,30 @@ def _requested_run(value):
         if normalized in _IS_RUN_MODES:
             return normalized
     return False
+
+
+def _compares_without_run(request):
+    """Whether this comparison only reads the saved versions.
+
+    Only an absent, null or literal false ``is_run`` counts. Any other value,
+    text included, keeps the workspace write check: a run calls a paid model.
+    """
+    try:
+        data = request.data
+    except Exception:  # noqa: BLE001 - whatever breaks, the write check stays
+        # This runs during sign-in. A body that can't be read (broken, too large)
+        # is for the view to refuse, not a bad token.
+        return False
+    if not isinstance(data, dict):
+        return False
+    is_run = data.get("is_run")
+    return is_run is None or is_run is False
+
+
+def _read_unless_run(handler):
+    """Let a Viewer compare versions; the write check still refuses a run."""
+    handler._workspace_write_exempt_when = _compares_without_run
+    return handler
 
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
@@ -1275,6 +1301,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         error_message = cached_data.get("error") or error_message
 
             response.data["error_message"] = error_message
+            # The delete dialog names them: deleting the prompt changes them.
+            response.data["used_by_agents"] = agents_using_prompt(
+                instance, getattr(request, "workspace", None)
+            )
             return response
 
         except (PermissionDenied, Http404):
@@ -1458,6 +1488,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error getting next version: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_NEXT_VERSION"))
 
+    @_read_unless_run
     @action(detail=True, methods=["post"], url_path="compare-versions")
     def compare_versions(self, request, pk=None):
         """
@@ -1837,7 +1868,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "id": configuration.id,
                     "name": configuration.name,
                     "mapping": configuration.mapping,
-                    "config": configuration.eval_template.config,
+                    "config": config_for_reader(
+                        configuration.eval_template.config, request
+                    ),
                     "params": params_with_defaults_for_response(
                         configuration.eval_template.config, configuration.config
                     )[1],
@@ -2953,7 +2986,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_type": config.eval_template.eval_type,
                         "name": config.name,
                         "mapping": config.mapping,
-                        "config": config.eval_template.config,
+                        "config": config_for_reader(
+                            config.eval_template.config, request
+                        ),
                         "run_config": run_config,
                         "params": params,
                         "function_params_schema": function_params_schema,

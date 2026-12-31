@@ -35,6 +35,7 @@ import {
   Button,
   Link,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
 import LoadFailedState from "src/components/load-failed-state";
@@ -91,6 +92,7 @@ import {
 
 // ── Config ────────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const DIMENSION_CONFIG = {
   storage: {
     icon: "solar:database-linear",
@@ -306,12 +308,21 @@ const SIMULATION_SUBLABEL_BY_KEY = {
  * the folded card aggregates by USD cost while preserving per-source metrics
  * in ``simulation_breakdown`` and ``source_dimensions``.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function foldSimulationDimensions(dimensions) {
   if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
   const simDims = dimensions.filter((d) =>
     SIMULATION_DIMENSION_KEYS.has(d?.key),
   );
   if (simDims.length === 0) return dimensions;
+  // Older plans give Text and Voice Simulation separate free allowances; keep
+  // their own cards so those allowances and per-meter tiers stay visible. Only
+  // the new plans count model credits and simulate_text_tokens.
+  const hasLegacyAllowances =
+    !simDims.some((d) =>
+      ["rl_environment_model_usd", "simulate_text_tokens"].includes(d.key),
+    ) && simDims.some((d) => Number(d.free_allowance || 0) > 0);
+  if (hasLegacyAllowances) return dimensions;
 
   const primary =
     simDims.find((d) => d.key === "rl_environment_model_usd") ||
@@ -321,10 +332,12 @@ export function foldSimulationDimensions(dimensions) {
     ) ||
     simDims[0];
 
-  const totalCost = simDims.reduce(
-    (sum, d) => sum + Number(d.estimated_cost || 0),
-    0,
-  );
+  // Each cost comes in whole cents, but their float sum does not.
+  // 1.1 + 2.2 = 3.3000000000000003.
+  const totalCost =
+    Math.round(
+      simDims.reduce((sum, d) => sum + Number(d.estimated_cost || 0), 0) * 100,
+    ) / 100;
   const hasActivity = simDims.some(
     (d) =>
       Number(d.current_usage || 0) > 0 || Number(d.estimated_cost || 0) > 0,
@@ -366,7 +379,10 @@ export function foldSimulationDimensions(dimensions) {
       // Each kind is counted in its own unit.
       tier_breakdown: simDims.flatMap((d) =>
         (Array.isArray(d.tier_breakdown) ? d.tier_breakdown : []).map(
-          (tier) => ({ ...tier, unit: d.display_unit }),
+          (tier) => ({
+            ...tier,
+            display_unit: tier.display_unit || d.display_unit,
+          }),
         ),
       ),
       simulation_breakdown: subMetrics,
@@ -439,6 +455,10 @@ function getUsedParts(dim) {
 function UsageGauge({ current, projected, freeAllowance, color }) {
   const theme = useTheme();
 
+  if (!(freeAllowance > 0)) {
+    return null;
+  }
+
   // Calculate segments as percentages of total capacity
   const maxVal = Math.max(current, projected, freeAllowance) * 1.3 || 1;
   const currentPct = (current / maxVal) * 100;
@@ -448,7 +468,10 @@ function UsageGauge({ current, projected, freeAllowance, color }) {
   const barColor = isOverFree ? theme.palette.error.main : color;
 
   return (
-    <Box sx={{ position: "relative", width: "100%", mt: 1.5, mb: 0.5 }}>
+    <Box
+      data-testid="usage-gauge"
+      sx={{ position: "relative", width: "100%", mt: 1.5, mb: 0.5 }}
+    >
       {/* Background track */}
       <Box
         sx={{
@@ -571,6 +594,24 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
 
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
+  const tierUnits = Array.from(
+    new Set(
+      (dim.tier_breakdown || [])
+        .map((tier) => tier.display_unit || dim.display_unit)
+        .filter(Boolean),
+    ),
+  );
+  // Rows in several units name them one by one, so the header names none.
+  const tierHeaderUnit = tierUnits.length === 1 ? tierUnits[0] : null;
+
+  // Only usage that never costs anything has no limit. Paid usage is held by the
+  // spend cap or the credits left, also when it has no free part of its own.
+  let limitNote = "";
+  if (!(freeAllowance > 0)) {
+    if (dim.is_included) limitNote = "No limit";
+    else if (dim.free_allowance > 0) limitNote = "Free allowance used up";
+    else limitNote = "No free allowance";
+  }
 
   return (
     <Section variant="panel" sx={{ overflow: "hidden" }}>
@@ -613,7 +654,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     variant="filled"
                   />
                 )}
-                {dim.free_allowance > 0 && !isOverFree && (
+                {freeAllowance > 0 && !isOverFree && (
                   <Typography variant="caption" color="text.secondary">
                     <LoadingValue loading={loading}>
                       {usagePct > 0 && usagePct < 1
@@ -640,13 +681,15 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
           </Stack>
         </Stack>
 
-        {/* Usage gauge */}
-        <UsageGauge
-          current={loading ? 0 : currentUsage}
-          projected={loading ? 0 : projectedUsage}
-          freeAllowance={loading ? 0 : freeAllowance}
-          color={color}
-        />
+        {/* Usage gauge (only when the meter has a free allowance limit) */}
+        {!dim.is_included && freeAllowance > 0 && (
+          <UsageGauge
+            current={loading ? 0 : currentUsage}
+            projected={loading ? 0 : projectedUsage}
+            freeAllowance={loading ? 0 : freeAllowance}
+            color={color}
+          />
+        )}
 
         {/* Row 2: Usage numbers */}
         <Stack
@@ -713,6 +756,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     billed)
                   </>
                 )}
+                {limitNote && ` · ${limitNote}`}
               </LoadingValue>
             </Typography>
           )}
@@ -786,7 +830,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit && !dim.simulation_breakdown ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
+                    {`Range${tierHeaderUnit ? ` (${formatUsageUnit(tierHeaderUnit)})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -810,55 +854,54 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     Cost
                   </Typography>
                 </Box>
-                {dim.tier_breakdown.map((tier, i) => (
-                  <Box
-                    key={i}
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 120px 140px 100px",
-                      columnGap: 2,
-                      py: 0.75,
-                      borderBottom:
-                        i < dim.tier_breakdown.length - 1
-                          ? "1px solid"
-                          : "none",
-                      borderColor: "divider",
-                    }}
-                  >
-                    <Typography variant="caption" color="text.secondary">
-                      {readableTierRange(
-                        tier.range,
-                        tier.unit ?? dim.display_unit,
-                      )}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
+                {dim.tier_breakdown.map((tier, i) => {
+                  const tierUnit = tier.display_unit || dim.display_unit;
+                  return (
+                    <Box
+                      key={i}
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 120px 140px 100px",
+                        columnGap: 2,
+                        py: 0.75,
+                        borderBottom:
+                          i < dim.tier_breakdown.length - 1
+                            ? "1px solid"
+                            : "none",
+                        borderColor: "divider",
+                      }}
                     >
-                      <LoadingValue loading={loading}>
-                        {fUsage(tier.usage, tier.unit ?? dim.display_unit)}
-                      </LoadingValue>
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
-                    >
-                      {formatTierRate(tier.rate)}/
-                      {getSingularUnit(tier.unit ?? dim.display_unit)}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      fontWeight={600}
-                      sx={{ textAlign: "right" }}
-                    >
-                      <LoadingValue loading={loading}>
-                        {fMoney(tier.cost)}
-                      </LoadingValue>
-                    </Typography>
-                  </Box>
-                ))}
+                      <Typography variant="caption" color="text.secondary">
+                        {readableTierRange(tier.range, tierUnit)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        <LoadingValue loading={loading}>
+                          {fUsage(tier.usage, tierUnit)}
+                        </LoadingValue>
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        {formatTierRate(tier.rate)}/{getSingularUnit(tierUnit)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        fontWeight={600}
+                        sx={{ textAlign: "right" }}
+                      >
+                        <LoadingValue loading={loading}>
+                          {fMoney(tier.cost)}
+                        </LoadingValue>
+                      </Typography>
+                    </Box>
+                  );
+                })}
               </Box>
             </Collapse>
           </Box>
@@ -875,14 +918,15 @@ const dimensionPropType = PropTypes.shape({
   current_usage_raw: PropTypes.number,
   projected_usage: PropTypes.number,
   free_allowance: PropTypes.number,
+  is_included: PropTypes.bool,
   estimated_cost: PropTypes.number,
   display_unit: PropTypes.string,
   tier_breakdown: PropTypes.arrayOf(
     PropTypes.shape({
       range: PropTypes.string,
-      unit: PropTypes.string,
       rate: PropTypes.string,
       cost: PropTypes.number,
+      display_unit: PropTypes.string,
     }),
   ),
   source_key: PropTypes.string,
@@ -968,6 +1012,7 @@ function GaugeLegend() {
 
 // ── CSV Export helper ─────────────────────────────────────────────────────
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildUsageCSVFilename(period, periodEnd) {
   const start = period || "current";
   if (periodEnd && periodEnd !== period) {
@@ -976,6 +1021,7 @@ export function buildUsageCSVFilename(period, periodEnd) {
   return `usage-${start}.csv`;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function buildUsageCSV(
   dimensions,
   {
@@ -1104,6 +1150,7 @@ function parseIsoDateParts(dateStr) {
   return { year, month: SHORT_MONTHS[monthIndex], day };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
   if (!periodEndYYYYMM) return apiEndStr;
   const endMonthMatch = String(periodEndYYYYMM)
@@ -1126,6 +1173,7 @@ export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
   return apiEndStr;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatBillingPeriodRange(startStr, endStr) {
   const start = parseIsoDateParts(startStr);
   const end = parseIsoDateParts(endStr);
@@ -1194,7 +1242,8 @@ export default function UsageSummaryV2({ credits = null }) {
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshedAt, setRefreshedAt] = useState(null);
+  const [manualRefreshedAt, setManualRefreshedAt] = useState(null);
+  const [announcedAt, setAnnouncedAt] = useState(null);
   const [rangeChanged, setRangeChanged] = useState(false);
   const [showUnused, setShowUnused] = useState(false);
 
@@ -1206,6 +1255,7 @@ export default function UsageSummaryV2({ credits = null }) {
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
+    setAnnouncedAt(null);
     queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
     queryClient.invalidateQueries({ queryKey: runPolicyKey });
     const usageReads = onlineManager.isOnline()
@@ -1222,7 +1272,9 @@ export default function UsageSummaryV2({ credits = null }) {
       });
       return;
     }
-    setRefreshedAt(Date.now());
+    const ts = Date.now();
+    setManualRefreshedAt(ts);
+    setAnnouncedAt(ts);
   }, [queryClient]);
 
   const {
@@ -1248,8 +1300,18 @@ export default function UsageSummaryV2({ credits = null }) {
   useEffect(() => {
     if (!rangeChanged || isFetching) return;
     setRangeChanged(false);
-    if (!isError) setRefreshedAt(dataUpdatedAt);
+    if (!isError && dataUpdatedAt) setAnnouncedAt(dataUpdatedAt);
   }, [rangeChanged, isFetching, isError, dataUpdatedAt]);
+
+  // Automatic 60s background refetches advance dataUpdatedAt directly;
+  // only user-initiated refresh / range switches announce to screen readers.
+  const refreshedAt =
+    !loading && !rangeChanged && !isError
+      ? Math.max(dataUpdatedAt || 0, manualRefreshedAt || 0) || null
+      : null;
+  const announceRefresh = Boolean(
+    refreshedAt && announcedAt && Math.abs(refreshedAt - announcedAt) < 1000,
+  );
 
   const { data: banners } = useQuery({
     queryKey: ["v2-notifications"],
@@ -1311,13 +1373,38 @@ export default function UsageSummaryV2({ credits = null }) {
     return overview.plan || "—";
   }, [overview]);
 
+  const billingPeriodEnded = useMemo(() => {
+    if (!effectiveBillingPeriodEnd) return false;
+    const match = String(effectiveBillingPeriodEnd)
+      .trim()
+      .match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const end = match
+      ? new Date(
+          Date.UTC(
+            Number(match[1]),
+            Number(match[2]) - 1,
+            Number(match[3]),
+            23,
+            59,
+            59,
+            999,
+          ),
+        )
+      : new Date(effectiveBillingPeriodEnd);
+    return Number.isFinite(end.getTime()) && end.getTime() < Date.now();
+  }, [effectiveBillingPeriodEnd]);
+
   const daysRemaining = useMemo(() => {
-    if (!overview || overview.plan === "free" || isRange) return null;
-    if (!effectiveBillingPeriodEnd) return null;
+    const plan = String(overview?.plan || "").toLowerCase();
+    if (!overview || plan === "free" || plan === "developer") return null;
+    if (isRange || !effectiveBillingPeriodEnd || billingPeriodEnded) {
+      return null;
+    }
     const end = new Date(effectiveBillingPeriodEnd);
+    if (!Number.isFinite(end.getTime())) return null;
     const now = new Date();
     return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
-  }, [overview, effectiveBillingPeriodEnd, isRange]);
+  }, [overview, effectiveBillingPeriodEnd, billingPeriodEnded, isRange]);
 
   // A kept earlier plan shows its own few meters; the others are asked for.
   const keptPlanUnused =
@@ -1398,7 +1485,7 @@ export default function UsageSummaryV2({ credits = null }) {
           </Box>
         </Stack>
         <Stack direction="row" spacing={2} mb={4}>
-          {[1, 2, 3, 4].map((i) => (
+          {[1, 2, 3].map((i) => (
             <Skeleton key={i} variant="rounded" height={90} sx={{ flex: 1 }} />
           ))}
         </Stack>
@@ -1518,7 +1605,7 @@ export default function UsageSummaryV2({ credits = null }) {
                 border: "none",
               }}
             />
-            {effectiveBillingPeriodStart && (
+            {effectiveBillingPeriodStart && !billingPeriodEnded && (
               <Typography variant="body2" color="text.secondary">
                 <LoadingValue loading={loading}>
                   {formatBillingPeriodRange(
@@ -1705,6 +1792,8 @@ export default function UsageSummaryV2({ credits = null }) {
         direction="row"
         justifyContent="space-between"
         alignItems="center"
+        flexWrap="wrap"
+        rowGap={1}
         sx={{ mb: 3 }}
       >
         <ToggleButtonGroup
@@ -1713,7 +1802,8 @@ export default function UsageSummaryV2({ credits = null }) {
           onChange={(_, val) => {
             if (!val) return;
             setTimeRange(val);
-            setRefreshedAt(null);
+            setManualRefreshedAt(null);
+            setAnnouncedAt(null);
             setRangeChanged(true);
           }}
           size="small"
@@ -1725,8 +1815,14 @@ export default function UsageSummaryV2({ credits = null }) {
           ))}
         </ToggleButtonGroup>
         <Stack direction="row" spacing={0.5} alignItems="center">
-          <Box role="status">
-            {refreshedAt && <UpdatedAgo key={refreshedAt} at={refreshedAt} />}
+          <Box>
+            {refreshedAt && (
+              <UpdatedAgo at={refreshedAt} announce={announceRefresh} />
+            )}
+          </Box>
+          {/* Stays mounted: a live region that appears with its text is not read. */}
+          <Box role="status" sx={visuallyHidden}>
+            {announceRefresh && !isRefreshing ? "Usage data updated" : ""}
           </Box>
           <Tooltip title="Refresh usage data" arrow>
             <IconButton
@@ -1784,6 +1880,7 @@ export default function UsageSummaryV2({ credits = null }) {
           },
           {
             label: "Free tier savings",
+            // Can be computed here; fMoney rounds it to the cent ($0.30).
             value: (
               <LoadingValue loading={loading}>
                 {fMoney(freeTierSavings)}
@@ -1808,20 +1905,6 @@ export default function UsageSummaryV2({ credits = null }) {
               : `of ${displayDimensions.length} available`,
             tooltip: `Products with usage ${getPeriodCaption(timeRange)}`,
           },
-          ...(isRange
-            ? []
-            : [
-                {
-                  label: "Days remaining",
-                  value: (
-                    <LoadingValue loading={loading}>
-                      {daysRemaining !== null ? `${daysRemaining}` : "—"}
-                    </LoadingValue>
-                  ),
-                  hint: "in billing period",
-                  tooltip: "Days left in the current billing cycle",
-                },
-              ]),
         ]}
       />
 
@@ -1989,11 +2072,20 @@ DimensionDetail.propTypes = {
 
 function DimensionDetail({ dimensions, period, periodEnd, loading }) {
   const theme = useTheme();
-  const [selectedDim, setSelectedDim] = useState(dimensions[0]?.key || "");
+  // Historical periods remain available for totals, but do not offer the
+  // carry-over meter as a chart dimension.
+  const chartableDimensions = dimensions.filter(
+    (dimension) => dimension?.key !== "earlier_plan_usage",
+  );
+  const [selectedDim, setSelectedDim] = useState(
+    chartableDimensions[0]?.key || "",
+  );
   const [selectedSourceKey, setSelectedSourceKey] = useState("");
 
   const selected =
-    dimensions.find((d) => d.key === selectedDim) || dimensions[0] || null;
+    chartableDimensions.find((d) => d.key === selectedDim) ||
+    chartableDimensions[0] ||
+    null;
   if (!selected) return null;
 
   const sourceDims =
@@ -2025,7 +2117,7 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
         flexWrap="wrap"
         useFlexGap
       >
-        {dimensions.map((dim) => {
+        {chartableDimensions.map((dim) => {
           const dc = DIMENSION_CONFIG[dim.key] || {};
           const isActive = dim.key === selected.key;
           return (

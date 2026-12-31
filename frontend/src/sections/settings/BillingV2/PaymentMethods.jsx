@@ -153,7 +153,11 @@ export default function PaymentMethods() {
       if (!checkoutUrl) throw new Error("No checkout URL returned");
       window.location.href = checkoutUrl;
     } catch (err) {
-      setCardError(err?.message || "Failed to start card setup");
+      setCardError(
+        (typeof err?.result === "string" && err.result) ||
+          err?.message ||
+          "Failed to start card setup",
+      );
       setCardLoading(false);
     }
   }, [canEdit]);

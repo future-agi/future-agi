@@ -346,7 +346,7 @@ def test_odd_data_of_one_call_does_not_stop_the_count(storage, stored, hidden):
         ("call-recordings/{project}/vapi/{call}/stereo.mp3", True),
         ("call-recordings/{call}/0b0f.mp3", True),
         ("call-recordings/{org}/{call}/0b0f.mp3", True),
-        ("call-recordings/unknown-project/vapi/{call}/stereo.mp3", False),
+        ("call-recordings/unknown-project/vapi/{call}/stereo.mp3", True),
         ("call-recordings/{project}/vapi/another-call/stereo.mp3", False),
         ("call-recordings/{project_of_another}/vapi/{call}/stereo.mp3", False),
     ],

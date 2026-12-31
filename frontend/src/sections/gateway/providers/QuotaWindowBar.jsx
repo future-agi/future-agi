@@ -9,11 +9,15 @@ import {
   formatResetCountdown,
   windowTone,
 } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 
 /** One rolling usage window: its share used, its reset and a bar. */
 export default function QuotaWindowBar({ window: quotaWindow, testId }) {
   const { label, usedPct, resetsAt } = quotaWindow;
-  const countdown = formatResetCountdown(resetsAt);
+  const countdown = useLiveText(
+    () => formatResetCountdown(resetsAt),
+    Boolean(resetsAt),
+  );
   return (
     <Tooltip title={formatAbsoluteReset(resetsAt) || ""}>
       <Box data-testid={testId}>

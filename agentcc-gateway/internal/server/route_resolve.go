@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
@@ -229,12 +230,51 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 	// resolved for, before admission judges that plan and before any attempt
 	// (fallback_plan.go).
 	h.fixFallbackRoute(rc)
+	h.noteOnlyProvider(ctx, rc, orgCfg, rc.Request.Model)
 	// An auto-chosen route passed as a candidate; it is judged again as the
 	// route, so it takes its verdict's endpoint set and data policy.
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, rc.Request.Model, provider); v != nil {
 		return nil, RouteResult{}, v.apiError()
 	}
 	return provider, route, nil
+}
+
+// noteOnlyProvider tells the response cache when a request names its model as
+// "<provider>/<model>" and can only go to that provider by the bare name too, so
+// that it holds one answer for both names. Every route that caches calls it once
+// the provider is resolved; model is the name that the provider is sent. The
+// cache_ prefix is reserved, so callers cannot set the mark.
+func (h *Handlers) noteOnlyProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) {
+	delete(rc.Metadata, "cache_only_provider") // a queued job brings the one of its submit
+	if orgCfg != nil && rc.Metadata["org_cache_disabled"] != "true" && strings.EqualFold(rc.Model, rc.Provider+"/"+model) &&
+		h.onlyProvider(ctx, rc, orgCfg, model, rc.Provider) {
+		rc.Metadata["cache_only_provider"] = "1"
+	}
+}
+
+// onlyProvider reports whether a request for model can go to provider id and to no
+// other. It is false when model has routing targets, or can reach a connected
+// account or a managed model.
+func (h *Handlers) onlyProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model, id string) bool {
+	if orgCfg.ManagedModelsEnabled() {
+		return false
+	}
+	if mapped, ok := orgCfg.ModelMap[model]; ok && mapped != id {
+		return false
+	}
+	first, own := nextOrgProviderListing(orgCfg, model, "", false)
+	if own != nil {
+		if _, other := nextOrgProviderListing(orgCfg, model, first, true); first != id || other != nil {
+			return false
+		}
+	}
+	if h.orgProvidersOnly(ctx, rc) {
+		return own != nil
+	}
+	if router := h.registry.Router(); router != nil && router.TargetCount(model) > 0 {
+		return false
+	}
+	return slices.Equal(h.registry.ProvidersFor(model), []string{id})
 }
 
 // orgOnlyLockTarget reports whether a provider lock naming id, which the

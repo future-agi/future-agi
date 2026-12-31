@@ -319,8 +319,15 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const traces = useSkillTracesEnabled();
   const [params, setParams] = useSearchParams();
-  const [newTemplate, setNewTemplate] = useState(null);
   const location = useLocation();
+  // /dashboard/skills/new is this page with the New skill dialog open.
+  const atNew = location.pathname === paths.dashboard.skills.new;
+  const [pickedTemplate, setNewTemplate] = useState(null);
+  const newTemplate = pickedTemplate ?? (atNew ? "blank" : null);
+  const closeNewSkill = () => {
+    setNewTemplate(null);
+    if (atNew) navigate(paths.dashboard.skills.root, { replace: true });
+  };
   // Returning from draft preservation reopens the same retained migration review.
   const [reopenPlanIds] = useState(() => {
     const ids = location.state?.reopenMigration?.planIds;
@@ -1223,7 +1230,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
       {canWrite && newTemplate !== null && (
         <NewSkillDialog
           open
-          onClose={() => setNewTemplate(null)}
+          onClose={closeNewSkill}
           initialTemplate={newTemplate}
         />
       )}

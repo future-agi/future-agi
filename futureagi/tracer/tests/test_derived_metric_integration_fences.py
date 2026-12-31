@@ -4,20 +4,22 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from django.db import close_old_connections, connection, transaction
 
 from tracer.models.derived_metric import MetricErasureRequest, MetricProjectRefresh
-from tracer.services.derived_metrics import admission, erasure, snapshots
+from tracer.services.derived_metrics import admission, compaction, erasure, snapshots
 from tracer.services.derived_metrics.deletion_protocol import (
     lifecycle_lock_budget,
     project_lock,
     serialized_project,
 )
 from tracer.services.derived_metrics.lease import MetricPassDeadline, ProjectLease
+from tracer.services.derived_metrics.publication import MetricVisibilityError
 from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.tests.test_derived_metric_admission import (  # noqa: F401
     NOW,
@@ -360,6 +362,38 @@ def test_erasure_mutex_is_transaction_owned_reentrant_and_exception_safe(
             "AND granted AND pid = pg_backend_pid()"
         )
         assert cursor.fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("gate", ["execution", "snapshot", "erasure", "checkpoint"])
+def test_gates_outlast_the_databases_idle_transaction_limit(monkeypatch, gate):
+    """The chart's bundled PostgreSQL ends sessions idle in a transaction for
+    60s. These gates are idle on purpose while their owner works elsewhere."""
+    key = uuid4()
+
+    def opened():
+        if gate == "execution":
+            return admission.execution_slot(key)
+        if gate == "snapshot":
+            return snapshots.snapshot_execution_gate(key)
+        if gate == "erasure":
+            return erasure._erasure_mutex(key)
+        return compaction.checkpoint_gate(key, "shard", exclusive=True)
+
+    def another_worker():
+        try:
+            with opened() as held:
+                return held is not False
+        except MetricVisibilityError:
+            return False
+
+    # Every connection opened from here on starts with the limit, as with
+    # ALTER DATABASE ... SET.
+    monkeypatch.setenv("PGOPTIONS", "-c idle_in_transaction_session_timeout=200ms")
+    with opened() as held:
+        assert held is not False
+        sleep(0.8)
+        assert on_other_connection(another_worker) is False
+    assert on_other_connection(another_worker) is True
 
 
 def redactable_run(metric, user, state):

@@ -118,6 +118,10 @@ from simulate.services.harness_provider import (
 )
 from simulate.services.harness_usage import usage_limit_error
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.sandbox_logs import build_epoch_sandbox_logs
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -223,7 +227,7 @@ def _expand_non_browser_suggested_targets(
     return [key for key in full_suggested if key not in protected]
 
 
-class AgentFixRunViewSet(viewsets.ViewSet):
+class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
     """A user's epochs: start one from a finished run, follow it, stop it,
     and ship its winner: the environment's default, or a GitHub pull request."""
 
@@ -558,6 +562,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixCodingAgentAttemptSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(
         detail=False,
@@ -583,6 +588,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixCodingAgentChangesSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(
         detail=False,
@@ -641,6 +647,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixLaunchSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def create(self, request):
         data = request.validated_data
@@ -736,6 +743,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixContinueSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):

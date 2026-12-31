@@ -1,6 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -97,6 +98,7 @@ vi.mock(
   () => ({ default: Null }),
 );
 import DevelopDataV2 from "../DevelopDataV2";
+import { useDevelopFilterStore } from "../../states";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 let client;
@@ -128,6 +130,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  useDevelopFilterStore.getState().resetFilters();
 });
 function mountGrid() {
   return render(
@@ -168,6 +171,126 @@ it("replaces failed grid placeholders and retries through to actual rows", async
       .length,
   ).toBeGreaterThan(failedReads);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+const refusedFilter = {
+  id: "f1",
+  columnId: "col-a",
+  filterConfig: {
+    filterType: "text",
+    filterOp: "equals",
+    filterValue: "refused",
+  },
+};
+
+// The toolbar outlives the grid: turning the refused filter off there, or going
+// back from a version, must bring the rows back without a press on Retry.
+it("reads the rows asked for next after a refused filter", async () => {
+  act(() => useDevelopFilterStore.getState().setFilters([refusedFilter]));
+  state.failure = {
+    statusCode: 400,
+    result: "This filter works on the latest rows only.",
+  };
+  mountGrid();
+  expect(
+    await screen.findByRole("alert", {}, { timeout: 5000 }),
+  ).toHaveTextContent("This filter works on the latest rows only.");
+
+  state.failure = null;
+  act(() => useDevelopFilterStore.getState().resetFilters());
+  await waitFor(
+    () => {
+      const rows = [];
+      state.api?.forEachNode((node) => rows.push(node.data?.row_id));
+      expect(rows).toContain("minted-row");
+    },
+    { timeout: 5000 },
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  const [, lastRead] = net.get.mock.calls
+    .filter(([, cfg]) => !cfg.params.column_config_only)
+    .at(-1);
+  expect(JSON.parse(lastRead.params.filters ?? "[]")).toEqual([]);
+});
+
+// On a large dataset the refusal of a slow read comes seconds later, when the
+// person may already look at other rows.
+const narrowBy = {
+  filter: (on) => {
+    const store = useDevelopFilterStore.getState();
+    if (on) store.setFilters([refusedFilter]);
+    else store.resetFilters();
+    state.api.onFilterChanged();
+  },
+  sort: (on) =>
+    state.api.applyColumnState({
+      state: [{ colId: "col-a", sort: on ? "asc" : null }],
+    }),
+};
+it.each(Object.keys(narrowBy))(
+  "keeps the rows when the refusal of an earlier %s arrives late",
+  async (name) => {
+    const rowIds = () => {
+      const rows = [];
+      state.api?.forEachNode((node) => rows.push(node.data?.row_id));
+      return rows;
+    };
+    const showsRows = () =>
+      waitFor(() => expect(rowIds()).toEqual(["minted-row"]), {
+        timeout: 5000,
+      });
+    const serve = net.get.getMockImplementation();
+    let refuse;
+    net.get.mockImplementation((url, options) => {
+      const { filters, sort } = options.params;
+      const narrowed = [filters, sort].some(
+        (list) => JSON.parse(list ?? "[]").length,
+      );
+      if (!narrowed) return serve(url, options);
+      return new Promise((_, reject) => {
+        refuse = reject;
+      });
+    });
+    mountGrid();
+    await showsRows();
+
+    act(() => narrowBy[name](true));
+    await waitFor(() => expect(refuse).toBeTypeOf("function"), {
+      timeout: 5000,
+    });
+    act(() => narrowBy[name](false));
+    await showsRows();
+
+    refuse({ statusCode: 503, message: "The read took too long." });
+    await waitFor(() =>
+      expect(
+        client
+          .getQueryCache()
+          .getAll()
+          .some((query) => query.state.status === "error"),
+      ).toBe(true),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(rowIds()).toEqual(["minted-row"]);
+  },
+);
+
+it("says so when the sort that is on is refused", async () => {
+  const serve = net.get.getMockImplementation();
+  net.get.mockImplementation((url, options) =>
+    JSON.parse(options.params.sort ?? "[]").length
+      ? Promise.reject({ statusCode: 503, message: "The read took too long." })
+      : serve(url, options),
+  );
+  mountGrid();
+  await waitFor(() => expect(state.api?.getDisplayedRowCount()).toBe(1), {
+    timeout: 5000,
+  });
+  act(() => narrowBy.sort(true));
+  expect(
+    await screen.findByRole("alert", {}, { timeout: 5000 }),
+  ).toHaveTextContent("Could not load dataset");
 });
 
 it.each([403, 404])(

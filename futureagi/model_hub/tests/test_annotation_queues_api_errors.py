@@ -1305,6 +1305,33 @@ class TestSkipAssignmentAndReservationGuards:
         assert item.status == QueueItemStatus.SKIPPED.value
         assert item.reserved_by_id is None
 
+    @pytest.mark.parametrize("auto_assign", [False, True])
+    def test_queue_manager_skips_item_assigned_to_an_annotator(
+        self, auth_client, organization, workspace, auto_assign
+    ):
+        queue_id = _create_queue(auth_client, name="Manager Skip Q")
+        AnnotationQueue.objects.filter(id=queue_id).update(auto_assign=auto_assign)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        assignee = _second_user(organization, workspace)
+        manager = _second_user(organization, workspace)
+        _add_annotator(queue_id, assignee)
+        _add_annotator(queue_id, manager, role=AnnotatorRole.MANAGER.value)
+        QueueItemAssignment.objects.get_or_create(queue_item=item, user=assignee)
+        QueueItem.objects.filter(id=item.id).update(assigned_to=assignee)
+
+        client = _client_for(manager, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+        assert item.assigned_to_id == assignee.id
+
 
 @pytest.mark.django_db
 class TestNextItemBefore:

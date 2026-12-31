@@ -6,12 +6,19 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
@@ -33,14 +40,22 @@ import {
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, SIGN_IN_LABEL, consoleGateCopy } from "./console-copy";
+import {
+  CONSOLE_LABEL,
+  CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  SIGN_IN_LABEL,
+  consoleExpiredSignInCopy,
+  consoleGateCopy,
+} from "./console-copy";
 import ConsoleReauthNotice from "./ConsoleReauthNotice";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
 import { useConsoleReauth } from "./use-console-reauth";
+import { useConsoleSignInExpired } from "./useConsoleSignInExpired";
 import { useHostNavigateMessages } from "./use-host-navigate";
+import { useHostSkillsMessages } from "./use-host-skills";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
 // The Omega Console in a full-width frame. The frame gets fresh Omega session
@@ -84,6 +99,7 @@ export default function ConsoleFrame({
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
+  const { expired: signInExpired } = useConsoleSignInExpired({ status });
   const key = useConsoleKey(mintAssertion ? { mintAssertion } : undefined);
   const { setFrameShown } = useConsoleChrome();
   const telemetry = useMemo(() => createConsoleTelemetry(), []);
@@ -97,6 +113,9 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
+  const reloadPage = useCallback(() => {
+    window.location.reload();
+  }, []);
   const { onStatusChange: keyStatusChange, forgetFailure } = key;
   const needsReauth = key.mintFailure === MINT_STATE.REAUTH;
   const [opening, setOpening] = useState(0);
@@ -124,17 +143,23 @@ export default function ConsoleFrame({
   }, [key.mintFailure, src, admin]);
   // Reconnect brings no key back while the person has to act first.
   let nextStep = null;
-  if (needsReauth) nextStep = reauth.action;
+  if (needsReauth)
+    nextStep = { ...reauth.action, secondary: reauth.secondaryAction };
   else if (key.mintFailure === MINT_STATE.SIGNED_OUT)
     nextStep = { label: SIGN_IN_LABEL, onClick: reauth.signIn };
-  const copy = nextStep
-    ? {
-        ...words,
-        needsKey: needsReauth ? reauth.copy : words.needsKey,
-        action: (shown) =>
-          shown === EMBED_STATUS.needsKey ? nextStep : undefined,
-      }
-    : words;
+  // An expired sign-in to this site goes first, since only a reload gets past
+  // it: the confirmation's words, strip and prompt wait until it's over.
+  let copy = words;
+  if (signInExpired) {
+    copy = consoleExpiredSignInCopy({ onReload: reloadPage });
+  } else if (nextStep) {
+    copy = {
+      ...words,
+      needsKey: needsReauth ? reauth.copy : words.needsKey,
+      action: (shown) =>
+        shown === EMBED_STATUS.needsKey ? nextStep : undefined,
+    };
+  }
 
   const onStatusChange = useCallback(
     (next) => {
@@ -170,6 +195,8 @@ export default function ConsoleFrame({
     expectedOrigin,
     enabled: connected,
   });
+  // The workspace's skills from /dashboard/skills (use-host-skills.js).
+  useHostSkillsMessages({ containerRef, expectedOrigin, enabled: connected });
   // The bridge the Console uses to open the app palette (mounted once for the
   // whole route by its layout) and to hand it its commands.
   useConsolePaletteBridge({ containerRef, expectedOrigin, enabled: connected });
@@ -250,8 +277,32 @@ export default function ConsoleFrame({
       <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
-      {needsReauth && connected ? (
-        <ConsoleReauthNotice text={reauth.copy.notice} action={reauth.action} />
+      {connected && signInExpired ? (
+        <Alert
+          severity="warning"
+          data-testid="omega-console-sign-in-expired"
+          sx={{ flexShrink: 0, minWidth: 0 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={reloadPage}
+              data-testid={CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      ) : null}
+      {needsReauth && connected && !signInExpired ? (
+        <ConsoleReauthNotice
+          text={reauth.copy.notice}
+          action={reauth.action}
+          secondaryAction={reauth.secondaryAction}
+        />
       ) : null}
       <EmbeddedSurface
         key={opening}
@@ -290,7 +341,7 @@ export default function ConsoleFrame({
         allow={frame.allow}
         sandbox={frame.sandbox}
       />
-      {reauth.dialog}
+      {signInExpired ? null : reauth.dialog}
     </Box>
   );
 }

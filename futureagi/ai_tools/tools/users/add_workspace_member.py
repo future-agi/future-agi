@@ -50,6 +50,7 @@ class AddWorkspaceMemberTool(BaseTool):
         )
         from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
+        from tfc.ee_gating import FeatureUnavailable
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
 
@@ -144,6 +145,12 @@ class AddWorkspaceMemberTool(BaseTool):
                     WorkspaceMembership._base_manager.filter(
                         workspace=workspace, user=target_user
                     ).update(invited_by=actor)
+        except FeatureUnavailable as error:
+            return ToolResult.error(
+                str(error.detail),
+                data=error.metadata or None,
+                error_code=error.error_code,
+            )
         except member_role_service.MemberRoleUpdateError as error:
             return ToolResult.error(
                 get_error_message(error.code),
@@ -157,7 +164,10 @@ class AddWorkspaceMemberTool(BaseTool):
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                (
+                    "Workspace",
+                    f"{workspace.display_name or workspace.name} (`{workspace.id}`)",
+                ),
                 ("Role", role),
                 ("Action", action.capitalize()),
                 ("Added By", f"{actor.name} ({actor.email})"),

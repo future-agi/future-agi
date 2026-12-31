@@ -80,6 +80,7 @@ def _contract(organization, **more):
 def pause(organization, monkeypatch):
     """The billing service looks at a spend of $350 and sets the pause, or not."""
     enforcement = pytest.importorskip("ee.cloud.billing.budget_enforcement")
+    monkeypatch.setenv("BILLING_V2_CONTRACT_SPEND_CAPS_ENABLED", "true")
     monkeypatch.setattr(enforcement, "_total_spend", lambda *a, **k: (350, 350))
     monkeypatch.setattr(enforcement, "_fire_budget_action", lambda *a, **k: None)
     org_id = str(organization.id)
