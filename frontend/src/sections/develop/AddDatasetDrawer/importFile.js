@@ -40,6 +40,10 @@ export function splitCsvLine(line) {
  * remains a comma.
  */
 export function csvRecords(text, delimiter = ",") {
+  return scanCsv(text, delimiter).records;
+}
+
+function scanCsv(text, delimiter) {
   const src = String(text ?? "");
   const out = [];
   let cells = [];
@@ -48,6 +52,7 @@ export function csvRecords(text, delimiter = ",") {
   let atStart = true;
   let line = 1;
   let start = 1;
+  let quoteLine = 1;
   let any = false;
   const endRecord = () => {
     cells.push(cur);
@@ -71,6 +76,7 @@ export function csvRecords(text, delimiter = ",") {
       }
     } else if (ch === '"' && atStart) {
       quoted = true;
+      quoteLine = line;
       any = true;
       atStart = false;
     } else if (ch === delimiter) {
@@ -89,7 +95,7 @@ export function csvRecords(text, delimiter = ",") {
     }
   }
   if (cur !== "" || cells.length || any) endRecord();
-  return out;
+  return { records: out, openQuoteLine: quoted ? quoteLine : null };
 }
 
 const CSV_DELIMITERS = [",", "\t", ";", "|"];
@@ -181,7 +187,7 @@ function preferredCsvDelimiter(text) {
  * Keep width diagnostics when a ragged multi-column file would otherwise look
  * like a valid single-column file under an unrelated separator.
  */
-function csvImportRecords(text) {
+function csvImportRecords(text, rejectUnclosedQuote) {
   let best = [];
   let widest = [];
   let sawRaggedColumns = false;
@@ -191,12 +197,18 @@ function csvImportRecords(text) {
   // Raw wins equal widths so literal smart quotes remain unchanged.
   const candidates = normalized === raw ? [raw] : [raw, normalized];
   for (const candidate of candidates) {
+    let readableWidth = 0;
+    let unclosedLine = null;
     const preferred = preferredCsvDelimiter(candidate);
     const delimiters = [...new Set([preferred, ...CSV_DELIMITERS])].filter(
       Boolean,
     );
     for (const delimiter of delimiters) {
-      const recs = csvRecords(candidate, delimiter);
+      const { records: recs, openQuoteLine } = scanCsv(candidate, delimiter);
+      if (rejectUnclosedQuote && openQuoteLine !== null) {
+        unclosedLine ??= openQuoteLine;
+        continue;
+      }
       const width = recs[0]?.cells.length ?? 0;
       if (width > (widest[0]?.cells.length ?? 0)) widest = recs;
       if (recs.length < 2) continue;
@@ -205,12 +217,31 @@ function csvImportRecords(text) {
           sawRaggedColumns = true;
         continue;
       }
+      readableWidth = Math.max(readableWidth, width);
       if (width > (best[0]?.cells.length ?? 0)) best = recs;
     }
+    if (unclosedLine !== null && readableWidth <= 1)
+      return { records: [], openQuoteLine: unclosedLine };
   }
-  return best.length && (best[0].cells.length > 1 || !sawRaggedColumns)
-    ? best
-    : widest;
+  const records =
+    best.length && (best[0].cells.length > 1 || !sawRaggedColumns)
+      ? best
+      : widest;
+  return { records, openQuoteLine: null };
+}
+
+function unclosedQuoteResult(line, text) {
+  const reason = "This quote is never closed";
+  return {
+    columns: [],
+    rows: [],
+    records: [],
+    errors: [{ line, message: reason }],
+    rejected: [{ line, reason, text }],
+    total: 0,
+    problem:
+      "The CSV has a quote that is never closed. Correct the file and upload it again; no rows will be imported.",
+  };
 }
 
 const cellText = (v) =>
@@ -331,7 +362,12 @@ export function parseImport(text, ext, opts = {}) {
   const srcLines = String(text ?? "").split(/\r?\n/);
   const lineText = (n) => srcLines[n - 1] ?? "";
   if (ext === "csv") {
-    const recs = csvImportRecords(text);
+    const { records: recs, openQuoteLine } = csvImportRecords(
+      text,
+      rejectMalformedCsv,
+    );
+    if (openQuoteLine !== null)
+      return unclosedQuoteResult(openQuoteLine, lineText(openQuoteLine));
     header = recs.length ? recs[0].cells.map((h) => h.trim()) : [];
     if (renameRepeated) {
       const unique = renameRepeatedHeaders(recs[0]?.cells);

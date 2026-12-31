@@ -1,8 +1,11 @@
 """Empty row appends must derive the next order from MAX(order), not created_at."""
 
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 
 import pytest
+from django.db import close_old_connections, connections, transaction
 from django.utils import timezone
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
@@ -140,6 +143,39 @@ def test_add_empty_rows_handles_empty_dataset_and_zero_order(
         .order_by("order")
         .values_list("order", flat=True)
     ) == [0, 1, 2]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_add_empty_rows_waits_for_another_append_to_the_same_dataset(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Concurrent appends")
+    Row.objects.create(dataset=dataset, order=0)
+    url = f"/model-hub/develops/{dataset.pk}/add_empty_rows/"
+
+    def add_two_rows():
+        close_old_connections()
+        try:
+            return auth_client.post(url, {"num_rows": 2}, format="json").status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            Dataset.objects.select_for_update(of=("self",), no_key=True).get(
+                pk=dataset.pk
+            )
+            Row.objects.create(dataset=dataset, order=1)
+            request = pool.submit(add_two_rows)
+            with pytest.raises(FutureTimeoutError):
+                request.result(timeout=3)
+        assert request.result(timeout=30) == 200
+
+    assert list(
+        Row.objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("order", flat=True)
+    ) == [0, 1, 2, 3]
 
 
 def test_duplicate_rows_uses_max_order_when_created_at_is_inverted(

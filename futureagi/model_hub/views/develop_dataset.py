@@ -2454,7 +2454,7 @@ class GetDatasetsView(APIView):
             search_text = request.GET.get(
                 "search_text", ""
             )  # Changed from request.data.get
-            sort_params = request.GET.get("sort", [])  # Changed from request.data.get
+            sort_params = request.validated_query_data["sort"]
 
             # Convert string parameters to appropriate types
             try:
@@ -2468,13 +2468,6 @@ class GetDatasetsView(APIView):
             from model_hub.constants import MAX_PAGE_SIZE
 
             page_size = max(1, min(page_size, MAX_PAGE_SIZE))
-
-            # Parse sort_params if it's a string
-            if isinstance(sort_params, str):
-                try:
-                    sort_params = json.loads(sort_params)
-                except (ValueError, TypeError):
-                    sort_params = []
 
             # Base queryset with annotations for counts.
             # Routes to replica when "feature:dataset_list" is opted in;
@@ -6130,30 +6123,35 @@ class AddEmptyRowsView(APIView):
                 ]
             )
 
-            last_order = (
-                Row.all_objects.filter(dataset=dataset)
-                .order_by("-order")
-                .values_list("order", flat=True)
-                .first()
-            )
-            max_order = -1 if last_order is None else last_order
-
-            # Create new rows and cells
-            for i in range(num_rows):
-                # Create row
-                new_row = Row.objects.create(
-                    id=uuid.uuid4(), dataset=dataset, order=max_order + 1 + i
+            with transaction.atomic():
+                dataset = get_object_or_404(
+                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    id=dataset_id,
                 )
+                last_order = (
+                    Row.all_objects.filter(dataset=dataset)
+                    .order_by("-order")
+                    .values_list("order", flat=True)
+                    .first()
+                )
+                max_order = -1 if last_order is None else last_order
 
-                # Create empty cells for each column
-                for column in columns:
-                    Cell.objects.create(
-                        id=uuid.uuid4(),
-                        dataset=dataset,
-                        column=column,
-                        row=new_row,
-                        value=None,
+                # Create new rows and cells
+                for i in range(num_rows):
+                    # Create row
+                    new_row = Row.objects.create(
+                        id=uuid.uuid4(), dataset=dataset, order=max_order + 1 + i
                     )
+
+                    # Create empty cells for each column
+                    for column in columns:
+                        Cell.objects.create(
+                            id=uuid.uuid4(),
+                            dataset=dataset,
+                            column=column,
+                            row=new_row,
+                            value=None,
+                        )
 
             mark_dataset_updated(dataset.pk)
             return self._gm.success_response(

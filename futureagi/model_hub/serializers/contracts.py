@@ -1900,6 +1900,8 @@ class DatasetSortParamField(SortParamField):
             raise serializers.ValidationError(
                 f"Unknown sort item keys: {', '.join(extra)}"
             )
+        if not isinstance(value["column_id"], str):
+            raise serializers.ValidationError("column_id must be a string.")
         sort_type = value.get("type", "ascending")
         if sort_type not in ("ascending", "descending"):
             raise serializers.ValidationError(
